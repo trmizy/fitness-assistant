@@ -1,5 +1,5 @@
 import { useId, useState, useEffect, useRef } from "react";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { UserIcon as User, PencilSimpleIcon as Edit3, CheckIcon as Check, LightningIcon as Zap, CaretRightIcon as ChevronRight, MedalIcon as Award, CircleNotchIcon as Loader2, CameraIcon as Camera, BarbellIcon as Dumbbell, TrendDownIcon as TrendingDown, TrendUpIcon as TrendingUp, TargetIcon as Target, UploadSimpleIcon as Upload, DownloadSimpleIcon as Download, ShareNetworkIcon as Share2, FlameIcon as Flame, CalendarBlankIcon as CalendarDays, BellIcon as Bell, GearSixIcon as Settings } from "@phosphor-icons/react";
 import { useApp } from "../../context/AppContext";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -73,6 +73,10 @@ export function ProfilePage() {
   const navigate = useNavigate();
   const photoInputRef = useRef<HTMLInputElement>(null);
   const fid = useId(); // a11y: every edit control is tied to its visible label
+  const targetWeightRef = useRef<HTMLInputElement>(null);
+  // "Mục tiêu chưa khớp" banner sends the user here with ?focus=targetWeight: open edit mode on that field.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const focusTargetWeight = searchParams.get("focus") === "targetWeight";
 
   const { data: profileData, isLoading } = useQuery({
     queryKey: ["profile", user?.id],
@@ -94,6 +98,8 @@ export function ProfilePage() {
   const [gender, setGender] = useState("");
   const [height, setHeight] = useState("");
   const [weight, setWeight] = useState("");
+  // canonical kg, like `weight`; "" = not set
+  const [targetWeight, setTargetWeight] = useState("");
   const [experienceLevel, setExperienceLevel] = useState("");
   const [competesInSport, setCompetesInSport] = useState(false);
   const [injuriesText, setInjuriesText] = useState("");
@@ -138,12 +144,26 @@ export function ProfilePage() {
       setGender(profileData.gender || "");
       setHeight(profileData.heightCm?.toString() || "");
       setWeight(profileData.currentWeight?.toString() || "");
+      setTargetWeight(profileData.targetWeight?.toString() || "");
       if (profileData.dietaryPreference) setDiet(profileData.dietaryPreference);
       setExperienceLevel(profileData.experienceLevel || "");
       setCompetesInSport(Boolean(profileData.competesInSport));
       setInjuriesText(Array.isArray(profileData.injuries) ? profileData.injuries.join(", ") : "");
     }
   }, [profileData]);
+
+  useEffect(() => {
+    if (focusTargetWeight && profileData) setEditing(true);
+  }, [focusTargetWeight, profileData]);
+
+  useEffect(() => {
+    const el = targetWeightRef.current;
+    if (focusTargetWeight && editing && el) {
+      el.scrollIntoView({ block: "center" });
+      el.focus();
+      setSearchParams({}, { replace: true });
+    }
+  }, [focusTargetWeight, editing, setSearchParams]);
 
   const ptStatus: "not_pt" | "pending" | "approved" = profileData?.isPT
     ? "approved"
@@ -192,6 +212,7 @@ export function ProfilePage() {
       gender: gender ? gender.toUpperCase() : undefined,
       heightCm: height ? parseFloat(height) : undefined,
       currentWeight: weight ? parseFloat(weight) : undefined,
+      targetWeight: targetWeight ? parseFloat(targetWeight) : undefined,
       dietaryPreference: diet,
       experienceLevel: experienceLevel || undefined,
       competesInSport,
@@ -549,6 +570,40 @@ export function ProfilePage() {
                       ? unitSystem === "metric"
                         ? `${weight} kg`
                         : `${lbFromKg(parseFloat(weight))} lb`
+                      : "Chưa thiết lập"}
+                  </div>
+                )}
+              </div>
+              <div>
+                <FieldLabel htmlFor={editing ? `${fid}-targetWeight` : undefined} className="text-xs text-zinc-600 mb-1 block">
+                  Cân nặng mục tiêu {unitSystem === "metric" ? "(kg)" : "(lb)"}
+                </FieldLabel>
+                {editing ? (
+                  <input
+                    id={`${fid}-targetWeight`}
+                    ref={targetWeightRef}
+                    type="number"
+                    value={
+                      unitSystem === "metric"
+                        ? targetWeight
+                        : targetWeight
+                          ? String(lbFromKg(parseFloat(targetWeight)))
+                          : ""
+                    }
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      if (raw === "") return setTargetWeight("");
+                      const n = Number(raw) || 0;
+                      setTargetWeight(String(unitSystem === "metric" ? n : kgFromLb(n)));
+                    }}
+                    className={inputClass}
+                  />
+                ) : (
+                  <div className="text-sm font-medium text-zinc-300 py-2">
+                    {targetWeight
+                      ? unitSystem === "metric"
+                        ? `${targetWeight} kg`
+                        : `${lbFromKg(parseFloat(targetWeight))} lb`
                       : "Chưa thiết lập"}
                   </div>
                 )}

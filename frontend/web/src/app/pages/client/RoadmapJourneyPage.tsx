@@ -432,6 +432,108 @@ function getPhaseReadiness(
   return { kind: "NO_CYCLE_YET" };
 }
 
+// Small pictures for the phase card. Presentation only: every figure comes from the projection the page already loaded
+// (phase dates, cycle counts, the active cycle's schedules); nothing new is requested or computed.
+const DAY_MS = 86_400_000;
+
+function elapsedFraction(start: string, end: string, now: number = Date.now()) {
+  const s = new Date(start).getTime();
+  const e = new Date(end).getTime();
+  if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) return 0;
+  return Math.min(1, Math.max(0, (now - s) / (e - s)));
+}
+
+function ProgressBar({ value, label, caption }: { value: number; label: string; caption: string }) {
+  const pct = Math.round(Math.min(1, Math.max(0, value)) * 100);
+  return (
+    <div>
+      <div className="flex items-baseline justify-between gap-2 text-xs">
+        <span className="text-zinc-400">{label}</span>
+        <span className="font-semibold text-zinc-200">{caption}</span>
+      </div>
+      <div
+        className="mt-1 h-2 overflow-hidden rounded-full border border-zinc-700"
+        role="progressbar"
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={pct}
+      >
+        <div className="h-full bg-green-500" style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function PhaseProgressVisual({ phase, activeCycle }: { phase: RoadmapPhaseWithCycles; activeCycle: RoadmapPhaseWithCycles["trainingCycles"][number] | undefined }) {
+  const totalDays = Math.max(1, (new Date(phase.plannedEndAt).getTime() - new Date(phase.plannedStartAt).getTime()) / DAY_MS);
+  const phaseFraction = elapsedFraction(phase.plannedStartAt, phase.plannedEndAt);
+  const totalWeeks = Math.max(1, Math.round(totalDays / 7));
+  const weekNow = Math.min(totalWeeks, Math.floor(phaseFraction * totalDays / 7) + 1);
+  const completed = phase.progress.completedCycleCount;
+  const plannedCycles = Math.max(phase.progress.plannedCycleCount || 0, phase.objective?.maxCycles ?? 0, phase.progress.cycleCount);
+  const scheduleTotal = activeCycle?.schedules.length ?? 0;
+  const scheduleDone = activeCycle?.schedules.filter((s) => s.status === "COMPLETED").length ?? 0;
+  const cycleDays = activeCycle ? Math.max(1, (new Date(activeCycle.endDate).getTime() - new Date(activeCycle.startDate).getTime()) / DAY_MS) : 0;
+  const cycleDayNow = activeCycle ? Math.min(Math.round(cycleDays), Math.floor(elapsedFraction(activeCycle.startDate, activeCycle.endDate) * cycleDays) + 1) : 0;
+
+  return (
+    <div className="space-y-3 rounded-xl border border-zinc-700/60 bg-zinc-900/40 p-3" data-testid="phase-progress-visual">
+      <ProgressBar value={phaseFraction} label="Thời gian của giai đoạn" caption={`Tuần ${weekNow}/${totalWeeks}`} />
+      {plannedCycles > 0 && (
+        <div>
+          <p className="mb-1 text-xs text-zinc-400">Các chu kỳ trong giai đoạn</p>
+          <div className="flex gap-1" role="img" aria-label={`${completed} trong ${plannedCycles} chu kỳ đã hoàn thành`}>
+            {Array.from({ length: plannedCycles }, (_, i) => {
+              const done = i < completed;
+              const current = !done && i === completed && Boolean(activeCycle);
+              return (
+                <span
+                  key={i}
+                  className={`flex h-6 min-w-0 flex-1 items-center justify-center rounded text-xs font-bold ${
+                    done ? "bg-blue-500 text-black" : current ? "bg-green-500/60 text-zinc-100" : "border border-zinc-700 text-zinc-500"
+                  }`}
+                >
+                  {i + 1}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {activeCycle && <ProgressBar value={elapsedFraction(activeCycle.startDate, activeCycle.endDate)} label="Thời gian của chu kỳ" caption={`Ngày ${cycleDayNow}/${Math.round(cycleDays)}`} />}
+      {scheduleTotal > 0 && <ProgressBar value={scheduleDone / scheduleTotal} label="Buổi tập đã hoàn thành" caption={`${scheduleDone}/${scheduleTotal}`} />}
+    </div>
+  );
+}
+
+// The updated forecast as a picture: where you are now, and the range the next phase is expected to land in.
+function ForecastRangeBar({ start, low, expected, high }: { start: number; low: number; expected: number; high: number }) {
+  const values = [start, low, expected, high];
+  if (!values.every((v) => Number.isFinite(v))) return null;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const pad = Math.max((max - min) * 0.15, 0.3);
+  const lo = min - pad;
+  const span = max + pad - lo;
+  const pos = (v: number) => `${((v - lo) / span) * 100}%`;
+  return (
+    <div data-testid="forecast-range-bar">
+      <div className="relative h-6" role="img" aria-label={`Hiện tại ${start} kg, khoảng dự báo ${low} đến ${high} kg, kỳ vọng ${expected} kg`}>
+        <div className="absolute inset-x-0 top-1/2 h-px bg-zinc-700" />
+        <div className="absolute top-1/2 h-3 -translate-y-1/2 rounded-full bg-green-500/25" style={{ left: pos(low), width: `calc(${pos(high)} - ${pos(low)})` }} />
+        <div className="absolute top-1/2 h-4 w-0.5 -translate-y-1/2 bg-green-500" style={{ left: pos(expected) }} />
+        <div className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-green-500 bg-zinc-900" style={{ left: pos(start) }} />
+      </div>
+      <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-400">
+        <span className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-green-500" aria-hidden />Hiện tại {start} kg</span>
+        <span className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-4 rounded-full bg-green-500/25" aria-hidden />Khoảng dự báo {low}–{high} kg</span>
+        <span className="flex items-center gap-1.5"><span className="inline-block h-3 w-0.5 bg-green-500" aria-hidden />Kỳ vọng ~{expected} kg</span>
+      </div>
+    </div>
+  );
+}
+
 function ActivePhaseDetail({
   phase,
   projectionSnapshot,
@@ -458,6 +560,7 @@ function ActivePhaseDetail({
   const navigate = useNavigate();
   const [showOriginalReport, setShowOriginalReport] = useState(false);
   const activeCycle = phase.trainingCycles.find((c) => c.status === "ACTIVE");
+  const lastCycle = activeCycle ?? phase.trainingCycles[phase.trainingCycles.length - 1];
   const latestGoal = activeCycle?.nutritionGoals.find((g) => g.status === "ACTIVE") ?? activeCycle?.nutritionGoals[0];
   const scheduleTotal = activeCycle?.schedules.length ?? 0;
   const scheduleCompleted = activeCycle?.schedules.filter((s) => s.status === "COMPLETED").length ?? 0;
@@ -485,6 +588,8 @@ function ActivePhaseDetail({
           <p className="mt-1 text-[11px] text-zinc-600">1 chu kỳ ≈ 1 tháng tập, cuối kỳ được đánh giá</p>
         </div>
       </div>
+
+      <PhaseProgressVisual phase={phase} activeCycle={activeCycle} />
 
       {activeCycle ? (
         <>
@@ -538,14 +643,6 @@ function ActivePhaseDetail({
               </div>
             )}
           </div>
-          <button
-            type="button"
-            onClick={() => navigate("/client/workout/cycle")}
-            className="flex items-center gap-1.5 text-xs font-semibold text-green-300 hover:text-green-200"
-          >
-            Xem chi tiết chu kỳ <ArrowRight className="h-3.5 w-3.5" />
-          </button>
-
           {/* Adaptive Cycle Transition Continuity (design doc, P2-1 fix) —
               a Roadmap-driven cycle never auto-receives a workout schedule
               (no blind copy across KEEP/PROGRESS/ADJUST/DELOAD/REBUILD —
@@ -648,6 +745,19 @@ function ActivePhaseDetail({
         </div>
       ) : (
         <p className="text-xs text-zinc-500">Giai đoạn này chưa có chu kỳ tập nào đang diễn ra.</p>
+      )}
+
+      {/* The drill-down to the full cycle page is offered in EVERY state that has a cycle, not only while one is running:
+          right after a cycle ends (the state a user most wants to read its result) there is no ACTIVE cycle. */}
+      {lastCycle && (
+        <button
+          type="button"
+          data-testid="cycle-detail-link"
+          onClick={() => navigate("/client/workout/cycle")}
+          className="flex min-h-11 items-center gap-1.5 text-sm font-semibold text-green-300 hover:text-green-200"
+        >
+          {activeCycle ? "Xem chi tiết chu kỳ" : "Xem kết quả chu kỳ vừa rồi"} <ArrowRight className="h-4 w-4" />
+        </button>
       )}
 
       {(originalForecast || diagnosisSnapshot) && (
@@ -885,6 +995,12 @@ function AdaptiveForecastSection({ roadmapId }: { roadmapId: string }) {
             Khoảng dự báo tham khảo: {nearTermForecast.projectedEndWeightRangeKg.low}–{nearTermForecast.projectedEndWeightRangeKg.high} kg
             <span className="text-zinc-500"> (kỳ vọng ~{nearTermForecast.projectedEndWeightRangeKg.expected} kg)</span>
           </p>
+          <ForecastRangeBar
+            start={nearTermForecast.projectedStartWeightKg}
+            low={nearTermForecast.projectedEndWeightRangeKg.low}
+            expected={nearTermForecast.projectedEndWeightRangeKg.expected}
+            high={nearTermForecast.projectedEndWeightRangeKg.high}
+          />
           <p className="text-xs text-zinc-500">
             Độ tin cậy dữ liệu cho dự báo: {CONFIDENCE_TIER_LABEL[nearTermForecast.confidence.tier]}
           </p>
@@ -1286,7 +1402,7 @@ export function RoadmapJourneyPage() {
 
   return (
     <div className="space-y-4 p-4 md:p-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <div className="flex items-center gap-2">
             <MapTrifold className="h-5 w-5 text-green-400" />
@@ -1302,6 +1418,14 @@ export function RoadmapJourneyPage() {
             )}
           </p>
         </div>
+        <button
+          type="button"
+          data-testid="roadmap-detail-link"
+          onClick={() => document.getElementById("roadmap-journey-section")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+          className="flex min-h-11 items-center gap-1.5 rounded-lg border border-zinc-600 px-3 text-sm font-semibold text-zinc-200 hover:border-green-500/50"
+        >
+          Xem toàn bộ hành trình <CaretDown className="h-3.5 w-3.5" />
+        </button>
       </div>
 
       {roadmap.status === "ACTIVE" && <GoalCoherenceBanner />}
@@ -1342,7 +1466,7 @@ export function RoadmapJourneyPage() {
         </div>
       )}
 
-      <div className="rounded-2xl border border-zinc-700/60 bg-zinc-900/40 p-5">
+      <div id="roadmap-journey-section" className="scroll-mt-4 rounded-2xl border border-zinc-700/60 bg-zinc-900/40 p-5">
         <p className="mb-3 text-xs font-semibold text-zinc-500">Toàn bộ hành trình</p>
         <JourneyMapSection
           roadmapId={roadmap.id}
