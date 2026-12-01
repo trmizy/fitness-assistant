@@ -130,7 +130,7 @@ async function ensureActiveCycle(
     if (err?.status !== 404) throw err;
   }
   try {
-    const cycle = await trainingCycleService.startCycle(
+    const cycle = await trainingCycleService.startCycleInActivePhase(
       userId,
       null,
       undefined,

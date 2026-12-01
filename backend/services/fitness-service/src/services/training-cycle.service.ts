@@ -526,7 +526,65 @@ async function applyNutritionReviewDecision(
   return { ...updated, appliedNutritionGoalId: appliedNutritionGoalId ?? updated?.appliedNutritionGoalId ?? null };
 }
 
+type CycleLinkDb = Pick<Prisma.TransactionClient, "fitnessRoadmap" | "trainingCycle">;
+
+/**
+ * An ACTIVE cycle must belong to the user's active roadmap phase when one exists — workout.service's
+ * resolveScheduleTrainingCycleId refuses to schedule into it otherwise (409 "does not belong to the active roadmap
+ * phase"). The roadmap's own paths (activatePhase, advanceRoadmap) and the schedule path already attach the phase;
+ * the generic POST /training-cycles, DRAFT activation and the nutrition bootstrap did not, which left a phase-less
+ * ACTIVE cycle on AWS DEV (2026-11-19, created right after the previous cycle was ANALYZED) and blocked every AI-plan
+ * save with a 500. This attaches the phase the same way workout.service does. No-op when the cycle is not ACTIVE,
+ * already has a phase, or the user has no active roadmap phase.
+ */
+export async function linkCycleToActiveRoadmapPhase<T extends { id: string; status: string; roadmapPhaseId?: string | null; configuration?: unknown }>(
+  db: CycleLinkDb,
+  userId: string,
+  cycle: T,
+): Promise<T> {
+  if (cycle.status !== "ACTIVE" || cycle.roadmapPhaseId) return cycle;
+  const roadmap = await db.fitnessRoadmap.findFirst({
+    where: { userId, status: "ACTIVE", archivedAt: null },
+    include: { phases: { where: { status: "ACTIVE" }, orderBy: { phaseIndex: "asc" }, take: 1 } },
+  });
+  const phase = roadmap?.phases?.[0];
+  if (!phase) return cycle;
+  // Only numbered cycles count: Postgres sorts NULL first in DESC order, so an unnumbered row would restart at 1.
+  const latest = await db.trainingCycle.findFirst({
+    where: { roadmapPhaseId: phase.id, sequenceInPhase: { not: null } },
+    orderBy: { sequenceInPhase: "desc" },
+    select: { sequenceInPhase: true },
+  });
+  const linked = await db.trainingCycle.update({
+    where: { id: cycle.id },
+    data: {
+      roadmapPhaseId: phase.id,
+      sequenceInPhase: (latest?.sequenceInPhase ?? 0) + 1,
+      ...(cycle.configuration == null ? { configuration: { roadmapPhaseType: phase.phaseType, roadmapPhaseId: phase.id } as any } : {}),
+    },
+  });
+  return linked as unknown as T;
+}
+
 export const trainingCycleService = {
+  /**
+   * startCycle + linkCycleToActiveRoadmapPhase in one transaction. Use this from any entry point that is NOT itself
+   * roadmap-aware (the generic POST /training-cycles, the nutrition bootstrap), so a user on a roadmap never ends up
+   * with an ACTIVE cycle outside the active phase.
+   */
+  async startCycleInActivePhase(
+    userId: string,
+    planId: string | null,
+    startDate?: string,
+    durationDays = 30,
+    extra?: Pick<CreateTrainingCycleInput, "name" | "status" | "targetMetrics" | "configuration">,
+  ) {
+    return prisma.$transaction(async (tx) => {
+      const created = await trainingCycleService.startCycle(userId, planId, startDate, durationDays, extra, systemClock, tx);
+      return linkCycleToActiveRoadmapPhase(tx, userId, created);
+    });
+  },
+
   /** Backward-compatible: called with just (userId, planId, startDate,
    * durationDays) this behaves EXACTLY as before (creates and immediately
    * activates). Passing `extra.status: "DRAFT"` is new — creates without
@@ -651,17 +709,21 @@ export const trainingCycleService = {
     const targetMetrics = cycle.targetMetrics ?? buildCycleTargetMetrics(profile?.targetWeight);
 
     try {
-      return await prisma.trainingCycle.update({
-        where: { id: cycleId },
-        data: {
-          status: "ACTIVE",
-          startDate: start,
-          endDate: end,
-          startInbodyId: startInBody?.id ?? null,
-          baselineMetrics: baselineMetrics as any,
-          targetMetrics: targetMetrics as any,
-          timezoneAtStart: APP_SCHEDULE_TIME_ZONE,
-        },
+      return await prisma.$transaction(async (tx) => {
+        const activated = await tx.trainingCycle.update({
+          where: { id: cycleId },
+          data: {
+            status: "ACTIVE",
+            startDate: start,
+            endDate: end,
+            startInbodyId: startInBody?.id ?? null,
+            baselineMetrics: baselineMetrics as any,
+            targetMetrics: targetMetrics as any,
+            timezoneAtStart: APP_SCHEDULE_TIME_ZONE,
+          },
+        });
+        // a DRAFT activated while a roadmap runs joins its active phase (see linkCycleToActiveRoadmapPhase)
+        return linkCycleToActiveRoadmapPhase(tx, userId, activated);
       });
     } catch (err) {
       if (isUniqueConstraintError(err)) {

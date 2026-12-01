@@ -30,7 +30,8 @@ export const trainingCycleController = {
   async start(req: AuthRequest, res: Response): Promise<void> {
     try {
       const body = createTrainingCycleSchema.parse(req.body ?? {});
-      const cycle = await trainingCycleService.startCycle(
+      // generic entry point: joins the active roadmap phase when the user has one
+      const cycle = await trainingCycleService.startCycleInActivePhase(
         req.user!.id,
         body.planId ?? null,
         body.startDate,

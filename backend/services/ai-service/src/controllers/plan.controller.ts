@@ -1,9 +1,9 @@
 import { describeOperationJob, findActiveRevisionOperation } from "../services/generation-operations";
 import { Request, Response, NextFunction } from "express";
-import { AxiosError } from "axios";
 import { logger, aiPlanGenerationsTotal } from "@gym-coach/shared";
 import { aiQueue } from "../workers/ai.queue";
 import { requestService } from "../clients/service-lambda.client";
+import { upstreamHttpError } from "../clients/upstream-http-error";
 import { conversationService } from "../services/conversation.service";
 import {
   conversationRepository,
@@ -1082,9 +1082,9 @@ export const planController = {
           }),
         );
     } catch (err) {
-      if (err instanceof AxiosError) {
-        const status = err.response?.status || 500;
-        const data = err.response?.data as any;
+      const upstream = upstreamHttpError(err);
+      if (upstream) {
+        const { status, data } = upstream;
         // A conflict that needs the CLIENT to decide (e.g. dropping days that still have future sessions) keeps its machine-readable code + details.
         if (typeof data?.code === "string" && data?.error) {
           res.status(status).json({ success: false, error: { code: data.code, message: String(data.error), ...(data.details ? { details: data.details } : {}) } });
@@ -1538,9 +1538,9 @@ export const planController = {
           }),
         );
     } catch (err) {
-      if (err instanceof AxiosError) {
-        const status = err.response?.status || 500;
-        const data = err.response?.data as any;
+      const upstream = upstreamHttpError(err);
+      if (upstream) {
+        const { status, data } = upstream;
         res
           .status(status)
           .json(
