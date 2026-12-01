@@ -4475,8 +4475,10 @@ export function WorkoutLogPage() {
 
   const profileGoal = userProfile?.goal;
   const programGoal = currentProgram?.goal;
+  // The profile stores the enum (WEIGHT_LOSS) while a program saved from an AI plan can carry the older code (lose_fat).
+  // Compare the goal they stand for (the label), not the raw string, or the banner says "changed to X, still X".
   const hasGoalMismatch = Boolean(
-    profileGoal && programGoal && profileGoal !== programGoal,
+    profileGoal && programGoal && goalLabel(profileGoal) !== goalLabel(programGoal),
   );
 
   return (
