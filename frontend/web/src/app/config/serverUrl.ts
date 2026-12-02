@@ -1,10 +1,9 @@
 // Runtime server address, for builds that can't hardcode one at build time.
 //
-// The Capacitor APK reaches the backend through a tunnel (Cloudflare quick tunnel,
+// A dev build can reach the backend through a tunnel (Cloudflare quick tunnel,
 // VS Code dev tunnel, …) whose public URL changes every time it restarts. Baking that
-// URL into the bundle would mean rebuilding + reinstalling the APK after every tunnel
-// restart, so instead the user can paste the current URL into the in-app "Cấu hình máy
-// chủ" screen; it is stored here and wins over the build-time VITE_* values.
+// URL into the bundle would mean rebuilding after every tunnel restart, so instead the
+// user can paste the current URL into the login page's "Cấu hình máy chủ" panel; it is stored here and wins over the build-time VITE_* values.
 //
 // Web dev is unaffected: with no override stored, every getter falls back to exactly
 // what it returned before (same-origin paths proxied by the Vite dev server).

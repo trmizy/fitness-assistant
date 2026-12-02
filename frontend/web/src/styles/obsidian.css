@@ -186,9 +186,16 @@
    Re-added on the owner's request (2026-11-23) after being removed for performance: measured on builds it becomes the
    LCP element (+2-3 s on slow-4G + 4x CPU) and competes with the API calls. Owner decides whether to keep it. */
 .ob-stage { position: relative; isolation: isolate; }
-:root:not([data-theme="light"]) .ob-stage::before {
+:root:not([data-theme="light"]) .ob-stage::before,
+:root:not([data-theme="light"]) .ob-stage::after {
   content: ""; position: absolute; inset: 0 0 auto 0; height: min(1100px, 140vh); z-index: -1; pointer-events: none;
-  background:
-    linear-gradient(180deg, rgba(8, 9, 9, 0.88) 0%, rgba(8, 9, 9, 0.93) 55%, var(--ob-bg) 100%),
-    url(/bg-gym.webp) center 30% / cover no-repeat;
+}
+/* The photo alone sits on ::before and is blurred (the blur never touches the content); the dark scrim fades it into
+   the backdrop on ::after, above it (the scrim hides the blur's soft edge; no negative inset, so no horizontal overflow). Blur is the same token as the Gym Owner / Admin photo surface (--bg-photo-blur). */
+:root:not([data-theme="light"]) .ob-stage::before {
+  background: url(/bg-gym.webp) center 30% / cover no-repeat;
+  filter: blur(var(--bg-photo-blur));
+}
+:root:not([data-theme="light"]) .ob-stage::after {
+  background: linear-gradient(180deg, rgba(8, 9, 9, 0.9) 0%, rgba(8, 9, 9, 0.95) 55%, var(--ob-bg) 100%);
 }

@@ -1,11 +1,8 @@
 /**
- * Khi e-sign tắt (REQUIRE_CONTRACT_ESIGN=false) PT chấp nhận → hợp đồng vào PENDING_PAYMENT
- * ngay, và phải mang `paymentDueAt` = bây giờ + 12 giờ trong CÙNG lần cập nhật nguyên tử đó.
- * Khi e-sign bật, bước chấp nhận chỉ tới PENDING_SIGNATURE — chưa có hạn (hạn đặt khi webhook
- * ký xong đưa hợp đồng vào PENDING_PAYMENT).
+ * PT chấp nhận → hợp đồng vào PENDING_PAYMENT ngay, và phải mang `paymentDueAt` = bây giờ + 12 giờ
+ * trong CÙNG lần cập nhật nguyên tử đó.
  *
- * TEST FIXTURE — stub repository / auth-service / PDF; env được đặt TRƯỚC khi nạp service vì
- * REQUIRE_CONTRACT_ESIGN là hằng số mức module.
+ * TEST FIXTURE — stub repository / auth-service / PDF.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -17,11 +14,9 @@ stubPtRestrictionReads();
 // the money steps track their progress in session_settlements: keep that table in memory too (no DB writes from a unit test).
 stubSessionSettlements();
 
-async function runAccept(esign: "true" | "false") {
-  process.env.REQUIRE_CONTRACT_ESIGN = esign;
+async function runAccept() {
   const { contractRepository } = await import("../repositories/contract.repository");
   const { authServiceClient } = await import("../clients/auth-service.client");
-  const { eSignService } = await import("../services/esign.service");
   const { auditService } = await import("../services/audit.service");
   const { notificationService } = await import("../services/notification.service");
   const { contractService } = await import("../services/contract.service");
@@ -33,7 +28,6 @@ async function runAccept(esign: "true" | "false") {
     updateWhereStatus: contractRepository.updateWhereStatus,
     update: contractRepository.update,
     internalGet: authServiceClient.internalGet,
-    send: eSignService.send,
     record: auditService.record,
     create: notificationService.create,
     terms: ptTermsService.assertAcceptedCurrent,
@@ -53,7 +47,6 @@ async function runAccept(esign: "true" | "false") {
   };
   (contractRepository as any).update = async () => ({});
   (authServiceClient as any).internalGet = async () => ({ data: { user: { email: "x@example.com" } } });
-  (eSignService as any).send = async () => ({ provider: "mock", requestId: "r1" });
   (auditService as any).record = async () => {};
   (notificationService as any).create = async () => ({});
   try {
@@ -61,7 +54,6 @@ async function runAccept(esign: "true" | "false") {
   } finally {
     Object.assign(contractRepository, { findById: saved.findById, updateWhereStatus: saved.updateWhereStatus, update: saved.update });
     (authServiceClient as any).internalGet = saved.internalGet;
-    (eSignService as any).send = saved.send;
     (auditService as any).record = saved.record;
     (notificationService as any).create = saved.create;
     (ptTermsService as any).assertAcceptedCurrent = saved.terms;
@@ -69,9 +61,9 @@ async function runAccept(esign: "true" | "false") {
   return claim;
 }
 
-test("e-sign OFF: accept claims PENDING_PAYMENT and sets paymentDueAt ~ now + 12h in the same update", async () => {
+test("accept claims PENDING_PAYMENT and sets paymentDueAt ~ now + 12h in the same update", async () => {
   const before = Date.now();
-  const claim = await runAccept("false");
+  const claim = await runAccept();
   assert.equal(claim.to, "PENDING_PAYMENT");
   assert.ok(claim.data.paymentDueAt instanceof Date);
   const delta = claim.data.paymentDueAt.getTime() - before;

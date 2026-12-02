@@ -12,7 +12,6 @@ import { formatVND } from "../../utils/currency";
 import { registeredPayoutText, reservedPendingOf, withdrawableOf } from "../../utils/gymWithdrawal";
 import { Stars } from "../../components/gym/Stars";
 import { GymCheckinPanel } from "../../components/gym/GymCheckinPanel";
-import { useBackDismissible } from "../../hooks/useBackDismissible";
 import { GymLocationFields, type GymLocationValue } from "../../components/gym/GymLocationFields";
 import { RequestChangesPanel } from "../../components/gym-management/RequestChangesPanel";
 import { StepOpeningHours } from "../../components/gym/AddBranchWizard/StepOpeningHours";

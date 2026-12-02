@@ -5150,15 +5150,6 @@ export const contractService = {
     return data;
   },
 
-  // E-sign endpoints
-  getESignStatus: async (contractId: string) => {
-    const { data } = await api.get(`/contracts/${contractId}/esign`);
-    return data;
-  },
-  resendESign: async (contractId: string) => {
-    const { data } = await api.post(`/contracts/${contractId}/esign/send`);
-    return data;
-  },
   getPdfUrl: (contractId: string) => `${API_URL}/contracts/${contractId}/pdf`,
   // Phase 4 — pay a PENDING_PAYMENT contract via wallet
   // Starts a gateway checkout; the response carries a redirectUrl, not a settled payment.

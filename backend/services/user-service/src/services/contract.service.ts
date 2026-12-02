@@ -17,7 +17,6 @@ import { profileRepository, prisma } from "../repositories/profile.repository";
 import { enrichProfilesWithAuthNames, signOtherUserPhotosInMap } from "./profile.service";
 import { notificationService } from "./notification.service";
 import { connectContractPartiesInChat } from "./chat-connect.service";
-import { eSignService } from "./esign.service";
 import { generateContractPdf } from "./contractPdf.service";
 import { ptServicePackageRepository, type LockedPackageRow } from "../repositories/pt_service_package.repository";
 import { clientReviewRepository } from "../repositories/clientReview.repository";
@@ -147,7 +146,7 @@ export function checkoutExtensionOnce(): boolean {
 }
 
 /** Giá trị `paymentDueAt` cho một hợp đồng vừa vào PENDING_PAYMENT lúc `from`. Mọi đường đi vào
- * PENDING_PAYMENT (PT chấp nhận, webhook ký xong, admin bỏ qua e-sign) phải đặt cột này. */
+ * PENDING_PAYMENT (PT chấp nhận, admin chuyển thẳng sang chờ thanh toán) phải đặt cột này. */
 export function computePaymentDueAt(from: Date = new Date()): Date {
   return new Date(from.getTime() + CONTRACT_PAYMENT_DEADLINE_HOURS * 60 * 60 * 1000);
 }
@@ -159,7 +158,7 @@ function codedErr(message: string, status: number, code: string) {
 
 /**
  * D25/D74 - THE one terms gate for taking a NEW contract: the PT of a PENDING_REVIEW request must have confirmed the CURRENT PT
- * terms. Used by acceptContract (the PT) AND by the admin "skip e-sign" path in updateStatus: an admin may skip e-sign but can never
+ * terms. Used by acceptContract (the PT) AND by the admin "force to PENDING_PAYMENT" path in updateStatus: an admin may force it but can never
  * accept the terms on the PT's behalf, so that path asks the SAME question about the contract's PT (never about the admin).
  * A contract past PENDING_REVIEW was already accepted (under the terms of its time) and is not asked again.
  * Refuses with 409 PT_TERMS_NOT_ACCEPTED and writes nothing.
@@ -405,14 +404,6 @@ async function counterpartyProfiles(
   await signOtherUserPhotosInMap(byId);
   return byId;
 }
-
-// Money-flow plan 5.2: e-signing is paused as a settled product decision (docs/money-flow.md's
-// scope section), set to "false" in docker-compose.dev.yml — not a temporary testing bypass
-// anymore. When off, a contract goes straight from PENDING_REVIEW to PENDING_PAYMENT on
-// PT-accept, the same destination the signing webhook would otherwise lead to. The Dropbox
-// Sign integration itself is untouched (its webhook route is unregistered instead — see
-// app.ts — while this flag is off, rather than left reachable with unverified signatures).
-const REQUIRE_CONTRACT_ESIGN = process.env.REQUIRE_CONTRACT_ESIGN !== "false";
 
 /** Fire-and-forget: a notification email must never fail the flow that triggered it. */
 async function sendConfirmationEmail(to: string, subject: string, text: string): Promise<void> {
@@ -929,7 +920,7 @@ export const contractService = {
    * requestContract above, this skips PENDING_REVIEW/PENDING_SIGNATURE/
    * PENDING_PAYMENT entirely and creates the Contract already ACTIVE —
    * payment happened before this call, and a marketplace listing purchase
-   * is not a PT-negotiated session package that needs e-signature. This is
+   * is not a PT-negotiated session package that needs PT review. This is
    * the ONLY reason Contract.status===ACTIVE (the authorization condition
    * every PT/coach endpoint already checks — coach.service.ts,
    * computeChatEligibility, isActivePtClientRelationship) becomes true for
@@ -1009,7 +1000,7 @@ export const contractService = {
     await assertGymStillAcceptsContract(contract);
     await assertGymContractStillCovered(contract, "PT");
 
-    // 1. Fetch real emails + names (fail-fast: e-sign requires real emails)
+    // 1. Fetch real emails + names (fail-fast: both parties need real accounts/emails)
     //    Codex #4: the same lookup tells us whether either account is deactivated; an auth-service outage is a 503 and
     //    nothing has been claimed or written yet.
     const [ptInfo, clientInfo] = await Promise.all([
@@ -1025,24 +1016,15 @@ export const contractService = {
     const ptName = fullName(ptInfo, "Personal Trainer");
     const clientName = fullName(clientInfo, "Client");
 
-    // 2. Atomic claim: PENDING_REVIEW → PENDING_SIGNATURE (BEFORE generating PDF), or
-    // straight to PENDING_PAYMENT when e-sign is bypassed — same target as the webhook
-    // reaches once both parties actually sign (see dropboxSignWebhook.service.ts).
-    // Prevents double PDF generation on concurrent requests. No startDate — not ACTIVE yet.
-    const claimTarget = REQUIRE_CONTRACT_ESIGN
-      ? ContractStatus.PENDING_SIGNATURE
-      : ContractStatus.PENDING_PAYMENT;
+    // 2. Atomic claim: PENDING_REVIEW → PENDING_PAYMENT (BEFORE generating PDF). Prevents double PDF
+    // generation on concurrent requests. No startDate — not ACTIVE yet.
+    const claimTarget = ContractStatus.PENDING_PAYMENT;
     const affected = await contractRepository.updateWhereStatus(
       contractId,
       ContractStatus.PENDING_REVIEW,
       claimTarget,
       {
-        clientSignerEmail: clientInfo.email,
-        ptSignerEmail: ptInfo.email,
-        eSignTestMode: process.env.DROPBOX_SIGN_TEST_MODE === "true",
-        ...(REQUIRE_CONTRACT_ESIGN
-          ? {}
-          : { eSignStatus: "SKIPPED", paymentDueAt: computePaymentDueAt() }),
+        paymentDueAt: computePaymentDueAt(),
       },
     );
     if (affected.count === 0) {
@@ -1080,52 +1062,7 @@ export const contractService = {
         { contractId, message: shortMsg },
         "PDF generation failed in acceptContract",
       );
-      await contractRepository
-        .update(contractId, { eSignStatus: "ERROR", eSignError: shortMsg })
-        .catch(() => {});
       throw err("Không tạo được tệp PDF của hợp đồng", 500);
-    }
-
-    // 4. Send e-sign (fail-safe: stays PENDING_SIGNATURE, eSignStatus=ERROR if send fails).
-    // Skipped entirely while REQUIRE_CONTRACT_ESIGN=false — the contract already claimed
-    // PENDING_PAYMENT in step 2, so there is nothing to wait on here.
-    if (REQUIRE_CONTRACT_ESIGN) {
-      try {
-        const result = await eSignService.send({
-          contractId,
-          title: `Coaching Contract - ${contract.packageName}`,
-          subject: "Please sign your coaching contract",
-          message:
-            "Your coaching contract is ready. Please review and sign to activate.",
-          testMode: process.env.DROPBOX_SIGN_TEST_MODE === "true",
-          signers: [
-            { name: ptName, email: ptInfo.email, role: "pt" },
-            { name: clientName, email: clientInfo.email, role: "client" },
-          ],
-          pdfPath: relativePdfPath,
-        });
-        await contractRepository.update(contractId, {
-          eSignProvider: result.provider,
-          eSignRequestId: result.requestId,
-          eSignStatus: "SENT",
-          eSignSentAt: new Date(),
-          eSignError: null,
-        });
-      } catch (e: any) {
-        const shortMsg = (e?.message || "unknown e-sign error")
-          .toString()
-          .slice(0, 240);
-        logger.error(
-          { contractId, message: shortMsg },
-          "e-sign send failed in acceptContract",
-        );
-        await contractRepository
-          .update(contractId, {
-            eSignStatus: "ERROR",
-            eSignError: shortMsg,
-          })
-          .catch(() => {});
-      }
     }
 
     await auditContractStatus(ptUserId, contractId, contract.status, claimTarget, { ptTermsVersion: PT_TERMS_VERSION });
@@ -1134,9 +1071,7 @@ export const contractService = {
     await notificationService
       .create({
         userId: contract.clientUserId,
-        text: REQUIRE_CONTRACT_ESIGN
-          ? "Huấn luyện viên đã chấp nhận yêu cầu của bạn. Vui lòng kiểm tra email để ký hợp đồng."
-          : "Huấn luyện viên đã chấp nhận yêu cầu của bạn. Bạn có thể thanh toán ngay.",
+        text: "Huấn luyện viên đã chấp nhận yêu cầu của bạn. Bạn có thể thanh toán ngay.",
         eventType: "CONTRACT_ACCEPTED",
         entityType: "CONTRACT",
         entityId: contractId,
@@ -1205,16 +1140,14 @@ export const contractService = {
     assertNotSynthetic(contract);
     // Restricted mode applies to the PT acting for themselves; the CLIENT may always withdraw their own unpaid contract.
     if (contract.ptUserId === userId) await assertPtMayAct(userId);
-    // CONTRACT-02: with e-sign OFF (REQUIRE_CONTRACT_ESIGN=false) nothing can ever sign a PENDING_SIGNATURE contract, so one
-    // left in that state (created while the flag was still on) was stuck forever and, via ACTIVE_CONTRACT_EXISTS, blocked the
-    // client-PT pair. It is still pre-money (payment comes after signing), so cancelling is the same safe status flip. With
-    // e-sign ON a signature request may be outstanding, so that case is left exactly as before.
-    const cancellableWhenEsignOff =
-      !REQUIRE_CONTRACT_ESIGN && contract.status === ContractStatus.PENDING_SIGNATURE;
+    // CONTRACT-02: e-signing no longer exists, so nothing can ever sign a legacy PENDING_SIGNATURE row (created before the feature
+    // was removed) — left alone it would be stuck forever and, via ACTIVE_CONTRACT_EXISTS, block the client-PT pair. It is still
+    // pre-money (payment comes after signing), so cancelling is the same safe status flip.
+    const cancellableLegacyPendingSignature = contract.status === ContractStatus.PENDING_SIGNATURE;
     if (
       contract.status !== ContractStatus.PENDING_REVIEW &&
       contract.status !== ContractStatus.PENDING_PAYMENT &&
-      !cancellableWhenEsignOff
+      !cancellableLegacyPendingSignature
     ) {
       throw err(
         contract.status === ContractStatus.ACTIVE
@@ -1376,7 +1309,7 @@ export const contractService = {
       // The PT sees the client's name / avatar / goal, never their e-mail.
       clientProfile: toPtVisibleClientProfile(profileMap.get(c.clientUserId) ?? null),
       clientAvatarUrl: clientAvatarOf(profileMap.get(c.clientUserId)),
-      // The e-sign copy of the client's e-mail on the contract row is not the PT's to see either (undefined drops it from the JSON).
+      // The legacy signer copy of the client's e-mail on old contract rows is not the PT's to see either (undefined drops it from the JSON).
       clientSignerEmail: undefined,
       clientRating: ratingMap.get(c.clientUserId) ?? {
         avgRating: null,
@@ -1476,16 +1409,16 @@ export const contractService = {
     }
     assertNotSynthetic(contract);
 
-    // Admin fail-safe: force past a broken e-sign (PENDING_SIGNATURE/PENDING_REVIEW →
-    // PENDING_PAYMENT, NOT ACTIVE — payment is still required; this bypass only skips the
-    // broken e-sign step). Emit audit log so the manual override is traceable.
+    // Admin fail-safe: force a legacy PENDING_SIGNATURE row (or a PENDING_REVIEW one) →
+    // PENDING_PAYMENT, NOT ACTIVE — payment is still required. Emit audit log so the manual
+    // override is traceable.
     if (
       isAdmin &&
       newStatus === "ACTIVE" &&
       (contract.status === ContractStatus.PENDING_SIGNATURE ||
         contract.status === ContractStatus.PENDING_REVIEW)
     ) {
-      // D74: skipping e-sign is the admin's power; accepting the PT terms for the PT is not. Same gate as acceptContract.
+      // D74: forcing the contract forward is the admin's power; accepting the PT terms for the PT is not. Same gate as acceptContract.
       await assertPtTermsForNewContract(contract);
       logger.warn(
         {
@@ -1494,7 +1427,7 @@ export const contractService = {
           adminUserId: userId,
           prevStatus: contract.status,
         },
-        "Admin manually bypassed e-sign (contract moved to PENDING_PAYMENT, still requires payment)",
+        "Admin manually moved contract to PENDING_PAYMENT (still requires payment)",
       );
       return contractRepository.updateStatus(
         id,
@@ -1530,96 +1463,6 @@ export const contractService = {
       "Không thể chuyển hợp đồng sang trạng thái này",
       400,
     );
-  },
-
-  /**
-   * Resend (or send) the e-sign request for a contract in PENDING_SIGNATURE.
-   * The MVP build simplifies acceptContract to set status=ACTIVE directly, so this
-   * method is rarely reached. When it IS reached:
-   *  - if provider throws upstream error → persist eSignStatus='ERROR' + eSignError,
-   *    return err with status=502 (Bad Gateway).
-   *  - if local/config error → persist eSignStatus='ERROR', return err with status=500.
-   *  - logs are sanitized: only short error message + provider/status, never API key/URL/PII.
-   */
-  async resendESign(
-    contractId: string,
-  ): Promise<{ requestId: string; provider: string }> {
-    const contract = await contractRepository.findById(contractId);
-    if (!contract) throw err("Không tìm thấy hợp đồng", 404);
-    assertNotSynthetic(contract);
-    if (contract.status !== ContractStatus.PENDING_SIGNATURE) {
-      throw err("Hợp đồng không ở bước chờ ký", 400);
-    }
-    // Controller already guards ERROR/EXPIRED, but service enforces for defense-in-depth
-    if (!["ERROR", "EXPIRED"].includes(contract.eSignStatus || "")) {
-      throw err(
-        "E-sign is not eligible for resend — status must be ERROR or EXPIRED",
-        400,
-      );
-    }
-    if (!contract.clientSignerEmail || !contract.ptSignerEmail) {
-      throw err(
-        "Signer emails not set — please contact admin to reset the contract",
-        400,
-      );
-    }
-    if (!contract.contractPdfPath) {
-      throw err(
-        "Contract PDF missing — please contact admin to regenerate",
-        400,
-      );
-    }
-
-    try {
-      const result = await eSignService.send({
-        contractId,
-        title: `Coaching Contract - ${contract.packageName}`,
-        subject: "Please sign your coaching contract",
-        message:
-          "Your coaching contract is ready. Please review and sign to activate.",
-        testMode: process.env.DROPBOX_SIGN_TEST_MODE === "true",
-        signers: [
-          { name: "Client", email: contract.clientSignerEmail, role: "client" },
-          { name: "PT", email: contract.ptSignerEmail, role: "pt" },
-        ],
-        pdfPath: contract.contractPdfPath,
-      });
-
-      await contractRepository.update(contractId, {
-        eSignProvider: result.provider,
-        eSignRequestId: result.requestId,
-        eSignStatus: "SENT",
-        eSignSentAt: new Date(),
-        eSignError: null,
-      });
-
-      return result;
-    } catch (e: any) {
-      const shortMsg = (e?.message || "unknown e-sign error")
-        .toString()
-        .slice(0, 240);
-      const upstreamStatus = e?.response?.status || e?.statusCode;
-      const isUpstream =
-        typeof upstreamStatus === "number" && upstreamStatus >= 400;
-      await contractRepository
-        .update(contractId, {
-          eSignStatus: "ERROR",
-          eSignError: shortMsg,
-        })
-        .catch(() => {});
-      logger.error(
-        {
-          eSignProvider: process.env.ESIGN_PROVIDER || "DROPBOX_SIGN",
-          upstreamStatus,
-          code: e?.code,
-          message: shortMsg,
-        },
-        "e-sign resend failed",
-      );
-      if (isUpstream)
-        throw err(`E-sign provider error (${upstreamStatus})`, 502);
-      throw err(`E-sign error: ${shortMsg}`, 500);
-    }
   },
 
   /**
@@ -2094,8 +1937,7 @@ export const contractService = {
     await connectContractPartiesInChat(activated);
 
     // Payment confirmation is where the two parties currently have the least confirmation
-    // they've actually got a deal — send the notice here rather than at signing, since
-    // signing may itself be bypassed (REQUIRE_CONTRACT_ESIGN). Only on the transition that
+    // they've actually got a deal — send the notice here. Only on the transition that
     // actually just happened: activateIfPending is called again on webhook retries, and a
     // retry must not re-email both parties.
     if (flipped) {

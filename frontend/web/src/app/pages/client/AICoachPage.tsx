@@ -18,6 +18,7 @@ import {
 } from "../../stores/pendingAiTasks";
 import { AutoText } from "../../components/i18n/AutoText";
 import { useAutoTranslate } from "../../hooks/useAutoTranslate";
+import { useScrollOverlay } from "../../hooks/useScrollOverlay";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -181,6 +182,8 @@ export function AICoachPage({ onClose, compact }: { onClose?: () => void; compac
     "vi",
   );
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const sessionsScrollProps = useScrollOverlay();
+  const messagesScrollProps = useScrollOverlay();
   const messages = session.messages;
   const aiLoading = session.status === "processing";
   const isStreaming = aiLoading;
@@ -229,6 +232,7 @@ export function AICoachPage({ onClose, compact }: { onClose?: () => void; compac
     [setSearchParams, queryClient, userScopeId],
   );
 
+  //Client give question to AI Coach
   const send = useCallback(
     (text: string) => {
       if (!text.trim() || aiLoading) return;
@@ -560,7 +564,7 @@ export function AICoachPage({ onClose, compact }: { onClose?: () => void; compac
           </button>
           {compact && onClose && panelCloseButton}
         </div>
-        <div className="flex-1 overflow-y-auto">
+        <div className="flex-1 overflow-y-auto scroll-overlay" {...sessionsScrollProps}>
           {sessions.length > 0 ? (
             sessions.map((s) => (
               <div
@@ -710,7 +714,8 @@ export function AICoachPage({ onClose, compact }: { onClose?: () => void; compac
 
         {/* Messages */}
         <div
-          className="flex-1 overflow-y-auto p-4 space-y-4 bg-zinc-950"
+          className="flex-1 overflow-y-auto scroll-overlay p-4 space-y-4 bg-zinc-950"
+          {...messagesScrollProps}
           onClick={() => scrollToLatestMessage("smooth")}
         >
           {messages.map((msg) => (

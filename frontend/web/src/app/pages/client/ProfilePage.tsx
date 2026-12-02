@@ -14,7 +14,7 @@ import { RadioCards } from "../../components/ui/nav/RadioCards";
 import { FlameIcon, BarbellIcon as GoalBarbellIcon, TrendUpIcon, ScalesIcon, HeartbeatIcon } from "@phosphor-icons/react";
 import { isWebPresentation } from "../../utils/webPresentation";
 
-// WEB UI prototype: web gets the shared navigation patterns; the packaged Capacitor app keeps the previous markup.
+// WEB UI prototype: web gets the shared navigation patterns; the previous markup is only reachable via the DEV `?ui=legacy` preview.
 const WEB_UI = isWebPresentation();
 // This page keeps its own goal keys; the suggestion speaks the backend enum. Only these three exist on this page.
 const GOAL_KEY_BY_ENUM: Record<string, string> = { WEIGHT_LOSS: "lose_fat", MUSCLE_GAIN: "gain_muscle", MAINTENANCE: "maintain" };

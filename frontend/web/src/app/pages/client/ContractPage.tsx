@@ -273,14 +273,8 @@ export function ContractPage() {
     onSuccess: (result: any) => {
       const url = result?.payment?.redirectUrl;
       if (url) {
-        // In the app this opens a system browser tab and leaves the React app running
-        // underneath; on the web it behaves exactly as before. Either way the result is
-        // confirmed against the server, never inferred from the return URL.
-        void openPaymentGateway({
-          url,
-          transactionId: result?.payment?.transactionId,
-          navigate,
-        });
+        // The result is confirmed against the server, never inferred from the return URL.
+        openPaymentGateway(url);
         return;
       }
       setPayTarget(null);

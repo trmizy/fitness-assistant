@@ -7,8 +7,9 @@ import { membershipsFor } from '../services/staff-views';
 import { resolveDisplayNamesBatch } from '../services/display-name.service';
 
 // See the identical helper's comment in ai-service/controllers/personalized-service.controller.ts
-// — same signal (Capacitor's fixed `http://localhost` WebView origin), same purpose (pick the
-// gateway return-URL), duplicated rather than shared because backend/shared isn't hot-reloaded.
+// — same signal (the fixed, port-less `Origin: http://localhost` the Expo app sets by hand on
+// checkout requests, frontend/mobile MOBILE_CHECKOUT), same purpose (pick the gateway return-URL),
+// duplicated rather than shared because backend/shared isn't hot-reloaded.
 function detectPlatform(req: Request): 'web' | 'mobile' {
   return req.headers.origin === 'http://localhost' ? 'mobile' : 'web';
 }

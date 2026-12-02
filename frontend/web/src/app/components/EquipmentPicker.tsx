@@ -4,7 +4,7 @@ import type { EquipmentCatalogItem } from "../services/api";
 import { RadioCards } from "./ui/nav/RadioCards";
 import { isWebPresentation } from "../utils/webPresentation";
 
-// WEB UI prototype: web gets the shared navigation patterns; the packaged Capacitor app keeps the previous markup.
+// WEB UI prototype: web gets the shared navigation patterns; the previous markup is only reachable via the DEV `?ui=legacy` preview.
 const WEB_UI = isWebPresentation();
 
 // Internal-only fallback catalog entries — never meant to be picked by a

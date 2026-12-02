@@ -3,8 +3,6 @@ import { Suspense, lazy, useEffect } from "react";
 import { motion, AnimatePresence, useReducedMotion } from "motion/react";
 import { useApp } from "../../context/AppContext";
 import { useCall } from "../../context/CallContext";
-import { useNativeBackNavigation } from "../../hooks/useNativeBackNavigation";
-import { useNativeStatusBar } from "../../hooks/useNativeStatusBar";
 import { Sidebar } from "./Sidebar";
 import { NightGlassRail } from "./NightGlassRail";
 import { Topbar } from "./Topbar";
@@ -25,8 +23,8 @@ import { isAiCoachFabHiddenOn } from "./aiCoachFab";
 // byte-for-byte in public/bg-gym.jpg, which public/offline.html and public/sw.js's precache
 // list also referenced by root-relative URL — a service worker can't import a hashed Vite
 // asset). Now a single 136KB public/bg-gym.webp is the only copy, referenced by the same
-// stable root-relative path everywhere.
-const bgGym = "/bg-gym.webp";
+// stable root-relative path everywhere. The photo itself is drawn by the `[data-surface="photo"]::before`
+// rule in styles/theme.css (blurred layer + --bg-photo-scrim overlay), not by an inline style.
 
 export function AppShell() {
   const { isAuthenticated, isPT, setActiveView, role } = useApp();
@@ -63,14 +61,6 @@ export function AppShell() {
       setActiveView("client");
     }
   }, [location.pathname, isPT, setActiveView]);
-
-  // Android hardware Back — overlays, then history, then the role's home, then a
-  // double-press to exit. See the hook for why the previous inline version quit the app
-  // from ordinary screens.
-  useNativeBackNavigation();
-
-  // Vòng 4 / Phase E5 — @capacitor/status-bar wiring, no-op on web.
-  useNativeStatusBar();
 
   if (!isAuthenticated) return null;
 
@@ -125,8 +115,7 @@ function AppShellInner() {
 
   return (
     <div
-      className={`flex h-screen supports-[height:100dvh]:h-dvh overflow-hidden relative ${neutralSurface ? "bg-[var(--bg-color)]" : "bg-cover bg-center bg-no-repeat"}`}
-      style={neutralSurface ? undefined : { backgroundImage: `url(${bgGym})` }}
+      className={`flex h-screen supports-[height:100dvh]:h-dvh overflow-hidden relative ${neutralSurface ? "bg-[var(--bg-color)]" : ""}`}
       data-surface={neutralSurface ? "neutral" : "photo"}
     >
       {!neutralSurface && <div className="absolute inset-0 app-theme-overlay pointer-events-none z-0"></div>}

@@ -70,8 +70,8 @@ function preloadLoginChunk(): Plugin {
         const js = [...closure(login)].filter((f) => !inEntry.has(f)).map((f) => base + f);
         const css = [...(login.viteMetadata?.importedCss ?? [])].map((f) => base + f);
         // R3: skip when a web session is already stored ("/" then redirects to the workspace, so the Login chunk
-        // would be wasted, ~33 KB measured). Capacitor native keeps the token in Preferences, not localStorage; there
-        // the files come from the APK, so a miss costs no network.
+        // would be wasted, ~33 KB measured). The key is the legacy "CapacitorStorage." localStorage prefix that
+        // services/webStorage.ts still writes — keep the two in sync.
         const script = `<script>(function(){if(!/^\\/(login\\/?)?$/.test(location.pathname))return;try{if(localStorage.getItem("CapacitorStorage.accessToken"))return}catch(e){}var h=document.head;` +
           `${JSON.stringify(js)}.forEach(function(f){var l=document.createElement("link");l.rel="modulepreload";l.href=f;h.appendChild(l)});` +
           `${JSON.stringify(css)}.forEach(function(f){var l=document.createElement("link");l.rel="preload";l.as="style";l.href=f;h.appendChild(l)})})();</script>`;
@@ -108,10 +108,6 @@ export default defineConfig({
   server: {
     port: 5173,
     host: true,
-    // The Capacitor Android wrapper lives in ./android and its Gradle build
-    // copies the web bundle into android/app/build/... — without this, every
-    // APK build retriggers a dev-server page reload for no reason.
-    watch: { ignored: ["**/android/**"] },
     // VS Code Dev Tunnels / port forwarding serves this app at a hostname
     // like <tunnel-id>-5173.<region>.devtunnels.ms — the tunnel id changes
     // per session, but the ".devtunnels.ms" suffix is the stable domain

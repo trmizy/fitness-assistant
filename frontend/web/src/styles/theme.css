@@ -2,6 +2,8 @@
 
 :root {
   --font-size: 16px;
+  --bg-photo-scrim: rgb(0 0 0 / 0.62);
+  --bg-photo-blur: 8px;
   --bg-color: #0a0a0a;
   --text-color: #f4f4f5;
   --muted-text-color: #a1a1aa;
@@ -63,6 +65,7 @@
 .light,
 :root[data-theme="light"] {
   --bg-color: #f8fafc;
+  --bg-photo-scrim: rgb(248 250 252 / 0.88);
   --text-color: #111827;
   --muted-text-color: #475569;
   --card-bg: #ffffff;
@@ -603,12 +606,24 @@
     min-height: 1.45rem;
   }
 
-  .app-theme-overlay {
-    background-color: rgb(0 0 0 / 0.4);
+  /* Calm photo surface (Gym Owner / Admin): the gym photo is blurred on its own pseudo-element layer (never on the
+     content) and covered by a stronger scrim. Tokens are per theme (--bg-photo-* in :root / :root[data-theme="light"]). */
+  [data-surface="photo"] {
+    isolation: isolate;
   }
 
-  :root[data-theme="light"] .app-theme-overlay {
-    background-color: rgb(248 250 252 / 0.78);
+  [data-surface="photo"]::before {
+    content: "";
+    position: absolute;
+    inset: calc(var(--bg-photo-blur) * -3);
+    z-index: -1;
+    pointer-events: none;
+    background: url(/bg-gym.webp) center / cover no-repeat;
+    filter: blur(var(--bg-photo-blur));
+  }
+
+  .app-theme-overlay {
+    background-color: var(--bg-photo-scrim);
   }
 
   :root[data-theme="light"] .glass-panel {

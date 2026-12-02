@@ -14,7 +14,7 @@
  * The rule now: `refreshToken` decides whether a session exists at all;
  * `accessToken` only decides whether we need to refresh before the first call.
  */
-import { Preferences } from "@capacitor/preferences";
+import { webStorage } from "./webStorage";
 import type { User } from "../types";
 import { api, refreshOnce, clearStoredSession, RefreshUnavailableError } from "./api";
 import { hasUsableToken, isAccessTokenExpiringSoon } from "./token";
@@ -31,7 +31,7 @@ export type BootstrapResult =
  *  the server's answer wins whenever we can reach it. */
 async function readCachedUser(generation: number): Promise<User | null> {
   try {
-    const { value } = await Preferences.get({ key: "user" });
+    const { value } = await webStorage.get({ key: "user" });
     sessionGuard.assertCurrent(generation);
     return value ? (JSON.parse(value) as User) : null;
   } catch (err) {
@@ -79,7 +79,7 @@ export async function bootstrapSession(): Promise<BootstrapResult> {
   const generation = sessionGuard.current();
   try {
     const [{ value: accessToken }, refreshToken] = await sessionGuard.run(generation, () => Promise.all([
-      Preferences.get({ key: "accessToken" }),
+      webStorage.get({ key: "accessToken" }),
       readRefreshToken(),
     ]));
     // Vòng 4 / Phase D3 — seed the in-memory token store from storage FIRST, before anything
@@ -117,7 +117,7 @@ export async function bootstrapSession(): Promise<BootstrapResult> {
       const user = await verifySessionWithServer();
       if (user) {
         // Keep the cache in step with the server (role changes, renames, etc.).
-        await sessionGuard.run(generation, () => Preferences.set({ key: "user", value: JSON.stringify(user) }));
+        await sessionGuard.run(generation, () => webStorage.set({ key: "user", value: JSON.stringify(user) }));
         return { status: "authenticated", user };
       }
       await clearStoredSession(generation);
@@ -158,7 +158,7 @@ export async function ensureFreshAccessToken(): Promise<boolean> {
   const generation = sessionGuard.current();
   try {
     // Vòng 4 / Phase D3 — tokenStore is already the freshest known value (seeded at bootstrap,
-    // kept in sync on every login/refresh), so this no longer needs its own Preferences.get.
+    // kept in sync on every login/refresh), so this no longer needs its own storage read.
     const accessToken = tokenStore.get();
     const refreshToken = await readRefreshToken();
     sessionGuard.assertCurrent(generation);

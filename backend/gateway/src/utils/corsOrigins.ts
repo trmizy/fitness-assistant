@@ -8,7 +8,11 @@ import { publicWebOrigin } from "./publicWebOrigin";
 // both call this with `origin === undefined` in that case, which must be
 // allowed too (mobile-app-friendly, not a bug to "fix").
 const LOCALHOST_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
-const CAPACITOR_ORIGIN_RE = /^(https?|capacitor|ionic):\/\/localhost\/?$/i;
+// Bare "localhost" with NO port. A real browser always has a port in dev (localhost:5173), so this
+// only matches the fixed `Origin: http://localhost` that the Expo app sets by hand on checkout
+// requests (frontend/mobile/src/services/api.ts MOBILE_CHECKOUT) — and the same shape on legacy
+// capacitor:// / ionic:// webview origins, which an old CORS_ORIGIN entry could still let through.
+const PORTLESS_LOCALHOST_ORIGIN_RE = /^(https?|capacitor|ionic):\/\/localhost\/?$/i;
 
 // A phone/tablet on the same WiFi, or a desktop browser opened via the LAN IP instead of
 // "localhost", reaches this stack at http://<private-ip>:5173 — and that IP is a DHCP
@@ -89,10 +93,11 @@ export function emailLinkOrigin(origin: string | undefined, host?: string): stri
  */
 export function trustedWebOrigin(origin: string | undefined): string | null {
   if (!origin || origin === "null") return null;
-  // App Android (Capacitor WebView) chạy ở http(s)://localhost KHÔNG có cổng, hoặc capacitor://localhost.
+  // `Origin: http://localhost` KHÔNG cổng là dấu hiệu "app mobile" mà app Expo tự đặt khi gọi checkout
+  // (frontend/mobile MOBILE_CHECKOUT; các service gym/user/ai đọc nó để chọn deep link trả về).
   // Đó không phải trang web nào mở được từ email — link sẽ trỏ vào chính chiếc điện thoại. Bỏ qua để
   // rơi về địa chỉ web công khai / FRONTEND_URL. (Web dev thật luôn có cổng: localhost:5173.)
-  if (CAPACITOR_ORIGIN_RE.test(origin)) return null;
+  if (PORTLESS_LOCALHOST_ORIGIN_RE.test(origin)) return null;
   // *.devtunnels.ms vẫn được CORS cho qua (để duyệt web qua VS Code Dev Tunnels), nhưng KHÔNG được làm
   // host cho link email: ai cũng tạo được một tên miền devtunnels.ms, nên một Origin như vậy do người gọi
   // tự đặt có thể lái link đặt lại mật khẩu về máy họ (password-reset poisoning). Muốn link qua tunnel

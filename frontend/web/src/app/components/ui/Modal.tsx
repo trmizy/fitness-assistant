@@ -5,7 +5,6 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { XIcon } from "@phosphor-icons/react";
 
 import { cn } from "./utils";
-import { useBackDismissible } from "../../hooks/useBackDismissible";
 
 /**
  * Shared accessible overlay layer (FIX2-MODAL, N14T-01..08).
@@ -18,7 +17,6 @@ import { useBackDismissible } from "../../hooks/useBackDismissible";
  *   - backdrop click closes (closeOnBackdrop={false} for destructive / long forms — a stray tap must not lose input)
  *   - focus moves into the dialog on open, is trapped inside, and returns to the element that opened it on close
  *   - background scroll is locked and the rest of the page is hidden from assistive tech
- *   - Android Back closes it (registered with useBackDismissible)
  *
  * The component only owns behaviour: the panel markup / colours / radius stay with the caller, so each area keeps its
  * own look. `placement` just supplies the full-screen layout wrapper the old hand-rolled overlays each wrote by hand.
@@ -87,8 +85,6 @@ export function Modal({
   children,
   ...rest
 }: ModalProps) {
-  // Hardware Back (Android) closes the overlay instead of navigating the page behind it.
-  useBackDismissible(open, onClose);
 
   // Radix hands focus back only to a <Dialog.Trigger>, and these overlays are opened by plain buttons, so remember the
   // element that had focus at the moment of opening (render time: the content has not mounted / taken focus yet).

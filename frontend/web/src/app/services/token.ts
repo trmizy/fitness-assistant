@@ -1,6 +1,6 @@
 /**
  * JWT inspection helpers — read-only, and deliberately dependency-free so they
- * stay unit-testable in plain Node (no browser, no Capacitor, no axios).
+ * stay unit-testable in plain Node (no browser, no axios).
  *
  * These NEVER verify a signature. The server is the only thing that can do
  * that. All we need on the client is "is it worth sending this token, or

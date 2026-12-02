@@ -19,7 +19,6 @@ import { translateFoodQuery } from "../../utils/foodSearchSynonyms";
 import { toast } from "sonner";
 import { activityLevelInfo } from "../../constants/activityLevels";
 import { DayMacroQuickEstimate } from "../../components/nutrition/DayMacroEstimate";
-import { useBackDismissible } from "../../hooks/useBackDismissible";
 import { BeginnerNutritionSummary } from "../../components/nutrition/BeginnerNutritionSummary";
 import { useApp } from "../../context/AppContext";
 import { GoalCoherenceBanner } from "../../components/GoalCoherenceBanner";
@@ -29,7 +28,7 @@ import { isWebPresentation } from "../../utils/webPresentation";
 import { QueryErrorNotice } from "../../components/ui/QueryErrorNotice";
 import { hasBlockingError, QUERY_ERROR_TEXT } from "../../utils/queryErrorState";
 
-// WEB UI prototype: web gets the shared navigation patterns; the packaged Capacitor app keeps the previous markup.
+// WEB UI prototype: web gets the shared navigation patterns; the previous markup is only reachable via the DEV `?ui=legacy` preview.
 const WEB_UI = isWebPresentation();
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -186,7 +185,6 @@ export function NutritionPage() {
 
   // Add Food modal
   const [showAddModal, setShowAddModal] = useState(false);
-  useBackDismissible(!!showAddModal, () => setShowAddModal(false));
   const [addMealType, setAddMealType] = useState<MealType>("breakfast");
   const [foodQuery, setFoodQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -196,7 +194,6 @@ export function NutritionPage() {
 
   // Edit Log modal
   const [editingLog, setEditingLog] = useState<NutritionLog | null>(null);
-  useBackDismissible(!!editingLog, () => setEditingLog(null));
   const [editForm, setEditForm] = useState<EditForm>({
     mealType: "breakfast",
     foodName: "",
@@ -210,11 +207,9 @@ export function NutritionPage() {
 
   // Delete confirm
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  useBackDismissible(!!deletingId, () => setDeletingId(null));
 
   // Goal modal
   const [showGoalModal, setShowGoalModal] = useState(false);
-  useBackDismissible(!!showGoalModal, () => setShowGoalModal(false));
   const [goalForm, setGoalForm] = useState({
     calories: 2000,
     protein: 150,
@@ -401,9 +396,7 @@ export function NutritionPage() {
     mealId: string;
     mealName: string;
   } | null>(null);
-  useBackDismissible(!!confirmDeleteMeal, () => setConfirmDeleteMeal(null));
   const [confirmDeactivate, setConfirmDeactivate] = useState(false);
-  useBackDismissible(!!confirmDeactivate, () => setConfirmDeactivate(false));
 
   // ── Manual edit state ─────────────────────────────────────────────────────
   // Inline quantity edit for a plan item
@@ -411,7 +404,6 @@ export function NutritionPage() {
   const [editingQty, setEditingQty] = useState("");
   // Add-item modal
   const [addItemMealId, setAddItemMealId] = useState<string | null>(null);
-  useBackDismissible(!!addItemMealId, () => setAddItemMealId(null));
   const [foodSearch, setFoodSearch] = useState("");
   const [foodResults, setFoodResults] = useState<any[]>([]);
   const [foodSearchLoading, setFoodSearchLoading] = useState(false);

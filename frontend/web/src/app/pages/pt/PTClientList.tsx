@@ -9,7 +9,7 @@ import { ActivePill } from "../../components/ui/ActivePill";
 import { FilterChips } from "../../components/ui/nav/FilterChips";
 import { isWebPresentation } from "../../utils/webPresentation";
 
-// WEB UI prototype: web gets the shared navigation patterns; the packaged Capacitor app keeps the previous markup.
+// WEB UI prototype: web gets the shared navigation patterns; the previous markup is only reachable via the DEV `?ui=legacy` preview.
 const WEB_UI = isWebPresentation();
 
 type Contract = {

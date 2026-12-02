@@ -4,7 +4,6 @@ import { useNavigate } from "react-router";
 import { nutritionService, planService } from "../../services/api";
 import { BrainIcon as Brain, CalendarBlankIcon as CalendarDays, CircleNotchIcon as Loader2, TargetIcon as Target, XIcon as X, PlusIcon as Plus, SparkleIcon as Sparkles, CaretDownIcon as ChevronDown, CaretRightIcon as ChevronRight, TrashIcon as Trash2, WarningIcon as AlertTriangle, CheckCircleIcon as CheckCircle, ArrowsClockwiseIcon as RefreshCw, ChatTextIcon as MessageSquare, SlidersIcon as SlidersHorizontal, EyeIcon as Eye, ArchiveIcon as Archive } from "@phosphor-icons/react";
 import { toast } from "sonner";
-import { useBackDismissible } from "../../hooks/useBackDismissible";
 
 // ── Label helpers ────────────────────────────────────────────────────────────
 
@@ -227,9 +226,7 @@ export function CurrentNutritionProgram() {
   const queryClient = useQueryClient();
 
   const [showGenerateModal, setShowGenerateModal] = useState(false);
-  useBackDismissible(!!showGenerateModal, () => setShowGenerateModal(false));
   const [showAdjustModal, setShowAdjustModal] = useState<string | null>(null);
-  useBackDismissible(!!showAdjustModal, () => setShowAdjustModal(null));
   const [adjustText, setAdjustText] = useState("");
   const [showExplanation, setShowExplanation] = useState<
     Record<string, string>
@@ -290,7 +287,6 @@ export function CurrentNutritionProgram() {
     repeatEnabled: false,
     forceArchive: true,
   });
-  useBackDismissible(!!showSaveModal, () => setShowSaveModal(null));
 
   // ── Restriction presets ────────────────────────────────────────────────────
   const RESTRICTION_PRESETS = [

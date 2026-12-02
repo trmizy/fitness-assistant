@@ -100,9 +100,9 @@ export type StatusTone = "success" | "warning" | "danger" | "neutral" | "info";
 
 export const CONTRACT_STATUS: Record<string, { label: string; tone: StatusTone; note?: string }> = {
   PENDING_REVIEW: { label: "Chờ PT duyệt", tone: "warning", note: "Huấn luyện viên đang xem yêu cầu của bạn." },
-  // Reachable only if e-signing is turned back on — it is paused as a settled decision, so this is
-  // defensive rather than a screen anyone sees today.
-  PENDING_SIGNATURE: { label: "Chờ ký", tone: "warning", note: "Hợp đồng đang chờ hai bên ký điện tử." },
+  // Legacy only — e-signing was removed, so only an old contract row can still hold this status;
+  // it can be cancelled like any other unpaid contract.
+  PENDING_SIGNATURE: { label: "Chờ ký", tone: "warning", note: "Hợp đồng cũ đang ở bước chờ ký — bạn có thể huỷ yêu cầu này." },
   PENDING_PAYMENT: { label: "Chờ thanh toán", tone: "warning", note: "PT đã đồng ý — còn bước thanh toán." },
   ACTIVE: { label: "Đang hiệu lực", tone: "success" },
   COMPLETED: { label: "Đã hoàn thành", tone: "neutral" },

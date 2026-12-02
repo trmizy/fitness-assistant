@@ -71,17 +71,7 @@ router.get("/pt", authMiddleware, contractController.getByPT as any);
 // ── Client endpoints ──────────────────────────────────────────────
 router.get("/client", authMiddleware, contractController.getByClient as any);
 
-// ── E-sign endpoints (must be before /:id to avoid route conflict) ───
-router.post(
-  "/:id/esign/send",
-  authMiddleware,
-  contractController.sendESign as any,
-);
-router.get(
-  "/:id/esign",
-  authMiddleware,
-  contractController.getESignStatus as any,
-);
+// ── PDF (must be before /:id to avoid route conflict) ───
 router.get(
   "/:id/pdf",
   authMiddleware,

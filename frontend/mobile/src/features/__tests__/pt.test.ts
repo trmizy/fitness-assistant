@@ -338,7 +338,7 @@ describe("contract tabs (PT-07)", () => {
     assert.deepEqual(contractsInTab(contracts, "ended").map((c) => c.id), ["e1"]);
   });
 
-  it("PENDING_SIGNATURE is grouped, not hidden, in case e-sign is switched back on", () => {
+  it("legacy PENDING_SIGNATURE rows are grouped, not hidden", () => {
     assert.deepEqual(contractsInTab(contracts, "waiting").map((c) => c.id).sort(), ["w1", "w2"]);
   });
 

@@ -1,12 +1,11 @@
 import { useState, useEffect } from "react";
-import { Capacitor } from "@capacitor/core";
 import { useNavigate, useLocation, Link } from "react-router";
 import { useApp, UserRole } from "../../context/AppContext";
 import { EyeIcon as Eye, EyeSlashIcon as EyeOff, UserIcon as User, LightningIcon as Zap, ShieldIcon as Shield, ArrowRightIcon as ArrowRight, PulseIcon as Activity, BrainIcon as Brain, DatabaseIcon as ServerCog, BuildingsIcon as Buildings } from "@phosphor-icons/react";
 
 import { getServerOverride, setServerOverride } from "../../config/serverUrl";
 import { ROLE_HOME, landingPathFor, isSafeReturnPath, isReturnPathForRole, roleOf } from "../../config/landing";
-import { Preferences } from "@capacitor/preferences";
+import { webStorage } from "../../services/webStorage";
 import { AppLogo } from "../../components/brand/AppLogo";
 import { consumePersistedSessionNotice, peekPersistedSessionNotice } from "../../services/sessionEvents";
 
@@ -51,13 +50,13 @@ export function LoginPage() {
   useEffect(() => {
     consumePersistedSessionNotice();
   }, []);
-  // "Cấu hình máy chủ": the APK reaches the backend through a tunnel whose URL changes on
+  // "Cấu hình máy chủ": a dev/tunnel build can reach the backend through a URL that changes on
   // every restart, so the address is pasted here at runtime instead of baked into the build
-  // (see config/serverUrl.ts + CAPACITOR-NOTES.md). Saving reloads so every module re-reads it.
+  // (see config/serverUrl.ts). Saving reloads so every module re-reads it.
   const [showServer, setShowServer] = useState(false);
   const [serverInput, setServerInput] = useState(getServerOverride());
   const [serverUrlError, setServerUrlError] = useState<string | null>(null);
-  const canConfigureServer = Capacitor.isNativePlatform() || !!import.meta.env?.DEV || !!getServerOverride();
+  const canConfigureServer = !!import.meta.env?.DEV || !!getServerOverride();
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,7 +66,7 @@ export function LoginPage() {
     try {
       const success = await login(email, password);
       if (success) {
-        const { value: userStr } = await Preferences.get({ key: "user" });
+        const { value: userStr } = await webStorage.get({ key: "user" });
         const storedUser = JSON.parse(userStr || "{}");
         // Prefer the page the user was actually trying to reach (carried via router state
         // from AppShell's auth guard / a session-expiry redirect) over the generic role
@@ -296,7 +295,7 @@ export function LoginPage() {
             </Link>
           </p>
 
-          {/* The server address is a runtime override for the native APK (changing tunnel URL) and for dev builds. A normal visitor of the
+          {/* The server address is a runtime override for dev/tunnel builds. A normal visitor of the
               website has nothing to configure, so the control is not shown there - unless an override is already set (then it must stay reachable to undo it). */}
           <div className="mt-5 pt-4 border-t border-zinc-800/60">
             {canConfigureServer && (

@@ -26,7 +26,7 @@ import { isWebPresentation } from "../../utils/webPresentation";
 import { QueryErrorNotice } from "../../components/ui/QueryErrorNotice";
 import { activeCycleFailed, QUERY_ERROR_TEXT } from "../../utils/queryErrorState";
 
-// WEB UI prototype: web gets the shared navigation patterns; the packaged Capacitor app keeps the previous markup.
+// WEB UI prototype: web gets the shared navigation patterns; the previous markup is only reachable via the DEV `?ui=legacy` preview.
 const WEB_UI = isWebPresentation();
 
 /** Compact current-cycle summary — links to the full Chu kỳ tập luyện page for details/actions. */

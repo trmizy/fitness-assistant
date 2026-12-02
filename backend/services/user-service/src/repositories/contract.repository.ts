@@ -387,12 +387,6 @@ export const contractRepository = {
       where: { status: ContractStatus.ACTIVE, dataOrigin: "REAL" },
     }),
 
-  updateESignFields: (id: string, data: Record<string, unknown>) =>
-    prisma.contract.update({ where: { id }, data }),
-
-  findByESignRequestId: (eSignRequestId: string) =>
-    prisma.contract.findFirst({ where: { eSignRequestId } }),
-
   updateWhereStatus: (
     id: string,
     expectedStatus: ContractStatus,

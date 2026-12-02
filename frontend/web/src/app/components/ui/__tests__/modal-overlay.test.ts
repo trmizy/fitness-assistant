@@ -27,9 +27,6 @@ describe("shared <Modal> guarantees", () => {
     assert.match(modal, /closeOnBackdrop/);
     assert.match(modal, /pressStartedOnBackdrop/);
   });
-  it("registers Android Back through useBackDismissible", () => {
-    assert.match(modal, /useBackDismissible\(open, onClose\)/);
-  });
   it("close button: Vietnamese name and a 40px hit area", () => {
     assert.match(modal, /"aria-label": ariaLabel = "Đóng"/);
     assert.match(modal, /min-h-10 min-w-10/);

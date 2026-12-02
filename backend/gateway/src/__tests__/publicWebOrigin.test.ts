@@ -59,7 +59,7 @@ test("link email không bao giờ lấy host từ một *.trycloudflare.com lạ
   assert.equal(emailLinkOrigin("https://attacker-5678.trycloudflare.com"), null);
 });
 
-test("Origin của app Android (Capacitor WebView: localhost KHÔNG cổng) không được dùng làm host link email", () => {
+test("Origin `localhost` KHÔNG cổng (app Expo đặt tay khi checkout) không được dùng làm host link email", () => {
   for (const o of ["http://localhost", "https://localhost", "capacitor://localhost", "http://localhost/"]) {
     assert.equal(trustedWebOrigin(o), null, o);
   }

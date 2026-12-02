@@ -172,7 +172,7 @@ test("privacy: a PT's upcoming sessions carry the client's profile WITHOUT the e
     const rows: any[] = await bookingService.getMyUpcoming("pt-1");
     for (const r of rows) assert.equal("email" in r.clientProfile, false, "no e-mail key on the PT's view of " + r.id);
     const s3: any = rows.find((r) => r.id === "s3");
-    assert.equal("clientSignerEmail" in s3.contract, false, "the client's e-sign address is not handed to the PT either");
+    assert.equal("clientSignerEmail" in s3.contract, false, "the client's legacy signer address is not handed to the PT either");
     assert.equal(s3.contract.id, "c1");
     assert.equal(JSON.stringify(rows).includes("named@x.test") || JSON.stringify(rows).includes("lan@x.test") || JSON.stringify(rows).includes("clientsigner@x.test"), false);
     assert.equal(rows.find((r) => r.id === "s3").clientProfile.firstName, "Hồ Sơ", "the name still reaches the PT");

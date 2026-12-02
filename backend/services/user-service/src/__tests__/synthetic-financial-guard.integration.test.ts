@@ -391,7 +391,7 @@ dbTest("Dot X: requesting/creating contracts, lifecycle mutations, payments, rev
     ["PATCH", `/contracts/${synPendingPay.id}/cancel`, synClient2.tok, { reason: "No" }],
     ["GET", `/contracts/${synPendingPay.id}/checkout-context`, synClient2.tok, undefined],
     ["POST", `/contracts/${synPendingPay.id}/pay`, synClient2.tok, {}],
-    ["POST", `/contracts/${synPendingSig.id}/esign/send`, synPt.tok, {}],
+    ["PATCH", `/contracts/${synPendingSig.id}/cancel`, synPt.tok, { reason: "No" }], // legacy PENDING_SIGNATURE row
     ["POST", `/contracts/${synActive.id}/feedback`, synPt.tok, { text: "Keep going" }],
     ["POST", "/sessions", synClient4.tok, { contractId: synActive.id, scheduledDate: "2099-01-01", scheduledTime: "09:00" }],
   ] as const) {

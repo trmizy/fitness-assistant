@@ -5,7 +5,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { notificationService } from "../../../services/api";
 import type { AppNotification } from "../../../types";
 import { useRealtimeNotifications } from "../../../hooks/useRealtimeNotifications";
-import { useBackDismissible } from "../../../hooks/useBackDismissible";
 import { AutoText } from "../../i18n/AutoText";
 import { LanguageSwitcher } from "../../settings/LanguageSwitcher";
 import { AdminLink } from "./AdminLink";
@@ -27,7 +26,6 @@ function AdminNotificationBell() {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const bellRef = useRef<HTMLButtonElement>(null);
-  useBackDismissible(open, () => setOpen(false));
 
   const { data: notifData } = useQuery({
     queryKey: ["notifications"],

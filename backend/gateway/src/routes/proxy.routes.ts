@@ -1444,8 +1444,8 @@ router.use(
 // the gateway's own, and both default to the same "/socket.io" path, so chat gets a
 // distinct prefix here that is rewritten back to the real path upstream.
 //
-// Why this exists: a client that can only reach ONE origin (the Capacitor APK behind
-// a single tunnel — see frontend/web/CAPACITOR-NOTES.md) cannot also open a direct
+// Why this exists: a client that can only reach ONE origin (the Expo app pointed at a single
+// gateway URL / tunnel, or the web app served through one tunnel) cannot also open a direct
 // connection to chat-service on :3005. Routing chat's websocket through the gateway
 // keeps that setup down to one public URL. No authMiddleware: Socket.IO carries its
 // own token in the connection handshake, which chat-service verifies itself.
@@ -1466,21 +1466,6 @@ export const chatSocketProxy = createProxyMiddleware({
   onError: serviceUnavailable("Chat service (socket)"),
 });
 router.use("/chat-socket.io", chatSocketProxy);
-
-// Public — Dropbox Sign webhook passthrough (no auth, Dropbox Sign posts here directly).
-// Money-flow plan 5.2: only registered while e-signing is required — user-service itself
-// stops registering this route under the same flag, so proxying to it while off would just
-// be forwarding to a 404 at best; not registering it here closes the surface at the edge too.
-if (process.env.REQUIRE_CONTRACT_ESIGN !== "false") {
-  router.post(
-    "/webhooks/dropbox-sign",
-    createProxyMiddleware({
-      target: USER_SERVICE_URL,
-      changeOrigin: true,
-      onError: serviceUnavailable("User service (Dropbox Sign webhook)"),
-    }),
-  );
-}
 
 // Protected — Contracts (User Service)
 router.use(

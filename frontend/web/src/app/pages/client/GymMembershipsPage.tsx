@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { useNavigate } from "react-router";
 import { BarbellIcon as Dumbbell, CircleNotchIcon as Loader2, CheckCircleIcon as CheckCircle, ClockIcon as Clock, XCircleIcon as XCircle, WarningIcon as AlertTriangle, QrCodeIcon as QrCode } from "@phosphor-icons/react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { gymService } from "../../services/api";
@@ -36,7 +35,6 @@ function formatDate(d?: string | null) {
 
 export function GymMembershipsPage() {
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
   // The gym shows the QR; the member scans it. One scanner sheet serves every membership.
   const [scanning, setScanning] = useState(false);
   // The membership awaiting a gateway choice; null while the picker is closed.
@@ -60,13 +58,8 @@ export function GymMembershipsPage() {
     onSuccess: (result: any) => {
       const url = result?.payment?.redirectUrl;
       if (url) {
-        // App: system browser tab, React app kept alive. Web: unchanged. The membership
-        // still activates only on the gateway's signed webhook, never on the browser's word.
-        void openPaymentGateway({
-          url,
-          transactionId: result?.payment?.transactionId,
-          navigate,
-        });
+        // The membership still activates only on the gateway's signed webhook, never on the browser's word.
+        openPaymentGateway(url);
         return;
       }
       setPayTarget(null);

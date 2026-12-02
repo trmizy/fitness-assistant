@@ -43,18 +43,6 @@ export interface ContractPdfData {
 }
 
 function drawContractPdf(doc: PDFKit.PDFDocument, data: ContractPdfData): void {
-  const testMode = process.env.DROPBOX_SIGN_TEST_MODE === "true";
-  if (testMode) {
-    doc
-      .fontSize(9)
-      .fillColor("red")
-      .text("[TEST MODE] - Chu ky nay khong co hieu luc phap ly", {
-        align: "center",
-      })
-      .fillColor("black")
-      .moveDown(0.5);
-  }
-
   useFont(doc, true);
   doc.fontSize(18).text("COACHING CONTRACT", { align: "center" });
   doc.moveDown(0.5);
@@ -108,21 +96,6 @@ function drawContractPdf(doc: PDFKit.PDFDocument, data: ContractPdfData): void {
     doc.moveDown(1);
   }
 
-  doc.moveDown(2);
-  useFont(doc, true);
-  doc.fontSize(12).text("SIGNATURES");
-  doc.moveDown(1);
-  const sigY = doc.y;
-  useFont(doc);
-  doc.fontSize(10);
-  doc.text("Personal Trainer:", 50, sigY);
-  doc.text("____________________________", 50, sigY + 20);
-  doc.text(data.ptName, 50, sigY + 35);
-  doc.text(`Email: ${data.ptEmail}`, 50, sigY + 48);
-  doc.text("Client:", 300, sigY);
-  doc.text("____________________________", 300, sigY + 20);
-  doc.text(data.clientName, 300, sigY + 35);
-  doc.text(`Email: ${data.clientEmail}`, 300, sigY + 48);
 }
 
 export async function renderContractPdfBuffer(data: ContractPdfData): Promise<Buffer> {

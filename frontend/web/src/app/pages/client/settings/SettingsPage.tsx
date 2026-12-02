@@ -38,8 +38,8 @@ const JUMP_LINKS = [
  * giant page.
  *
  * WEB UI prototype (frontend2/web-ui-navigation-prototype): on the WEB presentation the 11 jump-link pills are
- * replaced by contextual navigation (SettingsWorkspace). The packaged Capacitor app keeps the stacked cards + jump
- * bar (SettingsStack), unchanged (see utils/webPresentation.ts).
+ * replaced by contextual navigation (SettingsWorkspace). The previous stacked cards + jump
+ * bar (SettingsStack) remain only behind the DEV `?ui=legacy` preview (see utils/webPresentation.ts).
  */
 export function SettingsPage() {
   const [web] = useState(isWebPresentation);
