@@ -3,8 +3,8 @@
  * .gw-* classes only: every colour/scale comes from the single Obsidian token set (--ob-*, styles/obsidian.css);
  * nothing here defines tokens or redefines the app's global ones (--bg-color, --card-bg, zinc-* …). Used by the
  * shared navigation patterns (ContextNav, SegmentedControl,
- * ContentTabs) and only on the WEB presentation (see utils/webPresentation.ts): the packaged Capacitor app keeps
- * the previous markup.
+ * ContentTabs) and only on the WEB presentation (see utils/webPresentation.ts): the previous markup remains only behind
+ * the DEV `?ui=legacy` preview.
  *
  * Direction: Obsidian / refined fitness UI (owner, 2026-11-23). Linear-like clarity (quiet chrome, one accent,
  * hierarchy from size/colour, not weight), Settigation-like motion (one sliding indicator, short hover surfaces).
@@ -115,3 +115,33 @@
 .gw-tab .gw-count { margin-left: 6px; }
 
 @media (prefers-reduced-motion: reduce) { .gw-chip, .gw-radio-card { transition: none; } }
+
+/* Overlay-style scrollbar (AI chat message / session lists). Invisible at rest; the thumb fades in while the pointer is
+   over the list or while it scrolls (data-hover / data-scrolling are toggled by useScrollOverlay; scrolling clears ~800 ms
+   after the last scroll event; data-hover exists because Chromium does not restyle the thumb from the owner's :hover). Fine pointers only: touch devices keep their native overlay scrollbar. The thumb colour is derived from the
+   theme's --muted-text-color, so it follows dark/light with no hardcoded value. Chromium/WebKit use ::-webkit-scrollbar;
+   engines without it (Firefox) get the standard scrollbar-* properties (Chromium ignores ::-webkit-scrollbar once
+   scrollbar-color is set, hence the @supports split). */
+@media (hover: hover) and (pointer: fine) {
+  .scroll-overlay {
+    --scroll-overlay-thumb: color-mix(in srgb, var(--muted-text-color) 55%, transparent);
+  }
+  .scroll-overlay::-webkit-scrollbar { width: 8px; height: 8px; background: transparent; }
+  .scroll-overlay::-webkit-scrollbar-track { background: transparent; }
+  .scroll-overlay::-webkit-scrollbar-thumb {
+    background-color: transparent; border-radius: 999px; border: 2px solid transparent; background-clip: padding-box;
+    transition: background-color 200ms ease;
+  }
+  .scroll-overlay:hover::-webkit-scrollbar-thumb,
+  .scroll-overlay[data-hover]::-webkit-scrollbar-thumb,
+  .scroll-overlay[data-scrolling]::-webkit-scrollbar-thumb { background-color: var(--scroll-overlay-thumb); }
+  @supports not selector(::-webkit-scrollbar) {
+    .scroll-overlay { scrollbar-width: thin; scrollbar-color: transparent transparent; transition: scrollbar-color 200ms ease; }
+    .scroll-overlay:hover,
+    .scroll-overlay[data-hover],
+    .scroll-overlay[data-scrolling] { scrollbar-color: var(--scroll-overlay-thumb) transparent; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .scroll-overlay, .scroll-overlay::-webkit-scrollbar-thumb { transition: none; }
+  }
+}
