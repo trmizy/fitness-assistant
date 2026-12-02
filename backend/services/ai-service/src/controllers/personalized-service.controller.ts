@@ -4,11 +4,10 @@ import { personalizedServiceService, CONSENT_CATEGORIES } from "../services/pers
 import { formatSuccessResponse, ApiError } from "../errors/api-error";
 
 /**
- * The Capacitor app's WebView has a fixed, distinctive origin — `http://localhost`, no port
- * — that a real browser (the web app, on its own dev/prod port) never sends. Used at
- * checkout time to pick which return-URL the gateway sends the payer back to once payment
- * settles (the app's own `fitnessassistant://` deep link vs. the web result page) — see
- * checkoutSchema's `platform` in payment-service/internal.routes.ts for where this lands.
+ * The Expo app sets a fixed, port-less `Origin: http://localhost` on checkout requests
+ * (frontend/mobile `MOBILE_CHECKOUT`) — a real browser never sends that (web dev always has a
+ * port). Used at checkout time to pick the return-URL (the app's `fitnessassistant://` deep
+ * link vs. the web result page).
  * Never trusted for anything security-sensitive: worst case of a wrong guess here is landing
  * on the wrong (but still real, still server-verified) result screen.
  */
