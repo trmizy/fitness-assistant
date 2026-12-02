@@ -1,4 +1,3 @@
-import "./env-no-esign"; // must stay first: REQUIRE_CONTRACT_ESIGN=false before contract.service is loaded
 import { guardedTest as dbTest, skip } from "./test-db-guard"; // runs only on a database whose name ends with _test
 import assert from "node:assert/strict";
 import http from "node:http";

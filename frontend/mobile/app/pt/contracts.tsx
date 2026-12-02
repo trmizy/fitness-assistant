@@ -71,7 +71,7 @@ import {
  * IA rule prefers a drill-down over growing the navigation.
  *
  * The design's "ký hợp đồng" step is deliberately absent — see CONTRACT_TABS in features/pt/pt.ts
- * for why (e-signing is off, so accepting lands straight on PENDING_PAYMENT).
+ * for why (there is no signing step, so accepting lands straight on PENDING_PAYMENT).
  */
 export default function PtContractsScreen() {
   const insets = useSafeAreaInsets();
@@ -127,7 +127,7 @@ export default function PtContractsScreen() {
   const accept = useMutation({
     mutationFn: (id: string) => contractService.acceptContract(id),
     onSuccess: () => {
-      // e-sign is off, so the server moves this straight to "chờ học viên thanh toán".
+      // there is no signing step, so the server moves this straight to "chờ học viên thanh toán".
       toast.show("Đã nhận hợp đồng — chờ học viên thanh toán", "success");
       setTab("waiting");
       refresh();

@@ -148,7 +148,7 @@ test(
       );
       contractIds.push(pendingSig.id, pendingReview.id, overdueActive.id);
 
-      // 1. Admin force past broken e-sign still works -> PENDING_PAYMENT
+      // 1. Admin force of a legacy PENDING_SIGNATURE contract still works -> PENDING_PAYMENT
       const forced = await contractService.updateStatus(pendingSig.id, admin, "ACTIVE", "ADMIN");
       assert.equal((forced as any).status, "PENDING_PAYMENT");
 

@@ -431,98 +431,6 @@ export const contractController = {
     }
   },
 
-  // Resend e-sign request (only for ERROR/EXPIRED status)
-  async sendESign(req: any, res: Response) {
-    try {
-      const userId = req.headers["x-user-id"] as string;
-      const userRole = req.headers["x-user-role"] as string;
-      const contract = await contractRepository.findById(req.params.id);
-
-      if (!contract) {
-        res.status(404).json({ error: "Không tìm thấy hợp đồng" });
-        return;
-      }
-
-      // Auth: only client/PT of this contract or admin
-      if (
-        userId !== contract.clientUserId &&
-        userId !== contract.ptUserId &&
-        userRole !== "ADMIN"
-      ) {
-        res.status(403).json({ error: "Bạn không có quyền thực hiện thao tác này" });
-        return;
-      }
-      assertNotSynthetic(contract);
-
-      if (contract.status !== ContractStatus.PENDING_SIGNATURE) {
-        res
-          .status(400)
-          .json({ error: "Hợp đồng không ở bước chờ ký" });
-        return;
-      }
-
-      if (contract.eSignStatus === "SIGNED") {
-        res.status(400).json({ error: "Hợp đồng đã được ký" });
-        return;
-      }
-
-      const canResend = ["ERROR", "EXPIRED"].includes(
-        contract.eSignStatus || "",
-      );
-      if (!canResend && userRole !== "ADMIN") {
-        res.status(400).json({
-          error:
-            "Cannot resend while e-sign is in progress. Contact admin if needed.",
-        });
-        return;
-      }
-
-      await contractService.resendESign(contract.id);
-      res.json({ message: "Đã gửi yêu cầu ký hợp đồng" });
-    } catch (error: any) {
-      logger.error(error, "Send e-sign error");
-      res
-        .status(error.status || 500)
-        .json({ error: error.message || "Không gửi được yêu cầu ký hợp đồng", ...errorCodeBody(error) });
-    }
-  },
-
-  // Get e-sign status for a contract
-  async getESignStatus(req: any, res: Response) {
-    try {
-      const userId = req.headers["x-user-id"] as string;
-      const userRole = req.headers["x-user-role"] as string;
-      const contract = await contractRepository.findById(req.params.id);
-
-      if (!contract) {
-        res.status(404).json({ error: "Không tìm thấy hợp đồng" });
-        return;
-      }
-
-      if (
-        userId !== contract.clientUserId &&
-        userId !== contract.ptUserId &&
-        userRole !== "ADMIN"
-      ) {
-        res.status(403).json({ error: "Bạn không có quyền thực hiện thao tác này" });
-        return;
-      }
-
-      res.json({
-        eSignStatus: contract.eSignStatus,
-        eSignTestMode: contract.eSignTestMode,
-        clientSignedAt: contract.clientSignedAt,
-        ptSignedAt: contract.ptSignedAt,
-        fullySignedAt: contract.fullySignedAt,
-        signedPdfUrl: contract.signedPdfUrl,
-        eSignError: contract.eSignError,
-      });
-    } catch (error: any) {
-      logger.error(error, "Get e-sign status error");
-      res.status(500).json({ error: "Không lấy được trạng thái ký hợp đồng" });
-    }
-  },
-
   // Download the generated contract PDF
   async getContractPdf(req: any, res: Response) {
     try {
@@ -591,8 +499,9 @@ export const contractController = {
     try {
       const clientUserId = req.headers['x-user-id'] as string;
       const provider = typeof req.body?.provider === 'string' ? req.body.provider.toUpperCase() : undefined;
-      // Same signal as ai-service/gym-service's own detectPlatform: the Capacitor app's
-      // WebView has a fixed `http://localhost` origin a real browser never sends.
+      // Same signal as ai-service/gym-service's own detectPlatform: the Expo app sets a fixed,
+      // port-less `Origin: http://localhost` on checkout requests (frontend/mobile MOBILE_CHECKOUT)
+      // that a real browser never sends (web dev always has a port).
       const platform: 'web' | 'mobile' = req.headers.origin === 'http://localhost' ? 'mobile' : 'web';
       const returnBaseUrl = typeof req.headers['x-public-base-url'] === 'string' ? req.headers['x-public-base-url'] : undefined;
       const result = await contractService.pay(req.params.id, clientUserId, provider, platform, returnBaseUrl);

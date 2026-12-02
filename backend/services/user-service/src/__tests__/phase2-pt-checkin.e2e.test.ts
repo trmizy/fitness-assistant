@@ -67,7 +67,6 @@ const userCreated = { contracts: [] as string[], pts: [] as string[] };
 
 test.before(async () => {
   if (skip) return;
-  process.env.REQUIRE_CONTRACT_ESIGN = "false"; // product decision: e-sign is paused, accept goes straight to PENDING_PAYMENT
   H = await startHarness({ gym: { databaseUrl: GYM_DB_URL, bridge: true } });
   // user-service's own auth-service lookups (e-mails of the parties) answer a fixed address; mails go nowhere
   H.m.base.patch(H.m.authServiceClient, "internalGet", async (p: string) => {

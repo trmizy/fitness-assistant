@@ -1887,7 +1887,7 @@ export const bookingService = {
       const other = profileMap.get(otherId) ?? null;
       if (key !== "clientProfile") return { ...s, [key]: other };
       // Privacy: a PT works with the client's name, avatar and goal, never their contact e-mail (same shaping as GET /contracts/pt) -
-      // not on the profile, and not on the contract row that rides along (the e-sign address the client gave).
+      // not on the profile, and not on the contract row that rides along (the legacy signer address the client gave on old rows).
       const contract = (s as { contract?: Record<string, unknown> | null }).contract;
       const ptSafeContract = contract && typeof contract === "object" ? (({ clientSignerEmail: _drop, ...rest }) => rest)(contract) : contract;
       return { ...s, ...(contract !== undefined ? { contract: ptSafeContract } : {}), [key]: toPtVisibleClientProfile(other) };

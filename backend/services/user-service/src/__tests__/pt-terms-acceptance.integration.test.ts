@@ -11,7 +11,6 @@
  * Covers: a new applicant, an existing PT who has not confirmed, a PT who confirmed, a stale/old version, idempotency,
  * contracts that were already accepted (unchanged), and "nothing writes money".
  */
-process.env.REQUIRE_CONTRACT_ESIGN = "false"; // module-level constant in contract.service: must be set BEFORE the app is imported
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -43,7 +42,7 @@ test.before(async () => {
       if (!user) throw Object.assign(new Error("bad token"), { response: { status: 401, data: { error: "Invalid or expired token" } } });
       return { status: 200, data: { user } };
     }),
-    // acceptContract looks both parties up for the e-sign emails and the PDF (the PDF itself is real; the files are removed in afterEach).
+    // acceptContract looks both parties up for the emails and the PDF (the PDF itself is real; the files are removed in afterEach).
     patch(authServiceClient, "internalGet", async (path: string) => ({
       data: { user: { email: `${path.split("/").pop()}@test.local`, firstName: "T", lastName: "User" } },
     })),
@@ -197,7 +196,7 @@ test("EXISTING PT who has NOT re-confirmed: banner state, acceptContract is refu
   r = await call("PATCH", `/contracts/${c.id}/accept`, tok);
   assert.deepEqual([r.status, r.body.code, r.body.termsVersion], [409, "PT_TERMS_NOT_ACCEPTED", PT_TERMS_VERSION]);
   assert.match(r.body.error, /Điều khoản/);
-  assert.equal(await contractsOf(pt), before, "no contract row changed (status, dates, pdf path, e-sign fields, due date)");
+  assert.equal(await contractsOf(pt), before, "no contract row changed (status, dates, pdf path, due date)");
   assert.equal(await prisma.auditLog.count({ where: { entityId: c.id } }), auditBefore, "no audit row");
   assert.equal(st.notified.length, 0, "the client was not told the PT accepted");
   assert.equal(st.payments.length, 0, "no money call");
@@ -305,8 +304,8 @@ test("ALREADY-ACCEPTED contracts are untouched: confirming the terms (or not) ne
   assert.equal(st.payments.length, 0, "no money call at any point");
 });
 
-// ── D74: the admin "skip e-sign" path must not bypass the terms gate ─────────────────────────────────────────────
-test("ADMIN skip-e-sign path: PT not confirmed -> refused 409 PT_TERMS_NOT_ACCEPTED, status/rows/money unchanged, and an admin cannot confirm for the PT; PT confirmed -> proceeds as before; an already-accepted contract (PENDING_SIGNATURE) is not re-gated", { skip }, async () => {
+// ── D74: the admin force-to-PENDING_PAYMENT path must not bypass the terms gate ─────────────────────────────────────────────
+test("ADMIN force-to-PENDING_PAYMENT path: PT not confirmed -> refused 409 PT_TERMS_NOT_ACCEPTED, status/rows/money unchanged, and an admin cannot confirm for the PT; PT confirmed -> proceeds as before; an already-accepted contract (PENDING_SIGNATURE) is not re-gated", { skip }, async () => {
   const { contractService } = await import("../services/contract.service");
   const pt = await makePt();
   created.push(pt);
@@ -326,11 +325,11 @@ test("ADMIN skip-e-sign path: PT not confirmed -> refused 409 PT_TERMS_NOT_ACCEP
     () => contractService.updateStatus(c.id, admin, "ACTIVE", "ADMIN"),
     (e: any) => e.status === 409 && e.code === "PT_TERMS_NOT_ACCEPTED" && e.termsVersion === PT_TERMS_VERSION,
   );
-  assert.equal(await contractsOf(pt), before, "no contract row changed (status, due date, e-sign fields)");
+  assert.equal(await contractsOf(pt), before, "no contract row changed (status, due date)");
   assert.equal(st.payments.length, 0, "no money call");
   assert.equal(await prisma.sessionSettlement.count({ where: { contractId: { in: [c.id, signing.id] } } }), 0);
 
-  // a contract the PT already accepted earlier (e-sign step) is not asked again - the admin override works as today
+  // a contract the PT already accepted earlier (earlier step) is not asked again - the admin override works as today
   const forced = await contractService.updateStatus(signing.id, admin, "ACTIVE", "ADMIN");
   assert.equal((forced as any).status, "PENDING_PAYMENT");
 

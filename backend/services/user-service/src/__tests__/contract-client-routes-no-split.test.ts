@@ -88,8 +88,6 @@ const RETURNS_NO_CONTRACT: Record<string, string> = {
   "GET /contracts/check-relationship": "{ related: boolean }",
   "GET /contracts/pt/earnings": "the PT's own earnings",
   "POST /contracts": "retired (410 gone)",
-  "POST /contracts/:id/esign/send": "{ message }",
-  "GET /contracts/:id/esign": "e-sign status",
   "GET /contracts/:id/pdf": "a file",
   "PATCH /contracts/:id/status": "retired (410 gone)",
   "PUT /contracts/:id": "retired (410 gone)",

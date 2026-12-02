@@ -28,7 +28,6 @@
     "@aws-sdk/client-secrets-manager": "^3.1118.0",
     "@aws-sdk/s3-presigned-post": "^3.1118.0",
     "@aws-sdk/s3-request-presigner": "^3.1118.0",
-    "@dropbox/sign": "^1.11.0",
     "@gym-coach/shared": "workspace:*",
     "@prisma/client": "^5.22.0",
     "axios": "^1.6.3",

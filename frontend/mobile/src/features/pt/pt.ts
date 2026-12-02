@@ -59,7 +59,7 @@ export function goalLabel(goal: string | null | undefined): string {
 const PT_CONTRACT_OVERRIDE: Record<string, { label: string; tone: StatusTone; note?: string }> = {
   PENDING_REVIEW: { label: "Bạn cần duyệt", tone: "warning", note: "Học viên đang chờ bạn nhận hợp đồng." },
   PENDING_PAYMENT: { label: "Chờ học viên trả", tone: "warning", note: "Bạn đã nhận — học viên chưa thanh toán." },
-  PENDING_SIGNATURE: { label: "Chờ ký", tone: "warning", note: "Hợp đồng đang chờ hai bên ký điện tử." },
+  PENDING_SIGNATURE: { label: "Chờ ký", tone: "warning", note: "Hợp đồng cũ đang ở bước chờ ký." },
   REJECTED: { label: "Bạn đã từ chối", tone: "danger" },
 };
 
@@ -411,11 +411,10 @@ export const PT_NOTE_MAX = 1000;
 
 /**
  * Four groups, in the order a trainer works through them. Note what is NOT here: the design's
- * "ký hợp đồng" step. Accepting goes PENDING_REVIEW → PENDING_PAYMENT directly because e-signing
- * is off (`REQUIRE_CONTRACT_ESIGN=false`, a settled decision — contract.service.ts picks the
- * claim target from that flag). PENDING_SIGNATURE is still grouped under "Đang chờ" so a
- * deployment that turns e-sign back on shows those contracts instead of hiding them, but no
- * signing UI is invented for a step that does not currently happen.
+ * "ký hợp đồng" step. Accepting goes PENDING_REVIEW → PENDING_PAYMENT directly because contract
+ * e-signing was removed for good. PENDING_SIGNATURE is still grouped under "Đang chờ" so a
+ * legacy contract row that still holds that status is shown instead of hidden, but no
+ * signing UI exists for a step that no longer happens.
  */
 export const CONTRACT_TABS = [
   { key: "requests", label: "Yêu cầu", statuses: ["PENDING_REVIEW"] },
