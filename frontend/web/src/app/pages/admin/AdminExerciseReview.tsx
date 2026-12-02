@@ -1,7 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { useBackDismissible } from "../../hooks/useBackDismissible";
 import { useModalA11y } from "./shared/useModalA11y";
 import { ArrowsLeftRightIcon as GitCompare, MagnifyingGlassIcon as Search, XIcon as X, CheckIcon as Check, LinkSimpleIcon as Link2, PlusCircleIcon as PlusCircle, QuestionIcon as HelpCircle, ProhibitIcon as Ban, CircleNotchIcon as Loader2, ShieldWarningIcon as ShieldAlert, ClockCounterClockwiseIcon as History } from "@phosphor-icons/react";
 import {
@@ -65,7 +64,6 @@ export function AdminExerciseReview() {
   const detailPanelRef = useRef<HTMLDivElement>(null);
   const detailTitleId = useId();
   useModalA11y(detailPanelRef, () => setSelectedRef(null), !!selectedRef);
-  useBackDismissible(!!selectedRef, () => setSelectedRef(null));
   const [pendingDecision, setPendingDecision] = useState<(typeof DECISION_OPTIONS)[number] | null>(null);
   const [note, setNote] = useState("");
   const [targetExerciseId, setTargetExerciseId] = useState("");

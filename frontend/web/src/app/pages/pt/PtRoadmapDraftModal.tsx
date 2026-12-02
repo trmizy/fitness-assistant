@@ -3,7 +3,6 @@ import { XIcon as X, CircleNotchIcon as Loader2 } from "@phosphor-icons/react";
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { ptCoachService, type RoadmapPhaseType } from "../../services/api";
-import { useBackDismissible } from "../../hooks/useBackDismissible";
 
 const GOAL_OPTIONS = [
   { key: "WEIGHT_LOSS", label: "Giảm mỡ" },
@@ -47,7 +46,6 @@ export function PtRoadmapDraftModal({
   const [phaseType, setPhaseType] = useState<RoadmapPhaseType>("FAT_LOSS");
   const [durationWeeks, setDurationWeeks] = useState(8);
 
-  useBackDismissible(true, onClose);
 
   const createMutation = useMutation({
     mutationFn: async () => {

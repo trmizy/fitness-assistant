@@ -175,7 +175,7 @@ export function GymDetailModal({
       }
       if (payment?.redirectUrl) {
         rememberPaymentReturn(payment.transactionId, returnTo);
-        void openPaymentGateway({ url: payment.redirectUrl, transactionId: payment.transactionId, navigate });
+        openPaymentGateway(payment.redirectUrl);
         return;
       }
       toast.error(payment?.failureReason || "Không tạo được giao dịch thanh toán — thử lại từ Hội viên gym của bạn");

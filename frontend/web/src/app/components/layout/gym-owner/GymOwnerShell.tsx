@@ -15,8 +15,6 @@ import { useQuery } from "@tanstack/react-query";
 import { ListIcon, XIcon } from "@phosphor-icons/react";
 import { useApp } from "../../../context/AppContext";
 import { useSettings } from "../../../context/SettingsContext";
-import { useNativeBackNavigation } from "../../../hooks/useNativeBackNavigation";
-import { useNativeStatusBar } from "../../../hooks/useNativeStatusBar";
 import { gymService } from "../../../services/api";
 import { CallOverlay } from "../../call/CallOverlay";
 import { PartnerOnboardingWizard } from "../../auth/PartnerOnboardingWizard";
@@ -61,9 +59,6 @@ export function GymOwnerShell() {
   useEffect(() => {
     if (!isAuthenticated) navigate("/login", { state: { from: location.pathname + location.search } });
   }, [isAuthenticated, navigate, location.pathname, location.search]);
-
-  useNativeBackNavigation();
-  useNativeStatusBar();
 
   if (!isAuthenticated) return null;
   if (role === "gym_owner" && onboardingQuery.data && onboardingQuery.data.completed === false) {

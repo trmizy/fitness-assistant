@@ -11,7 +11,7 @@ import { tokenStore } from "../services/tokenStore";
 // the same thing as a same-origin connection and is not a supported input.
 // Set VITE_SOCKET_URL to an absolute URL to bypass the proxy entirely. A stored
 // runtime override (in-app "Cấu hình máy chủ") takes precedence over both — see
-// config/serverUrl.ts for why the APK needs that.
+// config/serverUrl.ts.
 const SOCKET_URL = gatewaySocketUrl();
 
 let socket: Socket | null = null;

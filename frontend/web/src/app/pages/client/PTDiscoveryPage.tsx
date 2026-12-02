@@ -78,7 +78,7 @@ import { ContentTabs, PanelIf } from "../../components/ui/nav/ContentTabs";
 import { isWebPresentation } from "../../utils/webPresentation";
 import { FilterChips } from "../../components/ui/nav/FilterChips";
 
-// WEB UI prototype: web gets the shared navigation patterns; the packaged Capacitor app keeps the previous markup.
+// WEB UI prototype: web gets the shared navigation patterns; the previous markup is only reachable via the DEV `?ui=legacy` preview.
 const WEB_UI = isWebPresentation();
 
 const isValidPrice = (p: unknown): p is number =>

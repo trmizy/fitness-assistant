@@ -3,7 +3,6 @@ import { Link, useLocation, useNavigate } from "react-router";
 import { WarningCircleIcon as AlertCircle } from "@phosphor-icons/react";
 import { useApp } from "../../context/AppContext";
 import { useAutoTranslate } from "../../hooks/useAutoTranslate";
-import { useBackDismissible } from "../../hooks/useBackDismissible";
 import { AutoText } from "../i18n/AutoText";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { complaintDestinationsFor, isComplaintPath, isOnDestination } from "./complaintEntry";
@@ -22,7 +21,6 @@ export function ComplaintEntryButton() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
-  useBackDismissible(open, () => setOpen(false));
   const { text: label } = useAutoTranslate("Khiếu nại", "vi");
 
   const destinations = complaintDestinationsFor(role, activeView);

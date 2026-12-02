@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { ActivePill } from "../../components/ui/ActivePill";
-import { CalendarIcon as Calendar, ClockIcon as Clock, CaretLeftIcon as ChevronLeft, CaretRightIcon as ChevronRight, CheckCircleIcon as CheckCircle, WarningCircleIcon as AlertCircle, XCircleIcon as XCircle, CircleNotchIcon as Loader2, StarIcon as Star, MapPinIcon as MapPin, ChatTextIcon as MessageSquare, FileTextIcon as FileText, ArrowsClockwiseIcon as RefreshCw, XIcon as X } from "@phosphor-icons/react";
+import { CalendarIcon as Calendar, ClockIcon as Clock, CaretLeftIcon as ChevronLeft, CaretRightIcon as ChevronRight, CheckCircleIcon as CheckCircle, WarningCircleIcon as AlertCircle, XCircleIcon as XCircle, CircleNotchIcon as Loader2, StarIcon as Star, MapPinIcon as MapPin, ChatTextIcon as MessageSquare, FileTextIcon as FileText, XIcon as X } from "@phosphor-icons/react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   contractService,
@@ -38,7 +38,7 @@ import { fullName } from "../../utils/fullName";
 import { ContentTabs, TabPanel } from "../../components/ui/nav/ContentTabs";
 import { isWebPresentation } from "../../utils/webPresentation";
 
-// WEB UI prototype: web gets the shared navigation patterns; the packaged Capacitor app keeps the previous markup.
+// WEB UI prototype: web gets the shared navigation patterns; the previous markup is only reachable via the DEV `?ui=legacy` preview.
 const WEB_UI = isWebPresentation();
 
 const DAYS = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
@@ -180,23 +180,6 @@ export function BookingPage() {
   const [noShowReportId, setNoShowReportId] = useState<string | null>(null);
   const [noShowReportReason, setNoShowReportReason] = useState("");
   const [joiningSessionId, setJoiningSessionId] = useState<string | null>(null);
-  const [resendingId, setResendingId] = useState<string | null>(null);
-
-  const handleResendESign = async (contractId: string) => {
-    if (resendingId) return;
-    setResendingId(contractId);
-    try {
-      await contractService.resendESign(contractId);
-      toast.success("Đã gửi lại email ký. Vui lòng kiểm tra hộp thư.");
-      queryClient.invalidateQueries({
-        queryKey: ["client-contracts-pending-signature"],
-      });
-    } catch (err: any) {
-      toast.error(err?.response?.data?.error || "Không thể gửi lại email ký");
-    } finally {
-      setResendingId(null);
-    }
-  };
 
   const handleJoinSession = async (s: Session) => {
     if (joiningSessionId) return;
@@ -226,11 +209,6 @@ export function BookingPage() {
     (c) => c.status === "ACTIVE",
   );
 
-  // Fetch contracts awaiting e-signature
-  const { data: pendingSigContracts = [] } = useQuery({
-    queryKey: ["client-contracts-pending-signature"],
-    queryFn: () => contractService.getByClient("PENDING_SIGNATURE"),
-  });
   const selectedContract = activeContracts.find(
     (c) => c.id === selectedContractId,
   );
@@ -1516,72 +1494,6 @@ export function BookingPage() {
           </span>
         )}
       </div>
-
-      {/* ─── E-SIGN SECTION ─── */}
-      {(pendingSigContracts as any[]).map((contract) => (
-        <div
-          key={contract.id}
-          className="bg-zinc-900 rounded-2xl border border-amber-500/20 p-4 space-y-3"
-        >
-          {contract.eSignTestMode && (
-            <div className="bg-yellow-500/10 border border-yellow-500/30 text-yellow-400 px-3 py-2 rounded-lg text-xs font-medium">
-              ⚠ Chữ ký điện tử đang ở chế độ thử nghiệm (test mode) — không có
-              giá trị pháp lý production
-            </div>
-          )}
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-zinc-100 font-bold text-sm">
-                Chờ ký hợp đồng
-              </h3>
-              <p className="text-zinc-500 text-xs mt-0.5">
-                {contract.packageName}
-              </p>
-            </div>
-            <span className="text-xs px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-400 font-semibold">
-              Chờ ký
-            </span>
-          </div>
-          <p className="text-sm text-zinc-400">
-            {contract.eSignStatus === "SENT" &&
-              "Đang chờ cả hai bên ký. Kiểm tra email của bạn."}
-            {contract.eSignStatus === "PARTIALLY_SIGNED" &&
-              (contract.clientSignedAt && !contract.ptSignedAt
-                ? "Bạn đã ký. Đang chờ huấn luyện viên ký."
-                : !contract.clientSignedAt && contract.ptSignedAt
-                  ? "Huấn luyện viên đã ký. Đang chờ bạn ký."
-                  : "Đang xử lý...")}
-            {contract.eSignStatus === "DECLINED" && (
-              <span className="text-red-400">Một bên đã từ chối ký.</span>
-            )}
-            {contract.eSignStatus === "EXPIRED" && (
-              <span className="text-zinc-400">Yêu cầu ký đã hết hạn.</span>
-            )}
-            {contract.eSignStatus === "ERROR" && (
-              <span className="text-red-400">
-                Có lỗi xảy ra khi gửi yêu cầu ký. Vui lòng thử lại.
-              </span>
-            )}
-            {!contract.eSignStatus && "Đang chuẩn bị yêu cầu ký..."}
-          </p>
-          <div className="flex items-center gap-2 flex-wrap">
-            {["ERROR", "EXPIRED"].includes(contract.eSignStatus || "") && (
-              <button
-                onClick={() => handleResendESign(contract.id)}
-                disabled={resendingId === contract.id}
-                className="flex items-center gap-1.5 text-xs font-semibold text-green-400 hover:text-green-300 border border-green-500/20 bg-green-500/10 px-3 py-1.5 rounded-lg transition-colors disabled:opacity-50"
-              >
-                {resendingId === contract.id ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <RefreshCw className="w-3.5 h-3.5" />
-                )}
-                Gửi lại email ký
-              </button>
-            )}
-          </div>
-        </div>
-      ))}
 
       {/* Tabs */}
       {WEB_UI ? (

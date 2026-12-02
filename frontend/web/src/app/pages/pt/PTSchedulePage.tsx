@@ -27,7 +27,7 @@ import { isWebPresentation } from "../../utils/webPresentation";
 import { QueryErrorNotice } from "../../components/ui/QueryErrorNotice";
 import { listFailed, QUERY_ERROR_TEXT } from "../../utils/queryErrorState";
 
-// WEB UI prototype: web gets the shared navigation patterns; the packaged Capacitor app keeps the previous markup.
+// WEB UI prototype: web gets the shared navigation patterns; the previous markup is only reachable via the DEV `?ui=legacy` preview.
 const WEB_UI = isWebPresentation();
 
 // Mirrors booking.service.ts's own NO_SHOW_GRACE_MINUTES default (env-overridable server-side,

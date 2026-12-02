@@ -5,7 +5,7 @@ FROM base AS deps
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 # AWS deployment readiness fix: pnpm-lock.yaml records a patch for
-# react-native-gesture-handler@2.32.0 (a frontend/Capacitor dependency
+# react-native-gesture-handler@2.32.0 (a frontend/mobile (Expo) dependency
 # elsewhere in this pnpm workspace) — pnpm validates and applies every
 # patch entry in the lockfile on `install`, even when filtering to just
 # this service, so `--frozen-lockfile` fails outright with

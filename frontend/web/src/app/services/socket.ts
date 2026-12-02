@@ -13,7 +13,7 @@ import { answerTokenRequest } from "./socketTokenAuth";
 // directly to chat-service, which still expects its own real "/socket.io"
 // path in that case.
 // A stored runtime override (in-app "Cấu hình máy chủ") routes chat through the
-// gateway's "/chat-socket.io" proxy so the APK only needs ONE public URL — see
+// gateway's "/chat-socket.io" proxy so a tunnel only needs ONE public URL — see
 // config/serverUrl.ts.
 //
 // Evaluated lazily inside getSocket() (not at module load) so it picks up

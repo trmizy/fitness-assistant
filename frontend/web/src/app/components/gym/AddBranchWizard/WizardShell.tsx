@@ -128,7 +128,7 @@ export function WizardShell({
         </main>
       </div>
 
-      {/* Sticky bottom actions — respects Capacitor safe area */}
+      {/* Sticky bottom actions — respects the device safe area */}
       <div
         className="fixed bottom-0 left-0 right-0 z-10 bg-[var(--bg-color)]/95 backdrop-blur border-t border-zinc-800 px-4 py-3 flex gap-2 lg:hidden"
         style={{ paddingBottom: "calc(0.75rem + env(safe-area-inset-bottom))" }}

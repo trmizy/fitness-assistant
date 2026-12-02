@@ -5,7 +5,7 @@ export interface PlanExplanationResponse {
   warnings: string[];
 }
 import axios from "axios";
-import { Preferences } from "@capacitor/preferences";
+import { webStorage } from "./webStorage";
 import { makeRefreshOnce } from "./refresh-once";
 import { aiStreamUrl, apiBaseUrl } from "../config/serverUrl";
 import { hasUsableToken } from "./token";
@@ -23,8 +23,8 @@ import type { GymMembershipContract, GymStats } from "../types";
 // request. Set VITE_API_URL to an absolute URL only when the frontend must
 // reach a backend that ISN'T proxied same-origin (e.g. a production static
 // build served without an API-proxying reverse proxy in front of it).
-// Resolved once at module load: a stored override (in-app "Cấu hình máy chủ", used by
-// the Capacitor APK behind a tunnel) wins over VITE_API_URL, which wins over the
+// Resolved once at module load: a stored override (in-app "Cấu hình máy chủ", for
+// dev/tunnel use) wins over VITE_API_URL, which wins over the
 // same-origin "/api" default. Saving a new address reloads the app so this re-runs.
 export const API_URL = apiBaseUrl();
 
@@ -39,7 +39,7 @@ export function gymPhotoUrl(fileName: string, url?: string | null): string {
 
 // Exported so a page can make an ad-hoc call without a dedicated service method — but always
 // through THIS instance. Its request interceptor is what reads the token correctly (via
-// @capacitor/preferences); reaching for a bare `axios` import and `localStorage.getItem`
+// webStorage); reaching for a bare `axios` import and `localStorage.getItem`
 // instead skips both, silently sends every request unauthenticated, and is exactly what put
 // AdminDashboard.tsx into a permanent "failed to load" state.
 export const api = axios.create({
@@ -124,9 +124,9 @@ export async function clearStoredSession(expected = sessionGuard.current()): Pro
   const generation = sessionGuard.begin();
   tokenStore.set(null);
   await sessionGuard.run(generation, async () => {
-    await Preferences.remove({ key: "accessToken" });
+    await webStorage.remove({ key: "accessToken" });
     await clearRefreshToken();
-    await Preferences.remove({ key: "user" });
+    await webStorage.remove({ key: "user" });
   });
 }
 
@@ -168,7 +168,7 @@ export async function refreshAccessToken(): Promise<string | null> {
     if (hasUsableToken(data?.accessToken)) {
       await sessionGuard.run(generation, async () => {
         if (await readRefreshToken() !== refreshToken) throw new SessionChangedError();
-        await Preferences.set({ key: "accessToken", value: data.accessToken });
+        await webStorage.set({ key: "accessToken", value: data.accessToken });
         if (hasUsableToken(data?.refreshToken)) await writeRefreshToken(data.refreshToken);
         sessionGuard.assertCurrent(generation);
         tokenStore.set(data.accessToken);
@@ -201,8 +201,8 @@ api.interceptors.request.use(async (config) => {
   const request = config as typeof config & RetriableRequestConfig;
   if (request._sessionGeneration !== undefined) sessionGuard.assertCurrent(request._sessionGeneration);
   request._sessionGeneration = sessionGuard.current();
-  // Vòng 4 / Phase D3 — was `await Preferences.get({ key: "accessToken" })` here: a
-  // native-bridge round-trip on EVERY single request. tokenStore is kept in sync with
+  // Vòng 4 / Phase D3 — was `await webStorage.get({ key: "accessToken" })` here: a
+  // storage round-trip on EVERY single request. tokenStore is kept in sync with
   // storage on every write (see tokenStore.ts's doc comment) — reading it is synchronous.
   const token = tokenStore.get();
   if (hasUsableToken(token)) {
@@ -321,9 +321,9 @@ export const authService = {
       sessionGuard.assertCurrent(generation);
       generation = sessionGuard.begin();
       await sessionGuard.run(generation, async () => {
-        await Preferences.set({ key: "accessToken", value: data.accessToken });
+        await webStorage.set({ key: "accessToken", value: data.accessToken });
         await writeRefreshToken(data.refreshToken);
-        await Preferences.set({ key: "user", value: JSON.stringify(data.user) });
+        await webStorage.set({ key: "user", value: JSON.stringify(data.user) });
         sessionGuard.assertCurrent(generation);
         tokenStore.set(data.accessToken);
       });
@@ -354,9 +354,9 @@ export const authService = {
       sessionGuard.assertCurrent(generation);
       generation = sessionGuard.begin();
       await sessionGuard.run(generation, async () => {
-        await Preferences.set({ key: "accessToken", value: data.accessToken });
+        await webStorage.set({ key: "accessToken", value: data.accessToken });
         await writeRefreshToken(data.refreshToken);
-        await Preferences.set({ key: "user", value: JSON.stringify(data.user) });
+        await webStorage.set({ key: "user", value: JSON.stringify(data.user) });
         sessionGuard.assertCurrent(generation);
         tokenStore.set(data.accessToken);
       });
@@ -3917,7 +3917,7 @@ export const coachService = {
           });
 
         // Vòng 4 / Phase D3 — raw fetch() bypasses the axios interceptor above (needs a
-        // streaming response body), so it used to do its own Preferences.get round-trip here.
+        // streaming response body), so it used to do its own storage round-trip here.
         let response = await sendStreamRequest(tokenStore.get());
         sessionGuard.assertCurrent(generation);
         if (controller.signal.aborted) return;
@@ -5171,15 +5171,6 @@ export const contractService = {
     return data;
   },
 
-  // E-sign endpoints
-  getESignStatus: async (contractId: string) => {
-    const { data } = await api.get(`/contracts/${contractId}/esign`);
-    return data;
-  },
-  resendESign: async (contractId: string) => {
-    const { data } = await api.post(`/contracts/${contractId}/esign/send`);
-    return data;
-  },
   getPdfUrl: (contractId: string) => `${API_URL}/contracts/${contractId}/pdf`,
   // Phase 4 — pay a PENDING_PAYMENT contract via wallet
   // Starts a gateway checkout; the response carries a redirectUrl, not a settled payment.

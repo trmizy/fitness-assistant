@@ -9,12 +9,11 @@ import React, {
 import { useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Preferences } from "@capacitor/preferences";
-import { App as CapacitorApp } from "@capacitor/app";
 import { User } from "../types";
 import { authService } from "../services/api";
 import { bootstrapSession, ensureFreshAccessToken } from "../services/session";
 import { sessionGuard } from "../services/sessionGuard";
+import { webStorage } from "../services/webStorage";
 import { onSessionExpired, takeSessionNotice } from "../services/sessionEvents";
 import { clearPendingAiState } from "../stores/pendingAiTasks";
 
@@ -127,38 +126,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   }, [navigate, queryClient]);
 
-  // Deep links (fitnessassistant://...) — currently unused by the payment flow, which works
-  // off the browser tab closing, but wired up so an external return lands in the right screen
-  // without reloading the app.
-  //
-  // SECURITY: whatever the link says is treated as a ROUTE, never as a fact. A link claiming
-  // "?success=true" proves nothing — anyone can open one. The result screen it lands on always
-  // asks the server (POST /me/payments/:id/sync) and only shows success if the server agrees.
-  useEffect(() => {
-    const listener = CapacitorApp.addListener("appUrlOpen", ({ url }) => {
-      try {
-        const parsed = new URL(url);
-        // With a custom scheme, the first path segment is parsed as the HOST:
-        // "fitnessassistant://client/payments/result" gives host "client" and pathname
-        // "/payments/result". Dropping the host would navigate to "/payments/result",
-        // which is not a route — the segment has to be put back.
-        const host = parsed.host ? `/${parsed.host}` : "";
-        const target = `${host}${parsed.pathname}${parsed.search}` || "/";
-        navigate(target.startsWith("/") ? target : `/${target}`, { replace: true });
-      } catch {
-        // A malformed link is not worth acting on at all.
-      }
-    });
-    return () => {
-      void listener.then((l) => l.remove());
-    };
-  }, [navigate]);
-
-  // An app resumed after hours in the background must not wait for its first request to
+  // A tab returning to the foreground after hours must not wait for its first request to
   // fail before noticing the access token died. Refresh up front, on the way back in.
   useEffect(() => {
-    const listener = CapacitorApp.addListener("appStateChange", ({ isActive }) => {
-      if (!isActive || !isAuthenticated) return;
+    const onVisibilityChange = () => {
+      if (document.hidden || !isAuthenticated) return;
       void (async () => {
         const generation = sessionGuard.current();
         const stillValid = await ensureFreshAccessToken();
@@ -173,10 +145,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           announceSessionNotice();
         }
       })();
-    });
-    return () => {
-      void listener.then((l) => l.remove());
     };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
   }, [isAuthenticated, queryClient]);
 
   // Money-flow plan 5.1: GYM_STAFF removed — gym owners operate everything themselves now.
@@ -243,7 +214,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     void queryClient.cancelQueries();
     queryClient.clear();
-    // Revokes the refresh token server-side, clears Preferences, then emits
+    // Revokes the refresh token server-side, clears stored tokens, then emits
     // "session expired" — the listener above turns that into a router navigation.
     await authService.logout();
     setIsAuth(false);
@@ -255,7 +226,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!user) return;
     const next = { ...user, ...updates };
     setUser(next);
-    await Preferences.set({ key: "user", value: JSON.stringify(next) });
+    await webStorage.set({ key: "user", value: JSON.stringify(next) });
   }, [user]);
 
   if (isInitializing) {

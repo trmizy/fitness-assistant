@@ -28,7 +28,7 @@ import { isWebPresentation } from "../../utils/webPresentation";
 import { QueryErrorNotice } from "../../components/ui/QueryErrorNotice";
 import { listFailed, QUERY_ERROR_TEXT } from "../../utils/queryErrorState";
 
-// WEB UI prototype: web gets the shared navigation patterns; the packaged Capacitor app keeps the previous markup.
+// WEB UI prototype: web gets the shared navigation patterns; the previous markup is only reachable via the DEV `?ui=legacy` preview.
 const WEB_UI = isWebPresentation();
 
 const SESSION_STATUS: Record<
@@ -132,7 +132,7 @@ const STATUS_CONFIG: Record<
   // Missing entirely before this fix — STATUS_CONFIG is typed Record<ContractStatus, ...>,
   // which should have made a missing key a compile error, but this project has no
   // tsconfig.json so `vite build` (esbuild) never actually type-checks it. A contract lands
-  // here as soon as the PT accepts (REQUIRE_CONTRACT_ESIGN=false skips e-sign straight to
+  // here as soon as the PT accepts (accepting goes straight to
   // PENDING_PAYMENT), so this crashed on every single Accept.
   PENDING_PAYMENT: {
     label: "Chờ thanh toán",

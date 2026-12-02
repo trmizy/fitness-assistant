@@ -3,8 +3,6 @@ import { useLocation, useNavigate, useOutlet } from "react-router";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useApp } from "../../../context/AppContext";
 import { useSettings } from "../../../context/SettingsContext";
-import { useNativeBackNavigation } from "../../../hooks/useNativeBackNavigation";
-import { useNativeStatusBar } from "../../../hooks/useNativeStatusBar";
 import { PageSkeleton } from "../PageSkeleton";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "../../ui/sheet";
 import { AdminSidebar } from "./AdminSidebar";
@@ -63,9 +61,6 @@ export function AdminShell() {
       navigate("/login", { state: { from: location.pathname + location.search } });
     }
   }, [isAuthenticated, navigate, location.pathname, location.search]);
-
-  useNativeBackNavigation();
-  useNativeStatusBar();
 
   if (!isAuthenticated) return null;
   return <AdminShellInner />;
