@@ -1,4 +1,4 @@
-import { normalizeAgentText } from "../services/fitness-agent-intent";
+import { normalizeAgentText, parseBudgetFromText } from "../services/fitness-agent-intent";
 import type { SlotParseResult } from "./types";
 
 /**
@@ -283,8 +283,12 @@ export function parseMinutes(raw: string): SlotParseResult<number> {
   return { ok: true, value };
 }
 
+// Same floor as fitness-agent-intent.ts (MONEY_MIN_VND): a bare small number ("2", "60") is a day count / minutes, never money.
+const BUDGET_MIN_VND = 10_000;
+const BUDGET_MAX_VND = 100_000_000;
+
 function validateBudgetVnd(value: number): SlotParseResult<number> {
-  if (!Number.isFinite(value) || value <= 0 || value > 100_000_000) {
+  if (!Number.isFinite(value) || value < BUDGET_MIN_VND || value > BUDGET_MAX_VND) {
     return { ok: false, reason: "out_of_range", clarifyingQuestion: "Ngân sách đó có vẻ chưa hợp lý — bạn nhập lại giúp mình nhé?" };
   }
   return { ok: true, value };
@@ -326,9 +330,15 @@ export function parseBudgetVnd(raw: string): SlotParseResult<number> {
     return validateBudgetVnd(Number(thousandsGrouped[1].replace(/[.,]/g, "")));
   }
 
-  const match = s.match(/(\d+(?:[.,]\d+)?)\s*(trieu|tr|m|million|k|nghin)?\b/);
-  if (!match) return { ok: false, reason: "no_number_found", clarifyingQuestion: "Ngân sách của bạn khoảng bao nhiêu (VD: 1.5 triệu)?" };
-  const unit = match[2] ?? "";
-  const value = Math.round(Number(match[1].replace(",", ".")) * (/^(trieu|tr|m|million)$/.test(unit) ? 1e6 : /^(k|nghin)$/.test(unit) ? 1000 : 1));
-  return validateBudgetVnd(value);
+  // A reply can carry several numbers ("Thứ 2, 4, 6, ngân sách 3 triệu"): the day numbers must never be read as the budget
+  // (the old "first number, unit optional" rule returned 2 VND for that sentence). Prefer what the sentence-level parser used
+  // by the intent extractor accepts: a number after "ngân sách / dưới / tối đa / khoảng ..." or one carrying a money unit.
+  const fromSentence = parseBudgetFromText(s);
+  if (fromSentence !== undefined) return validateBudgetVnd(fromSentence);
+
+  // Otherwise a bare number is a budget only when it is big enough to be money (the direct answer "1500000").
+  const numbers = [...s.matchAll(/(?<![\d.,])(\d+(?:[.,]\d+)?)(?![\d.,])/g)].map((m) => Number(m[1].replace(",", ".")));
+  if (numbers.length === 0) return { ok: false, reason: "no_number_found", clarifyingQuestion: "Ngân sách của bạn khoảng bao nhiêu (VD: 1.5 triệu)?" };
+  const bare = numbers.find((n) => Number.isFinite(n) && n >= BUDGET_MIN_VND && n <= BUDGET_MAX_VND);
+  return validateBudgetVnd(bare ?? numbers[0]);
 }

@@ -65,7 +65,8 @@ export function GoalCoherenceBanner({ className = "" }: { className?: string }) 
         if (data!.roadmapId && window.confirm("Kết thúc lộ trình đang chạy để tạo lại?\n\nLịch sử tập luyện, số đo và đánh giá vẫn được giữ. Các buổi tập sắp tới của lộ trình này sẽ bị huỷ.")) endRoadmap.mutate(data!.roadmapId);
         return;
       case "OPEN_PROFILE":
-        navigate("/client/profile");
+        // opens the profile in edit mode on the target-weight field (the field this conflict is about)
+        navigate("/client/profile?focus=targetWeight");
         return;
       case "OPEN_NUTRITION":
         navigate("/client/nutrition");

@@ -447,7 +447,9 @@ export function InBodyModule() {
         const dateToSave = reviewDate || new Date().toISOString().slice(0, 10);
         await createMutation.mutateAsync({
           ...extractedData,
-          date: new Date(dateToSave + "T00:00:00").toISOString(),
+          // UTC midnight of the chosen day: the backend stores date_only as the UTC day of `date`. A local
+          // midnight ("T00:00:00", no Z) became 17:00Z the day before in Vietnam, so a 30/11 slip saved as 29/11.
+          date: `${dateToSave}T00:00:00.000Z`,
         });
         setUploadStep("done");
       } catch {

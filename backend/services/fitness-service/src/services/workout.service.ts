@@ -76,13 +76,14 @@ async function resolveScheduleTrainingCycleId(
 
   if (activeCycle) {
     if (activePhase && activeCycle.roadmapPhaseId !== activePhase.id) {
-      throw { status: 409, message: "Active training cycle does not belong to the active roadmap phase" };
+      // shown as-is by the apps ("Chưa đồng bộ được: …"), so it is user-facing Vietnamese
+      throw { status: 409, message: "Chu kỳ tập hiện tại chưa thuộc giai đoạn đang chạy của lộ trình nên chưa lưu được lịch tập. Vui lòng báo hỗ trợ để đồng bộ lại." };
     }
     return activeCycle.id;
   }
 
   if (activePhase && !options.allowCreate) {
-    throw { status: 409, message: "Active roadmap phase requires an active training cycle before scheduling workouts" };
+    throw { status: 409, message: "Giai đoạn lộ trình đang chạy chưa có chu kỳ tập. Mở Lộ trình và bắt đầu chu kỳ trước khi lưu lịch tập." };
   }
   if (!options.allowCreate) return undefined;
 
