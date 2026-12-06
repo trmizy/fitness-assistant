@@ -106,6 +106,34 @@ async function domain<T>(identity: AgentIdentity, service: "user" | "fitness", m
   }
 }
 
+export type CatalogFoodHit = { id: string; name: string; nameEn?: string; calories: number; protein: number; carbs: number; fats: number };
+const catalogEnglishName = (f: CatalogFoodHit) => f.nameEn ?? f.name;
+
+/** The food-library row a chat food mention resolves to. Reads the USDA English name (`nameEn`, or `name` from an older
+ * fitness that has no translated names) — see searchFood. */
+export function pickCatalogFood<T extends CatalogFoodHit>(foods: T[], term: string): T | null {
+  if (!foods.length) return null;
+  const normalized = term.trim().toLowerCase();
+  const exact = foods.find(f => catalogEnglishName(f).trim().toLowerCase() === normalized);
+  if (exact) return exact;
+  // Confirmed live: shortest-name-wins (the exercise-catalog heuristic)
+  // backfires for food — USDA entries like "..., NS as to cooking
+  // method, ..." (NS = Not Specified) are the semantically neutral,
+  // no-strong-assumption pick for an unspecified real dish, but they're
+  // LONGER strings than an unrelated, much more specific variant
+  // ("tenders, breaded, uncooked" for a plain "ức gà luộc" query — a
+  // raw breaded cutlet is a materially different food from boiled
+  // chicken breast). Prefer "NS as to cooking method" when present.
+  // A plain ingredient must not resolve to a prepared/composite product: "cà chua" picked "Soup, tomato" (user test on AWS,
+  // 2026-11-09) because it is the shortest name. Composite rows are kept only when the user's own words ask for that kind of dish.
+  const COMPOSITE = /\b(soup|sauce|juice|drink|beverage|pie|cake|cookie|candy|pudding|dressing|dip|chips|baby food|babyfood|frozen|dinner|sandwich|pizza|casserole|salad|cereal|bar|spread|paste|ketchup|puree|smoothie|shake)\b/i;
+  const WANTS_COMPOSITE = /(canh|súp|soup|nước|sốt|xốt|bánh|kẹo|kem|sinh tố|salad|gỏi|pizza|sandwich|ngũ cốc|mứt|tương)/i;
+  const plain = WANTS_COMPOSITE.test(term) ? foods : foods.filter(f => !COMPOSITE.test(catalogEnglishName(f)));
+  const pool = plain.length ? plain : foods;
+  const unspecified = pool.find(f => /ns as to cooking method/i.test(catalogEnglishName(f)));
+  return unspecified ?? [...pool].sort((a, b) => catalogEnglishName(a).length - catalogEnglishName(b).length)[0];
+}
+
 export const fitnessAgentTools = {
   async getUserFitnessContext(identity: AgentIdentity) {
     try {
@@ -234,31 +262,14 @@ export const fitnessAgentTools = {
   // "ghi lại tôi vừa ăn X" — grounds the logged calories/macros in the real
   // Food catalog (same public search the Food Library page uses) instead
   // of ever letting an LLM invent a nutrition number for a logged meal.
-  async searchFood(identity: AgentIdentity, name: string): Promise<{ id: string; name: string; calories: number; protein: number; carbs: number; fats: number } | null> {
-    const search = async (term: string) => domain(identity, "fitness", "GET", `/food/search?q=${encodeURIComponent(term)}`, undefined,
-      z.array(z.object({ id: z.string(), name: z.string(), calories: z.number(), protein: z.number(), carbs: z.number(), fats: z.number() }).passthrough()));
-    const pick = (foods: { id: string; name: string; calories: number; protein: number; carbs: number; fats: number }[], term: string) => {
-      if (!foods.length) return null;
-      const normalized = term.trim().toLowerCase();
-      const exact = foods.find(f => f.name.trim().toLowerCase() === normalized);
-      if (exact) return exact;
-      // Confirmed live: shortest-name-wins (the exercise-catalog heuristic)
-      // backfires for food — USDA entries like "..., NS as to cooking
-      // method, ..." (NS = Not Specified) are the semantically neutral,
-      // no-strong-assumption pick for an unspecified real dish, but they're
-      // LONGER strings than an unrelated, much more specific variant
-      // ("tenders, breaded, uncooked" for a plain "ức gà luộc" query — a
-      // raw breaded cutlet is a materially different food from boiled
-      // chicken breast). Prefer "NS as to cooking method" when present.
-      // A plain ingredient must not resolve to a prepared/composite product: "cà chua" picked "Soup, tomato" (user test on AWS,
-      // 2026-11-09) because it is the shortest name. Composite rows are kept only when the user's own words ask for that kind of dish.
-      const COMPOSITE = /\b(soup|sauce|juice|drink|beverage|pie|cake|cookie|candy|pudding|dressing|dip|chips|baby food|babyfood|frozen|dinner|sandwich|pizza|casserole|salad|cereal|bar|spread|paste|ketchup|puree|smoothie|shake)\b/i;
-      const WANTS_COMPOSITE = /(canh|súp|soup|nước|sốt|xốt|bánh|kẹo|kem|sinh tố|salad|gỏi|pizza|sandwich|ngũ cốc|mứt|tương)/i;
-      const plain = WANTS_COMPOSITE.test(term) ? foods : foods.filter(f => !COMPOSITE.test(f.name));
-      const pool = plain.length ? plain : foods;
-      const unspecified = pool.find(f => /ns as to cooking method/i.test(f.name));
-      return unspecified ?? [...pool].sort((a, b) => a.name.length - b.name.length)[0];
-    };
+  // `name` is what users see (Vietnamese once fitness has translated names); `nameEn` is the USDA English name. Every
+  // matching rule below reads the English name: on AWS DEV (2026-12-06) matching the translated name sent "phở bò" to
+  // no match and "ức gà luộc" to a chicken sandwich. `match=en` keeps fitness to the English-name/alias rows these rules
+  // were written for (an older fitness ignores it and returns English names only, which this reads the same way).
+  async searchFood(identity: AgentIdentity, name: string): Promise<CatalogFoodHit | null> {
+    const search = async (term: string) => domain(identity, "fitness", "GET", `/food/search?q=${encodeURIComponent(term)}&match=en`, undefined,
+      z.array(z.object({ id: z.string(), name: z.string(), nameEn: z.string().optional(), calories: z.number(), protein: z.number(), carbs: z.number(), fats: z.number() }).passthrough()));
+    const pick = pickCatalogFood;
     const trimmed = name.trim();
     let foods = await search(trimmed);
     if (foods.length) return pick(foods, trimmed);

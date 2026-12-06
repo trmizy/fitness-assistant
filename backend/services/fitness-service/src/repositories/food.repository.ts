@@ -2,18 +2,22 @@ import { prisma } from "./prisma";
 import { normalizeVietnamese } from "../utils/normalizeVietnamese";
 
 export const foodRepository = {
-  searchByName: async (query: string, limit = 20) => {
+  /**
+   * English name + curated aliases, alphabetical by the English name — the result set every caller (AI Coach food
+   * grounding, suggestion/substitution engines) was built on. `vietnamese: true` (the user-facing search only) APPENDS
+   * rows whose translated name matches, after those and only into the slots left. Mixing them in, or ordering by the
+   * translated name, pushed the curated alias row out of the top 20 on AWS DEV (2026-12-06): "ức gà" matched hundreds
+   * of translated names and the AI Coach proposed logging a chicken sandwich for "ức gà luộc".
+   */
+  searchByName: async (query: string, limit = 20, options: { vietnamese?: boolean } = {}) => {
     const q = query.trim();
     if (q.length < 2) return [];
     const normalized = normalizeVietnamese(q);
 
-    return prisma.food.findMany({
+    const primary = await prisma.food.findMany({
       where: {
         OR: [
           { name: { contains: q, mode: "insensitive" } },
-          // Vietnamese display name (foods-name-vi-seed): accented and unaccented spellings both match.
-          { nameVi: { contains: q, mode: "insensitive" } },
-          { nameViNormalized: { contains: normalized, mode: "insensitive" } },
           {
             aliases: {
               some: {
@@ -32,8 +36,22 @@ export const foodRepository = {
         ],
       },
       take: limit,
+      orderBy: { name: "asc" },
+    });
+    if (!options.vietnamese || primary.length >= limit) return primary;
+    const extra = await prisma.food.findMany({
+      where: {
+        id: { notIn: primary.map((f) => f.id) },
+        // Vietnamese display name (foods-name-vi-seed): accented and unaccented spellings both match.
+        OR: [
+          { nameVi: { contains: q, mode: "insensitive" } },
+          { nameViNormalized: { contains: normalized, mode: "insensitive" } },
+        ],
+      },
+      take: limit - primary.length,
       orderBy: [{ nameVi: "asc" }, { name: "asc" }],
     });
+    return [...primary, ...extra];
   },
 
   updateImageUrl: (id: string, imageUrl: string) =>

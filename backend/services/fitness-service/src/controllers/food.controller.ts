@@ -8,7 +8,7 @@ export const foodController = {
       res.status(400).json({ error: "query param q is required" });
       return;
     }
-    const foods = await foodService.search(q);
+    const foods = await foodService.search(q, { match: req.query.match === "en" ? "en" : undefined });
     res.json(foods);
     return;
   },

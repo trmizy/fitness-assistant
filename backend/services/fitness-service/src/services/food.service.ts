@@ -19,8 +19,10 @@ async function fetchPexelsImage(foodName: string): Promise<string | null> {
 }
 
 export const foodService = {
-  async search(query: string) {
-    const foods = await foodRepository.searchByName(query, 20);
+  // `match: "en"` = the AI Coach's food grounding: only the English-name/alias rows its matching rules were written for
+  // (see foodRepository.searchByName). Names are still returned localized, with the English one as `nameEn`.
+  async search(query: string, options: { match?: "en" } = {}) {
+    const foods = await foodRepository.searchByName(query, 20, { vietnamese: options.match !== "en" });
 
     const missing = foods.filter((f) => !f.imageUrl).slice(0, 5);
     await Promise.all(

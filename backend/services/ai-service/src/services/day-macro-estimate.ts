@@ -220,7 +220,7 @@ async function matchFood(identity: AgentIdentity, mention: string, curated: Cata
   if (dish) {
     try {
       const found = await fitnessAgentTools.searchFood(identity, dish.usdaName);
-      if (found && found.name.toLowerCase() === dish.usdaName.toLowerCase()) return { food: { id: found.id, name: found.name, displayName: dish.display, per100g: per100(found) }, match: "dish" };
+      if (found && (found.nameEn ?? found.name).toLowerCase() === dish.usdaName.toLowerCase()) return { food: { id: found.id, name: found.name, displayName: dish.display, per100g: per100(found) }, match: "dish" };
     } catch { /* fall through */ }
   }
   const c = curatedMatch(mention, curated);
