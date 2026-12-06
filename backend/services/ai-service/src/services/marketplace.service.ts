@@ -191,6 +191,15 @@ async function runModerationAnalysis(publishedPlanId: string, publisherId: strin
   }
 }
 
+/**
+ * Lọc dòng version cho người xem. Hàng từ truy vấn đệ quy là snake_case (moderation_status), hàng từ Prisma là camelCase
+ * (moderationStatus): đọc được cả hai. Người xem không phải chủ/ADMIN chỉ thấy version đã APPROVED.
+ */
+export function filterVersionHistory<T extends { moderation_status?: string; moderationStatus?: string }>(rows: T[], seesAll: boolean): T[] {
+  if (seesAll) return rows;
+  return rows.filter((r) => (r.moderation_status ?? r.moderationStatus) === "APPROVED");
+}
+
 export const marketplaceService = {
   // Đăng plan lên marketplace. Điều kiện: plan là của chính user, đã COMPLETED, lịch có bài tập mọi ngày, chưa có
   // listing còn hiệu lực cho plan này, và chính user đã hoàn thành một training cycle trên plan. Kết quả là listing
@@ -641,16 +650,17 @@ export const marketplaceService = {
     return created;
   },
 
-  // Lịch sử version của một listing. Không kiểm quyền sở hữu hay trạng thái: bất kỳ người dùng đã đăng nhập nào có id
-  // listing cũng xem được.
-  async listVersionHistory(publishedPlanId: string) {
+  // Lịch sử version của một listing. Chủ listing (publisher) và ADMIN thấy toàn bộ dòng version kể cả bản đang chờ duyệt / bị từ chối;
+  // người dùng khác chỉ thấy các version đã APPROVED (những gì trang chi tiết công khai vốn đã cho xem), và một listing chưa APPROVED
+  // trả 404 y như id không tồn tại để không dò được id.
+  async listVersionHistory(publishedPlanId: string, viewer: { userId: string; role?: string }) {
     // Đi ngược theo previousVersionId để dựng chuỗi đầy đủ, rồi thêm version mới hơn trỏ về listing này
     // (để thấy cả dòng version dù đang cầm id của version nào).
-    const all = await prisma.publishedPlan.findMany({
-      where: { OR: [{ id: publishedPlanId }] },
-    });
-    const anchor = all[0];
-    if (!anchor) throw new ApiError("PUBLISHED_PLAN_NOT_FOUND", "Listing not found", 404);
+    const anchor = await prisma.publishedPlan.findUnique({ where: { id: publishedPlanId } });
+    const seesAll = !!anchor && (anchor.publisherId === viewer.userId || viewer.role === "ADMIN");
+    if (!anchor || (!seesAll && anchor.moderationStatus !== "APPROVED")) {
+      throw new ApiError("PUBLISHED_PLAN_NOT_FOUND", "Listing not found", 404);
+    }
 
     const chain = await prisma.$queryRawUnsafe<any[]>(
       `WITH RECURSIVE lineage AS (
@@ -665,7 +675,7 @@ export const marketplaceService = {
       where: { previousVersionId: publishedPlanId },
       select: { id: true, version: true, title: true, moderationStatus: true, changelog: true, improvementReason: true, createdAt: true },
     });
-    return [...chain, ...newer];
+    return filterVersionHistory([...chain, ...newer], seesAll);
   },
 
   // Phase 8: adopt, nhập plan của listing vào lịch tập của chính người dùng qua fitness-service. Listing có gói

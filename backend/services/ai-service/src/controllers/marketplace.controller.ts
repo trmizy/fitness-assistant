@@ -196,7 +196,10 @@ export const marketplaceController = {
 
   async getVersionHistory(req: Request, res: Response, next: NextFunction) {
     try {
-      const history = await marketplaceService.listVersionHistory(req.params.id);
+      const history = await marketplaceService.listVersionHistory(req.params.id, {
+        userId: req.context.userId,
+        role: req.context.role,
+      });
       res.json(formatSuccessResponse(history));
     } catch (error) {
       next(error);

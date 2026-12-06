@@ -109,10 +109,35 @@ test("listVersionHistory: returns the full lineage in version order", async () =
   const { plan, listing: v1 } = await seedApprovedListing(publisherId);
   const v2 = await marketplaceService.republishVersion(publisherId, v1.id, { sourcePlanId: plan.id, changelog: "v2" });
 
-  const history = await marketplaceService.listVersionHistory(v1.id);
+  const history = await marketplaceService.listVersionHistory(v1.id, { userId: publisherId });
   const versions = history.map((h: any) => h.version).sort((a: number, b: number) => a - b);
   assert.deepEqual(versions, [1, 2]);
   assert.ok(history.some((h: any) => h.id === v2.id));
+
+  // B6: a stranger only sees the APPROVED versions (v2 is SUBMITTED); an ADMIN sees everything
+  const stranger = await marketplaceService.listVersionHistory(v1.id, { userId: `stranger-${randomUUID()}` });
+  assert.deepEqual(stranger.map((h: any) => h.version), [1]);
+  const admin = await marketplaceService.listVersionHistory(v1.id, { userId: `admin-${randomUUID()}`, role: "ADMIN" });
+  assert.equal(admin.length, 2);
+});
+
+test("listVersionHistory: a listing that is not APPROVED is 404 for a stranger, same as an unknown id", async () => {
+  const publisherId = `pub-${randomUUID()}`;
+  const plan = await seedCompletedPlan(publisherId);
+  const pending = await prisma.publishedPlan.create({
+    data: { sourcePlanId: plan.id, publisherId, title: "Pending listing", goal: "MUSCLE_GAIN", moderationStatus: "SUBMITTED" },
+  });
+  const status = async (id: string, userId: string) => {
+    try {
+      await marketplaceService.listVersionHistory(id, { userId });
+      return 200;
+    } catch (err: any) {
+      return err.statusCode ?? err.status;
+    }
+  };
+  assert.equal(await status(pending.id, `stranger-${randomUUID()}`), 404);
+  assert.equal(await status(randomUUID(), `stranger-${randomUUID()}`), 404);
+  assert.equal(await status(pending.id, publisherId), 200);
 });
 
 // ── Adopt — access control ───────────────────────────────────────────────────
