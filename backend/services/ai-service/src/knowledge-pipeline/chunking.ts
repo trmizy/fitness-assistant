@@ -1,19 +1,20 @@
+// Cắt văn bản bài báo/tài liệu thành các đoạn (chunk) có chồng lấn để nhúng vector vào kho RAG.
 export type TextChunk = {
   text: string;
   tokenCount: number;
 };
 
+// Ước lượng token thô: số từ x 1.25 (không dùng tokenizer thật, chỉ để thống kê/giới hạn kích thước).
 function estimateTokens(text: string): number {
   return Math.ceil(text.trim().split(/\s+/).filter(Boolean).length * 1.25);
 }
 
-/** Real bug found live in the `fitness_evidence` Qdrant collection: the
- * overlap rollback below (`end - overlapChars`) is a raw character offset,
- * not word-boundary-aware, so a chunk after the first could start mid-word
- * (confirmed: a real chunk started "e RT program..." — the tail of
- * "describe" got split off). The end-of-chunk sentence-boundary search
- * already handles chunk *endings* correctly; this only needed to also
- * apply to where the *next* chunk's overlap window starts. */
+/** Lỗi thật từng gặp trên collection `fitness_evidence` của Qdrant: điểm lùi
+ * overlap bên dưới (`end - overlapChars`) là offset ký tự thô, không biết ranh
+ * giới từ, nên chunk thứ 2 trở đi có thể bắt đầu giữa một từ (đã xác nhận: có
+ * chunk bắt đầu bằng "e RT program..." - phần đuôi của "describe" bị cắt mất).
+ * Phần tìm ranh giới câu ở cuối chunk đã xử lý đúng điểm kết thúc; hàm này chỉ
+ * bổ sung cho điểm bắt đầu của cửa sổ overlap của chunk kế tiếp. */
 function snapForwardToWordBoundary(text: string, index: number): number {
   if (index <= 0 || index >= text.length) return index;
   if (text[index - 1] === " ") return index; // already at a boundary
@@ -21,6 +22,9 @@ function snapForwardToWordBoundary(text: string, index: number): number {
   return nextSpace === -1 ? text.length : nextSpace + 1;
 }
 
+// Mặc định mỗi chunk ~1200 ký tự, chồng lấn 160 ký tự để câu nằm giữa hai chunk không mất ngữ cảnh.
+// Cắt tại ". " / "; " / ": " cuối cùng trong cửa sổ, nhưng chỉ khi điểm đó nằm sau 55% cửa sổ
+// (tránh chunk quá ngắn). Chunk <= 80 ký tự bị bỏ vì quá ít thông tin để truy hồi.
 export function chunkText(
   text: string,
   chunkChars = 1200,

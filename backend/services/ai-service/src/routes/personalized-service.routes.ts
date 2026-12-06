@@ -6,8 +6,9 @@ const router = Router();
 
 router.use(requireAuth);
 
-// NOTE: named routes must be declared BEFORE /:id to avoid route shadowing
-// (same convention as marketplace.routes.ts).
+// Lưu ý: route có tên cố định phải khai báo TRƯỚC /:id để không bị route động che
+// (cùng quy ước với marketplace.routes.ts). Danh tính và quyền buyer/seller/admin được kiểm trong service,
+// không ở tầng route.
 router.get("/services/mine", c.listMyServices);
 router.get("/services", c.browseServices);
 router.post("/services", c.createService);

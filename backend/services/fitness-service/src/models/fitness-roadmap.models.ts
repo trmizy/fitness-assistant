@@ -1,3 +1,4 @@
+// Schema zod validate request cho FitnessRoadmap / RoadmapPhase và các endpoint wizard (chẩn đoán, dự báo). userId không bao giờ nằm trong body.
 import { z } from "zod";
 
 export const RoadmapPhaseTypeSchema = z.enum([
@@ -59,9 +60,8 @@ export const activatePhaseSchema = z.object({
 export const addRoadmapPhaseSchema = createRoadmapPhaseSchema;
 export const activateRoadmapSchema = activatePhaseSchema;
 
-// Rebuild proposal phases are identical to a normal planned phase except
-// phaseIndex is always server-assigned during rebuild (continuing from the
-// roadmap's current max index), never caller-supplied.
+// Các phase trong đề xuất rebuild giống hệt phase planned thường, trừ việc phaseIndex luôn do
+// server gán khi rebuild (tiếp nối từ index lớn nhất hiện có của roadmap), không bao giờ do caller truyền.
 export const rebuildPhaseProposalSchema = createRoadmapPhaseSchema.omit({ phaseIndex: true });
 
 export const applyRoadmapRebuildSchema = z.object({
@@ -69,19 +69,18 @@ export const applyRoadmapRebuildSchema = z.object({
   phases: z.array(rebuildPhaseProposalSchema).min(1).max(24).optional(),
 });
 
-// FitnessRoadmap AI Draft generation (Phase B) — request body for
-// POST /fitness-roadmaps/ai-draft. userId always comes from req.user!.id,
-// never from this body. See docs/FITNESS_ROADMAP_AI_DRAFT_DESIGN.md.
+// FitnessRoadmap AI Draft generation (Phase B) — body request cho
+// POST /fitness-roadmaps/ai-draft. userId luôn lấy từ req.user!.id,
+// không bao giờ từ body này. Xem docs/FITNESS_ROADMAP_AI_DRAFT_DESIGN.md.
 export const generateAiRoadmapDraftSchema = z.object({
   goalType: z.string().min(1).max(100),
   timeframeWeeks: z.number().int().min(1).max(104).optional(),
   plannedStartAt: z.string().datetime().or(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).optional(),
   constraints: z.array(z.string().max(200)).max(20).optional(),
-  // Already-analyzed, already-validated output of the existing
-  // POST /ai/agent/goal-image endpoint (fitness-goal-vision.service.ts) —
-  // this route never calls vision itself, only accepts an attributes object
-  // the client obtained earlier. Purely a style-emphasis signal (Phase D
-  // hook), never a body-composition source of truth.
+  // Đầu ra đã phân tích, đã validate của endpoint POST /ai/agent/goal-image có sẵn
+  // (fitness-goal-vision.service.ts) — route này không bao giờ tự gọi vision, chỉ nhận một
+  // object thuộc tính mà client đã lấy trước đó. Thuần là tín hiệu nhấn phong cách
+  // (hook Phase D), không bao giờ là nguồn sự thật về thành phần cơ thể.
   goalVisualAttributes: z
     .object({
       muscularity: z.enum(["LOW", "MODERATE", "HIGH"]).nullable(),
@@ -90,56 +89,52 @@ export const generateAiRoadmapDraftSchema = z.object({
     })
     .strict()
     .optional(),
-  // Gymini Guided Roadmap Creation additions (design doc §15) — optional,
-  // wizard-sourced target details the AI draft prompt can use to phrase a
-  // more specific summary/reasoning. Never required, never overrides the
-  // deterministic phase-type fallback logic (mapGoalTypeToFallbackPhaseType
-  // still keys off goalType alone), and never a second source of truth for
-  // the actual numeric targets an accepted roadmap would store.
+  // Bổ sung của Gymini Guided Roadmap Creation (design doc §15) — tùy chọn, chi tiết mục
+  // tiêu từ wizard mà prompt bản nháp AI có thể dùng để diễn đạt tóm tắt/lý lẽ cụ thể hơn. Không
+  // bao giờ bắt buộc, không bao giờ ghi đè logic phase-type dự phòng tất định
+  // (mapGoalTypeToFallbackPhaseType vẫn chỉ dựa vào goalType), và không bao giờ là nguồn sự thật
+  // thứ hai cho các mục tiêu số thật mà một roadmap được chấp nhận sẽ lưu.
   targetWeightKg: z.number().min(20).max(400).optional(),
   targetBodyFatPercent: z.number().min(3).max(70).optional(),
   trainingDaysPerWeek: z.number().int().min(0).max(7).optional(),
 });
 
-// Gymini Guided Roadmap Creation — POST /fitness-roadmaps/diagnosis body.
-// Read-only, zero DB write, zero AI call (docs/GYMINI_GUIDED_ROADMAP_CREATION_DESIGN.md
-// §15). Every field is an OPTIONAL override of the caller's stored
-// user-service profile/InBody values — the wizard lets a user tweak a
-// number before committing it to their profile, but the diagnosis screen
-// must still work with nothing supplied at all (falls back entirely to
-// stored data, or explicit "Không đủ dữ liệu" when neither exists).
+// Gymini Guided Roadmap Creation — body POST /fitness-roadmaps/diagnosis.
+// Chỉ đọc, không ghi DB, không gọi AI (docs/GYMINI_GUIDED_ROADMAP_CREATION_DESIGN.md
+// §15). Mọi field là ghi đè TÙY CHỌN lên giá trị profile/InBody đã lưu ở user-service của
+// người gọi — wizard cho người dùng chỉnh một con số trước khi cam kết vào profile, nhưng
+// màn chẩn đoán vẫn phải chạy khi không cung cấp gì (rơi hoàn toàn về dữ liệu đã lưu,
+// hoặc "Không đủ dữ liệu" tường minh khi cả hai đều không có).
 export const fitnessDiagnosisInputSchema = z.object({
   weightKg: z.number().min(20).max(400).optional(),
   heightCm: z.number().min(100).max(250).optional(),
   age: z.number().int().min(13).max(100).optional(),
   gender: z.enum(["MALE", "FEMALE", "OTHER"]).optional(),
   bodyFatPct: z.number().min(3).max(70).optional(),
-  // Provenance of bodyFatPct — purely informational (echoed back, and used
-  // to prefer an explicit InBody override over a rough manual/visual
-  // estimate when both happen to be present); never changes the math.
+  // Nguồn gốc của bodyFatPct — thuần thông tin (được trả lại, và dùng để ưu tiên một
+  // ghi đè InBody tường minh hơn một ước lượng thủ công/bằng mắt thô khi có cả hai); không
+  // bao giờ đổi phép toán.
   bodyFatMethod: z.enum(["manual", "visual_reference", "inbody"]).optional(),
   activityLevel: z
     .enum(["SEDENTARY", "LIGHTLY_ACTIVE", "MODERATELY_ACTIVE", "VERY_ACTIVE", "EXTREMELY_ACTIVE"])
     .optional(),
   trainingDaysPerWeek: z.number().int().min(0).max(7).optional(),
   dailyGoalSteps: z.number().int().min(0).max(50_000).optional(),
-  // Goal-neutral for the energy breakdown itself (see
-  // fitness-diagnosis.engine.ts's computeEnergyBreakdown, always called
-  // with goal="MAINTENANCE"), but still accepted here since the reasoning
-  // text and target-realism check ARE goal-aware.
+  // Trung tính theo mục tiêu cho chính phần phân rã năng lượng (xem
+  // computeEnergyBreakdown của fitness-diagnosis.engine.ts, luôn gọi với goal="MAINTENANCE"),
+  // nhưng vẫn được chấp nhận ở đây vì văn bản lý lẽ và kiểm tra tính thực tế của mục tiêu CÓ biết mục tiêu.
   goal: z.enum(["WEIGHT_LOSS", "MUSCLE_GAIN", "MAINTENANCE", "ATHLETIC_PERFORMANCE"]).optional(),
   targetWeightKg: z.number().min(20).max(400).optional(),
   targetBodyFatPercent: z.number().min(3).max(70).optional(),
   timeframeWeeks: z.number().int().min(1).max(104).optional(),
 });
 
-// Gymini Roadmap Projection & Strategy Report Hardening — POST
-// /fitness-roadmaps/projection body. Read-only, zero DB write, zero AI
-// call (docs/GYMINI_ROADMAP_PROJECTION_HARDENING_DESIGN.md §13). Current-
-// state fields are the same optional overrides fitnessDiagnosisInputSchema
-// accepts; `phases` is the AI draft's (pre-Save) or a persisted
-// RoadmapPhase[]'s phase sequence — .passthrough() so either shape
-// validates without stripping the fields this route doesn't need.
+// Gymini Roadmap Projection & Strategy Report Hardening — body POST
+// /fitness-roadmaps/projection. Chỉ đọc, không ghi DB, không gọi AI
+// (docs/GYMINI_ROADMAP_PROJECTION_HARDENING_DESIGN.md §13). Các field trạng thái hiện
+// tại là cùng các ghi đè tùy chọn mà fitnessDiagnosisInputSchema chấp nhận; `phases` là chuỗi
+// phase của bản nháp AI (trước khi lưu) hoặc một RoadmapPhase[] đã lưu — .passthrough()
+// để cả hai dạng đều validate được mà không bỏ các field mà route này không cần.
 export const roadmapPhaseForecastPhaseInputSchema = z
   .object({
     phaseIndex: z.number().int().min(1),
@@ -163,10 +158,9 @@ export const roadmapPhaseForecastInputSchema = z.object({
   phases: z.array(roadmapPhaseForecastPhaseInputSchema).min(1).max(24),
 });
 
-// Accepting an AI (or, structurally identically, a future PT-edited) draft
-// re-uses createFitnessRoadmapSchema's exact phase shape — the accept step
-// is deliberately just "create a roadmap," attributed to createdByRole=AI
-// server-side, never caller-supplied.
+// Chấp nhận một bản nháp AI (hoặc, cùng cấu trúc, một bản nháp do PT sửa sau này) dùng lại
+// đúng hình dạng phase của createFitnessRoadmapSchema — bước accept cố ý chỉ là "tạo một
+// roadmap", gắn createdByRole=AI ở phía server, không bao giờ do caller truyền.
 export const acceptAiRoadmapDraftSchema = createFitnessRoadmapSchema.extend({
   sourceAssessmentId: z.string().min(1).optional(),
 });

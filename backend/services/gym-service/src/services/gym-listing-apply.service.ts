@@ -1,16 +1,16 @@
 /**
- * Branch listing management - the apply transaction and the ADMIN side (plan §1 B8-B10, B22, §3, §12.3, §12.4).
+ * Quản lý tin đăng chi nhánh — transaction apply và phía ADMIN (plan §1 B8-B10, B22, §3, §12.3, §12.4).
  *
- * `applyGymListingRevisionTx` is the ONE place that writes the public side of a branch's listing: the description,
- * the `gym_amenities` set (then the `gyms.facilities` mirror through syncFacilitiesMirrorTx), and the photos. It runs
- * inside the caller's transaction, after taking row locks on the branch and its photos, so every apply for one branch
- * is serial and the photo / cover / sort_order rules (B5, B6) hold.
+ * `applyGymListingRevisionTx` là NƠI DUY NHẤT ghi phần công khai của tin đăng chi nhánh: description, bộ
+ * `gym_amenities` (rồi bản phản chiếu `gyms.facilities` qua syncFacilitiesMirrorTx), và ảnh. Nó chạy trong transaction
+ * của caller, sau khi khóa dòng chi nhánh và các dòng ảnh của nó, nên mọi lần apply cho một chi nhánh đều tuần tự và
+ * các quy tắc ảnh / bìa / sort_order (B5, B6) luôn đúng.
  *
- * LOCK ORDER, everywhere: open revision row -> gym row -> photo rows. The amenity-decision flow (gym-amenity-catalog
- * .service.ts) also takes revisions before gyms, and the photo delete takes the revision before the photo, so two
- * of these can never wait for each other in a cycle.
+ * THỨ TỰ KHÓA, ở mọi nơi: dòng revision đang mở -> dòng gym -> dòng ảnh. Luồng quyết định tiện ích
+ * (gym-amenity-catalog.service.ts) cũng khóa revision trước gym, và việc xóa ảnh khóa revision trước ảnh, nên hai thao
+ * tác này không bao giờ chờ nhau thành vòng (deadlock).
  *
- * Every write to `gyms` happens in a transaction that declared itself an event-aware writer (withCompatWriter).
+ * Mọi lần ghi `gyms` đều diễn ra trong transaction đã tự khai là writer có ghi sự kiện (withCompatWriter).
  */
 import { Prisma } from '../generated/prisma';
 import { prisma } from '../repositories/prisma';
@@ -53,13 +53,13 @@ export interface PreviousSnapshot {
 
 const gymLabel = (g: { name: string; approvedName: string | null }) => g.approvedName ?? g.name;
 
-/** Locks the branch's open revision (if any) FIRST - the lock order that keeps every listing path deadlock-free. */
+/** Khóa revision đang mở của chi nhánh (nếu có) TRƯỚC TIÊN — thứ tự khóa giữ mọi đường tin đăng không deadlock. */
 async function lockOpenRevision(tx: Db, gymId: string) {
   return tx.$queryRaw<{ id: string; status: string }[]>(Prisma.sql`
     SELECT id, status::text AS status FROM gym_listing_revisions WHERE gym_id = ${gymId} AND status IN ('DRAFT','PENDING') ORDER BY id FOR UPDATE`);
 }
 
-// ═══ the apply transaction ═════════════════════════════════════════════════════════════════════
+// ═══ Transaction apply ═══
 
 export interface ApplyArgs {
   gymId: string;
@@ -67,13 +67,13 @@ export interface ApplyArgs {
   actorUserId: string;
   source: 'OWNER' | 'ADMIN_DIRECT';
   reason?: string | null;
-  /** DISABLED amenities that may stay because they already are on the branch (a direct edit that does not touch them). */
+  /** Tiện ích DISABLED được phép ở lại vì chi nhánh đã có sẵn (một lần sửa trực tiếp không đụng tới chúng). */
   tolerateDisabledIds?: ReadonlySet<string>;
   /**
-   * Performs the revision's own state change, INSIDE this transaction and after the previous public state has been
-   * captured: for an approval it is the conditional UPDATE PENDING -> APPROVED (0 rows = somebody decided first),
-   * for an admin edit it is the INSERT of the APPROVED ADMIN_DIRECT revision. `previous_snapshot` has to go in with
-   * that write - once the row is APPROVED the immutability trigger forbids touching it again.
+   * Thực hiện thay đổi trạng thái của chính revision, TRONG transaction này và sau khi trạng thái công khai trước đó đã
+   * được chụp: với duyệt là UPDATE có điều kiện PENDING -> APPROVED (0 dòng = có người quyết trước), với admin sửa là
+   * INSERT revision ADMIN_DIRECT đã APPROVED. `previous_snapshot` phải đi cùng lần ghi đó — khi dòng đã APPROVED thì
+   * trigger bất biến cấm đụng lại.
    */
   close: (ctx: { previousSnapshot: PreviousSnapshot }) => Promise<{ id: string }>;
 }
@@ -82,7 +82,7 @@ export interface ApplyResult {
   revisionId: string;
   listingVersion: number;
   changes: FieldChange[];
-  /** Photos that stopped being public in this apply (their files stay for 90 days, unless purged). */
+  /** Ảnh không còn công khai trong lần apply này (tệp của chúng giữ 90 ngày, trừ khi bị xóa hẳn). */
   retiredPhotos: Array<{ id: string; s3Key: string | null }>;
 }
 
@@ -90,13 +90,13 @@ export async function applyGymListingRevisionTx(tx: Db, args: ApplyArgs): Promis
   const { gymId, actorUserId } = args;
   await withCompatWriter(tx);
 
-  // 1. locks: the branch first (the caller already holds the open revision), then every live photo row, in id order
+  // 1. khóa: chi nhánh trước (caller đã giữ revision đang mở), rồi mọi dòng ảnh còn sống, theo thứ tự id
   const locked = await lockGym(tx, gymId);
   await tx.$queryRaw(Prisma.sql`SELECT id FROM gym_photos WHERE gym_id = ${gymId} AND status IN ('STAGED','PUBLISHED') ORDER BY id FOR UPDATE`);
 
-  // 2. what is public right now (read AFTER the locks), and the payload checked against exactly that state
+  // 2. thứ đang công khai ngay lúc này (đọc SAU khi khóa), và payload được kiểm đúng theo trạng thái đó
   const published = await loadPublished(tx, gymId);
-  // a revision can only be applied to a branch that still has a listing to revise (it may have been closed for good meanwhile)
+  // revision chỉ apply được cho chi nhánh vẫn còn tin đăng để sửa (có thể trong lúc đó đã bị đóng vĩnh viễn)
   assertListingAvailable(published.gym);
   let payload: GymListingPayload;
   try {
@@ -107,7 +107,7 @@ export async function applyGymListingRevisionTx(tx: Db, args: ApplyArgs): Promis
     }
     throw e;
   }
-  // every listing keeps at least one amenity (proposals have been resolved into catalogue ids by now)
+  // mỗi tin đăng giữ ít nhất một tiện ích (các đề xuất đến đây đã được giải quyết thành id catalogue)
   if (payload.amenityIds.length === 0) {
     throw new ListingError(422, 'AMENITIES_REQUIRED', 'Tin đăng phải có ít nhất một tiện ích.');
   }
@@ -118,10 +118,10 @@ export async function applyGymListingRevisionTx(tx: Db, args: ApplyArgs): Promis
     payload: published.payload,
   };
 
-  // 3. the revision's own transition (conditional UPDATE / INSERT) - before any public write
+  // 3. chuyển trạng thái của chính revision (UPDATE có điều kiện / INSERT) — trước mọi lần ghi công khai
   const closed = await args.close({ previousSnapshot });
 
-  // 4. amenities: the branch's set becomes exactly the payload's (catalogue ids only), then the legacy mirror follows
+  // 4. tiện ích: bộ của chi nhánh trở thành đúng payload (chỉ id catalogue), rồi bản phản chiếu legacy theo sau
   const wanted = new Set(payload.amenityIds);
   const have = new Set(published.amenities.map((a) => a.amenityId));
   await tx.gymAmenity.deleteMany({ where: { gymId, amenityId: { notIn: [...wanted] } } });
@@ -129,7 +129,7 @@ export async function applyGymListingRevisionTx(tx: Db, args: ApplyArgs): Promis
   if (toAdd.length > 0) await tx.gymAmenity.createMany({ data: toAdd.map((amenityId) => ({ gymId, amenityId })), skipDuplicates: true });
   await syncFacilitiesMirrorTx(tx, gymId);
 
-  // 5. photos: payload ids -> PUBLISHED with sort_order 0..n-1 and ONE cover, everything else public -> RETIRED
+  // 5. ảnh: id trong payload -> PUBLISHED với sort_order 0..n-1 và MỘT ảnh bìa, mọi ảnh công khai khác -> RETIRED
   const now = new Date();
   const nextIds = payload.photoIds;
   const retiredPhotos = published.photos.filter((ph) => !nextIds.includes(ph.id)).map((ph) => ({ id: ph.id, s3Key: ph.s3Key }));
@@ -151,14 +151,14 @@ export async function applyGymListingRevisionTx(tx: Db, args: ApplyArgs): Promis
     throw new ListingError(422, 'PHOTO_LIMIT', `Tin đăng chỉ có tối đa ${MAX_GYM_PHOTOS} ảnh.`);
   }
 
-  // 6. description + version
+  // 6. description + phiên bản
   const updated = await tx.gym.update({
     where: { id: gymId },
     data: { description: payload.description, listingVersion: { increment: 1 }, listingPublishedAt: now },
     select: { listingVersion: true },
   });
 
-  // 7. audit (PartnerAuditLog, same transaction)
+  // 7. audit (PartnerAuditLog, cùng transaction)
   await recordPartnerAudit(tx, published.gym, {
     actorUserId,
     action: args.source === 'ADMIN_DIRECT' ? 'LISTING_ADMIN_EDITED' : 'LISTING_APPROVED',
@@ -175,7 +175,7 @@ export async function applyGymListingRevisionTx(tx: Db, args: ApplyArgs): Promis
   return { revisionId: closed.id, listingVersion: updated.listingVersion, changes, retiredPhotos };
 }
 
-// ═══ moving an open revision to a closed state ═════════════════════════════════════════════════
+// ═══ Chuyển một revision đang mở sang trạng thái đóng ═══
 
 interface StaleOutcome {
   staleRevisionId: string;
@@ -183,7 +183,7 @@ interface StaleOutcome {
   notice: ListingNotice;
 }
 
-/** PENDING -> STALE plus a rebased DRAFT that keeps the owner's work (the public listing moved under it). */
+/** PENDING -> STALE cộng một bản nháp DRAFT đã rebase giữ công sức của chủ gym (tin đăng công khai đã dịch chuyển bên dưới). */
 async function staleAndRebaseTx(
   tx: Db,
   gym: { id: string; ownerId: string; name: string; approvedName: string | null },
@@ -221,12 +221,12 @@ async function staleAndRebaseTx(
 }
 
 /**
- * Turns the amenity part of a PENDING revision into what can actually be applied, or says why it cannot:
- *  - a proposal still PENDING            -> 409 CUSTOM_AMENITY_PENDING (decide the proposal first);
- *  - a proposal APPROVED / MERGED        -> replaced by the amenity it produced;
- *  - a proposal REJECTED / CANCELLED     -> 409 AMENITY_PROPOSAL_DEAD unless `dropRejectedAmenities`;
- *  - an amenity DISABLED in the meantime -> 409 AMENITY_DISABLED unless `dropDisabledAmenities`.
- * Everything dropped is written to `system_adjustments` and the owner is told.
+ * Biến phần tiện ích của một revision PENDING thành thứ thực sự apply được, hoặc nói vì sao không được:
+ *  - đề xuất còn PENDING            -> 409 CUSTOM_AMENITY_PENDING (quyết đề xuất trước);
+ *  - đề xuất APPROVED / MERGED      -> thay bằng tiện ích mà nó sinh ra;
+ *  - đề xuất REJECTED / CANCELLED   -> 409 AMENITY_PROPOSAL_DEAD trừ khi `dropRejectedAmenities`;
+ *  - tiện ích bị DISABLED giữa chừng -> 409 AMENITY_DISABLED trừ khi `dropDisabledAmenities`.
+ * Mọi thứ bị bỏ được ghi vào `system_adjustments` và chủ gym được báo.
  */
 async function resolveForApproval(
   tx: Db,
@@ -282,7 +282,7 @@ async function resolveForApproval(
   return { payload: { ...payload, amenityIds, proposalIds: [] }, adjustments };
 }
 
-// ═══ the admin service ═════════════════════════════════════════════════════════════════════════
+// ═══ Service phía admin ═══
 
 const PAGE_SIZE = 20;
 const REVISION_STATUSES = ['DRAFT', 'PENDING', 'APPROVED', 'REJECTED', 'CHANGES_REQUESTED', 'WITHDRAWN', 'STALE'] as const;
@@ -344,7 +344,7 @@ export const adminGymListingService = {
     };
   },
 
-  /** GET /admin/listings/gyms/revisions/:rid - the revision with its diff against what is public now. */
+  /** GET /admin/listings/gyms/revisions/:rid — revision kèm diff so với thứ đang công khai. */
   async getRevision(revisionId: string) {
     const rev = await prisma.gymListingRevision.findUnique({ where: { id: revisionId } });
     if (!rev) throw new ListingError(404, 'REVISION_NOT_FOUND', 'Không tìm thấy bản sửa');
@@ -383,7 +383,7 @@ export const adminGymListingService = {
       stale: isOpen(rev.status) && rev.baseVersion !== published.listingVersion,
       published: published.payload,
       changes: diffPayloads(published.payload, payload),
-      // For a revision that was applied: what it changed at the moment it went live.
+      // Với revision đã apply: nó đã thay đổi gì vào lúc có hiệu lực.
       changesAtDecision: snapshot?.payload ? diffPayloads(snapshot.payload, payload) : null,
       amenities: amenities.map((a) => ({ id: a.id, slug: a.slug, name: a.name, category: a.category, iconKey: a.iconKey, status: a.status, source: a.source })),
       proposals: proposals.map((p) => ({ id: p.id, name: p.name, kind: p.kind, suggestedCategory: p.suggestedCategory, status: p.status, note: p.note, targetAmenityId: p.targetAmenityId, resultingAmenityId: p.resultingAmenityId })),
@@ -409,7 +409,7 @@ export const adminGymListingService = {
     const out = await prisma.$transaction(async (tx) => {
       const first = await tx.gymListingRevision.findUnique({ where: { id: revisionId } });
       if (!first) throw new ListingError(404, 'REVISION_NOT_FOUND', 'Không tìm thấy bản sửa');
-      // lock order: revision -> gym. A second approval waits here and then finds the revision already decided.
+      // thứ tự khóa: revision -> gym. Lần duyệt thứ hai chờ ở đây rồi thấy revision đã được quyết.
       await tx.$queryRaw(Prisma.sql`SELECT id FROM gym_listing_revisions WHERE id = ${revisionId} FOR UPDATE`);
       const locked = await lockGym(tx, first.gymId);
       const rev = await tx.gymListingRevision.findUniqueOrThrow({ where: { id: revisionId } });
@@ -418,7 +418,8 @@ export const adminGymListingService = {
       }
       const gym = await tx.gym.findUniqueOrThrow({ where: { id: rev.gymId } });
       if (rev.baseVersion !== locked.listingVersion) {
-        // The public listing moved after this was submitted (an admin edit normally stales it eagerly; this is the net).
+        // Tin đăng công khai đã dịch chuyển sau khi bản này được nộp (admin sửa thường làm nó STALE ngay; đây là lưới
+        // đỡ cuối).
         const stale = await staleAndRebaseTx(tx, gym, rev.id, locked.listingVersion, 'Tin đăng công khai đã thay đổi sau khi bản sửa được gửi.');
         return { stale: true as const, notices: stale ? [stale.notice] : [] };
       }
@@ -441,7 +442,7 @@ export const adminGymListingService = {
               reviewedAt: new Date(),
               reviewNote: opts.note ?? null,
               previousSnapshot: previousSnapshot as unknown as Prisma.InputJsonValue,
-              // The row keeps what actually went live, and says what the server changed on the way.
+              // Dòng giữ thứ thực sự đã lên sóng, và nói rõ server đã đổi gì trên đường đi.
               payload: resolved.payload as unknown as Prisma.InputJsonValue,
               systemAdjustments: [...previousAdjustments, ...resolved.adjustments] as unknown as Prisma.InputJsonValue,
             },
@@ -471,7 +472,7 @@ export const adminGymListingService = {
     return { approved: true, revisionId, listingVersion: out.applied.listingVersion, changes: out.applied.changes, systemAdjustments: out.adjustments };
   },
 
-  /** POST .../revisions/:rid/reject  (note required) */
+  /** POST .../revisions/:rid/reject  (bắt buộc ghi chú) */
   async reject(revisionId: string, adminId: string, note: string) {
     const notices = await prisma.$transaction(async (tx) => {
       const rev = await tx.gymListingRevision.findUnique({ where: { id: revisionId }, include: { gym: true } });
@@ -490,7 +491,7 @@ export const adminGymListingService = {
     return { rejected: true, revisionId };
   },
 
-  /** POST .../revisions/:rid/request-changes  (note required) - CHANGES_REQUESTED + a DRAFT child carrying the note. */
+  /** POST .../revisions/:rid/request-changes  (bắt buộc ghi chú) — CHANGES_REQUESTED + một bản DRAFT con mang ghi chú. */
   async requestChanges(revisionId: string, adminId: string, note: string) {
     const out = await prisma.$transaction(async (tx) => {
       const rev = await tx.gymListingRevision.findUnique({ where: { id: revisionId }, include: { gym: true } });
@@ -541,9 +542,9 @@ export const adminGymListingService = {
 
   /**
    * POST /admin/listings/gyms/:gymId/photos/:photoId/retire {reason, purge?}
-   * A retire is an ADMIN_DIRECT revision whose photo list lacks the photo (so the audit, version bump and invalidation
-   * of any pending revision are the same as for every other admin edit). `purge` also deletes the file at once - a
-   * signed link handed out earlier then dies immediately instead of after its 10 minutes.
+   * Gỡ ảnh là một revision ADMIN_DIRECT mà danh sách ảnh không có ảnh đó (nên audit, tăng phiên bản và vô hiệu hóa mọi
+   * revision đang chờ giống mọi lần admin sửa khác). `purge` còn xóa tệp ngay — link ký đã phát trước đó chết ngay thay
+   * vì sau 10 phút.
    */
   async retirePhoto(adminId: string, gymId: string, photoId: string, body: { reason: string; purge?: boolean }) {
     const out = await prisma.$transaction(async (tx) => {
@@ -569,7 +570,7 @@ export const adminGymListingService = {
           await listingPhotoStorage().deleteObject(doomed.s3Key);
           purged = true;
         } catch (e) {
-          // The photo is already retired (no longer served); a leftover file is picked up by the 90-day sweep.
+          // Ảnh đã được gỡ (không còn được phục vụ); tệp còn sót sẽ được sweep 90 ngày dọn.
           logger.warn({ photoId, err: (e as Error).message }, '[GymListing] purge: could not delete the file');
         }
       }
@@ -578,10 +579,10 @@ export const adminGymListingService = {
   },
 
   /**
-   * GET /admin/listings/gyms/:gymId - the CURRENT published listing of one branch, with or without any revision
-   * (what the admin's "Sửa trực tiếp" starts from, plus the `listingVersion` the edit must quote).
-   * 404 for an unknown branch; 409 GYM_IS_DRAFT / LISTING_NOT_AVAILABLE for a branch that is not APPROVED / SUSPENDED
-   * or is permanently closed (same rule as every other listing route: assertListingAvailable).
+   * GET /admin/listings/gyms/:gymId — tin đăng công khai HIỆN TẠI của một chi nhánh, có hoặc không có revision (điểm
+   * xuất phát của "Sửa trực tiếp", cộng `listingVersion` mà bản sửa phải trích dẫn). 404 với chi nhánh không biết; 409
+   * GYM_IS_DRAFT / LISTING_NOT_AVAILABLE với chi nhánh không APPROVED / SUSPENDED hoặc đã đóng vĩnh viễn (cùng quy tắc
+   * với mọi route tin đăng khác: assertListingAvailable).
    */
   async getPublished(gymId: string) {
     await requireGymExists(prisma, gymId);
@@ -607,7 +608,7 @@ export const adminGymListingService = {
         photoIds: published.payload.photoIds,
         coverPhotoId: published.payload.coverPhotoId,
       },
-      // Custom ones included, DISABLED ones too (status says which): the dialog keeps a disabled one removable.
+      // Gồm cả tiện ích tự đặt, và cả DISABLED (status cho biết): hộp thoại vẫn cho gỡ tiện ích đã bị disable.
       amenities: published.amenities.map((a) => ({
         id: a.amenity.id,
         slug: a.amenity.slug,
@@ -632,7 +633,7 @@ export const adminGymListingService = {
         where: { metadata: { path: ['gymId'], equals: gymId } },
         orderBy: { createdAt: 'desc' },
         take,
-        // Explicit select: ipAddress/userAgent are personal data and never go to the admin UI.
+        // Select tường minh: ipAddress/userAgent là dữ liệu cá nhân và không bao giờ tới giao diện admin.
         select: { id: true, partnerId: true, actorUserId: true, action: true, targetAccountId: true, reason: true, metadata: true, createdAt: true },
       }),
     ]);
@@ -640,7 +641,7 @@ export const adminGymListingService = {
   },
 };
 
-// ═══ admin direct edit ═════════════════════════════════════════════════════════════════════════
+// ═══ Admin sửa trực tiếp ═══
 
 export interface DirectEditSpec {
   description?: string | null;
@@ -648,13 +649,13 @@ export interface DirectEditSpec {
   photoIds?: string[];
   coverPhotoId?: string | null;
   reason: string;
-  /** null = "whatever is current" (the photo retire, and PATCH /admin/gyms/:id with an optional version). */
+  /** null = "bất kể bản hiện tại" (gỡ ảnh, và PATCH /admin/gyms/:id với phiên bản tùy chọn). */
   expectedListingVersion: number | null;
 }
 
 export async function directEditTx(tx: Db, adminId: string, gymId: string, spec: DirectEditSpec) {
   await requireGymExists(tx, gymId);
-  // lock order: open revision -> gym
+  // thứ tự khóa: revision đang mở -> gym
   await lockOpenRevision(tx, gymId);
   const locked = await lockGym(tx, gymId);
   if (spec.expectedListingVersion !== null && spec.expectedListingVersion !== locked.listingVersion) {
@@ -671,7 +672,7 @@ export async function directEditTx(tx: Db, adminId: string, gymId: string, spec:
     photoIds,
     coverPhotoId: wantedCover && photoIds.includes(wantedCover) ? wantedCover : null,
   };
-  // A DISABLED amenity the branch already has may stay (an edit that does not touch it); a NEW one may not be added.
+  // Tiện ích DISABLED mà chi nhánh đã có thì được ở lại (lần sửa không đụng tới nó); tiện ích MỚI thì không được thêm.
   const publishedDisabled = new Set(published.amenities.filter((a) => a.amenity.status !== 'ACTIVE').map((a) => a.amenityId));
   const normalized = await validateRefs(tx, published.gym, next, { tolerateDisabledIds: publishedDisabled });
   if (diffPayloads(published.payload, normalized).length === 0) {

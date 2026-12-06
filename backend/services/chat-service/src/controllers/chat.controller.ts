@@ -10,6 +10,7 @@ import {
 } from "../models/chat.models";
 import type { AuthRequest } from "../middleware/auth.middleware";
 
+// Lấy token thô từ header Authorization (bỏ tiền tố "Bearer ")
 function extractToken(req: AuthRequest): string {
   return req.headers.authorization?.substring(7) ?? "";
 }
@@ -105,7 +106,7 @@ export const chatController = {
     }
   },
 
-  // PATCH /chat/conversations/:id/read — only participants can mark-read.
+  // PATCH /chat/conversations/:id/read: chỉ người tham gia mới đánh dấu đã đọc được (403 nếu không).
   async markRead(req: AuthRequest, res: Response): Promise<void> {
     try {
       const userId = req.user?.id;

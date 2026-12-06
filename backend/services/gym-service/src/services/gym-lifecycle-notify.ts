@@ -4,12 +4,14 @@ import { userClient } from '../clients/user.client';
 import type { GymLifecycleAction } from './gym-admin-lifecycle.service';
 
 /**
- * FIX3-NOTIFY (15/11/2026, Ngài approved): when an admin suspends / lifts the suspension of / temporarily closes / reopens a branch
- * (gymAdminLifecycleService.apply) the branch's OWNER and the MANAGERS scoped to that branch get one in-app notice each, through the same
- * path as the listing + complaint notices (gym-service -> user-service `/internal/notifications`, entity GYM_BRANCH).
+ * FIX3-NOTIFY (15/11/2026, chủ dự án duyệt): khi admin khóa / bỏ khóa / đóng tạm thời / mở lại một chi nhánh
+ * (gymAdminLifecycleService.apply), CHỦ của chi nhánh và các QUẢN LÝ được gán chi nhánh đó mỗi người nhận một thông báo
+ * trong app, qua cùng đường với thông báo tin đăng + khiếu nại (gym-service -> user-service `/internal/notifications`,
+ * entity GYM_BRANCH).
  *
- * Best-effort, sent AFTER the status change and its audit row are written: nothing in here ever throws, so a notification failure can
- * never fail or undo the admin's action (userClient.notifyUser already swallows transport errors; the recipient lookup is guarded below).
+ * Cố gắng hết sức, gửi SAU khi thay đổi trạng thái và dòng audit đã ghi: không gì ở đây ném lỗi, nên lỗi thông báo
+ * không bao giờ làm hỏng hay hoàn tác hành động của admin (userClient.notifyUser đã nuốt lỗi truyền tải; việc tra người
+ * nhận được bảo vệ bên dưới).
  */
 export type GymLifecycleEventType = 'GYM_BRANCH_SUSPENDED' | 'GYM_BRANCH_SUSPENSION_LIFTED' | 'GYM_BRANCH_TEMPORARILY_CLOSED' | 'GYM_BRANCH_REOPENED';
 
@@ -20,7 +22,7 @@ export const LIFECYCLE_EVENT_BY_ACTION: Record<GymLifecycleAction, GymLifecycleE
   REOPEN: 'GYM_BRANCH_REOPENED',
 };
 
-/** dd/MM/yyyy on the Vietnam calendar (UTC+7, no DST), independent of the server's timezone / ICU data. */
+/** dd/MM/yyyy theo lịch Việt Nam (UTC+7, không giờ mùa hè), không phụ thuộc múi giờ của server / dữ liệu ICU. */
 export function formatVnDate(d: Date): string {
   const t = new Date(d.getTime() + 7 * 3_600_000);
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -29,12 +31,13 @@ export function formatVnDate(d: Date): string {
 
 const sentence = (s: string) => (/[.!?…]$/.test(s) ? s : `${s}.`);
 
-/** The notice body: the action, the branch name, the admin's reason and (for a temporary closure) the expected reopen date. */
+/** Nội dung thông báo: hành động, tên chi nhánh, lý do của admin và (với đóng tạm thời) ngày dự kiến mở lại. */
 export function lifecycleNoticeText(action: GymLifecycleAction, gymName: string, reason: string, expectedReopenAt?: Date | null): string {
   const note = reason ? ` Lý do: ${sentence(reason)}` : '';
   switch (action) {
     case 'SUSPEND':
-      // Owner decision 15/11: a suspension is a platform measure only - members with a live membership still check in until it ends.
+      // Quyết định của chủ dự án 15/11: khóa chỉ là biện pháp trên nền tảng — hội viên có membership đang chạy vẫn
+      // check-in được cho tới khi nó kết thúc.
       return `Chi nhánh ${gymName} đã bị tạm khoá trên Gymini.${note} Hội viên đang có gói vẫn check-in bình thường tới hết hạn; chi nhánh tạm ẩn khỏi tìm kiếm và không bán gói mới.`;
     case 'LIFT_SUSPENSION':
       return `Chi nhánh ${gymName} đã được mở khoá trên Gymini và hoạt động trở lại.${note ? ` Ghi chú: ${sentence(reason)}` : ''}`;
@@ -45,7 +48,7 @@ export function lifecycleNoticeText(action: GymLifecycleAction, gymName: string,
   }
 }
 
-/** The branch owner plus every ACTIVE manager scoped to this branch, once each. */
+/** Chủ chi nhánh cộng mọi quản lý ACTIVE được gán chi nhánh này, mỗi người một lần. */
 export async function lifecycleRecipients(gym: { id: string; ownerId: string }, partnerId: string | null): Promise<string[]> {
   const ids = new Set<string>([gym.ownerId]);
   if (partnerId) {

@@ -3,24 +3,19 @@ import type { EvidenceDraft } from "./collector";
 import { SOURCE_NOT_INTEGRATED } from "./rules";
 
 /**
- * DISPUTE CASE slice 2 / S2.3 - the evidence that lives in OTHER services, as collector drafts (design 1.4.2). Read-only; every failure is UNAVAILABLE.
+ * Bằng chứng nằm ở các service KHÁC, dưới dạng bản nháp của collector. Chỉ đọc; mọi lỗi là UNAVAILABLE.
  *
- *   chat-service.call_sessions        SERVER_OBSERVED (E1)         what the server saw of a connection. Proves a connection existed; not that anyone
- *                                                                  taught; an empty list proves nothing about absence.
- *   gym-service.gym_pt_check_ins      SELF_REPORTED_SERVER_RECORDED (E2)  the PT scanned the gym QR themselves; the server only recorded it. Proves the PT
- *                                                                  scanned at that gym that day (first / last scan); NOT that they taught this session.
- *   gym-service.gym_pt_check_ins      DERIVED (E3)                 qualifyingSessionIds is a link computed from the scan. NOT an independent source of the
- *     (qualifying link)                                            scan it was derived from.
- *   gym-service.gym_check_ins         TWO slots, never SERVER_OBSERVED (the server did not witness the person):
- *                                       SELF_REPORTED_SERVER_RECORDED   the member scanned the QR themselves (actor = the member, identity method QR)
- *                                       STAFF_ATTESTED_SERVER_RECORDED  a staff member checked the member in (actor = the staff member, identity method MEMBER_OTP /
- *                                                                       PHOTO_MATCH / MANAGER_EXCEPTION from gym_assisted_checkin_events)
- *                                    Every payload says: a gym check-in does not prove that the PT teaching session took place.
+ *   chat-service.call_sessions        SERVER_OBSERVED (E1)         điều server thấy về một kết nối. Chứng minh có một kết nối; không chứng minh ai đã dạy; danh sách rỗng không chứng minh sự vắng mặt.
+ *   gym-service.gym_pt_check_ins      SELF_REPORTED_SERVER_RECORDED (E2)  PT tự quét QR của gym; server chỉ ghi lại. Chứng minh PT đã quét ở gym đó trong ngày (lần quét đầu / cuối); KHÔNG chứng minh họ dạy buổi này.
+ *   gym-service.gym_pt_check_ins      DERIVED (E3)                 qualifyingSessionIds là liên kết tính từ lần quét. KHÔNG phải nguồn độc lập với lần quét mà nó suy ra.
+ *     (liên kết đủ điều kiện)
+ *   gym-service.gym_check_ins         HAI slot, không bao giờ SERVER_OBSERVED (server không chứng kiến người đó):
+ *                                       SELF_REPORTED_SERVER_RECORDED   hội viên tự quét QR (actor = hội viên, cách xác minh QR)
+ *                                       STAFF_ATTESTED_SERVER_RECORDED  nhân viên check-in cho hội viên (actor = nhân viên, cách xác minh MEMBER_OTP / PHOTO_MATCH / MANAGER_EXCEPTION từ gym_assisted_checkin_events)
+ *                                    Mọi payload đều nói: check-in gym không chứng minh buổi tập PT đã diễn ra.
  *
- * A source is asked ONLY with its full key: chat needs the session id (ONLINE sessions); the PT check-in needs the gym id of the CONTRACT and the
- * session's local day; the member check-ins need the membership id of the CONTRACT. A key that is not on the contract is not guessed: the slot is
- * NOT_APPLICABLE and says what is missing. The payload of an UNAVAILABLE slot is a fixed sentence (no error text) so that "still unavailable" does not look
- * like a change of evidence on the next read.
+ * Một nguồn chỉ được hỏi với ĐỦ khoá của nó: chat cần id buổi (buổi ONLINE); check-in PT cần id gym của HỢP ĐỒNG và ngày địa phương của buổi; check-in hội viên cần id gói thành viên của HỢP ĐỒNG. Khoá không có trên hợp đồng thì
+ * không đoán: slot là NOT_APPLICABLE và nói còn thiếu gì. Payload của slot UNAVAILABLE là một câu cố định (không có nội dung lỗi) để "vẫn không khả dụng" không trông như bằng chứng đã đổi ở lần đọc sau.
  */
 export interface ExternalSources {
   callSessions: (coachingSessionId: string) => Promise<CallSessionEvidence[]>;
@@ -34,7 +29,7 @@ export const httpExternalSources: ExternalSources = {
   memberCheckins: (q) => disputeEvidenceClient.getMemberCheckins(q),
 };
 
-/** The real clients, unless DISPUTE_CASE_EXTERNAL_EVIDENCE_DISABLED=true (test processes that must not open sockets). null => the Slice 1 placeholders. */
+/** Các client thật, trừ khi DISPUTE_CASE_EXTERNAL_EVIDENCE_DISABLED=true (tiến trình test không được mở socket). null => các chỗ giữ chỗ của giai đoạn 1. */
 export function defaultExternalSources(env: NodeJS.ProcessEnv = process.env): ExternalSources | null {
   return env.DISPUTE_CASE_EXTERNAL_EVIDENCE_DISABLED === "true" ? null : httpExternalSources;
 }
@@ -53,7 +48,7 @@ export interface SessionKeys {
   contractGymMembershipId: string | null;
 }
 
-/** 'YYYY-MM-DD' of an instant in Asia/Ho_Chi_Minh - the same rule gym-service uses for the local day of a PT scan. */
+/** 'YYYY-MM-DD' của một thời điểm theo Asia/Ho_Chi_Minh, cùng quy tắc gym-service dùng cho ngày địa phương của một lần PT quét. */
 const dayFmt = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit" });
 export function localDateVN(instant: Date): string {
   const p = dayFmt.formatToParts(instant);
@@ -165,7 +160,7 @@ export async function externalEvidenceDrafts(s: SessionKeys, ext: ExternalSource
     }
   })();
 
-  // ── gym-service member check-ins (the client's membership): TWO slots by who vouches for the person being there ──
+  // ── check-in hội viên của gym-service (gói thành viên của client): HAI slot theo người bảo chứng cho việc có mặt ──
   const SELF = "GYM_CHECK_INS_SELF_REPORTED";
   const STAFF = "GYM_CHECK_INS_STAFF_ATTESTED";
   const member = (async (): Promise<EvidenceDraft[]> => {

@@ -6,16 +6,14 @@ export { PlanStatus };
 export const prisma = new PrismaClient();
 
 /**
- * Adjustment revision marker (no schema change — lives in the plan JSON): `plan._metadata.revision.previousPlanId` is the
- * plan this row is an adjusted version of. Present on the in-flight draft, the completed plan and (after a failure) the
- * hidden failed draft.
+ * Marker revision chỉnh sửa (không đổi schema, nằm trong JSON của plan): `plan._metadata.revision.previousPlanId` là plan mà dòng này là phiên bản đã chỉnh của nó. Có trên bản nháp đang chạy, plan đã hoàn tất và (sau lỗi) bản nháp lỗi bị ẩn.
  */
 export function readRevisionPreviousPlanId(plan: unknown): string | null {
   const id = (plan as { _metadata?: { revision?: { previousPlanId?: unknown } } } | null | undefined)?._metadata?.revision?.previousPlanId;
   return typeof id === "string" && id.length > 0 ? id : null;
 }
 
-/** Outcome of applying (or reverting) an in-place revision. Nothing is written for any outcome except "applied". */
+/** Kết quả của việc áp (hoặc hoàn tác) một revision tại chỗ. Không ghi gì với mọi kết quả trừ "applied". */
 export type PlanRevisionOutcome =
   | { kind: "applied"; resultVersion: number }
   | { kind: "already_applied"; resultVersion: number }
@@ -25,18 +23,18 @@ export type PlanRevisionOutcome =
   | { kind: "plan_not_ready" }
   | { kind: "plan_published" };
 
-/** Run `fn` atomically: inside a worker's fenced transaction `db` is already one; otherwise open one. */
+/** Chạy `fn` nguyên tử: trong transaction có rào của worker thì `db` đã là một transaction; không thì mở một cái. */
 async function atomically<T>(db: any, fn: (tx: any) => Promise<T>): Promise<T> {
   return typeof db.$transaction === "function" ? db.$transaction(fn) : fn(db);
 }
 
-// The PT's legacy review (status, note, time) is part of what a revision replaces: it is kept in the history row so it is never lost.
+// Review PT kiểu cũ (status, ghi chú, thời gian) là một phần của cái revision thay thế: được giữ trong dòng lịch sử nên không bao giờ mất.
 const planSnapshot = (p: { name: string; description: string | null; goal: string; duration: number; daysPerWeek: number; plan: unknown; ptUserId?: string | null; ptReviewStatus?: unknown; ptNote?: string | null; ptReviewedAt?: Date | null }) => ({
   name: p.name, description: p.description, goal: p.goal, duration: p.duration, daysPerWeek: p.daysPerWeek, plan: p.plan,
   ptUserId: p.ptUserId ?? null, ptReviewStatus: (p.ptReviewStatus as string | null | undefined) ?? null, ptNote: p.ptNote ?? null, ptReviewedAt: p.ptReviewedAt ?? null,
 });
 
-// ── Conversation ──────────────────────────────────────────────────────────────
+// Hội thoại
 
 export type CreateConversationInput = {
   structuredBlocks?: import("../generated/prisma").Prisma.InputJsonValue;
@@ -52,7 +50,7 @@ export type CreateConversationInput = {
   completionTokens: number;
   totalTokens: number;
   cost?: number;
-  // ── Observability fields ──────────────────────────────────────────────────
+  // Các trường quan sát
   traceId?: string;
   usedFallback?: boolean;
   usedDeterministicFallback?: boolean;
@@ -62,7 +60,7 @@ export type CreateConversationInput = {
   clientRequestId?: string | null;
 };
 
-// ── Admin observability types ─────────────────────────────────────────────────
+// Kiểu quan sát cho admin
 
 export type AdminRequestsFilter =
   | "all"
@@ -83,7 +81,7 @@ export const conversationRepository = {
     return prisma.conversation.create({ data });
   },
 
-  /** The persisted turn of one deliberate user action (unique per user); null when none exists yet. */
+  /** Lượt đã lưu của một hành động cố ý của người dùng (duy nhất theo người dùng); null khi chưa có. */
   findByClientRequestId(userId: string, clientRequestId: string) {
     return prisma.conversation.findUnique({ where: { userId_clientRequestId: { userId, clientRequestId } } });
   },
@@ -93,8 +91,9 @@ export const conversationRepository = {
       userId?: string;
       sessionId?: string;
       usedFallback?: boolean;
-      /** Excludes thumbs-downed turns (feedback === -1) so a rejected answer
-       * isn't fed back into future context identically to an accepted one. */
+      /**
+       * Loại các lượt bị thumbs-down (feedback === -1) để câu trả lời bị từ chối không được đưa lại vào ngữ cảnh sau y như câu được chấp nhận.
+       */
       excludeThumbsDown?: boolean;
     },
     limit = 10,
@@ -103,9 +102,7 @@ export const conversationRepository = {
     return prisma.conversation.findMany({
       where: {
         ...rest,
-        // `feedback: { not: -1 }` alone also excludes never-rated (NULL) rows
-        // under Postgres NULL-comparison semantics — only unrated or
-        // thumbs-up turns should stay in the history window.
+        // Chỉ `feedback: { not: -1 }` cũng loại các dòng chưa từng được đánh giá (NULL) theo ngữ nghĩa so sánh NULL của Postgres: chỉ lượt chưa đánh giá hoặc thumbs-up mới ở lại trong cửa sổ lịch sử.
         ...(excludeThumbsDown
           ? { OR: [{ feedback: null }, { feedback: { not: -1 } }] }
           : {}),
@@ -126,7 +123,7 @@ export const conversationRepository = {
     return prisma.conversation.count({ where });
   },
 
-  // ── Chat sessions ──────────────────────────────────────────────────────────
+  // Session chat
 
   createSession(data: { userId: string; title: string }) {
     return prisma.chatSession.create({
@@ -138,13 +135,13 @@ export const conversationRepository = {
     return prisma.chatSession.findUnique({ where: { id: sessionId } });
   },
 
-  /** Removes a session ONLY if it has no turn at all (the leftover of an attempt that lost a same-action race). Best effort, never throws. */
+  /** Xoá một session CHỈ khi nó không có lượt nào (phần còn lại của một lần thử thua cuộc đua cùng hành động). Best effort, không bao giờ ném. */
   async deleteSessionIfEmpty(sessionId: string): Promise<void> {
     try {
       const turns = await prisma.conversation.count({ where: { sessionId } });
       if (turns === 0) await prisma.chatSession.deleteMany({ where: { id: sessionId } });
     } catch {
-      /* an orphan empty session is harmless */
+      // session rỗng mồ côi vô hại
     }
   },
 
@@ -185,7 +182,7 @@ export const conversationRepository = {
     });
   },
 
-  // ── User memory (Phase 3: cross-session personalization) ───────────────────
+  // Bộ nhớ người dùng (Phase 3: cá nhân hoá xuyên session)
 
   createUserMemory(data: { userId: string; content: string; category?: string }) {
     return prisma.userMemory.create({ data });
@@ -207,7 +204,7 @@ export const conversationRepository = {
     return prisma.userMemory.delete({ where: { id: memoryId } });
   },
 
-  /** Keeps only the newest `keepCount` memories for a user so the prompt block stays bounded. */
+  /** Chỉ giữ `keepCount` memory mới nhất của một người dùng để khối prompt luôn có giới hạn. */
   async pruneOldestMemories(userId: string, keepCount = 20) {
     const excess = await prisma.userMemory.findMany({
       where: { userId },
@@ -221,20 +218,17 @@ export const conversationRepository = {
     });
   },
 
-  // ── Admin observability queries ───────────────────────────────────────────
+  // Truy vấn quan sát cho admin
 
   /**
-   * Aggregate stats for the overview card: totals, averages, distributions.
-   * Raw SQL only (counts, AVG/p95, distributions, plan statuses): the test-account exclusion list can be tens of thousands
-   * of ids and must reach Postgres as one array parameter, never one bind variable per id.
+   * Thống kê tổng hợp cho thẻ tổng quan: tổng, trung bình, phân bố. Chỉ dùng SQL thô (đếm, AVG/p95, phân bố, trạng thái plan): danh sách loại trừ tài khoản test có thể hàng chục nghìn id và phải tới Postgres như một tham số mảng, không bao giờ một biến bind cho mỗi id.
    */
   async adminGetOverviewStats(excludeUserIds: string[] | null = null) {
     const now = new Date();
-    // Test/seed/eval accounts left out on the server (2026-11-08). Anonymous rows (user_id NULL) are kept.
+    // Tài khoản test/seed/eval bị loại trên server (2026-11-08). Dòng ẩn danh (user_id NULL) được giữ.
     const ex = excludeUserIds ?? [];
-    // The exclusion list can hold tens of thousands of ids (seed-scale data). Prisma's `notIn` binds ONE variable per id and
-    // Postgres caps a statement at 32767, so every query in this function is raw SQL where the whole list is a single
-    // text[] parameter (`= ANY($n)`). Do not reintroduce `notIn: ex` here (GET /admin/ai/overview returned 500, 2026-11-27).
+    // Danh sách loại trừ có thể chứa hàng chục nghìn id (dữ liệu cỡ seed). `notIn` của Prisma bind MỘT biến cho mỗi id và Postgres giới hạn một câu lệnh ở 32767, nên mọi truy vấn trong hàm này là SQL thô với cả danh sách là một tham số text[] (`= ANY($n)`).
+    // Đừng đưa lại `notIn: ex` vào đây (GET /admin/ai/overview từng trả 500, 2026-11-27).
     const rawNot = ex.length ? Prisma.sql` AND ("user_id" IS NULL OR NOT ("user_id" = ANY(${ex})))` : Prisma.empty;
     const since24h = new Date(now.getTime() - 24 * 60 * 60 * 1000);
     const since7d = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
@@ -335,7 +329,7 @@ export const conversationRepository = {
           p95Latency !== null ? Number(Number(p95Latency).toFixed(3)) : null,
         slowCount,
       },
-      /** test accounts left out (null = no filter: local stack, or auth-service unreadable) */
+      /** số tài khoản test bị loại (null = không lọc: stack local, hoặc không đọc được auth-service) */
       excludedTestAccounts: excludeUserIds ? excludeUserIds.length : null,
       intents: intentDistribution,
       languages: languageDistribution,
@@ -349,7 +343,7 @@ export const conversationRepository = {
   },
 
   /**
-   * Paginated list of conversations for the admin request table.
+   * Danh sách hội thoại có phân trang cho bảng request của admin.
    */
   async adminListRequests(query: AdminRequestsQuery) {
     const { filter = "all", intent, page = 1, limit = 20 } = query;
@@ -392,8 +386,7 @@ export const conversationRepository = {
   },
 
   /**
-   * Full conversation detail for the trace drawer.
-   * BR-34A: question, answer, userId excluded from admin response.
+   * Chi tiết đầy đủ của một hội thoại cho ngăn trace. Select bên dưới CÓ lấy userId, question và answer (comment gốc ghi "BR-34A: question, answer, userId excluded from admin response", không khớp với select này; admin.controller.getRequest cũng ghi là trả cả câu hỏi và câu trả lời).
    */
   adminGetRequest(id: string) {
     return prisma.conversation.findUnique({
@@ -424,7 +417,7 @@ export const conversationRepository = {
     });
   },
 
-  /** BR-34B: Delete all conversations + chat sessions + memories for a user (cascade on account deletion) */
+  /** BR-34B: xoá mọi hội thoại + session chat + memory của một người dùng (cascade khi xoá tài khoản) */
   deleteByUserId: async (userId: string) => {
     await prisma.chatSession.deleteMany({ where: { userId } });
     await prisma.userMemory.deleteMany({ where: { userId } });
@@ -432,7 +425,7 @@ export const conversationRepository = {
   },
 
   /**
-   * Recent workout plans for the queue panel.
+   * Các workout plan gần đây cho bảng hàng đợi.
    */
   async adminListPlans(limit = 30) {
     return prisma.workoutPlan.findMany({
@@ -457,7 +450,7 @@ export const conversationRepository = {
   },
 
   /**
-   * Recent failures: failed plans + high-warning conversations.
+   * Lỗi gần đây: plan thất bại + hội thoại có nhiều cảnh báo.
    */
   async adminGetErrors() {
     const since7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
@@ -498,7 +491,7 @@ export const conversationRepository = {
     return { failedPlans, highWarnConversations };
   },
 
-  // ── WorkoutPlan ─────────────────────────────────────────────────────────────
+  // WorkoutPlan
 
   createWorkoutPlan(data: {
     id?: string;
@@ -523,7 +516,7 @@ export const conversationRepository = {
     });
   },
 
-  /** Store the BullMQ jobId on the plan record right after enqueueing. */
+  /** Lưu jobId BullMQ vào dòng plan ngay sau khi xếp hàng. */
   updatePlanJob(planId: string, jobId: string) {
     return prisma.workoutPlan.updateMany({
       where: { id: planId },
@@ -531,10 +524,7 @@ export const conversationRepository = {
     });
   },
 
-  // The six worker-facing plan writers below run through runFenced: inside a claimed generation attempt each is ONE
-  // short transaction that takes the operation row lock with the ownership predicate first (see
-  // generation-lease-context.ts), so a stale attempt can neither pass a check and write later nor overwrite a newer
-  // attempt's committed result. Outside a worker they behave exactly as before.
+  // Sáu hàm ghi plan phía worker bên dưới chạy qua runFenced: trong một lần claim sinh, mỗi hàm là MỘT transaction ngắn lấy khoá dòng operation với điều kiện sở hữu trước (xem generation-lease-context.ts), nên một lần thử cũ không thể qua kiểm tra rồi ghi sau, cũng không ghi đè kết quả đã commit của lần thử mới hơn. Ngoài worker thì chúng hành xử như trước.
   updatePlanStatus(planId: string, status: PlanStatus) {
     return runFenced(prisma, planId, async (db) => {
       const r = await db.workoutPlan.updateMany({
@@ -551,12 +541,12 @@ export const conversationRepository = {
 
   updatePlanCompletion(planId: string, content: PlanContent) {
     return runFenced(prisma, planId, async (db) => {
-      // Read ptUserId first — worker reads from DB, not job data, to prevent job-data tampering.
+      // Đọc ptUserId trước: worker đọc từ DB, không từ dữ liệu job, để chống giả mạo dữ liệu job.
       const existing = await db.workoutPlan.findUnique({
         where: { id: planId },
         select: { ptUserId: true, userId: true, plan: true },
       });
-      // An adjustment draft carries its revision marker through to the final content and replaces the plan it adjusted.
+      // Bản nháp chỉnh sửa mang marker revision của nó tới nội dung cuối và thay thế plan mà nó đã chỉnh.
       const previousId = readRevisionPreviousPlanId(existing?.plan);
       if (previousId) {
         const meta = ((content as any)._metadata ??= {});
@@ -571,7 +561,7 @@ export const conversationRepository = {
         data: {
           status: PlanStatus.COMPLETED,
           failReason: null,
-          // PlanContent is a plain JS object — cast via unknown to satisfy Prisma's JsonValue
+          // PlanContent là object JS thường: ép kiểu qua unknown để thoả JsonValue của Prisma
           plan: content as unknown as Parameters<
             (typeof prisma.workoutPlan)["update"]
           >[0]["data"]["plan"],
@@ -579,7 +569,7 @@ export const conversationRepository = {
         },
       });
       if (previousId && existing?.userId) {
-        // Same transaction as the completion; idempotent on retry. The previous plan is archived (restorable), not deleted.
+        // Cùng transaction với việc hoàn tất; idempotent khi thử lại. Plan trước được archive (khôi phục được), không xoá.
         await db.workoutPlan.updateMany({
           where: { id: previousId, userId: existing.userId, archivedAt: null },
           data: { archivedAt: new Date() },
@@ -591,7 +581,7 @@ export const conversationRepository = {
 
   updatePlanFailed(planId: string, reason: string) {
     return runFenced(prisma, planId, async (db) => {
-      // A failed adjustment draft must not litter the list as a "failed plan": hide it, the previous plan is untouched.
+      // Bản nháp chỉnh sửa lỗi không được làm rác danh sách như một "plan lỗi": ẩn nó, plan trước không bị đụng.
       const existing = await db.workoutPlan.findUnique({ where: { id: planId }, select: { plan: true } });
       const isAdjustmentDraft = Boolean(readRevisionPreviousPlanId(existing?.plan));
       const r = await db.workoutPlan.updateMany({
@@ -646,7 +636,7 @@ export const conversationRepository = {
     return prisma.workoutPlan.findFirst({ where: { jobId }, orderBy: { createdAt: "desc" } });
   },
 
-  /** Create a v2+ plan for the adjust flow. */
+  /** Tạo plan v2+ cho luồng chỉnh sửa. */
   createAdjustedPlan(data: {
     id?: string;
     jobId?: string;
@@ -657,7 +647,7 @@ export const conversationRepository = {
     daysPerWeek: number;
     adjustments: string;
     version: number;
-    /** The adjusted plan keeps the name the user already knows (no "(v2)" suffix, no raw goal enum). */
+    /** Plan đã chỉnh giữ tên mà người dùng đã biết (không hậu tố "(v2)", không enum mục tiêu thô). */
     name?: string;
   }) {
     return prisma.workoutPlan.create({
@@ -670,8 +660,7 @@ export const conversationRepository = {
         goal: data.goal,
         duration: data.duration,
         daysPerWeek: data.daysPerWeek,
-        // Revision marker: this row is a DRAFT of `previousPlanId`. On success it replaces that plan (which is archived, and
-        // can be restored via revertToPreviousVersion); on failure it archives itself and the previous plan stays untouched.
+        // Marker revision: dòng này là BẢN NHÁP của `previousPlanId`. Khi thành công nó thay thế plan đó (được archive, khôi phục được qua revertToPreviousVersion); khi thất bại nó tự archive và plan trước không bị đụng.
         plan: {
           _metadata: {
             revision: {
@@ -687,12 +676,8 @@ export const conversationRepository = {
   },
 
   /**
-   * Apply an AI revision IN PLACE: the WorkoutPlan keeps its id; version goes baseVersion -> baseVersion+1 exactly once.
-   * Atomic (one transaction; inside a worker it is the lease-fenced one) and optimistic: the write only happens while the plan is
-   * still COMPLETED, not archived and still at `expectedVersion`; anything else returns an outcome and writes NOTHING.
-   * Idempotent per operation: workout_plan_revisions.operation_id is UNIQUE, so a retry/redelivery of the same operation
-   * reports "already_applied" and never applies or records a second revision.
-   * A previously recorded legacy PT review (ptReviewStatus) is reset: an approval never carries over to new content.
+   * Áp một revision AI TẠI CHỖ: WorkoutPlan giữ id; version đi baseVersion -> baseVersion+1 đúng một lần. Nguyên tử (một transaction; trong worker đó là transaction có rào lease) và lạc quan: chỉ ghi khi plan vẫn COMPLETED, không bị archive và vẫn ở `expectedVersion`; mọi trường hợp khác trả một kết quả và KHÔNG ghi gì.
+   * Idempotent theo operation: workout_plan_revisions.operation_id là UNIQUE, nên thử lại/giao lại cùng operation báo "already_applied" và không bao giờ áp hay ghi revision thứ hai. Review PT kiểu cũ đã ghi (ptReviewStatus) được đặt lại: một lần duyệt không bao giờ mang sang nội dung mới.
    */
   async commitPlanRevision(input: {
     planId: string;
@@ -714,7 +699,7 @@ export const conversationRepository = {
       if (plan.archivedAt) return { kind: "plan_archived" };
       if (plan.status !== PlanStatus.COMPLETED) return { kind: "plan_not_ready" };
       if (plan.version !== input.expectedVersion) return { kind: "version_conflict", currentVersion: plan.version };
-      // A plan with a SUBMITTED/APPROVED marketplace listing is a moderated product whose buyers read THIS row's content live: never edit it in place.
+      // Plan có listing marketplace SUBMITTED/APPROVED là sản phẩm đã kiểm duyệt mà người mua đọc trực tiếp nội dung của dòng NÀY: không bao giờ sửa tại chỗ.
       if (await tx.publishedPlan.count({ where: { sourcePlanId: plan.id, moderationStatus: { in: ["SUBMITTED", "APPROVED"] } } })) return { kind: "plan_published" };
       const content: any = input.content;
       // `revision.previousPlanId` is the flag existing clients (web: the "Quay lại bản trước" button) read; in an in-place revision the plan is its own predecessor.
@@ -742,7 +727,7 @@ export const conversationRepository = {
     try {
       return await run();
     } catch (err) {
-      // Two deliveries of the SAME operation racing: the loser hits the operation_id / (plan, version) UNIQUE index.
+      // Hai lần giao CÙNG operation đua nhau: bên thua chạm chỉ mục UNIQUE operation_id / (plan, version).
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002" && input.operationId) {
         const done = await prisma.workoutPlanRevision.findUnique({ where: { operationId: input.operationId } });
         if (done) return { kind: "already_applied", resultVersion: done.resultVersion };
@@ -752,17 +737,17 @@ export const conversationRepository = {
     }
   },
 
-  /** Marketplace listings (SUBMITTED/APPROVED) that read this plan's content live. */
+  /** Các listing marketplace (SUBMITTED/APPROVED) đang đọc trực tiếp nội dung plan này. */
   countActiveListings(planId: string) {
     return prisma.publishedPlan.count({ where: { sourcePlanId: planId, moderationStatus: { in: ["SUBMITTED", "APPROVED"] } } });
   },
 
-  /** Was this operation's revision committed? (the durable "success" fact for a revision job) */
+  /** Revision của operation này đã được commit chưa? (sự thật bền vững của "thành công" với một job revision) */
   findRevisionByOperation(operationId: string) {
     return prisma.workoutPlanRevision.findUnique({ where: { operationId } });
   },
 
-  /** Revision history of a plan the caller owns, newest first (content snapshots are not returned here). */
+  /** Lịch sử revision của một plan mà người gọi sở hữu, mới nhất trước (không trả snapshot nội dung ở đây). */
   async listPlanRevisions(planId: string, userId: string, take = 50) {
     const rows = await prisma.workoutPlanRevision.findMany({
       where: { planId, userId },
@@ -770,7 +755,7 @@ export const conversationRepository = {
       take,
       select: { id: true, kind: true, baseVersion: true, resultVersion: true, adjustments: true, operationId: true, createdAt: true, previous: true },
     });
-    // The PT review that applied to the REPLACED version (baseVersion) — history only, never an approval of the newer content.
+    // Review PT áp cho phiên bản BỊ THAY (baseVersion): chỉ là lịch sử, không bao giờ là sự duyệt nội dung mới hơn.
     return rows.map(({ previous, ...r }) => {
       const prev = (previous ?? {}) as { ptUserId?: string | null; ptReviewStatus?: string | null; ptNote?: string | null; ptReviewedAt?: string | null };
       const ptReview = prev.ptReviewStatus || prev.ptNote
@@ -781,8 +766,7 @@ export const conversationRepository = {
   },
 
   /**
-   * Undo the latest applied revision IN PLACE: the plan returns to the content it had before, but the version still moves FORWARD
-   * (monotonic — an old version number is never reused), and the undo is itself recorded as a REVERT revision.
+   * Hoàn tác revision đã áp mới nhất TẠI CHỖ: plan trở về nội dung trước đó, nhưng version vẫn đi TIẾN (đơn điệu: số version cũ không bao giờ dùng lại), và chính việc hoàn tác được ghi thành một revision REVERT.
    */
   async revertPlanRevisionInPlace(planId: string, userId: string, expectedVersion?: number): Promise<
     | { kind: "ok"; resultVersion: number }
@@ -796,10 +780,9 @@ export const conversationRepository = {
       if (!plan || plan.userId !== userId) return { kind: "not_found" } as const;
       if (expectedVersion !== undefined && plan.version !== expectedVersion) return { kind: "version_conflict", currentVersion: plan.version } as const;
       const last = await tx.workoutPlanRevision.findUnique({ where: { planId_resultVersion: { planId, resultVersion: plan.version } } });
-      // Undo undoes an ADJUSTMENT. The latest history row being a REVERT means the undo already happened (client retry / double click): doing it again
-      // would silently bring the adjusted content back (independent review R2).
+      // Hoàn tác là hoàn tác một lần CHỈNH. Nếu dòng lịch sử mới nhất là REVERT thì việc hoàn tác đã xảy ra (client thử lại / bấm đúp): làm lại sẽ lặng lẽ đưa nội dung đã chỉnh trở lại (review độc lập R2).
       if (!last || last.kind === "REVERT") return { kind: "no_previous" } as const;
-      // Same rule as commitPlanRevision: buyers of a SUBMITTED/APPROVED listing read this row live, so it is never rewritten in place (review R1).
+      // Cùng quy tắc với commitPlanRevision: người mua listing SUBMITTED/APPROVED đọc trực tiếp dòng này, nên không bao giờ ghi lại tại chỗ (review R1).
       if (await tx.publishedPlan.count({ where: { sourcePlanId: plan.id, moderationStatus: { in: ["SUBMITTED", "APPROVED"] } } })) return { kind: "plan_published" } as const;
       const prev: any = last.previous;
       const updated = await tx.workoutPlan.updateMany({
@@ -818,7 +801,7 @@ export const conversationRepository = {
     });
   },
 
-  /** Undo an adjustment: restore the plan that the given (adjusted) plan replaced and archive the adjusted one. */
+  /** Hoàn tác một lần chỉnh: khôi phục plan mà plan (đã chỉnh) đã thay thế và archive plan đã chỉnh. */
   async revertToPreviousVersion(
     planId: string,
     userId: string,
@@ -842,7 +825,7 @@ export const conversationRepository = {
     });
   },
 
-  // ── NutritionPlan ────────────────────────────────────────────────────────────
+  // NutritionPlan
 
   createNutritionPlan(data: {
     id?: string;

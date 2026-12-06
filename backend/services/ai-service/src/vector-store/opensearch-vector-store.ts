@@ -11,6 +11,8 @@ import type {
 } from "./types";
 import { VectorDimensionMismatchError } from "./types";
 
+// OpenSearch Serverless (AWS): k-NN HNSW engine faiss, thông số mặc định (không chỉnh m/ef), space cosinesimil.
+// Ký request bằng SigV4 với service "aoss".
 export const OPENSEARCH_VECTOR_FIELD = "vector";
 export const OPENSEARCH_SPACE_TYPE = "cosinesimil";
 export const OPENSEARCH_SIGNING_SERVICE = "aoss";
@@ -18,6 +20,7 @@ export const OPENSEARCH_SIGNING_SERVICE = "aoss";
 export const OPENSEARCH_REGION =
   process.env.OPENSEARCH_REGION || process.env.AWS_REGION || "ap-southeast-1";
 export const OPENSEARCH_ENDPOINT = process.env.OPENSEARCH_SERVERLESS_ENDPOINT;
+// Timeout request mặc định 5000ms; maxRetries: 0 ở bên dưới - không retry ngầm để truy hồi lỗi nhanh, không kéo dài lượt chat.
 const OPENSEARCH_TIMEOUT_MS = Number.parseInt(
   process.env.OPENSEARCH_TIMEOUT_MS || "5000",
   10,
@@ -25,6 +28,7 @@ const OPENSEARCH_TIMEOUT_MS = Number.parseInt(
 
 let cachedClient: Client | null = null;
 
+// Chấp nhận endpoint có hoặc không có "https://"; thiếu endpoint thì lỗi cấu hình rõ ràng.
 export function buildOpenSearchNode(endpoint = OPENSEARCH_ENDPOINT): string {
   if (!endpoint) {
     throw new Error("OPENSEARCH_SERVERLESS_ENDPOINT is required when VECTOR_STORE_PROVIDER=opensearch");
@@ -53,9 +57,9 @@ export function getOpenSearchClient(): Client {
 }
 
 /**
- * Index mapping profile. "classic" (DEFAULT, unchanged since the first OpenSearch rollout): explicit faiss / hnsw method with the space type inside `method`.
- * "nextgen" (opt-in via OPENSEARCH_INDEX_PROFILE=nextgen): the form AWS documents for NextGen vector collections (`*.aoss.<region>.on.aws`): NextGen needs no `engine` / `mode`, the
- * space type sits on the field, `method` only names the algorithm. Which profile the live collection accepts is verified by the one-document canary; search is unaffected by the choice.
+ * Profile mapping của index. "classic" (MẶC ĐỊNH, không đổi từ lần triển khai OpenSearch đầu tiên): khai báo tường minh method faiss / hnsw, space type nằm trong `method`.
+ * "nextgen" (tuỳ chọn qua OPENSEARCH_INDEX_PROFILE=nextgen): dạng AWS ghi trong tài liệu cho collection vector NextGen (`*.aoss.<region>.on.aws`): NextGen không cần `engine` / `mode`,
+ * space type nằm trên field, `method` chỉ nêu tên thuật toán. Collection thật chấp nhận profile nào được kiểm bằng canary một document; tìm kiếm không bị ảnh hưởng bởi lựa chọn này.
  */
 export type OpenSearchIndexProfile = "classic" | "nextgen";
 export function resolveOpenSearchIndexProfile(env: NodeJS.ProcessEnv = process.env): OpenSearchIndexProfile {
@@ -63,6 +67,7 @@ export function resolveOpenSearchIndexProfile(env: NodeJS.ProcessEnv = process.e
   if (raw === "classic" || raw === "nextgen") return raw;
   throw new Error(`Unsupported OPENSEARCH_INDEX_PROFILE "${raw}". Expected "classic" or "nextgen".`);
 }
+// Mapping của index: field vector kNN + các field metadata hay lọc/hiển thị (keyword cho lọc chính xác, text cho tiêu đề/nội dung).
 export function buildOpenSearchIndexBody(dimension = EMBEDDING_VECTOR_SIZE, profile: OpenSearchIndexProfile = resolveOpenSearchIndexProfile()): Record<string, unknown> {
   const vectorField = profile === "nextgen"
     ? { type: "knn_vector", dimension, space_type: OPENSEARCH_SPACE_TYPE, method: { name: "hnsw" } }
@@ -107,6 +112,7 @@ export function buildOpenSearchIndexBody(dimension = EMBEDDING_VECTOR_SIZE, prof
   };
 }
 
+// Đọc số chiều từ mapping; null nếu field vector không phải knn_vector (index dựng sai, coi như không xác minh được).
 function readOpenSearchDimension(mapping: unknown): number | null {
   const properties = (mapping as { mappings?: { properties?: Record<string, unknown> } })
     ?.mappings?.properties;
@@ -125,17 +131,18 @@ function isMissingIndex(err: unknown): boolean {
 }
 
 export function normalizeOpenSearchCosineScore(score: number): number {
-  // OpenSearch k-NN cosine scores are provider-specific positive _score values,
-  // not the same contract as Qdrant. For FAISS cosine distance, the common
-  // score transform is 1 / (1 + distance), where cosine distance = 1 - cosine.
-  // Invert that into cosine-like similarity so RAG_MIN_SCORE remains a 0..1
-  // threshold. Clamp because engines can return tiny floating overshoots.
+  // Điểm k-NN cosine của OpenSearch là giá trị _score dương riêng của provider,
+  // không cùng hợp đồng với Qdrant. Với khoảng cách cosine của FAISS, phép biến đổi
+  // điểm thường dùng là 1 / (1 + distance), với cosine distance = 1 - cosine.
+  // Đảo ngược lại thành độ tương đồng kiểu cosine để RAG_MIN_SCORE vẫn là ngưỡng
+  // trong 0..1. Có kẹp giá trị vì engine đôi khi trả số lệch rất nhỏ do làm tròn float.
   if (!Number.isFinite(score) || score <= 0) return 0;
   const distance = (1 / score) - 1;
   const cosine = 1 - distance;
   return Math.max(0, Math.min(1, cosine));
 }
 
+// Dịch filter kiểu Qdrant sang OpenSearch: chỉ hỗ trợ must_not với match.any (-> terms) và match.value (-> term). Clause khác bị bỏ qua.
 function translateFilter(filter?: VectorSearchFilter): Record<string, unknown> | undefined {
   if (!filter) return undefined;
   const mustNot = Array.isArray(filter.must_not) ? filter.must_not : [];
@@ -156,6 +163,7 @@ function translateFilter(filter?: VectorSearchFilter): Record<string, unknown> |
   return translatedMustNot.length > 0 ? { must_not: translatedMustNot } : undefined;
 }
 
+// Truy vấn k-NN lấy k = limit; có filter thì bọc trong bool.must + must_not.
 export function buildOpenSearchKnnQuery(args: {
   vector: number[];
   limit: number;
@@ -179,6 +187,7 @@ export function buildOpenSearchKnnQuery(args: {
   };
 }
 
+// Lỗi "index không tồn tại" -> trạng thái missing; các lỗi khác (mạng, quyền) ném tiếp để caller thấy.
 export class OpenSearchVectorStore implements VectorStore {
   readonly provider = "opensearch" as const;
 
@@ -215,8 +224,8 @@ export class OpenSearchVectorStore implements VectorStore {
   }
 
   /**
-   * Number of documents currently searchable in `index` (NextGen read-after-write latency is ~5 s, so a count taken right after a write can lag). Used only by the ingest tooling
-   * (`--check-empty`); deliberately NOT part of `getIndexStatus`, which sits on the V1 query path. Returns null when the index is missing or the count API is unavailable.
+   * Số document hiện tìm kiếm được trong `index` (độ trễ đọc-sau-ghi của NextGen khoảng 5 giây nên số đếm ngay sau khi ghi có thể chưa đủ). Chỉ dùng cho công cụ ingest
+   * (`--check-empty`); cố ý KHÔNG đưa vào `getIndexStatus` vì hàm đó nằm trên đường truy vấn V1. Trả null khi index không có hoặc API count không dùng được.
    */
   async countDocuments(index: string): Promise<number | null> {
     try {
@@ -224,7 +233,7 @@ export class OpenSearchVectorStore implements VectorStore {
       const n = ((response.body ?? response) as { count?: unknown }).count;
       if (typeof n === "number") return n;
     } catch {
-      /* the _count API may be unavailable on a vector collection: fall back to the total hit count of a size-0 search */
+      /* API _count có thể không dùng được trên collection vector: chuyển sang lấy tổng số hit của một lần search size 0 */
     }
     try {
       const response = await this.client.search({ index, body: { size: 0, track_total_hits: true, query: { match_all: {} } } });
@@ -237,8 +246,8 @@ export class OpenSearchVectorStore implements VectorStore {
   }
 
   /**
-   * Ingest tooling only (the M9.6 canary): what the collection actually accepted for `index` — vector dimension / method / space type from the mapping and the knn setting. Never throws:
-   * `error` carries only the HTTP status and error type (no request body, no document text).
+   * Chỉ cho công cụ ingest (canary M9.6): collection thực sự chấp nhận gì cho `index` - số chiều vector / method / space type từ mapping và setting knn. Không bao giờ ném lỗi:
+   * `error` chỉ chứa HTTP status và loại lỗi (không kèm body request hay nội dung document).
    */
   async describeIndex(index: string): Promise<{ ok: boolean; dimension: number | null; vector: unknown; knn: unknown; error?: { status?: number; type?: string } }> {
     try {
@@ -255,7 +264,7 @@ export class OpenSearchVectorStore implements VectorStore {
     }
   }
 
-  /** Ingest tooling only: one document by its _id (`found:false` when absent). Tries GET _doc/<id>; if the collection does not serve it, an `ids` search. `via` says which worked. */
+  /** Chỉ cho công cụ ingest: lấy một document theo _id (`found:false` nếu không có). Thử GET _doc/<id>; nếu collection không hỗ trợ thì tìm bằng `ids`. `via` cho biết cách nào dùng được. */
   async getDocument(index: string, id: string): Promise<{ found: boolean; id: string | null; via: "get" | "search" | "none"; payload: Record<string, unknown> | null }> {
     try {
       const r = await this.client.get({ index, id }); const b = (r.body ?? r) as { found?: boolean; _id?: string; _source?: Record<string, unknown> };
@@ -272,6 +281,7 @@ export class OpenSearchVectorStore implements VectorStore {
     }
   }
 
+  // Tạo index khi chưa có; đã có mà lệch số chiều thì ném lỗi, không xoá/tạo lại.
   async ensureIndex(
     index: string,
     expectedSize = EMBEDDING_VECTOR_SIZE,
@@ -286,6 +296,7 @@ export class OpenSearchVectorStore implements VectorStore {
     return { size: expectedSize, created: true };
   }
 
+  // similarity là điểm đã chuẩn hoá về thang cosine; rawScore giữ _score gốc. payload lấy từ _source.payload (nếu thiếu thì dùng cả _source).
   async search(
     index: string,
     args: { vector: number[]; limit: number; filter?: VectorSearchFilter },
@@ -314,6 +325,7 @@ export class OpenSearchVectorStore implements VectorStore {
     });
   }
 
+  // Ghi hàng loạt bằng bulk với _id = id điểm nên ghi lại cùng id là ghi đè. refresh: false (không ép làm mới ngay); bất kỳ item lỗi nào cũng ném lỗi.
   async upsert(index: string, points: VectorPoint[]): Promise<void> {
     if (points.length === 0) return;
     const body = points.flatMap((point) => [

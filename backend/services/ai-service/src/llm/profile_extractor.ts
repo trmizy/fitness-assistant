@@ -1,3 +1,5 @@
+// Gom ngữ cảnh cá nhân hoá cho một lượt chat từ các service khác (profile, InBody, lịch sử dinh dưỡng, chương trình tập/ăn, NutritionGoal): tám lời gọi HTTP song song,
+// mỗi lời gọi tối đa vài giây và lỗi một lời gọi không làm hỏng cả ngữ cảnh. Kết quả có cache ngắn (15 giây) và gộp các lời gọi chồng lấn cho cùng một user.
 import { requestService } from "../clients/service-lambda.client";
 import { logger } from "@gym-coach/shared";
 import type { InBodyMetrics, TrainingConstraints, UserProfile } from "./types";
@@ -25,11 +27,11 @@ type ProfileResponse = {
     injuries?: string[];
     currentWeight?: number;
     targetWeight?: number;
-    // Immutable "journey start" weight (see UserProfile.startingWeight,
-    // user-service) — distinct from currentWeight, which changes on every
-    // InBody sync. May be absent for accounts that predate this field.
+    // Cân nặng "điểm xuất phát hành trình" bất biến (xem UserProfile.startingWeight,
+    // user-service) - khác currentWeight vốn đổi sau mỗi lần đồng bộ
+    // InBody. Có thể vắng ở các tài khoản có từ trước trường này.
     startingWeight?: number;
-    // Onboarding/Safety redesign — docs/ONBOARDING_PT_INTAKE_SAFETY_REDESIGN.md §3.6.
+    // Thiết kế lại Onboarding/Safety - docs/ONBOARDING_PT_INTAKE_SAFETY_REDESIGN.md §3.6.
     safetyScreeningStatus?: "UNKNOWN" | "CLEARED" | "FOLLOW_UP_SUGGESTED";
     safetyScreeningFlags?: string[];
     region?: string;
@@ -45,13 +47,13 @@ type InBodyEntry = {
   bmi?: number;
   date?: string; // ISO date string
   dateOnly?: string;
-  // Segmental lean (muscle kg per body part)
+  // Phân tích theo từng phần cơ thể: khối cơ nạc (kg)
   rightArmMuscle?: number;
   leftArmMuscle?: number;
   trunkMuscle?: number;
   rightLegMuscle?: number;
   leftLegMuscle?: number;
-  // Segmental fat (kg per body part)
+  // Phân tích theo từng phần cơ thể: khối mỡ (kg)
   rightArmFat?: number;
   leftArmFat?: number;
   trunkFat?: number;
@@ -167,8 +169,8 @@ export function resolveEffectiveNutritionGoalForAiCoach(
   return undefined;
 }
 
-/** Mirrors fitness-service's GET /nutrition/daily-history response shape
- * (nutrition.service.ts's getDailyConsumptionHistory). */
+/** Phản chiếu dạng phản hồi GET /nutrition/daily-history của fitness-service
+ * (getDailyConsumptionHistory trong nutrition.service.ts). */
 type DailyConsumptionEntry = {
   date: string;
   hasProgram: boolean;
@@ -183,37 +185,36 @@ type DailyConsumptionEntry = {
 export interface PersonalizationContext {
   profile: UserProfile;
   latestInBody?: InBodyMetrics;
-  /** All InBody records sorted newest-first (for trend analysis) */
+  /** Toàn bộ bản ghi InBody sắp theo mới nhất trước (để phân tích xu hướng) */
   inBodyHistory: InBodyEntry[];
   workoutHistory: WorkoutEntry[];
   nutritionHistory: NutritionEntry[];
-  /** AI Nutrition Cycle Engine (Gymini) — Phase 2 canonical consumption
-   * totals per day, from fitness-service's GET /nutrition/daily-history
-   * (reuses the exact same dailySummary computation the Nutrition
-   * dashboard itself uses — respects SKIPPED/PARTIAL/COMPLETED meal
-   * status, never double-counts). `nutritionHistory` above only ever
-   * reflected raw free-text NutritionLog rows, silently missing anything
-   * logged through the structured meal-item flow; prompt_builder prefers
-   * these totals when present so the AI's answer about "what have you
-   * eaten" can never disagree with the dashboard. Optional/best-effort —
-   * absent (not an empty array) if the fetch failed, so callers can tell
-   * "no data" from "fetch failed" and fall back to nutritionHistory alone. */
+  /** AI Nutrition Cycle Engine (Gymini) - Phase 2: tổng lượng ăn chuẩn
+   * theo ngày, từ GET /nutrition/daily-history của fitness-service
+   * (dùng lại đúng phép tính dailySummary mà chính dashboard Nutrition
+   * dùng - tôn trọng trạng thái bữa SKIPPED/PARTIAL/COMPLETED,
+   * không đếm trùng). `nutritionHistory` ở trên chỉ phản ánh các dòng NutritionLog
+   * văn bản tự do thô, âm thầm bỏ sót mọi thứ ghi qua luồng bữa ăn có cấu trúc;
+   * prompt_builder ưu tiên các tổng này khi có, để câu trả lời của AI về "bạn đã
+   * ăn gì" không bao giờ mâu thuẫn với dashboard. Tuỳ chọn/làm hết sức -
+   * vắng mặt (không phải mảng rỗng) nếu lời gọi lỗi, để caller phân biệt
+   * "không có dữ liệu" với "lấy dữ liệu lỗi" và rơi về chỉ dùng nutritionHistory. */
   dailyConsumptionHistory?: DailyConsumptionEntry[];
-  /** Current active workout program (name, goal, daysPerWeek, days[]) */
+  /** Chương trình tập ĐANG HOẠT ĐỘNG (tên, mục tiêu, daysPerWeek, days[]) */
   currentWorkoutProgram?: Record<string, unknown> | null;
-  /** Current active nutrition program (name, goal, dailyCaloriesTarget, macro targets) */
+  /** Chương trình dinh dưỡng ĐANG HOẠT ĐỘNG (tên, mục tiêu, dailyCaloriesTarget, mục tiêu macro) */
   currentNutritionProgram?: Record<string, unknown> | null;
-  /** Phase 3 Batch 1 (docs/ai-product/phase3-batch1-context-foundation.md) — `profile.nutritionGoal`
-   * being undefined is ambiguous on its own: it means EITHER "fetched fine, no ACTIVE goal exists"
-   * OR "the /nutrition/goals call itself failed." This field disambiguates the second case so
-   * enterprise-data/nutrition.reader.ts can report an explicit error instead of a false absence. */
+  /** Phase 3 Batch 1 (docs/ai-product/phase3-batch1-context-foundation.md) - `profile.nutritionGoal`
+   * là undefined tự nó mơ hồ: nghĩa là HOẶC "lấy được, không có mục tiêu ACTIVE"
+   * HOẶC "chính lời gọi /nutrition/goals bị lỗi." Trường này phân biệt trường hợp thứ hai
+   * để enterprise-data/nutrition.reader.ts báo lỗi tường minh thay vì một "không có" sai. */
   nutritionGoalFetchFailed?: boolean;
   /**
-   * Durable facts saved across sessions via the `remember_user_fact` tool
-   * (Phase 3 memory). Not fetched by `profileExtractor.extract()` itself —
-   * the orchestrator fetches these separately (ai-service's own DB, not
-   * user-service/fitness-service) and attaches them here so prompt_builder
-   * can read them off the same context object.
+   * Dữ kiện bền vững lưu qua các phiên bằng tool `remember_user_fact`
+   * (bộ nhớ Phase 3). Không do `profileExtractor.extract()` tự lấy -
+   * orchestrator lấy riêng (DB của chính ai-service, không phải
+   * user-service/fitness-service) và gắn vào đây để prompt_builder
+   * đọc được từ cùng đối tượng ngữ cảnh.
    */
   memories?: Array<{ content: string; category?: string | null }>;
 }
@@ -239,7 +240,7 @@ function mapInBody(entry?: InBodyEntry): InBodyMetrics | undefined {
     bmr: entry.bmr,
     bmi: entry.bmi,
     measuredAt: entry.date ?? entry.dateOnly,
-    // Segmental analysis
+    // Phân tích theo từng phần cơ thể
     segmentalMuscle:
       entry.rightArmMuscle ||
       entry.leftArmMuscle ||
@@ -283,22 +284,22 @@ interface CacheEntry {
   expiresAt: number;
 }
 const profileCache = new Map<string, CacheEntry>();
-// Nothing currently calls invalidateCache() cross-service when InBody/profile
-// data changes (ai-service has no inbound webhook from user-service for this),
-// so the TTL alone bounds staleness. Kept short so "just updated my InBody,
-// immediately asked the AI" never sees pre-update data in practice.
+// Hiện chưa có gì gọi invalidateCache() xuyên service khi dữ liệu InBody/profile
+// thay đổi (ai-service không có webhook đầu vào từ user-service cho việc này),
+// nên chỉ TTL giới hạn độ cũ của dữ liệu. Giữ ngắn để "vừa cập nhật InBody,
+// hỏi AI ngay" không bao giờ thấy dữ liệu trước cập nhật trong thực tế.
 const PROFILE_CACHE_TTL_MS = 15000;
-// Phase 3 Batch 1 (docs/ai-product/phase3-batch1-context-foundation.md) — request-scoped
-// deduplication. The TTL cache above only coalesces a call that arrives AFTER a previous one
-// finished; two Enterprise Data Layer readers invoked moments apart in the same chat turn can
-// both start their own 8-call HTTP batch before either completes. This additionally coalesces
-// calls that genuinely overlap while one is still in flight — never shared across users (keyed by
-// userId) and removed as soon as the fetch settles either way, so a failure is never "cached"
-// here (only the TTL cache may do that, unchanged/pre-existing behavior for a completed result).
+// Phase 3 Batch 1 (docs/ai-product/phase3-batch1-context-foundation.md) - khử trùng
+// theo phạm vi request. Cache TTL ở trên chỉ gộp một lời gọi tới SAU khi lời gọi trước
+// đã xong; hai reader của Enterprise Data Layer được gọi cách nhau vài khoảnh khắc trong cùng một lượt chat có thể
+// mỗi bên tự khởi chạy lô 8 lời gọi HTTP trước khi bên nào xong. Cơ chế này gộp thêm
+// các lời gọi thực sự chồng lấn khi một lời gọi còn đang bay - không bao giờ dùng chung giữa các user (khoá theo
+// userId) và được xoá ngay khi lời gọi kết thúc dù thành công hay lỗi, nên một lỗi không bao giờ bị "cache"
+// ở đây (chỉ cache TTL mới làm vậy, giữ nguyên hành vi sẵn có cho kết quả đã hoàn thành).
 const inFlight = new Map<string, Promise<PersonalizationContext>>();
 
 export const profileExtractor = {
-  /** Call this when user updates InBody / profile so the cache is immediately invalidated */
+  /** Gọi khi người dùng cập nhật InBody / profile để cache bị vô hiệu ngay */
   invalidateCache(userId: string) {
     profileCache.delete(userId);
   },
@@ -343,7 +344,7 @@ async function fetchAndCache(
   userId: string,
   authorizationHeader: string,
 ): Promise<PersonalizationContext> {
-    // 3 s per call keeps total latency bounded; allSettled means any failure falls back gracefully.
+    // 3 giây mỗi lời gọi giữ tổng độ trễ có giới hạn; allSettled nghĩa là lỗi nào cũng rơi về mặc định một cách êm.
     const [
       profileRes,
       inBodyRes,
@@ -359,7 +360,7 @@ async function fetchAndCache(
         headers: authHeaders(authorizationHeader),
         timeoutMs: 3000,
       }),
-      // Get ALL InBody records (sorted desc by date) so we can show history too
+      // Lấy TẤT CẢ bản ghi InBody (sắp theo ngày giảm dần) để cũng hiện được lịch sử
       requestService<InBodyEntry[]>({
         service: "user", method: "GET", path: "/inbody",
         headers: authHeaders(authorizationHeader),
@@ -375,26 +376,26 @@ async function fetchAndCache(
         headers: authHeaders(authorizationHeader),
         timeoutMs: 3000,
       }),
-      // AI Nutrition Cycle Engine (Gymini) — Phase 2 canonical per-day
-      // consumed totals (see PersonalizationContext.dailyConsumptionHistory's
-      // doc comment for why this exists alongside the raw-log call above).
+      // AI Nutrition Cycle Engine (Gymini) - Phase 2: tổng lượng ăn chuẩn theo từng ngày
+      // (xem doc comment của PersonalizationContext.dailyConsumptionHistory về lý do
+      // nó tồn tại bên cạnh lời gọi log thô ở trên).
       requestService<{ data: DailyConsumptionEntry[] }>({
         service: "fitness", method: "GET", path: "/nutrition/daily-history",
         params: { days: 7 }, headers: authHeaders(authorizationHeader), timeoutMs: 3000,
       }),
-      // Current active workout program (name, days, goal, schedule)
+      // Chương trình tập đang hoạt động (tên, ngày, mục tiêu, lịch)
       requestService({
         service: "fitness", method: "GET", path: "/workouts/programs/current",
         headers: authHeaders(authorizationHeader),
         timeoutMs: 3000,
       }),
-      // Current active nutrition program (calorie/macro targets)
+      // Chương trình dinh dưỡng đang hoạt động (mục tiêu calo/macro)
       requestService({
         service: "fitness", method: "GET", path: "/nutrition/plans/current",
         headers: authHeaders(authorizationHeader),
         timeoutMs: 3000,
       }),
-      // The ACTIVE NutritionGoal: authoritative daily calories/macros (NutritionGoal owns them; nothing else may re-derive them).
+      // NutritionGoal ĐANG HOẠT ĐỘNG: calo/macro hằng ngày có thẩm quyền (NutritionGoal sở hữu chúng; không gì khác được tự suy ra lại).
       requestService({
         service: "fitness", method: "GET", path: "/nutrition/goals",
         headers: authHeaders(authorizationHeader),
@@ -413,21 +414,21 @@ async function fetchAndCache(
       workoutsRes.status === "fulfilled" ? workoutsRes.value.data : [];
     const nutritionData =
       nutritionRes.status === "fulfilled" ? nutritionRes.value.data : [];
-    // Absent (undefined), not [], on failure — see
-    // PersonalizationContext.dailyConsumptionHistory's doc comment on why
-    // that distinction matters to callers.
+    // Vắng mặt (undefined), không phải [], khi lỗi - xem
+    // doc comment của PersonalizationContext.dailyConsumptionHistory về lý do
+    // sự khác biệt đó quan trọng với caller.
     const dailyConsumptionData =
       dailyConsumptionRes.status === "fulfilled"
         ? ((dailyConsumptionRes.value.data as any)?.data ?? undefined)
         : undefined;
-    // Workout program may be wrapped in { success, data: program } or returned directly
+    // Chương trình tập có thể được bọc trong { success, data: program } hoặc trả thẳng
     const rawWorkoutProgram =
       workoutProgramRes.status === "fulfilled"
         ? ((workoutProgramRes.value.data as any)?.data?.program ??
           (workoutProgramRes.value.data as any)?.data ??
           (workoutProgramRes.value.data as any))
         : null;
-    // Nutrition program: { success, data: program }
+    // Chương trình dinh dưỡng: { success, data: program }
     const rawNutritionProgram =
       nutritionProgramRes.status === "fulfilled"
         ? ((nutritionProgramRes.value.data as any)?.data ??
@@ -475,7 +476,7 @@ async function fetchAndCache(
         "Failed to load nutrition history for personalization",
       );
     }
-    // Program failures are non-critical — just log at debug level
+    // Lỗi lấy chương trình không nghiêm trọng - chỉ log ở mức debug
     if (workoutProgramRes.status === "rejected") {
       logger.debug(
         { error: (workoutProgramRes as any).reason },
@@ -500,8 +501,8 @@ async function fetchAndCache(
       goal: profileData?.goal,
       activityLevel: profileData?.activityLevel,
       experienceLevel: profileData?.experienceLevel,
-      // ── InBody is the most accurate physical measurement; prefer it over the manually
-      //    entered profile weight. Profile weight is only a fallback when no InBody exists.
+      // ── InBody là phép đo thể chất chính xác nhất; ưu tiên nó hơn cân nặng
+      //    nhập tay trong profile. Cân nặng profile chỉ là phương án dự phòng khi không có InBody.
       currentWeightKg: latestInBody?.weightKg ?? profileData?.currentWeight,
       targetWeightKg: profileData?.targetWeight,
       startingWeightKg: profileData?.startingWeight,
@@ -512,7 +513,7 @@ async function fetchAndCache(
       safetyScreeningFlags: profileData?.safetyScreeningFlags,
     };
 
-    // Compact current workout program for context (avoid sending entire days[] array raw)
+    // Rút gọn chương trình tập hiện tại làm ngữ cảnh (tránh gửi nguyên mảng days[] thô)
     const currentWorkoutProgram =
       rawWorkoutProgram && typeof rawWorkoutProgram === "object"
         ? {
@@ -537,7 +538,7 @@ async function fetchAndCache(
           }
         : null;
 
-    // Compact current nutrition program
+    // Rút gọn chương trình dinh dưỡng hiện tại
     const currentNutritionProgram =
       rawNutritionProgram && typeof rawNutritionProgram === "object"
         ? {
@@ -574,7 +575,7 @@ async function fetchAndCache(
     const finalContext: PersonalizationContext = {
       profile,
       latestInBody,
-      // Keep ALL InBody entries for trend analysis (newest first, already sorted by API)
+      // Giữ TẤT CẢ bản ghi InBody để phân tích xu hướng (mới nhất trước, API đã sắp sẵn)
       inBodyHistory: inBodyData,
       workoutHistory: workoutsData,
       nutritionHistory: nutritionData,

@@ -15,23 +15,16 @@ import { changeAcknowledged, checkApprover, outcomeForFinding, type SnapshotEntr
 import { noticesFor, sendNotices, type CaseParties } from "./notices";
 
 /**
- * DISPUTE CASE slice 2 / S2.1 - the CaseDecision EXECUTOR (design 1.2.2, 1.7.4). The ONLY door through which a Case changes a session, a quota or money,
- * and it does so by calling the existing ruling core (booking.service resolveDisputeCore) - which computes the money itself. This file never writes a
- * session, a counter, a settlement or a ledger row; it writes dispute_case* rows only (execution axis + append-only execution history + events).
+ * EXECUTOR của CaseDecision. Cửa DUY NHẤT để một Case đổi buổi, hạn mức hay tiền, và nó làm vậy bằng cách gọi lõi phán quyết sẵn có (resolveDisputeCore của booking.service), nơi tự tính tiền. File này không bao giờ ghi buổi, bộ đếm,
+ * dòng tất toán hay sổ cái; nó chỉ ghi các dòng dispute_case* (trục thực thi + lịch sử thực thi chỉ ghi thêm + event).
  *
- *   flag           DISPUTE_CASE_EXECUTION_ENABLED, fail-closed (flags.ts): effective only in NODE_ENV=test with an accepted isolated test DB.
- *   pre-checks     everything is re-read from the database, nothing is taken from the caller (decision id is only a selector): decision exists + APPROVED +
- *                  of THIS case + the case's session; outcome RE-COMPUTED from the finding; four-eyes + conflict of interest re-checked; no unacknowledged
- *                  evidence change; not LEGACY_UNCLASSIFIED; session DISPUTED (PT_NO_SHOW_REPORTED -> BLOCKED: S2.4 is not built); contract not CONTRACT_ENDING;
- *                  D77 trace -> BLOCKED. A refusal before the start changes nothing.
- *   start          ONE transaction: compare-and-set on the case (NOT_STARTED | EXEC_BLOCKED -> EXECUTING) + the STARTED history row. Idempotency key
- *                  CASE_DECISION:<decisionId>. A second command while EXECUTING is refused (EXECUTION_IN_PROGRESS); after BUSINESS_DONE it replays the stored answer.
- *   core           resolveDisputeCore(..., { caseDecisionId }) once. Under the contract lock it re-verifies the context and runs the B-1 guard BEFORE its
- *                  compare-and-set, which writes sessions.resolved_by_case_decision_id in the same statement. Money steps use the existing settlement keys.
- *   finish         ONE transaction: EXECUTING -> BUSINESS_DONE + the BUSINESS_DONE row. BUSINESS_DONE means the business exit answered; it is NOT "money arrived":
- *                  the money axis (F1/F2/F3) is derived from session_settlements + the ledger and returned beside it.
- *   crash          reconcileExecution: reads the real state first (table in the S2.1 brief) and either re-enters the core (CAS from DISPUTED blocks a double
- *                  write), records BUSINESS_DONE, or hands the case to a person (NEEDS_HUMAN). Never a blind retry.
+ *   cờ             DISPUTE_CASE_EXECUTION_ENABLED, fail-closed (flags.ts): chỉ hiệu lực ở NODE_ENV=test với DB test cô lập đã chấp nhận.
+ *   kiểm trước      mọi thứ được đọc lại từ DB, không lấy gì từ bên gọi (id quyết định chỉ là bộ chọn): quyết định tồn tại + APPROVED + thuộc hồ sơ NÀY + buổi của hồ sơ; kết quả TÍNH LẠI từ phát hiện; bốn mắt + xung đột lợi ích kiểm lại;
+ *                  không có thay đổi bằng chứng chưa xác nhận; không phải LEGACY_UNCLASSIFIED; buổi DISPUTED (PT_NO_SHOW_REPORTED -> BLOCKED); hợp đồng không CONTRACT_ENDING; có dấu vết D77 -> BLOCKED. Từ chối trước khi bắt đầu không đổi gì.
+ *   bắt đầu         MỘT transaction: compare-and-set trên hồ sơ (NOT_STARTED | EXEC_BLOCKED -> EXECUTING) + dòng lịch sử STARTED. Khoá idempotency CASE_DECISION:<decisionId>. Lệnh thứ hai khi đang EXECUTING bị từ chối (EXECUTION_IN_PROGRESS); sau BUSINESS_DONE nó phát lại câu trả lời đã lưu.
+ *   lõi            resolveDisputeCore(..., { caseDecisionId }) một lần. Dưới khoá hợp đồng nó xác minh lại ngữ cảnh và chạy chốt chặn B-1 TRƯỚC compare-and-set của nó, vốn ghi sessions.resolved_by_case_decision_id trong cùng câu lệnh. Các bước tiền dùng khoá tất toán sẵn có.
+ *   kết thúc        MỘT transaction: EXECUTING -> BUSINESS_DONE + dòng BUSINESS_DONE. BUSINESS_DONE nghĩa là lối ra nghiệp vụ đã trả lời; KHÔNG phải "tiền đã tới": trục tiền (F1/F2/F3) được suy ra từ session_settlements + sổ cái và trả bên cạnh.
+ *   sập            reconcileExecution: đọc trạng thái thật trước và hoặc vào lại lõi (CAS từ DISPUTED chặn ghi đôi), ghi BUSINESS_DONE, hoặc giao hồ sơ cho một người (NEEDS_HUMAN). Không bao giờ thử lại mù quáng.
  */
 
 type Tx = Prisma.TransactionClient;
@@ -47,17 +40,16 @@ export interface ExecDeps {
   resolveCore: typeof resolveDisputeCore;
   /** Early (pre-lock) D77 check, which may ask the ledger. Default: financial.hasLateArrivalStep. */
   ledgerHasLateArrival: (sessionId: string) => Promise<{ exists: boolean } | { unknown: true }>;
-  /** B-1 key: the REAL state of L (settlement row + ledger obligation) and the contract phase. Default: d77-key readLateState. */
+  /** Khoá B-1: trạng thái THẬT của L (dòng tất toán + nghĩa vụ sổ cái) và giai đoạn hợp đồng. Mặc định: readLateState của d77-key. */
   readLateState: (sessionId: string, contractId: string) => Promise<D77Read | { none: true } | { unknown: true }>;
   /** TEST SEAM - boundary 1: awaited after the case was set to EXECUTING and before the core is called. */
   afterExecutingCas?: () => Promise<void>;
-  /** TEST SEAM - boundary 2: handed to the core as ctx.afterDecisionCommitted (between the committed decision and its money step). */
+  /** ĐIỂM CHÈN TEST, ranh giới 2: được đưa cho lõi làm ctx.afterDecisionCommitted (giữa quyết định đã commit và bước tiền của nó). */
   afterDecisionCommitted?: () => Promise<void>;
   /** TEST SEAM - boundary 3: awaited after the core returned and before BUSINESS_DONE is recorded. */
   afterCore?: () => Promise<void>;
   /**
-   * TEST ONLY (B-1 release gate): D77 x outcome combinations a test may open (see CaseDecisionCtx.openedD77Combinations). defaultExecDeps() never sets it; there is no env
-   * variable or route that does.
+   * CHỈ TEST: các tổ hợp D77 x kết quả mà một test được mở (xem CaseDecisionCtx.openedD77Combinations). defaultExecDeps() không bao giờ đặt nó; không có biến env hay route nào làm vậy.
    */
   openedD77Combinations?: ReadonlyArray<string>;
 }
@@ -135,15 +127,15 @@ async function loadAndCheck(actor: Actor, caseId: string, decisionId: string | u
   return { c, approval, session };
 }
 
-/** No evidence change that nobody acknowledged - and none made AFTER the approval (the approver never saw it). Asked only for a decision that can still start. */
+/** Không có thay đổi bằng chứng nào chưa được xác nhận, và không cái nào sau lần duyệt (người duyệt chưa từng thấy). Chỉ hỏi với quyết định còn có thể bắt đầu. */
 async function assertEvidenceUnchanged(l: Loaded): Promise<void> {
   const { c, approval } = l;
-  // (Only before the execution starts: once the session has been ruled its own fields differ from the snapshot by definition, and a replay must still answer.)
+  // (Chỉ trước khi thực thi bắt đầu: khi buổi đã được phán thì trường của chính nó khác snapshot theo định nghĩa, và lần phát lại vẫn phải trả lời được.)
   const startable = c.execStatus === "NOT_STARTED" || c.execStatus === "EXEC_BLOCKED";
   const guard = startable
     ? await evidenceGuard(prisma as unknown as Tx, c, approval.proposal.evidenceSnapshot as unknown as SnapshotEntry[])
     : { changed: false, newIds: [] as string[], staleLive: [] as string[], mutatedIds: [] as string[], lastChangeAt: null as Date | null, unreadableLive: [] as string[] };
-  // F5: a live source that cannot be read now (stored copy holds real data) is unknown, not changed: refuse (fail-closed), retryable, nothing to acknowledge.
+  // Một nguồn sống không đọc được lúc này (bản đã lưu có dữ liệu thật) là không biết, không phải đã đổi: từ chối (fail-closed), có thể thử lại, không có gì để xác nhận.
   if (guard.unreadableLive.length > 0) {
     throw caseError(503, "EVIDENCE_SOURCE_UNAVAILABLE", "Chưa đọc được một nguồn bằng chứng (chat hoặc phòng tập) nên chưa kiểm tra được bằng chứng có thay đổi hay không. Vui lòng thử lại sau", { unreadable: guard.unreadableLive, retryable: true });
   }
@@ -157,7 +149,7 @@ async function assertEvidenceUnchanged(l: Loaded): Promise<void> {
 
 }
 
-/** A refusal of the kind that waits (nothing was written to the session): remembered on the case + in the history, then raised. */
+/** Một lần từ chối thuộc loại chờ (chưa ghi gì vào buổi): được ghi nhớ trên hồ sơ + trong lịch sử rồi ném ra. */
 type ExecCase = CaseParties & { sessionId: string };
 
 async function recordBlocked(c: ExecCase, approval: { id: string; proposal: { outcome: any } }, actor: Actor, reason: string, message: string): Promise<never> {
@@ -257,7 +249,7 @@ async function finish(c: ExecCase, approval: { id: string; proposal: { outcome: 
 /** Calls the core ONCE for the case that is in EXECUTING, then records the end. Used by the first run and by the recovery. */
 async function runCoreAndFinish(l: Loaded, actor: Actor, deps: ExecDeps, via: string) {
   const { c, approval } = l;
-  // B-1 key: the real state of L + the contract phase, read here (outside every lock) only when something could be opened (production opens nothing: no ledger call is added to the live path)
+  // Khoá B-1: trạng thái thật của L + giai đoạn hợp đồng, đọc ở đây (ngoài mọi khoá) chỉ khi có gì đó có thể được mở (production không mở gì: không thêm lời gọi sổ cái vào đường chạy thật)
   let d77Read: D77Read | undefined;
   if (OPENED_D77_COMBINATIONS.length + (deps.openedD77Combinations?.length ?? 0) > 0) {
     const st = await deps.readLateState(c.sessionId, c.contractId).catch(() => ({ unknown: true as const }));
@@ -273,7 +265,7 @@ async function runCoreAndFinish(l: Loaded, actor: Actor, deps: ExecDeps, via: st
       await recordBlocked(c, approval, actor, code || "BLOCKED", String(e?.message ?? "Chưa thực thi được"));
     }
     if (typeof e?.status === "number" && e.status >= 400 && e.status < 500) {
-      // A deliberate refusal AFTER our pre-checks passed (the session moved, the context no longer holds): contradictory state, a person decides.
+      // Một lần từ chối có chủ đích SAU khi các kiểm tra trước đã qua (buổi đã đổi, ngữ cảnh không còn đúng): trạng thái mâu thuẫn, một người quyết định.
       await recordNeedsHuman(c, approval, actor, code || `HTTP_${e.status}`, { message: String(e?.message ?? "") });
       throw caseError(409, "NEEDS_HUMAN", "Trạng thái buổi tập và quyết định mâu thuẫn nên không tự thực thi tiếp. Cần người xem xét", { reason: code || `HTTP_${e.status}` });
     }
@@ -285,8 +277,7 @@ async function runCoreAndFinish(l: Loaded, actor: Actor, deps: ExecDeps, via: st
 
 export const executionService = {
   /**
-   * Executes the approved decision of a case. Returns { executionState: "BUSINESS_DONE", ... } (+ the derived money axis), or throws a coded refusal:
-   * 404/409/403 with a stable `code`; EXEC_BLOCKED / NEEDS_HUMAN / EXECUTION_IN_PROGRESS are 409 with `details.reason`.
+   * Thực thi quyết định đã duyệt của một hồ sơ. Trả { executionState: "BUSINESS_DONE", ... } (+ trục tiền suy ra), hoặc ném một lần từ chối có mã: 404/409/403 với `code` ổn định; EXEC_BLOCKED / NEEDS_HUMAN / EXECUTION_IN_PROGRESS là 409 kèm `details.reason`.
    */
   async executeDecision(actor: Actor, caseId: string, opts: { decisionId?: string } = {}, deps: ExecDeps = defaultExecDeps()) {
     const l = await loadAndCheck(actor, caseId, opts.decisionId, deps);
@@ -303,7 +294,7 @@ export const executionService = {
     if (c.execStatus === "NEEDS_HUMAN") throw caseError(409, "NEEDS_HUMAN", "Việc thực thi quyết định này đang chờ người xem xét");
     if (c.execDecisionId && c.execDecisionId !== approval.id) throw caseError(409, "DECISION_MISMATCH", "Hồ sơ đã gắn với một quyết định khác");
 
-    // D-NEW-12: BEFORE any mutation (not even an EXEC_BLOCKED mark): the contract must have an approved ELIGIBLE_CURRENT_POLICY review. Re-checked under the contract lock in the core.
+    // TRƯỚC mọi thay đổi (kể cả một dấu EXEC_BLOCKED): hợp đồng phải có review ELIGIBLE_CURRENT_POLICY đã duyệt. Kiểm lại dưới khoá hợp đồng trong lõi.
     await prisma.$transaction((tx) => assertPolicyEligibility(tx, session.contractId));
 
     // Refusals that WAIT: remembered (EXEC_BLOCKED) so the case shows in the queue, nothing written to the session.
@@ -324,7 +315,7 @@ export const executionService = {
     const late = await deps.ledgerHasLateArrival(session.id);
     if ("unknown" in late) await recordBlocked(c, approval, actor, "LEDGER_UNREADABLE", "Chưa đọc được sổ cái để kiểm tra khoản đền đến muộn; thử lại sau");
     if ("exists" in late && late.exists) {
-      // B-1 (direction A): the combination is outcome + REAL state of L + contract phase. Nothing is opened in production; the seam is test-only.
+      // Tổ hợp là kết quả + trạng thái THẬT của L + giai đoạn hợp đồng. Production không mở gì; điểm chèn chỉ dành cho test.
       const outcome = approval.proposal.outcome as string;
       const opened = [...OPENED_D77_COMBINATIONS, ...(deps.openedD77Combinations ?? [])];
       let st: Awaited<ReturnType<typeof deps.readLateState>> = { unknown: true };
@@ -340,7 +331,7 @@ export const executionService = {
     // START: CAS on the case + the STARTED row, one transaction.
     await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM dispute_cases WHERE id = ${c.id}::uuid FOR UPDATE`;
-      // A4: ordered against a replacement by the case row lock - a replacement proposed or approved before this point stops the start
+      // Có thứ tự với một lần thay thế nhờ khoá dòng hồ sơ: lần thay thế được đề xuất hoặc duyệt trước điểm này sẽ chặn việc bắt đầu
       if (await hasPendingReplacement(tx, c.id)) throw caseError(409, "REPLACEMENT_PENDING", "Quyết định này đang có đề xuất thay thế chờ xử lý: chưa thực thi được");
       const stillApproved = await tx.disputeCaseApproval.findFirst({ where: await currentApprovalWhere(tx, c.id), select: { id: true }, orderBy: { createdAt: "desc" } });
       if (stillApproved?.id !== approval.id) throw caseError(409, "DECISION_REPLACED", "Quyết định này đã được thay thế: chưa thực thi được", { decisionId: approval.id });
@@ -364,11 +355,11 @@ export const executionService = {
   },
 
   /**
-   * Crash recovery for a case left in EXECUTING. Reads the real state first (S2.1 brief):
-   *   session DISPUTED and no settlement intent carries this decision id       -> the core may be called again (its CAS from DISPUTED blocks a double write)
-   *   session terminal, resolved_by_case_decision_id = this decision, outcome agrees -> BUSINESS_DONE (the money step belongs to session_settlements)
-   *   session terminal with another / NULL decision id, or the outcome disagrees  -> NEEDS_HUMAN, no retry
-   *   anything else (unreadable, contradictory: DISPUTED yet an intent carries the id) -> NEEDS_HUMAN
+   * Khôi phục sau sập cho một hồ sơ bị bỏ ở EXECUTING. Đọc trạng thái thật trước:
+   *   buổi DISPUTED và không ý định tất toán nào mang id quyết định này       -> có thể gọi lại lõi (CAS từ DISPUTED của nó chặn ghi đôi)
+   *   buổi ở trạng thái cuối, resolved_by_case_decision_id = quyết định này, kết quả khớp -> BUSINESS_DONE (bước tiền thuộc session_settlements)
+   *   buổi ở trạng thái cuối với id quyết định khác / NULL, hoặc kết quả không khớp -> NEEDS_HUMAN, không thử lại
+   *   mọi thứ khác (không đọc được, mâu thuẫn: DISPUTED mà có ý định mang id) -> NEEDS_HUMAN
    */
   async reconcileExecution(actor: Actor, caseId: string, deps: ExecDeps = defaultExecDeps()) {
     if (actor.role !== "ADMIN") throw caseError(403, "ADMIN_ONLY", "Chỉ quản trị viên được thực hiện");
@@ -377,8 +368,8 @@ export const executionService = {
     const c0 = await prisma.disputeCase.findUnique({ where: { id: caseId }, select: { id: true, execStatus: true, execDecisionId: true } });
     if (!c0) throw caseError(404, "CASE_NOT_FOUND", "Không tìm thấy hồ sơ khiếu nại");
     if (c0.execStatus !== "EXECUTING" || !c0.execDecisionId) return { action: "NOTHING_TO_RECONCILE" as const, execStatus: c0.execStatus };
-    // C4 (Ngai 05/11): a runner (the sweep, an admin) re-enters an EXECUTING case ONLY after winning a compare-and-set LEASE on the real state. A second runner while the lease is held does nothing;
-    // a lease left by a dead runner expires, and the next runner re-reads the real state (the ruling core's own compare-and-set from DISPUTED still blocks any double write).
+    // Một bên chạy (sweep, một admin) chỉ vào lại hồ sơ EXECUTING sau khi thắng một LEASE compare-and-set trên trạng thái thật. Bên chạy thứ hai khi lease còn giữ thì không làm gì;
+    // lease do một bên chạy đã chết để lại sẽ hết hạn, và bên chạy kế đọc lại trạng thái thật (CAS từ DISPUTED của chính lõi phán quyết vẫn chặn mọi ghi đôi).
     const owner = `${actor.id}:${randomUUID()}`;
     const lease = await acquireExecLease(c0.id, owner);
     if (!lease.acquired) return { action: "LEASE_HELD" as const, execStatus: c0.execStatus, leaseUntil: lease.until };
@@ -426,12 +417,12 @@ export const executionService = {
   },
 
   /**
-   * NEEDS_HUMAN way out that MOVES NO MONEY. An ADMIN (not a party; no four-eyes: nothing is decided about money) acknowledges a case the executor handed to a person.
-   * The real state is read first and the acknowledgement is always audited (event NEEDS_HUMAN_ACKNOWLEDGED: who, note, the session real state).
-   *   - the session is already ruled BY THIS DECISION with the agreed outcome (resolved_by_case_decision_id = this approval)   -> NEEDS_HUMAN -> BUSINESS_DONE
-   *     (the business answer is already in the session; the money steps belong to session_settlements and are untouched by this call)
-   *   - anything else (the session is still DISPUTED: finishing would call the ruling core and move money; or it was ruled elsewhere / differently) -> the case STAYS
-   *     NEEDS_HUMAN, locked, and the answer says why. Nothing is retried and nothing is written but the acknowledgement.
+   * Lối ra NEEDS_HUMAN KHÔNG DI CHUYỂN TIỀN. Một ADMIN (không phải một bên; không bốn mắt vì không quyết gì về tiền) xác nhận một hồ sơ mà executor đã giao cho người. Trạng thái thật được đọc trước và lần xác nhận luôn được audit
+   * (event NEEDS_HUMAN_ACKNOWLEDGED: ai, ghi chú, trạng thái thật của buổi).
+   *   - buổi đã được phán BỞI quyết định này với kết quả đã thoả thuận (resolved_by_case_decision_id = lần duyệt này) -> NEEDS_HUMAN -> BUSINESS_DONE
+   *     (câu trả lời nghiệp vụ đã nằm trong buổi; các bước tiền thuộc session_settlements và không bị lời gọi này đụng tới)
+   *   - mọi thứ khác (buổi vẫn DISPUTED: hoàn tất sẽ gọi lõi phán quyết và di chuyển tiền; hoặc đã được phán ở nơi khác / khác đi) -> hồ sơ Ở LẠI NEEDS_HUMAN, bị khoá, và câu trả lời nói vì sao.
+   *     Không thử lại gì và không ghi gì ngoài lần xác nhận.
    */
   async acknowledgeNeedsHuman(actor: Actor, caseId: string, note: string) {
     if (actor.role !== "ADMIN") throw caseError(403, "ADMIN_ONLY", "Chỉ quản trị viên được thực hiện");

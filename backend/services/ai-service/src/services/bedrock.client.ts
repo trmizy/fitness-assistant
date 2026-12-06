@@ -1,25 +1,13 @@
 /**
- * Amazon Bedrock Runtime access for ai-service: Nova chat (Converse), Nova
- * vision with a forced tool (Converse), and Cohere Embed (InvokeModel).
+ * Truy cập Amazon Bedrock Runtime cho ai-service: chat Nova (Converse), vision Nova với tool bắt buộc (Converse), và Cohere Embed (InvokeModel).
  *
- * Credentials: the AWS SDK default provider chain — on Lambda, the
- * function's execution role — UNLESS `BEDROCK_CROSS_ACCOUNT_ROLE_ARN` is
- * set, in which case every Bedrock call instead uses temporary credentials
- * obtained by assuming that role (see `getCrossAccountCredentials` below).
- * This exists because the primary DEV account's on-demand Bedrock quotas
- * for Nova Pro / Cohere Embed are account-level 0 and `Adjustable: false`
- * (confirmed via `service-quotas list-service-quotas`, 2026-10-18) — not an
- * IAM or authorization problem, a hard per-account throughput ceiling with
- * no self-service increase path. The role lives in a separate AWS account
- * that has real quota; nothing here reads a static access key anywhere.
+ * Credential: chuỗi provider mặc định của AWS SDK (trên Lambda là role thực thi của function), TRỪ KHI đặt `BEDROCK_CROSS_ACCOUNT_ROLE_ARN`: khi đó mọi lời gọi Bedrock dùng credential tạm lấy bằng cách assume role đó (xem `getCrossAccountCredentials` bên dưới). Lý do: quota Bedrock on-demand của tài khoản DEV
+ * chính cho Nova Pro / Cohere Embed là 0 ở cấp tài khoản và `Adjustable: false` (xác nhận qua `service-quotas list-service-quotas`, 2026-10-18): không phải vấn đề IAM hay phân quyền, mà là trần throughput cứng theo tài khoản, không có đường tăng tự phục vụ. Role nằm ở tài khoản AWS khác có quota thật;
+ * không có chỗ nào ở đây đọc access key tĩnh.
  *
- * IAM: Converse and InvokeModel are both authorised by `bedrock:InvokeModel`.
- * No streaming API (ConverseStream / InvokeModelWithResponseStream) is called
- * anywhere, so `bedrock:InvokeModelWithResponseStream` is not needed.
+ * IAM: Converse và InvokeModel đều được cấp quyền bởi `bedrock:InvokeModel`. Không API streaming nào (ConverseStream / InvokeModelWithResponseStream) được gọi, nên không cần `bedrock:InvokeModelWithResponseStream`.
  *
- * Request builders and response parsers are exported as pure functions, and
- * the network call goes through `bedrockRuntimeDeps.send`, so serialization,
- * parsing, and timeout behaviour are testable without an AWS account.
+ * Các hàm dựng request và parse response được export dạng hàm thuần, và lời gọi mạng đi qua `bedrockRuntimeDeps.send`, nên việc tuần tự hoá, parse và hành vi timeout test được mà không cần tài khoản AWS.
  */
 import {
   BedrockRuntimeClient,
@@ -46,13 +34,10 @@ export const BEDROCK_VISION_MODEL =
   process.env.BEDROCK_VISION_MODEL || BEDROCK_CHAT_MODEL;
 export const BEDROCK_EMBEDDING_MODEL = resolveBedrockEmbeddingModel();
 
-/** Cohere Embed v3 on Bedrock accepts at most 96 texts per request. */
+/** Cohere Embed v3 trên Bedrock nhận tối đa 96 văn bản mỗi request. */
 export const COHERE_MAX_TEXTS_PER_CALL = 96;
 /**
- * Per-text character cap applied before sending. Cohere Embed v3 on Bedrock
- * rejects longer inputs; ai-service chunks (≤1200 chars + title + tags) and
- * queries sit well under it, so this only bites on unusually long inputs,
- * where the model would truncate at ~512 tokens anyway (`truncate: "END"`).
+ * Giới hạn ký tự cho mỗi văn bản, áp trước khi gửi. Cohere Embed v3 trên Bedrock từ chối đầu vào dài hơn; chunk của ai-service (≤1200 ký tự + title + tags) và các truy vấn nằm xa dưới mức này, nên chỉ cắt với đầu vào dài bất thường, nơi model dù sao cũng cắt ở ~512 token (`truncate: "END"`).
  */
 export const COHERE_MAX_TEXT_CHARS = 2048;
 
@@ -61,8 +46,9 @@ function readPositiveInt(raw: string | undefined, fallback: number): number {
   return Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
-/** SDK attempts (1 = no retry) for chat and embeddings. Vision always uses 1,
- * matching the direct-Anthropic vision path's `maxRetries: 0`. */
+/**
+ * Số lần thử của SDK (1 = không retry) cho chat và embedding. Vision luôn dùng 1, khớp `maxRetries: 0` của đường vision Anthropic trực tiếp.
+ */
 const DEFAULT_MAX_ATTEMPTS = readPositiveInt(process.env.BEDROCK_MAX_ATTEMPTS, 3);
 
 export class BedrockTimeoutError extends Error {
@@ -82,17 +68,16 @@ export class BedrockRefusalError extends Error {
 export type BedrockCommand = ConverseCommand | InvokeModelCommand;
 export type BedrockSendOptions = { abortSignal: AbortSignal; maxAttempts: number };
 
-/** Read at call time, not cached as a module-level const: on Lambda this is
- * set once per execution environment anyway, and reading it lazily avoids
- * any dependency on env vars being present before this module first loads
- * (relevant for tests, which set them per-case). */
+/**
+ * Đọc lúc gọi, không cache thành const cấp module: trên Lambda nó chỉ được đặt một lần cho mỗi môi trường thực thi, và đọc lười tránh phụ thuộc việc biến env đã có trước khi module này nạp lần đầu (liên quan tới test, vốn đặt chúng theo từng case).
+ */
 function crossAccountRoleArn(): string | undefined {
   return process.env.BEDROCK_CROSS_ACCOUNT_ROLE_ARN || undefined;
 }
 function crossAccountExternalId(): string | undefined {
   return process.env.BEDROCK_CROSS_ACCOUNT_EXTERNAL_ID || undefined;
 }
-/** Re-assume this long before the session actually expires, never mid-request. */
+/** Assume lại trước khi session thật sự hết hạn chừng này, không bao giờ giữa chừng một request. */
 const CREDENTIAL_REFRESH_SKEW_MS = 5 * 60 * 1000;
 
 export interface CachedCredentials {
@@ -105,25 +90,22 @@ export interface CachedCredentials {
 let cachedCrossAccountCredentials: CachedCredentials | undefined;
 const stsClient = new STSClient({ region: BEDROCK_REGION });
 
-/** Transport seam, same pattern as `bedrockRuntimeDeps.send` — tests replace
- * `send` to exercise the caching/refresh logic without a real STS call. */
+/**
+ * Điểm chèn transport, cùng mẫu `bedrockRuntimeDeps.send`: test thay `send` để thử logic cache/refresh mà không cần lời gọi STS thật.
+ */
 export const stsDeps = {
   send(command: AssumeRoleCommand) {
     return stsClient.send(command);
   },
 };
 
-/** Lets tests force the next call to re-assume instead of reusing a cached session. */
+/** Cho test ép lần gọi kế assume lại thay vì dùng session đã cache. */
 export function resetCrossAccountCredentialsCacheForTests(): void {
   cachedCrossAccountCredentials = undefined;
 }
 
 /**
- * Assumes `BEDROCK_CROSS_ACCOUNT_ROLE_ARN` and caches the result until
- * `CREDENTIAL_REFRESH_SKEW_MS` before it expires, so a steady stream of
- * Bedrock calls does not re-assume on every single request. Module-level
- * cache: correct for a Lambda execution environment, which is reused across
- * invocations until AWS recycles it (a cold start simply re-assumes once).
+ * Assume `BEDROCK_CROSS_ACCOUNT_ROLE_ARN` và cache kết quả cho tới `CREDENTIAL_REFRESH_SKEW_MS` trước khi hết hạn, để luồng lời gọi Bedrock liên tục không assume lại ở từng request. Cache cấp module: đúng với môi trường thực thi Lambda, được tái sử dụng giữa các lần invoke cho tới khi AWS thu hồi (cold start chỉ assume lại một lần).
  */
 export async function getCrossAccountCredentials(): Promise<CachedCredentials> {
   const now = Date.now();
@@ -175,7 +157,7 @@ function getClient(maxAttempts: number): BedrockRuntimeClient {
   return client;
 }
 
-/** Transport seam. Tests replace `send` to capture requests offline. */
+/** Điểm chèn transport. Test thay `send` để bắt request offline. */
 export const bedrockRuntimeDeps = {
   send(command: BedrockCommand, options: BedrockSendOptions): Promise<unknown> {
     return getClient(options.maxAttempts).send(
@@ -186,10 +168,7 @@ export const bedrockRuntimeDeps = {
 };
 
 /**
- * Enforces `timeoutMs` as a hard deadline even if the underlying request does
- * not react to the abort signal, and always rejects with BedrockTimeoutError
- * so callers can classify it (ai.worker.ts falls back to its deterministic
- * plan on a "timed out" LlmError).
+ * Ép `timeoutMs` thành hạn chót cứng dù request bên dưới không phản ứng với abort signal, và luôn reject bằng BedrockTimeoutError để nơi gọi phân loại được (ai.worker.ts rơi về plan xác định khi gặp LlmError "timed out").
  */
 async function sendWithDeadline<T>(
   command: BedrockCommand,
@@ -209,7 +188,7 @@ async function sendWithDeadline<T>(
     abortSignal: controller.signal,
     maxAttempts,
   });
-  // The losing side of the race must not become an unhandled rejection.
+  // Bên thua của cuộc đua không được thành unhandled rejection.
   request.catch(() => undefined);
 
   try {
@@ -238,7 +217,7 @@ function assertAnswered(output: ConverseCommandOutput): string {
   return stopReason;
 }
 
-// ── Chat ───────────────────────────────────────────────────────────────────
+// Chat
 
 export interface ConverseTextRequest {
   system?: string;
@@ -297,7 +276,7 @@ export async function converseText(req: ConverseTextRequest): Promise<ConverseTe
   return parseConverseText(output);
 }
 
-// ── Vision (forced tool use) ───────────────────────────────────────────────
+// Vision (bắt buộc dùng tool)
 
 export interface ConverseVisionToolRequest {
   image: { mediaType: "image/jpeg" | "image/png"; base64: string };
@@ -345,7 +324,7 @@ export function buildConverseVisionToolInput(
   };
 }
 
-/** Returns the forced tool's input, or undefined when the model returned none. */
+/** Trả input của tool bắt buộc, hoặc undefined khi model không trả cái nào. */
 export function parseConverseToolUse(
   output: ConverseCommandOutput,
   toolName: string,
@@ -367,7 +346,7 @@ export async function converseVisionTool(req: ConverseVisionToolRequest): Promis
   return parseConverseToolUse(output, req.toolName);
 }
 
-// ── Embeddings (Cohere Embed v3) ───────────────────────────────────────────
+// Embeddings (Cohere Embed v3)
 
 export function buildCohereEmbedBody(
   texts: readonly string[],
@@ -381,9 +360,7 @@ export function buildCohereEmbedBody(
 }
 
 /**
- * Accepts both documented response shapes: `embeddings: number[][]`
- * (`response_type: "embeddings_floats"`, the default) and
- * `embeddings: { float: number[][] }` (`"embeddings_by_type"`).
+ * Chấp nhận cả hai dạng response đã được tài liệu hoá: `embeddings: number[][]` (`response_type: "embeddings_floats"`, mặc định) và `embeddings: { float: number[][] }` (`"embeddings_by_type"`).
  */
 export function parseCohereEmbedResponse(raw: unknown, expectedCount: number): number[][] {
   const embeddings = (raw as { embeddings?: unknown } | null)?.embeddings;
@@ -456,8 +433,7 @@ export async function embedTextsWithCohere(
 }
 
 /**
- * One telemetry line per Cohere call for cost accounting (test/ai-quality-eval/cost-ledger.mjs): text count and characters
- * (Cohere bills tokens; the ledger estimates them), never the text itself. Mirrors llm.service.ts's `llm_call`.
+ * Một dòng telemetry cho mỗi lời gọi Cohere để tính chi phí (test/ai-quality-eval/cost-ledger.mjs): số văn bản và số ký tự (Cohere tính theo token; sổ cái ước lượng), không bao giờ ghi chính văn bản. Tương ứng `llm_call` của llm.service.ts.
  */
 export function embeddingTelemetry(texts: readonly string[], model: string, latencyMs: number, outcome: "ok" | "error") {
   return { model, texts: texts.length, inputChars: texts.reduce((n, t) => n + t.length, 0), latencyMs, outcome, clientRequestId: currentClientRequestId() };

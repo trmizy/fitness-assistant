@@ -1,10 +1,10 @@
 /**
- * The call screens (web and mobile) show `call:error` / REST `error` text to the user, so it has to be
- * Vietnamese. The service layer keeps its English strings as internal codes (tests and the controller's
- * HTTP-status mapping match on them); this table turns them into user text at the boundary.
+ * Màn hình cuộc gọi (web và mobile) hiện nguyên text của `call:error` / `error` REST cho người dùng, nên phải là
+ * tiếng Việt. Tầng service giữ chuỗi tiếng Anh làm mã nội bộ (test và phần ánh xạ mã HTTP của controller so khớp
+ * theo chúng); bảng này đổi chúng thành text cho người dùng ở biên.
  *
- * Join-token messages are deliberately NOT translated: both clients recognise them by the words
- * "token"/"join" and show their own "bấm tham gia lại" text.
+ * Thông báo về join token cố ý KHÔNG dịch: cả hai client nhận ra chúng qua các từ "token"/"join" và hiện text
+ * "bấm tham gia lại" của riêng họ.
  */
 const CALL_ERROR_VI: Record<string, string> = {
   "Missing required fields": "Thiếu thông tin để thực hiện cuộc gọi",
@@ -44,7 +44,7 @@ const CALL_ERROR_VI: Record<string, string> = {
   Unauthorized: "Phiên đăng nhập không hợp lệ",
 };
 
-/** Vietnamese text for a call error; anything unknown (incl. join-token errors) is returned unchanged. */
+/** Text tiếng Việt cho một lỗi cuộc gọi; thứ gì không nhận ra (kể cả lỗi join token) được trả về nguyên văn. */
 export function callErrorText(message: string | undefined): string {
   if (!message) return "Cuộc gọi gặp lỗi, vui lòng thử lại";
   return CALL_ERROR_VI[message] ?? message;

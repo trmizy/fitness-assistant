@@ -1,26 +1,24 @@
 /**
- * A one-signal event channel: "the session is over, send the user to login".
+ * Kênh sự kiện một tín hiệu: "phiên đã hết, đưa người dùng về màn đăng nhập".
  *
- * Why it exists: `services/api.ts` lives outside the React tree, so it cannot use a navigation
- * hook. It emits here instead, and AppContext (inside the tree, with the router available) does
- * the actual navigation.
+ * Tồn tại vì `services/api.ts` nằm ngoài cây React nên không dùng được hook điều hướng. Nó phát sự kiện
+ * ở đây; AppContext (trong cây) lắng nghe và xoá trạng thái đăng nhập, rồi các guard RequireRole thấy
+ * `isAuthenticated` false sẽ redirect về /login.
  *
- * Ported from web's services/sessionEvents.ts. The one difference: web's no-listener fallback
- * assigned `window.location.href`, which does not exist here and has no RN equivalent worth
- * reaching for — a listener is always registered before anything can emit (AppContext subscribes
- * synchronously at mount, and the only pre-mount caller, session bootstrap, opts out of the
- * redirect entirely via `_skipAuthRedirect`). So a missing listener means a real wiring bug, and
- * saying so is more useful than papering over it with a navigation that would fire before the
- * router exists.
+ * Port từ services/sessionEvents.ts của web, khác một điểm: nhánh dự phòng khi không có listener của web
+ * gán `window.location.href`, RN không có. Ở đây luôn có listener trước khi có gì phát sự kiện (AppContext
+ * đăng ký đồng bộ lúc mount, còn nơi duy nhất gọi trước đó là session bootstrap thì tắt redirect bằng
+ * `_skipAuthRedirect`). Nên thiếu listener là lỗi nối dây thật, và cảnh báo rõ ràng hữu ích hơn là che đi
+ * bằng một lần điều hướng chạy trước khi router tồn tại.
  *
- * Deliberately not a library: one event, no payload, no ordering guarantees needed.
+ * Cố ý không dùng thư viện: một sự kiện, không payload, không cần đảm bảo thứ tự.
  */
 
 type Listener = () => void;
 
 const listeners = new Set<Listener>();
 
-/** Subscribe; returns an unsubscribe function. */
+/** Đăng ký lắng nghe; trả về hàm huỷ đăng ký. */
 export function onSessionExpired(listener: Listener): () => void {
   listeners.add(listener);
   return () => {
@@ -29,8 +27,8 @@ export function onSessionExpired(listener: Listener): () => void {
 }
 
 /**
- * Announce that the session is gone. Safe to call repeatedly — subscribers are expected to
- * be idempotent (navigating to the login screen twice is harmless).
+ * Thông báo phiên đã mất. Gọi lặp lại không sao: các listener được kỳ vọng idempotent
+ * (điều hướng về màn đăng nhập hai lần là vô hại).
  */
 export function emitSessionExpired(): void {
   if (listeners.size === 0) {
@@ -49,10 +47,10 @@ export function emitSessionExpired(): void {
 }
 
 /**
- * Why the session ended, when the user needs to be told. Today only one case: a newer login on the
- * same kind of device (web / mobile) signed this one out — the server answers the refresh with code
- * `SESSION_REPLACED`. api.ts records it here BEFORE it emits, and whoever shows the login screen
- * (AppContext) takes it once. Module-level on purpose: api.ts sits outside the React tree.
+ * Lý do phiên kết thúc, khi cần báo cho người dùng. Hiện chỉ có một trường hợp: một lần đăng nhập mới trên
+ * cùng loại thiết bị (web / mobile) đã đăng xuất phiên này, server trả mã `SESSION_REPLACED` ở lệnh refresh.
+ * api.ts ghi lại ở đây TRƯỚC khi phát sự kiện, và AppContext lấy ra đúng một lần để báo cho người dùng (Alert).
+ * Để ở cấp module có chủ đích vì api.ts nằm ngoài cây React.
  */
 export const SESSION_REPLACED_CODE = "SESSION_REPLACED";
 export const SESSION_REPLACED_NOTICE =
@@ -64,7 +62,7 @@ export function setSessionNotice(message: string): void {
   pendingSessionNotice = message;
 }
 
-/** Returns the pending notice once, then forgets it. */
+/** Trả về thông báo đang chờ một lần rồi xoá. */
 export function takeSessionNotice(): string | null {
   const message = pendingSessionNotice;
   pendingSessionNotice = null;

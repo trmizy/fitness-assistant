@@ -44,6 +44,7 @@ function firstNonEmpty(values: Array<unknown>): string | null {
   return null;
 }
 
+// PubMed E-utilities: esearch lấy danh sách PMID mới nhất (sort theo ngày xuất bản), sau đó efetch lấy XML abstract để parse.
 async function searchPubMedIds(
   query: string,
   limit: number,

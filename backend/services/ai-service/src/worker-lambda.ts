@@ -1,35 +1,24 @@
 /**
- * AWS Lambda worker entrypoint — SQS-triggered consumer for the "ai-tasks"
- * queue (workout-plan / nutrition-plan generation). This is the Lambda-native
- * replacement for ai.worker.ts's BullMQ Worker (which needs a long-lived
- * Redis connection unsuited to Lambda's execution model — see the AWS
- * deployment audit, section 7).
+ * Entrypoint Lambda worker: consumer SQS cho hàng đợi "ai-tasks" (sinh workout plan / nutrition
+ * plan). Là bản thay thế kiểu Lambda cho Worker BullMQ của ai.worker.ts (cần kết nối Redis sống lâu,
+ * không hợp mô hình thực thi của Lambda; xem audit triển khai AWS mục 7).
  *
- * Producer side: src/workers/queue-provider.ts's enqueueAiTask() publishes
- * `{name, data}` JSON messages to AI_TASKS_QUEUE_URL when QUEUE_PROVIDER=sqs.
- * This handler is the consumer of exactly those messages — same envelope,
- * same job-processing functions (processAiTaskJob / processNutritionPlanJob)
- * as the BullMQ path, unchanged. Only `.name`, `.data`, `.id`, and
- * `.attemptsMade` are read from the job-shaped object those functions
- * receive (verified before extracting processAiTaskJob out of ai.worker.ts),
- * so the plain shim object built per SQS record below is a safe substitute
- * for a real BullMQ Job.
+ * Phía producer: enqueueAiTask() trong src/workers/queue-provider.ts gửi message JSON `{name, data}`
+ * vào AI_TASKS_QUEUE_URL khi QUEUE_PROVIDER=sqs. Handler này tiêu thụ đúng các message đó, cùng
+ * envelope và cùng hàm xử lý (processAiTaskJob / processNutritionPlanJob) như đường BullMQ. Các hàm
+ * đó chỉ đọc `.name`, `.data`, `.id`, `.attemptsMade` của object job (đã kiểm tra trước khi tách
+ * processAiTaskJob khỏi ai.worker.ts), nên object shim dựng cho mỗi record SQS thay được Job BullMQ thật.
  *
  * Handler: dist/worker-lambda.handler
- * Trigger: SQS, recommended batch size 1 (plan generation is CPU/LLM-bound
- * and can run 45-120s per the timeout estimates in ai.worker.ts's
- * estimatePlanTimeoutMs — processing more than one per invocation risks
- * starving the batch's overall Lambda timeout). Enable
- * "Report batch item failures" (functionResponseTypes:
- * ReportBatchItemFailures) on the event source mapping so one bad message
- * doesn't force SQS to redeliver the whole batch — this handler already
- * returns `batchItemFailures` for exactly that reason.
+ * Trigger: SQS, batch size đề xuất là 1 (sinh plan nặng CPU/LLM, có thể 45-120s theo ước lượng timeout
+ * estimatePlanTimeoutMs trong ai.worker.ts; xử lý nhiều message một lần dễ làm cả batch vượt timeout
+ * của Lambda). Nên bật "Report batch item failures" (functionResponseTypes: ReportBatchItemFailures)
+ * trên event source mapping để một message lỗi không buộc SQS giao lại cả batch; handler đã trả
+ * `batchItemFailures` cho mục đích này.
  *
- * Lambda function timeout recommendation: >= 130s (planTimeoutMs's own
- * ceiling of 120000ms, plus headroom for the surrounding fetch/DB calls) —
- * see estimatePlanTimeoutMs / estimatePlanRetryTimeoutMs in ai.worker.ts and
- * nutrition.processor.ts's fixed 180000ms LLM timeout, whichever job type
- * this queue carries.
+ * Timeout Lambda đề xuất: >= 130s (trần 120000ms của planTimeoutMs cộng dư cho các lời gọi fetch/DB
+ * xung quanh); xem estimatePlanTimeoutMs / estimatePlanRetryTimeoutMs trong ai.worker.ts và timeout
+ * LLM cố định 180000ms của nutrition.processor.ts, tuỳ loại job mà queue này mang.
  */
 import type { Job } from "bullmq";
 import type { SQSEvent, SQSBatchResponse, SQSBatchItemFailure } from "aws-lambda";
@@ -41,15 +30,15 @@ interface QueueMessage {
   data: unknown;
 }
 
-// The TS union type above is compile-time only — `JSON.parse` gives no runtime guarantee the
-// message actually carries one of these two values. Without this check, any other `name` (a
-// producer bug, a future task type added to queue-provider.ts's AiTaskName without updating
-// this handler, or corrupted message data) silently fell through the `else` branch below into
-// the workout-plan processor, relying only on incidental Zod-schema mismatch inside
-// processAiTaskJob to ever surface the problem. Named here from the same two values
-// queue-provider.ts's AiTaskName type and ai.worker.ts's own internal name check use.
+// Kiểu union của TS chỉ có tác dụng lúc biên dịch, JSON.parse không đảm bảo message thật sự mang một
+// trong hai giá trị này. Thiếu bước kiểm tra, mọi `name` khác (lỗi producer, loại task mới thêm vào
+// AiTaskName của queue-provider.ts mà chưa cập nhật handler, hay dữ liệu hỏng) sẽ rơi vào nhánh `else`
+// bên dưới, tức processor workout plan, và chỉ lộ ra nhờ Zod trong processAiTaskJob vô tình không khớp.
+// Hai giá trị này lấy từ AiTaskName của queue-provider.ts và phép kiểm tra tên nội bộ của ai.worker.ts.
 const KNOWN_TASK_NAMES = new Set(["generate-plan", "generate-nutrition-plan"]);
 
+// Dựng object giống Job BullMQ từ record SQS. attemptsMade = ApproximateReceiveCount - 1
+// (lần nhận đầu tiên = 0 lần đã thử).
 function buildJobShim(
   messageId: string,
   approximateReceiveCount: string | undefined,
@@ -64,11 +53,12 @@ function buildJobShim(
   } as unknown as Job;
 }
 
+// Mỗi record xử lý độc lập; record lỗi được báo qua batchItemFailures để SQS giao lại đúng message đó.
 export const handler = async (event: SQSEvent): Promise<SQSBatchResponse> => {
   const batchItemFailures: SQSBatchItemFailure[] = [];
 
-  // Resolved before the processor modules are imported — they pull in Prisma,
-  // which needs DATABASE_URL present at construction time (see lambda.ts).
+  // Giải DATABASE_URL trước khi import các processor, vì chúng kéo theo Prisma và cần DATABASE_URL
+  // có sẵn lúc khởi tạo (xem lambda.ts).
   await ensureDatabaseUrlConfigured();
   const { processAiTaskJob } = await import("./workers/ai.worker");
 

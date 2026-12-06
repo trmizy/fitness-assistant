@@ -3,16 +3,18 @@ import { prisma } from './prisma';
 import { APP_TIME_ZONE } from '../utils/local-day';
 
 /**
- * Owner analytics (GET /owner/gyms/:gymId/analytics): every number is a GROUP BY / aggregate in the database, nothing is loaded
- * row by row. Same time convention as checkinRepository.countPerLocalDay: the timestamp columns are `timestamp(3)` WITHOUT zone
- * holding UTC wall-clock, so a Vietnam day/hour is `(col AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Ho_Chi_Minh'`, and the range bounds
- * are sent as ISO text cast to `timestamp` (the zone suffix is ignored by that cast) so nothing depends on the DB session TimeZone.
+ * Phân tích cho chủ gym (GET /owner/gyms/:gymId/analytics): mọi con số là GROUP BY / aggregate trong database, không
+ * nạp từng dòng. Cùng quy ước thời gian với checkinRepository.countPerLocalDay: các cột timestamp là `timestamp(3)`
+ * KHÔNG múi giờ giữ giờ treo tường UTC, nên ngày/giờ Việt Nam là `(col AT TIME ZONE 'UTC') AT TIME ZONE
+ * 'Asia/Ho_Chi_Minh'`, và biên của khoảng được gửi dưới dạng text ISO ép sang `timestamp` (hậu tố múi giờ bị phép ép đó
+ * bỏ qua) để không gì phụ thuộc TimeZone của session DB.
  *
- * "Paid membership" = status ACTIVE or EXPIRED, the exact rule of the Finance page's "doanh số" (financeExport.recognizedSales);
- * rows are REAL only (the rule stats.membershipRepository.statsForGym applies). PENDING_PAYMENT / PENDING_ISSUE / CANCELLED never count.
+ * "Membership đã trả" = status ACTIVE hoặc EXPIRED, đúng quy tắc "doanh số" của trang Finance
+ * (financeExport.recognizedSales); chỉ dòng THẬT (quy tắc stats.membershipRepository.statsForGym áp). PENDING_PAYMENT /
+ * PENDING_ISSUE / CANCELLED không bao giờ tính.
  */
 
-/** The statuses of a paid, delivered membership (Finance "doanh số"). */
+/** Các status của một membership đã trả, đã giao (Finance "doanh số"). */
 export const PAID_MEMBERSHIP_STATUSES = ['ACTIVE', 'EXPIRED'] as const;
 
 const LOCAL = (col: string) => Prisma.raw(`((${col} AT TIME ZONE 'UTC') AT TIME ZONE '${APP_TIME_ZONE}')`);
@@ -31,7 +33,7 @@ export interface RenewalCounts {
 export interface NewReturningRow { date: string; newCount: number; returningCount: number }
 
 export const analyticsRepository = {
-  /** Gym ids that share this branch's brand (always includes the branch itself; a standalone branch is just itself). */
+  /** Id các gym cùng brand với chi nhánh này (luôn gồm chính chi nhánh; chi nhánh đơn lẻ chỉ là chính nó). */
   async brandGymIds(gymId: string): Promise<string[]> {
     const gym = await prisma.gym.findUnique({ where: { id: gymId }, select: { brandId: true } });
     if (!gym?.brandId) return [gymId];
@@ -41,9 +43,9 @@ export const analyticsRepository = {
   },
 
   /**
-   * Check-ins per ISO weekday (1 = Monday .. 7 = Sunday) x hour of day (0..23), Vietnam time, inside [start, end).
-   * Counts the same rows as stats' check-in total (gym_check_ins has no data_origin column), so the two always agree.
-   * Index: gym_check_ins(gym_id, created_at).
+   * Check-in theo thứ trong tuần ISO (1 = Thứ Hai .. 7 = Chủ Nhật) x giờ trong ngày (0..23), giờ Việt Nam, trong
+   * [start, end). Đếm đúng các dòng mà tổng check-in của stats đếm (gym_check_ins không có cột data_origin), nên hai
+   * nơi luôn khớp. Index: gym_check_ins(gym_id, created_at).
    */
   async checkinHeat(gymId: string, start: Date, end: Date): Promise<HeatCell[]> {
     const rows = await prisma.$queryRaw<{ weekday: number; hour: number; count: number }[]>(Prisma.sql`
@@ -56,7 +58,7 @@ export const analyticsRepository = {
     return rows.map((r) => ({ weekday: Number(r.weekday), hour: Number(r.hour), count: Number(r.count) }));
   },
 
-  /** Paid memberships sold in [start, end) (by `created_at`, the purchase time), per Vietnam day. gross = SUM(price_at_purchase). */
+  /** Membership đã trả bán trong [start, end) (theo `created_at`, lúc mua), theo từng ngày Việt Nam. gross = SUM(price_at_purchase). */
   async salesPerDay(gymId: string, start: Date, end: Date): Promise<SalesDayRow[]> {
     const rows = await prisma.$queryRaw<{ date: string; count: number; gross: number }[]>(Prisma.sql`
       SELECT to_char(${LOCAL('created_at')}, 'YYYY-MM-DD') AS date,
@@ -69,7 +71,7 @@ export const analyticsRepository = {
     return rows.map((r) => ({ date: r.date, count: Number(r.count), gross: Number(r.gross) }));
   },
 
-  /** The same sales, per plan (name read once per plan from the plan row). Highest gross first. */
+  /** Cùng các giao dịch bán, theo từng gói (tên đọc một lần mỗi gói từ dòng gói). Gross cao nhất trước. */
   async salesPerPlan(gymId: string, start: Date, end: Date): Promise<SalesPlanRow[]> {
     const rows = await prisma.$queryRaw<{ plan_id: string; name: string; count: number; gross: number }[]>(Prisma.sql`
       SELECT m.plan_id AS plan_id, p.name AS name, COUNT(*)::int AS count,
@@ -84,15 +86,13 @@ export const analyticsRepository = {
   },
 
   /**
-   * Renewal funnel of the memberships of THIS branch whose `end_date` fell inside [start, end) and is already past (`<= now`);
-   * a still-running membership has no outcome yet.
-   *   renewed            = the same client holds another paid REAL membership of the same BRAND whose `start_date` is in
-   *                        [end_date, end_date + windowDays]. Membership stacking starts a renewal bought while the old card still runs
-   *                        exactly at its end_date, and a lapsed client's new card starts at purchase, so one rule covers "bought early",
-   *                        "bought on the day" and "came back within N days".
-   *   renewedSameBranch  = the same, but the new card is at this very branch.
-   *   matured            = ended cards whose whole window is over (end_date + windowDays <= now): the only cohort whose "not renewed" is final.
-   * Index: gym_membership_contracts(gym_id, status) for the ended set, (client_id, status) for each lookup. No identity leaves the query.
+   * Phễu gia hạn của các membership của CHI NHÁNH NÀY có `end_date` rơi trong [start, end) và đã qua (`<= now`);
+   * membership còn chạy chưa có kết quả.
+   *   renewed            = cùng client có một membership THẬT đã trả khác của cùng BRAND mà `start_date` nằm trong [end_date, end_date + windowDays]. Xếp chồng membership bắt đầu bản gia hạn mua khi thẻ cũ còn chạy đúng tại end_date của nó, và thẻ mới của client đã lỡ hạn bắt đầu lúc mua, nên một quy tắc phủ "mua sớm", "mua đúng ngày" và "quay lại trong N ngày".
+   *   renewedSameBranch  = tương tự, nhưng thẻ mới nằm đúng chi nhánh này.
+   *   matured            = thẻ đã kết thúc mà cả cửa sổ đã qua (end_date + windowDays <= now): nhóm duy nhất mà "không gia hạn" là kết luận cuối.
+   * Index: gym_membership_contracts(gym_id, status) cho tập đã kết thúc, (client_id, status) cho mỗi lần tra. Không
+   * danh tính nào rời truy vấn.
    */
   async renewalCounts(gymId: string, brandGymIds: readonly string[], start: Date, end: Date, now: Date, windowDays: number): Promise<RenewalCounts> {
     const rows = await prisma.$queryRaw<RenewalCounts[]>(Prisma.sql`
@@ -132,8 +132,9 @@ export const analyticsRepository = {
   },
 
   /**
-   * Paid memberships sold in [start, end) split per Vietnam day into NEW (the client held no earlier paid REAL membership
-   * of this brand) and RETURNING (they did). "Earlier" = bought earlier, ties broken by id, so exactly one of two same-instant cards is new.
+   * Membership đã trả bán trong [start, end) chia theo từng ngày Việt Nam thành MỚI (client chưa có membership THẬT đã
+   * trả nào trước đó của brand này) và QUAY LẠI (đã có). "Trước đó" = mua sớm hơn, hòa thì xét id, nên trong hai thẻ
+   * cùng thời điểm đúng một cái là mới.
    */
   async newVsReturningPerDay(gymId: string, brandGymIds: readonly string[], start: Date, end: Date): Promise<NewReturningRow[]> {
     const rows = await prisma.$queryRaw<{ date: string; new_count: number; returning_count: number }[]>(Prisma.sql`

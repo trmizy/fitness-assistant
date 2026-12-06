@@ -13,19 +13,19 @@ import { registerPushToken } from "./pushDevice";
 import { decidePushPermission, PUSH_ASKED_KEY } from "./pushPermission";
 import { isForCurrentUser, pushTapRoute, readPushData, showsWhileOpen, type PushData } from "./pushRouting";
 
-/** Must match ANDROID_CHANNEL_ID in user-service push.service.ts. */
+/** Phải khớp ANDROID_CHANNEL_ID trong user-service push.service.ts. */
 const CHANNEL_ID = "default";
 
-// Read by the foreground handler below, which lives outside React.
+// Được handler foreground bên dưới đọc, vì handler đó nằm ngoài React.
 let signedInUserId: string | null = null;
 
-// While the app is open a push would otherwise arrive silently. Show it — but only when it was
-// written for whoever is signed in right now (see isForCurrentUser).
+// Khi app đang mở, push mặc định đến mà không hiện gì. Hiển thị nó, nhưng chỉ khi nó viết cho người
+// đang đăng nhập lúc này (xem isForCurrentUser).
 Notifications.setNotificationHandler({
   handleNotification: async (notification) => {
     const data = readPushData(notification.request.content.data);
-    // This handler also runs while the app sits in the background with its JS alive (seen on the
-    // emulator: a call push vanished after Home) — "open" means actually on screen.
+    // Handler này cũng chạy khi app ở nền mà JS vẫn sống (đã thấy trên emulator: push cuộc gọi biến mất sau khi
+    // bấm Home), nên "đang mở" phải hiểu là thực sự đang hiện trên màn hình.
     const onScreen = AppState.currentState === "active";
     const show = isForCurrentUser(data, signedInUserId) && (!onScreen || showsWhileOpen(data));
     return { shouldShowBanner: show, shouldShowList: show, shouldPlaySound: show, shouldSetBadge: false };
@@ -33,22 +33,22 @@ Notifications.setNotificationHandler({
 });
 
 /**
- * Phase 14.2 — phone push for the signed-in account. Renders nothing.
+ * Phase 14.2: push trên điện thoại cho tài khoản đang đăng nhập. Không render gì.
  *
- * - Signed in → notification channel, permission (Android 13+ asks; older grants by default),
- *   FCM token registered to this account, re-registered whenever FCM rotates it.
- * - A tap — app open, in the background, or cold-started by the tap — opens the matching screen
- *   once navigation is ready and someone is signed in; a tap made while signed out waits for the
- *   sign-in, and is dropped if a different account signs in (the push was not theirs).
- * - Sign-out unregisters the token and clears the shade (AppContext.logout → pushDevice).
+ * - Đã đăng nhập: tạo notification channel, xin quyền (Android 13+ hỏi; bản cũ hơn mặc định cho phép),
+ *   đăng ký FCM token cho tài khoản này, đăng ký lại mỗi khi FCM đổi token.
+ * - Bấm vào thông báo (app đang mở, ở nền, hoặc cold start do bấm) mở màn tương ứng khi điều hướng đã sẵn sàng và
+ *   đã có người đăng nhập; lượt bấm lúc chưa đăng nhập chờ tới khi đăng nhập, và bị bỏ nếu tài khoản khác đăng
+ *   nhập (push đó không phải của họ).
+ * - Đăng xuất huỷ đăng ký token và xoá thông báo trên thanh trạng thái (AppContext.logout -> pushDevice).
  */
 export function PushManager() {
   const { user, role } = useApp();
   const queryClient = useQueryClient();
-  // Ready = the navigator exists AND the app has left "/". On a cold start from a tap, app/index
-  // (RootRedirect) redirects to the role's home once the session is restored — navigating before
-  // that lands the tap's screen first and then the redirect replaces it (seen on the release
-  // build: the notification was marked read but the app sat on the dashboard).
+  // Sẵn sàng = navigator đã có VÀ app đã rời "/". Khi cold start từ một lượt bấm, app/index (RootRedirect)
+  // redirect về trang chủ của vai trò sau khi khôi phục phiên; điều hướng trước lúc đó thì màn của lượt bấm
+  // hiện trước rồi bị redirect thay thế (đã thấy trên bản release: thông báo được đánh dấu đã đọc nhưng
+  // app dừng ở dashboard).
   const rootKey = useRootNavigationState()?.key;
   const pathname = usePathname();
   const navigationReady = !!rootKey && pathname !== "/" && pathname !== "";
@@ -59,7 +59,7 @@ export function PushManager() {
     signedInUserId = userId;
   }, [userId]);
 
-  // Was the app cold-started by a deep link (e.g. the payment return)? null = not known yet.
+  // App có được cold start bởi một deep link (vd lượt quay về từ thanh toán) không? null = chưa biết.
   const [launchedByLink, setLaunchedByLink] = useState<boolean | null>(null);
   const landingPath = useRef<string | null>(null);
   useEffect(() => {
@@ -71,11 +71,11 @@ export function PushManager() {
       alive = false;
     };
   }, []);
-  // The first real screen after the splash redirect — where a deep link landed the user.
+  // Màn thật đầu tiên sau redirect từ splash, tức nơi deep link đã đưa người dùng tới.
   if (landingPath.current === null && navigationReady) landingPath.current = pathname;
   const onDeepLinkLanding = launchedByLink === true && pathname === landingPath.current;
 
-  // Permission still to be asked (never asked, askable) but not allowed on the current screen yet.
+  // Quyền còn phải hỏi (chưa từng hỏi, hỏi được) nhưng chưa được phép hỏi trên màn hiện tại.
   const [promptPending, setPromptPending] = useState(false);
   const prompting = useRef(false);
 

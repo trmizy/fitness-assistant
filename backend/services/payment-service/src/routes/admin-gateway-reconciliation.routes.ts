@@ -9,10 +9,8 @@ import {
 import { vnpayL3QuerySchema, vnpayQueryReconcileService, L3_MAX_WINDOW_DAYS } from '../services/vnpay-query-reconcile';
 
 /**
- * B8 (L2) - GET /admin/payments/gateway-reconciliation?from&to. READ ONLY, ADMIN only (same auth chain as admin.routes.ts).
- * Mounted in app.ts BEFORE `app.use('/admin/payments', adminRoutes)` so it can never be shadowed by a '/:id/...' route.
- * Compares Gymini's transactions only against the gateway events Gymini itself stored (not a gateway settlement file).
- * Error body: { error, code }.
+ * GET /admin/payments/gateway-reconciliation?from&to (L2). CHỈ ĐỌC, chỉ ADMIN (cùng chuỗi auth như admin.routes.ts). Mount trong app.ts TRƯỚC `app.use('/admin/payments', adminRoutes)` để không route '/:id/...' nào che được.
+ * Chỉ so giao dịch của Gymini với các event cổng mà chính Gymini đã lưu (không phải file settlement của cổng). Body lỗi: { error, code }.
  */
 const router = Router();
 router.use(extractUser, requireAuth, requireRoles('ADMIN'));
@@ -34,9 +32,8 @@ router.get('/', async (req: Request, res: Response) => {
 });
 
 /**
- * B8 (L3, VNPAY only) - GET /admin/payments/gateway-reconciliation/l3?from&to. READ ONLY (a GET: it never changes anything in
- * Gymini). Asks VNPay's own transaction query API about up to 50 Gymini VNPAY transactions of the window (default last 7 days,
- * max 31 days), one at a time. Without VNPay credentials it answers 200 { configured: false } and calls nothing.
+ * GET /admin/payments/gateway-reconciliation/l3?from&to (L3, chỉ VNPAY). CHỈ ĐỌC (một GET: không bao giờ đổi gì ở Gymini). Hỏi chính API tra cứu giao dịch của VNPay về tối đa 50 giao dịch VNPAY của Gymini trong cửa sổ
+ * (mặc định 7 ngày gần nhất, tối đa 31 ngày), từng cái một. Không có thông tin xác thực VNPay thì trả 200 { configured: false } và không gọi gì.
  */
 router.get('/l3', async (req: Request, res: Response) => {
   const parsed = vnpayL3QuerySchema.safeParse(req.query);

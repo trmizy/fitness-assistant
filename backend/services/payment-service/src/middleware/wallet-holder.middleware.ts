@@ -1,14 +1,11 @@
 import type { NextFunction, Request, Response } from 'express';
 
 /**
- * SECURITY_BUSINESS_HANDOFF item 8 (owner decision): `/me/wallet` and `/me/withdrawals` are the CLIENT (buyer) wallet, or the PT's
- * withdrawal of earnings. A GYM_OWNER account never had a wallet of its own here (the branch wallet is GYM-owned and goes through
- * gym-service's owner-verified proxy) - yet any authenticated role used to be mapped to a CLIENT wallet, so a gym-owner login silently got
- * an empty CLIENT wallet created and notifications linking to /client/wallet.
+ * `/me/wallet` và `/me/withdrawals` là ví CLIENT (người mua), hoặc việc rút thu nhập của PT. Tài khoản GYM_OWNER chưa từng có ví riêng ở đây (ví chi nhánh thuộc GYM và đi qua proxy đã xác minh chủ sở hữu của gym-service), vậy mà mọi vai trò đã xác thực
+ * từng bị map sang một ví CLIENT, nên một lần đăng nhập gym-owner lặng lẽ bị tạo ví CLIENT rỗng và thông báo trỏ tới /client/wallet (quyết định của chủ dự án).
  *
- * Allowlist, fail-closed: only the two roles that can hold such a wallet pass. A dual PT + client person is ONE auth user with role
- * `PT` (auth-service Role = CUSTOMER | PT | ADMIN | GYM_OWNER; the JWT/verify payload carries exactly that one value), so the PT keeps
- * both the CLIENT wallet (GET /me/wallet) and the PT earnings flow. Scoped to the /me wallet routes only - NOT a gateway-wide requireRoles.
+ * Allowlist, fail-closed: chỉ hai vai trò có thể giữ ví như vậy mới qua. Một người vừa là PT vừa là client là MỘT user auth với role `PT` (Role của auth-service = CUSTOMER | PT | ADMIN | GYM_OWNER; payload JWT/verify mang đúng một giá trị đó),
+ * nên PT giữ cả ví CLIENT (GET /me/wallet) lẫn luồng thu nhập PT. Chỉ áp cho các route ví /me, KHÔNG phải requireRoles toàn gateway.
  */
 export const WALLET_HOLDER_ROLES: readonly string[] = ['CUSTOMER', 'PT'];
 

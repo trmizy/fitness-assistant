@@ -1,3 +1,5 @@
+// Bộ xử lý job sinh nutrition plan (processNutritionPlanJob): kiểm dữ liệu job, lấy danh sách thực phẩm hợp lệ từ fitness-service (xác thực bằng INTERNAL_SERVICE_SECRET + x-user-id, không dùng token người dùng vì worker không có), lấy ngữ cảnh (InBody, lịch sử dinh dưỡng), nhờ LLM soạn một mẫu 1 ngày gọn,
+// rồi mở rộng thành kế hoạch từ thực phẩm trong DB bằng phép tính xác định (kích cỡ khẩu phần theo mục tiêu macro). Plan chỉ được lưu sau khi qua kiểm bất biến (macro, loại trừ thực phẩm); không qua thì job báo lỗi (fail closed).
 import { assertGenerationLeaseHeld, StaleLeaseError } from "./generation-lease-context";
 import { withGenerationOperation, acknowledgeAutoSave } from "./generation-operations";
 import { Job } from "bullmq";
@@ -25,13 +27,10 @@ type AiFood = {
   carbs: number;
   fat?: number;
   fats?: number;
-  // Part 6: real per-food metadata from fitness-service's Food table
-  // (migration 20260819000000_add_food_serving_metadata), when available.
-  // realisticServingCapG() below prefers this over its own name-keyword
-  // guess.
+  // Part 6: metadata thật theo từng thực phẩm từ bảng Food của fitness-service (migration 20260819000000_add_food_serving_metadata), khi có. realisticServingCapG() bên dưới ưu tiên nó hơn việc tự đoán theo từ khoá trong tên.
   foodForm?: string | null;
   realisticServingMaxG?: number | null;
-  // curated everyday food (fitness-service prisma/seed_everyday_foods.ts) and its Vietnamese display name
+  // thực phẩm hằng ngày đã tuyển chọn (fitness-service prisma/seed_everyday_foods.ts) và tên hiển thị tiếng Việt của nó
   curated?: boolean;
   viName?: string | null;
 };
@@ -207,14 +206,12 @@ const NutritionPlanJobDataSchema = z.object({
   cuisineCountry: z.string().optional(),
   vietnameseRegion: z.enum(["BAC", "TRUNG", "NAM"]).optional(),
   restrictions: z.array(z.string()).optional(),
-  // Canonical, ENFORCED food exclusions (nutrition-food-constraints.ts) —
-  // unlike `restrictions` (free text, prompt-only), these filter the food
-  // pool itself and are re-checked against the final plan.
+  // Loại trừ thực phẩm chuẩn, ĐƯỢC ÉP (nutrition-food-constraints.ts): khác `restrictions` (chữ tự do, chỉ là gợi ý prompt), các giá trị này lọc chính pool thực phẩm và được kiểm lại với plan cuối.
   excludedFoodKeys: z.array(z.string()).max(20).optional(),
   // The user's own free-text request, set by "Điều chỉnh" (POST /plans/nutrition/:id/adjust). It used to be dropped here because the
   // schema did not list it, so the model never saw what the user asked for (audit 2026-11-11).
   notes: z.string().max(1000).optional(),
-  // Extended fields
+  // Các trường mở rộng
   weightKg: z.number().optional(),
   heightCm: z.number().optional(),
   age: z.number().int().optional(),
@@ -234,24 +231,18 @@ const NutritionPlanJobDataSchema = z.object({
   carbsAroundWorkout: z.boolean().optional(),
   preworkoutMeal: z.boolean().optional(),
   postworkoutMeal: z.boolean().optional(),
-  // AI Nutrition Cycle Engine (Gymini) — set only by
-  // nutrition-onboarding-bootstrap.service.ts (fitness-service), never by
-  // the frontend's manual "Generate Plan" form. When true, the finished
-  // plan is pushed straight into a real NutritionProgram the moment this
-  // job completes (see the autoSaveCompletedNutritionPlan call below),
-  // instead of waiting for the user to review and click "Save" — see spec
-  // §IV/§XXXIII: a beginner must never land on an empty Nutrition page
-  // after onboarding.
+  // AI Nutrition Cycle Engine (Gymini): chỉ do nutrition-onboarding-bootstrap.service.ts (fitness-service) đặt, không bao giờ do form "Generate Plan" thủ công của frontend. Khi true, plan hoàn tất được đẩy thẳng vào một NutritionProgram thật ngay khi job xong (xem lời gọi autoSaveCompletedNutritionPlan bên dưới),
+  // thay vì chờ người dùng xem và bấm "Save": xem spec §IV/§XXXIII: người mới không bao giờ được rơi vào trang Nutrition trống sau onboarding.
   autoSaveOnComplete: z.boolean().optional(),
 });
 
-/** Entry point: claims the durable generation operation (duplicate delivery / stale attempt protection) before the model runs. */
+/** Điểm vào: claim operation sinh bền vững (chống giao trùng / lần thử cũ) trước khi chạy model. */
 export async function processNutritionPlanJob(job: Job): Promise<void> {
   return withGenerationOperation(job, () => processNutritionPlanJobInner(job));
 }
 
 async function processNutritionPlanJobInner(job: Job): Promise<void> {
-  // 1. Validate job data
+  // 1. Kiểm dữ liệu job
   const dataResult = NutritionPlanJobDataSchema.safeParse(job.data);
   if (!dataResult.success) {
     const reason = `Invalid job data: ${dataResult.error.errors.map((e) => e.message).join("; ")}`;
@@ -283,16 +274,14 @@ async function processNutritionPlanJobInner(job: Job): Promise<void> {
   );
 
   try {
-    // 2. Mark plan as PROCESSING
+    // 2. Đánh dấu plan là PROCESSING
     await conversationRepository.updateNutritionPlanStatus(
       planId,
       PlanStatus.PROCESSING,
     );
 
-    // 3. Fetch allowed foods from fitness-service
-    // Same transport as every other ai-service -> fitness-service call: a direct Lambda invoke when FITNESS_LAMBDA_NAME is set (the
-    // AWS deployment has no FITNESS_SERVICE_URL, so a bare HTTP call fell back to localhost:3002 and every nutrition plan failed with
-    // "no food data"), plain HTTP to FITNESS_SERVICE_URL otherwise (local dev / docker, unchanged).
+    // 3. Lấy danh sách thực phẩm hợp lệ từ fitness-service
+    // Cùng transport như mọi lời gọi ai-service -> fitness-service khác: Lambda invoke trực tiếp khi có FITNESS_LAMBDA_NAME (triển khai AWS không có FITNESS_SERVICE_URL, nên lời gọi HTTP trần từng rơi về localhost:3002 và mọi nutrition plan lỗi "no food data"), HTTP thường tới FITNESS_SERVICE_URL nếu không (dev local / docker, không đổi).
     const internalSecret = process.env.INTERNAL_SERVICE_SECRET;
 
     let allowedFoods: any[] = [];
@@ -327,14 +316,10 @@ async function processNutritionPlanJobInner(job: Job): Promise<void> {
       );
       return;
     }
-    // Enforce exclusions at the SOURCE: every downstream consumer (LLM prompt
-    // list, deterministic protein/carb/fat pools, name lookup, invariant
-    // allowedFoodIds) sees only permitted foods, so nothing can re-add one.
+    // Ép loại trừ tại NGUỒN: mọi nơi dùng phía sau (danh sách cho prompt LLM, pool protein/carb/fat xác định, tra tên, allowedFoodIds của bất biến) chỉ thấy thực phẩm được phép, nên không gì thêm lại được một thứ đã loại.
     allowedFoods = filterFoodsByExclusions(allowedFoods, excludedFoodKeys);
-    // Catalog tiers (nutrition-everyday-foods.ts): curated Vietnamese everyday foods → everyday screen → full list, so the
-    // LLM list and the role pools see real meal foods first instead of "dehydrated apples / Wagyu seam fat / pudding dry
-    // mix". The LLM drafts from the first tier's list; the tier actually used is chosen by a dry run right before the build,
-    // and the exclusion-filtered full list stays the last resort, so a thin catalog is never worse than before.
+    // Các tầng catalog (nutrition-everyday-foods.ts): thực phẩm hằng ngày Việt Nam đã tuyển chọn -> lọc hằng ngày -> danh sách đầy đủ, để danh sách cho LLM và các pool theo vai trò thấy thực phẩm bữa ăn thật trước thay vì "dehydrated apples / Wagyu seam fat / pudding dry mix". LLM soạn từ danh sách của tầng đầu tiên;
+    // tầng thật sự dùng được chọn bằng một lần chạy thử ngay trước khi dựng, và danh sách đầy đủ đã lọc loại trừ vẫn là phương án cuối, nên catalog mỏng không bao giờ tệ hơn trước.
     const exclusionFilteredFoods = allowedFoods;
     const catalogTierList = catalogTiers(allowedFoods);
     allowedFoods = catalogTierList[0].foods;
@@ -347,7 +332,7 @@ async function processNutritionPlanJobInner(job: Job): Promise<void> {
       return;
     }
 
-    // 3b. Fetch personal user context (InBody, nutrition history) — non-critical
+    // 3b. Lấy ngữ cảnh cá nhân (InBody, lịch sử dinh dưỡng): không quan trọng
     let resolvedWeightKg: number | undefined;
     let resolvedBodyFatPct: number | undefined;
     let resolvedBmr: number | undefined;
@@ -379,7 +364,7 @@ async function processNutritionPlanJobInner(job: Job): Promise<void> {
       );
     }
 
-    // Merge job params with InBody data (InBody takes priority for physical metrics)
+    // Gộp tham số job với dữ liệu InBody (InBody ưu tiên cho chỉ số cơ thể)
     const effectiveWeightKg = resolvedWeightKg ?? dataResult.data.weightKg;
     const effectiveBodyFatPct =
       resolvedBodyFatPct ?? dataResult.data.bodyFatPct;
@@ -392,8 +377,7 @@ async function processNutritionPlanJobInner(job: Job): Promise<void> {
       cuisineCountry,
     );
 
-    // 4. Ask the LLM for a compact one-day meal template, then expand it with DB foods.
-    // Small local models are unreliable when asked to emit 7 full days of nested JSON.
+    // 4. Nhờ LLM soạn mẫu bữa ăn 1 ngày gọn, rồi mở rộng bằng thực phẩm trong DB. Model local nhỏ không đáng tin khi bị yêu cầu xuất 7 ngày JSON lồng đầy đủ.
     const prompt = buildCompactNutritionTemplatePrompt({
       goal,
       mealsPerDay,
@@ -404,7 +388,7 @@ async function processNutritionPlanJobInner(job: Job): Promise<void> {
       vietnameseRegion: effectiveVietnameseRegion,
       restrictions: [
         ...(restrictions ?? []),
-        // Inject InBody-derived note as a soft constraint
+        // Chèn ghi chú suy ra từ InBody như một ràng buộc mềm
         ...(userContextNote
           ? [
               `[Dữ liệu cá nhân]\n${userContextNote}${resolvedBmr ? `\nBMR tham khảo: ${resolvedBmr} kcal/ngày` : ""}`,
@@ -413,12 +397,12 @@ async function processNutritionPlanJobInner(job: Job): Promise<void> {
       ],
       allowedFoods,
       userRequest: notes,
-      // Pass resolved physical metrics so prompt can calculate accurate macros
+      // Truyền các chỉ số cơ thể đã resolve để prompt tính macro chính xác
       weightKg: effectiveWeightKg,
       bodyFatPct: effectiveBodyFatPct,
     });
 
-    // 5. Call LLM with Retry Logic
+    // 5. Gọi LLM có logic thử lại
     let llmResponse = await llmService.callLLM(prompt, {
       responseFormat: "json",
       numPredict: 1200,
@@ -477,8 +461,7 @@ Hãy sửa lỗi và CHỈ TRẢ VỀ DUY NHẤT 1 OBJECT JSON HỢP LỆ, khôn
       carbTargetG,
       fatTargetG,
     };
-    // First tier whose dry run (build + quantity repair) passes the invariants; the full list is never dry-run (it is the
-    // previous behaviour and keeps its own fail-closed checks below). e.g. a vegan catalog may need a later tier.
+    // Tầng đầu tiên có lần chạy thử (dựng + sửa số lượng) qua được các bất biến; danh sách đầy đủ không bao giờ chạy thử (là hành vi trước đó và giữ các kiểm tra fail-closed riêng bên dưới). Ví dụ catalog thuần chay có thể cần tầng sau.
     const dryRuns: Array<{ tier: string; ok: boolean; codes: string[] }> = [];
     let catalogTier = catalogTierList[catalogTierList.length - 1];
     for (const tier of catalogTierList) {
@@ -575,9 +558,7 @@ Hãy sửa lỗi và CHỈ TRẢ VỀ DUY NHẤT 1 OBJECT JSON HỢP LỆ, khôn
       allowedFoodIds,
     });
     if (!nutritionInvariant.ok) {
-      // Deterministic numeric repair (no LLM): re-size ONLY the gram quantities of the foods the plan already
-      // contains so the authoritative kcal/macro targets are met. Invariants, tolerances and exclusions are
-      // unchanged: the repaired plan must pass the SAME checks below, otherwise the plan still fails closed.
+      // Sửa số xác định (không LLM): chỉ co giãn lại số gram của các thực phẩm mà plan đã có để đạt mục tiêu kcal/macro có thẩm quyền. Bất biến, dung sai và loại trừ không đổi: plan đã sửa phải qua CÙNG các kiểm tra bên dưới, nếu không plan vẫn fail closed.
       const foodById = new Map(allowedFoods.map((f) => [String(f.id), f]));
       const repair = repairNutritionPlanQuantities(content, {
         foodById,
@@ -619,7 +600,7 @@ Hãy sửa lỗi và CHỈ TRẢ VỀ DUY NHẤT 1 OBJECT JSON HỢP LỆ, khôn
       );
       return;
     }
-    // 7. Complete plan — Vietnamese display names for curated foods only now, after every name-based check above.
+    // 7. Hoàn tất plan: tên hiển thị tiếng Việt chỉ cho thực phẩm đã tuyển chọn, áp sau mọi kiểm tra theo tên ở trên.
     finalContent = withVietnameseDisplayNames(finalContent, exclusionFilteredFoods);
     // the exclusions this plan was built under travel with it (an "Điều chỉnh" of this plan must keep them)
     if (excludedFoodKeys.length) finalContent = { ...finalContent, excludedFoodKeys: [...new Set(excludedFoodKeys)] };
@@ -629,24 +610,16 @@ Hãy sửa lỗi và CHỈ TRẢ VỀ DUY NHẤT 1 OBJECT JSON HỢP LỆ, khôn
       "Nutrition plan generation completed successfully",
     );
 
-    // 8. Best-effort auto-save (onboarding bootstrap only — see schema
-    // comment above). Never throws: the plan is already successfully
-    // COMPLETED at this point regardless of whether this extra step
-    // succeeds, and the user's deterministic NutritionGoal already makes
-    // Nutrition usable even if this fails (spec §LI fallback rule).
+    // 8. Auto-save best-effort (chỉ onboarding bootstrap: xem comment schema ở trên). Không bao giờ ném: plan lúc này đã COMPLETED thành công bất kể bước thêm này có thành công không, và NutritionGoal xác định của người dùng đã làm Nutrition dùng được dù bước này lỗi (quy tắc dự phòng spec §LI).
     if (autoSaveOnComplete) {
-      // Cross-service side effect: it cannot join the database transaction, so this is a best-effort ownership probe
-      // (not an atomic fence). A stale attempt is stopped here instead of pushing stale content to fitness-service.
+      // Tác dụng phụ liên service: không tham gia được transaction DB, nên đây là một lần dò quyền sở hữu best-effort (không phải rào nguyên tử). Lần thử cũ bị dừng ở đây thay vì đẩy nội dung cũ sang fitness-service.
       await assertGenerationLeaseHeld();
       const saved = await autoSaveCompletedNutritionPlan(planId, userId, goal, finalContent, internalSecret);
-      // Durable intent (R222-04): the operation row records that the save is acknowledged. If this attempt dies or the
-      // call fails, the operation stays COMPLETED-without-ack and recovery replays the save idempotently
-      // (fitness-service answers alreadyExists for a (user, sourcePlanId) it already holds).
+      // Ý định bền vững (R222-04): dòng operation ghi nhận việc lưu đã được xác nhận. Nếu lần thử này chết hoặc lời gọi lỗi, operation vẫn COMPLETED-chưa-xác-nhận và khôi phục phát lại việc lưu theo kiểu idempotent (fitness-service trả alreadyExists với (user, sourcePlanId) mà nó đã giữ).
       if (saved) await acknowledgeAutoSave();
     }
   } catch (err: any) {
-    // A lapsed/taken-over lease (raised by the lease probe before the auto-save, or by a fenced write) means a NEWER attempt owns this
-    // execution: this attempt must not touch the plan at all — in particular it must never flip an already COMPLETED plan to FAILED.
+    // Lease hết hạn/bị tiếp quản (do dò lease trước auto-save, hoặc do một lần ghi có rào ném) nghĩa là một lần thử MỚI hơn sở hữu lần thực thi này: lần thử này không được đụng gì tới plan, đặc biệt không bao giờ đổi một plan đã COMPLETED thành FAILED.
     if (err instanceof StaleLeaseError) throw err;
     logger.error(
       { err, jobId: job.id, planId },
@@ -660,7 +633,7 @@ Hãy sửa lỗi và CHỈ TRẢ VỀ DUY NHẤT 1 OBJECT JSON HỢP LỆ, khôn
   }
 }
 
-/** Identity headers for an internal call. With no secret configured the token header is OMITTED (not sent empty), as the old axios call did. */
+/** Header danh tính cho lời gọi nội bộ. Không cấu hình secret thì header token bị BỎ (không gửi rỗng), như lời gọi axios cũ. */
 function serviceHeaders(userId: string, internalSecret: string | undefined): Record<string, string> {
   return { ...(internalSecret ? { "x-internal-token": internalSecret } : {}), "x-user-id": userId };
 }
@@ -670,22 +643,10 @@ function toDateOnlyString(date: Date): string {
 }
 
 /**
- * AI Nutrition Cycle Engine (Gymini) — auto-save path for the onboarding
- * bootstrap only (see NutritionPlanJobDataSchema's autoSaveOnComplete
- * comment). Deliberately re-implements (rather than imports) the same
- * fitness-service POST plan.controller.ts's saveNutritionPlan makes: that
- * function is bound to an Express req/res and mid-request validation flow
- * that doesn't fit a background job cleanly, and duplicating this ~20-line
- * POST is lower-risk than refactoring a already-shipped, user-facing
- * endpoint to share code with a job worker. Defaults repeatEnabled=true
- * (unlike the manual save flow, which defaults to false) — an
- * auto-generated first plan should keep feeding the user meals past day 7
- * without anyone having to notice and re-save it.
+ * AI Nutrition Cycle Engine (Gymini): đường auto-save chỉ cho onboarding bootstrap (xem comment autoSaveOnComplete của NutritionPlanJobDataSchema). Cố ý cài lại (không import) đúng POST fitness-service mà saveNutritionPlan của plan.controller.ts làm: hàm đó gắn với req/res của Express và luồng validate giữa request
+ * không hợp gọn với job nền, và nhân đôi ~20 dòng POST này ít rủi ro hơn refactor một endpoint đã phát hành, người dùng đang dùng để chia sẻ code với worker. Mặc định repeatEnabled=true (khác luồng lưu thủ công, mặc định false): plan đầu được sinh tự động nên tiếp tục cấp bữa ăn quá ngày 7 mà không ai phải để ý và lưu lại.
  *
- * MUST NEVER THROW: the nutrition plan above is already successfully
- * COMPLETED by the time this runs; letting an error escape here would be
- * caught by processNutritionPlanJob's outer catch and incorrectly flip an
- * already-good plan to FAILED.
+ * KHÔNG BAO GIỜ ĐƯỢC NÉM: nutrition plan ở trên đã COMPLETED thành công lúc này; để lỗi thoát ra đây sẽ bị catch ngoài của processNutritionPlanJob bắt và đổi sai một plan tốt thành FAILED.
  */
 async function autoSaveCompletedNutritionPlan(
   planId: string,
@@ -736,10 +697,8 @@ async function autoSaveCompletedNutritionPlan(
 }
 
 /**
- * Recovery replay of a missed/failed auto-save for an operation that already COMPLETED (R222-04, durable intent).
- * Only the operation's own epoch target plan is ever replayed, and only when that plan is COMPLETED and owned by the
- * operation's verified actor, so a stale execution can never push anything but its own committed content. The save is
- * idempotent downstream: UNIQUE (user_id, source_plan_id) + alreadyExists. Returns true when the save is acknowledged.
+ * Phát lại khôi phục một auto-save bị lỡ/lỗi cho operation đã COMPLETED (R222-04, ý định bền vững). Chỉ plan đích của epoch của chính operation được phát lại, và chỉ khi plan đó COMPLETED và thuộc actor đã xác minh của operation, nên một lần thực thi cũ không bao giờ đẩy được gì ngoài nội dung đã commit của chính nó.
+ * Việc lưu idempotent ở phía sau: UNIQUE (user_id, source_plan_id) + alreadyExists. Trả true khi việc lưu đã được xác nhận.
  */
 export async function replayCompletedNutritionAutoSave(op: {
   actorUserId: string;
@@ -759,11 +718,11 @@ export async function replayCompletedNutritionAutoSave(op: {
   );
 }
 
-/** Dry run of the deterministic build (+ quantity repair) on a candidate catalog: true when the plan would pass the invariants. */
+/** Chạy thử bản dựng xác định (+ sửa số lượng) trên một catalog ứng viên: true khi plan sẽ qua các bất biến. */
 function catalogMeetsTargets(params: Parameters<typeof buildNutritionPlanFromTemplate>[0], mealsPerDay: number): { ok: boolean; codes: string[] } {
   const content = buildNutritionPlanFromTemplate({ ...params, template: structuredClone(params.template) });
   const allowedFoodIds = new Set(params.allowedFoods.map((f) => String(f.id)));
-  // Same name -> id resolution the real path applies before its invariant check (items the builder emits by name only).
+  // Cùng cách resolve tên -> id mà đường thật áp trước khi kiểm bất biến (các mục mà bộ dựng chỉ phát ra theo tên).
   const foodByName = new Map(params.allowedFoods.map((f) => [normalizeFoodName(f.name), f]));
   for (const day of content.weeklySchedule) for (const meal of day.meals) for (const item of meal.items) {
     if (item.foodId && allowedFoodIds.has(String(item.foodId))) continue;
@@ -833,7 +792,7 @@ function buildCompactNutritionTemplatePrompt(params: {
       ? `Thông tin cơ thể thực tế: cân nặng ${weightKg ?? "?"}kg${bodyFatPct != null ? `, mỡ ${bodyFatPct}%` : ""}.`
       : "";
 
-  // Separate user context note from other restrictions
+  // Tách ghi chú ngữ cảnh người dùng khỏi các restriction khác
   const userContextNotes = (restrictions ?? []).filter((r) =>
     r.startsWith("[Dữ liệu cá nhân]"),
   );
@@ -929,32 +888,22 @@ export function parseNutritionTemplate(
   };
 }
 
-// ── Part 6 hardening ──────────────────────────────────────────────────────
-// Root cause of the "150g soy isolate / 180g egg white powder / 162g
-// Parmesan / 120g dried salmon per day" bug: proteinFoods below is sorted
-// PURELY by protein-density-per-calorie, which structurally ranks
-// concentrated/processed items (isolates, hard cheese, dried fish,
-// powders) above whole foods (chicken, tofu, fish) every time, and the old
-// clampQuantity() applied one flat 50-260g cap to every food regardless of
-// category — so a top-ranked dense item could legitimately be served at
-// realistic-for-chicken-breast quantities. This is a defense-in-depth fix
-// on top of fitness-service's own keyword exclusion list (which already
-// tries to filter out "protein powder"/"dried"/"isolate" by name but
-// cannot catch every technical USDA naming variant, and does not apply any
-// cap to whole-but-dense foods like hard cheese or nuts).
+// Part 6 hardening
+// Nguyên nhân gốc của lỗi "150g soy isolate / 180g egg white powder / 162g Parmesan / 120g dried salmon mỗi ngày": proteinFoods bên dưới được sắp THUẦN theo mật độ protein trên calo, thứ về cấu trúc luôn xếp món cô đặc/chế biến (isolate, phô mai cứng, cá khô, bột) trên thực phẩm nguyên (gà, đậu hũ, cá), và clampQuantity() cũ áp một trần phẳng 50-260g cho mọi thực phẩm bất kể loại,
+// nên một món đặc xếp cao có thể hợp lệ được cho ăn với khẩu phần thực tế của ức gà. Đây là bản sửa phòng thủ nhiều lớp bên trên danh sách loại trừ theo từ khoá của chính fitness-service (đã cố lọc "protein powder"/"dried"/"isolate" theo tên nhưng không bắt hết biến thể tên USDA kỹ thuật, và không áp trần nào cho thực phẩm nguyên nhưng đặc như phô mai cứng hay hạt).
 const SERVING_CAP_RULES: Array<{ pattern: RegExp; capG: number }> = [
-  // Hard/aged cheese — realistic serving is a garnish amount, not a main.
+  // Phô mai cứng/ủ lâu: khẩu phần thực tế là lượng để trang trí, không phải món chính.
   { pattern: /parmesan|hard cheese|cheese, ?(parmesan|romano|grana)/i, capG: 40 },
   { pattern: /\bcheese\b/i, capG: 60 },
-  // Nuts/seeds — calorie- and fat-dense; realistic serving is a handful.
+  // Hạt/quả hạch: nhiều calo và chất béo; khẩu phần thực tế là một nắm.
   { pattern: /\b(nuts?|seeds?|almond|peanut|cashew|walnut|pistachio|soy nuts?)\b/i, capG: 35 },
-  // Dried/jerky meat or fish that slipped past the name-exclusion filter.
+  // Thịt/cá khô/jerky lọt qua bộ lọc loại trừ theo tên.
   { pattern: /\bdried\b|jerky|smoked (fish|meat|salmon|beef)/i, capG: 40 },
-  // Any powder/isolate/concentrate that slipped past the exclusion filter.
+  // Mọi bột/isolate/concentrate lọt qua bộ lọc loại trừ.
   { pattern: /powder|isolate|concentrate/i, capG: 40 },
-  // Oils/fats — a food-prep ingredient, not a "serving" of food.
+  // Dầu/mỡ: nguyên liệu nấu, không phải một "khẩu phần" thực phẩm.
   { pattern: /\boil\b|butter(?!milk)|ghee|lard/i, capG: 20 },
-  // Egg whites (liquid/fresh) — realistic upper bound (~5-6 large eggs' worth).
+  // Lòng trắng trứng (lỏng/tươi): giới hạn trên thực tế (~5-6 quả trứng lớn).
   { pattern: /egg white/i, capG: 200 },
 ];
 const DEFAULT_SERVING_CAP_G = 250;
@@ -963,12 +912,8 @@ export function realisticServingCapG(
   foodName: string,
   dbCapG?: number | null,
 ): number {
-  // Prefer the real per-food value from fitness-service's Food table
-  // (migration 20260819000000_add_food_serving_metadata) when available —
-  // it's actual backfilled data, not a regex guessing from the name alone.
-  // The name-keyword rules below remain the fallback for any food the
-  // migration didn't classify (food_form/realistic_serving_max_g both
-  // null) or for callers (tests, other code paths) that only have a name.
+  // Ưu tiên giá trị thật theo từng thực phẩm từ bảng Food của fitness-service (migration 20260819000000_add_food_serving_metadata) khi có: đó là dữ liệu backfill thật, không phải regex đoán chỉ theo tên. Các luật từ khoá theo tên bên dưới vẫn là dự phòng cho thực phẩm mà migration không phân loại (food_form/realistic_serving_max_g đều null)
+  // hoặc cho nơi gọi (test, đường code khác) chỉ có tên.
   if (dbCapG != null && Number.isFinite(dbCapG) && dbCapG > 0) return dbCapG;
   for (const rule of SERVING_CAP_RULES) {
     if (rule.pattern.test(foodName)) return rule.capG;
@@ -1007,13 +952,8 @@ export function buildNutritionPlanFromTemplate(params: {
     : null;
   const targetCalories = dailyCaloriesTarget ?? 2200;
   const allowedById = new Map(allowedFoods.map((food) => [food.id, food]));
-  // realisticServingCapG()-aware selection helpers, defined up front so
-  // EVERY role's candidate pool (protein/carb/fat, and the LLM's own
-  // wantedFood suggestion below) can be screened by them — a food capped
-  // to a tiny realistic serving (dried/smoked/powder/cheese/oil) cannot
-  // deliver a meal-sized macro contribution no matter how the sizing math
-  // is done, so preferring cap-friendly whole foods has to happen at
-  // SELECTION time for every role, not just some of them.
+  // Các helper chọn có nhận biết realisticServingCapG(), định nghĩa sớm để MỌI pool ứng viên theo vai trò (protein/carb/fat, và cả gợi ý wantedFood của chính LLM bên dưới) được sàng bằng chúng: thực phẩm bị chặn ở khẩu phần thực tế rất nhỏ (khô/hun khói/bột/phô mai/dầu) không thể đóng góp macro cỡ bữa ăn dù tính kích cỡ thế nào,
+  // nên việc ưu tiên thực phẩm nguyên thân thiện với trần phải xảy ra lúc CHỌN cho mọi vai trò, không chỉ một số.
   const CAP_FRIENDLY_THRESHOLD_G = 100;
   function isCapFriendly(food: AiFood): boolean {
     return (
@@ -1021,15 +961,10 @@ export function buildNutritionPlanFromTemplate(params: {
       CAP_FRIENDLY_THRESHOLD_G
     );
   }
-  /** Picks the first tier (in preference order) that has ANY candidates.
-   * Macro-target accuracy is a hard invariant (validateNutritionPlanInvariants
-   * rejects the whole plan on a miss); diversity across the week is a
-   * nice-to-have layered on top via the rotation index below, using
-   * whatever count the chosen tier ends up with — so correctness must
-   * never wait for a large candidate pool before it's allowed to apply.
-   * Only when a tier is completely EMPTY does this
-   * fall through to the next, laxer one, and finally to the full
-   * unfiltered set so a restrictive catalog never comes up empty. */
+  /**
+   * Chọn tầng đầu tiên (theo thứ tự ưu tiên) có BẤT KỲ ứng viên nào. Độ chính xác macro là bất biến cứng (validateNutritionPlanInvariants từ chối cả plan khi lệch); đa dạng trong tuần là phần thêm xếp lên qua chỉ số luân phiên bên dưới, dùng số lượng mà tầng được chọn có, nên tính đúng không bao giờ chờ một pool ứng viên lớn mới được áp.
+   * Chỉ khi một tầng hoàn toàn RỖNG mới rơi sang tầng lỏng hơn kế tiếp, và cuối cùng tới tập chưa lọc đầy đủ để catalog hạn chế không bao giờ rỗng.
+   */
   function preferredPool(all: AiFood[], tiers: Array<(f: AiFood) => boolean>): AiFood[] {
     for (const predicate of tiers) {
       const pool = all.filter(predicate);
@@ -1037,14 +972,8 @@ export function buildNutritionPlanFromTemplate(params: {
     }
     return all;
   }
-  // Root-cause fix, found via the REAL 13k-row USDA catalog (a curated
-  // example list never surfaces this): sorting purely by protein density
-  // per calorie structurally ranks concentrated/processed items (dried,
-  // smoked, powder) at the very top — the same "isolate/Parmesan/dried
-  // salmon" bug the whole-plan serving caps were built to stop — so even
-  // the PROTEIN role's own pool must prefer cap-friendly candidates first;
-  // otherwise a capped item becomes the protein bottleneck no matter how
-  // correctly the rest of the sizing math accounts for it.
+  // Sửa nguyên nhân gốc, tìm thấy qua catalog USDA 13k dòng THẬT (danh sách ví dụ tuyển chọn không bao giờ lộ ra): sắp thuần theo mật độ protein trên calo về cấu trúc xếp món cô đặc/chế biến (khô, hun khói, bột) lên đầu: đúng lỗi "isolate/Parmesan/dried salmon" mà các trần khẩu phần của cả plan sinh ra để chặn,
+  // nên ngay cả pool của chính vai trò PROTEIN cũng phải ưu tiên ứng viên thân thiện với trần trước; nếu không, một món bị chặn trần thành nút cổ chai protein dù phần còn lại của phép tính kích cỡ có tính đúng đến đâu.
   const proteinFoodsAll = allowedFoods
     .filter((food) => food.protein >= 15)
     .sort(
@@ -1053,25 +982,11 @@ export function buildNutritionPlanFromTemplate(params: {
         a.protein / Math.max(1, a.calories),
     );
   const proteinFoods = preferredPool(proteinFoodsAll, [isCapFriendly]);
-  // Sorting carb/fat role candidates PURELY by carb/fat density (with no
-  // regard for how much protein they also happen to carry) regularly
-  // selected foods that were substantial protein sources in their own
-  // right (e.g. a fatty fish for the "fat role"), which compounds with
-  // the protein-role food and overshoots the real daily protein target
-  // even after the incidental-protein-subtraction fix below. Prefer
-  // LOW-protein candidates for these two roles when enough exist; fall
-  // back to the full density-sorted set otherwise so a restrictive
-  // catalog (e.g. dairy-free) never comes up empty.
+  // Sắp các ứng viên vai trò carb/fat THUẦN theo mật độ carb/fat (không quan tâm chúng cũng mang bao nhiêu protein) thường chọn trúng thực phẩm vốn là nguồn protein đáng kể (ví dụ cá béo cho "vai trò fat"), cộng dồn với thực phẩm vai trò protein và vượt mục tiêu protein thật trong ngày dù đã có bản sửa trừ protein ngẫu nhiên bên dưới.
+  // Ưu tiên ứng viên ÍT protein cho hai vai trò này khi có đủ; không thì rơi về tập sắp theo mật độ đầy đủ để catalog hạn chế (ví dụ không sữa) không bao giờ rỗng.
   const LOW_PROTEIN_THRESHOLD_G_PER_100G = 10;
-  // calories >= 30 (not >= 100, the old threshold): a >=100kcal/100g floor
-  // silently excluded common whole-food carb sources whose calorie
-  // density is naturally lower than grains — banana (~89), sweet potato
-  // (~90), most fruit and starchy vegetables — leaving mainly dense/
-  // processed items (which also happen to rank higher on carb-density and
-  // therefore trip the cap-friendly filter below) as the only real
-  // candidates. Real non-foods (spices, seasonings) still get filtered by
-  // the carbs >= 20 floor and DEFAULT_SERVING_CAP_G bounding any residual
-  // extreme case.
+  // calories >= 30 (không phải >= 100, ngưỡng cũ): sàn >=100kcal/100g loại lặng lẽ các nguồn carb thực phẩm nguyên phổ biến có mật độ calo tự nhiên thấp hơn ngũ cốc: chuối (~89), khoai lang (~90), hầu hết trái cây và rau củ nhiều tinh bột: chỉ để lại món đặc/chế biến (cũng xếp cao hơn về mật độ carb nên vướng bộ lọc thân thiện với trần bên dưới) làm ứng viên thật.
+  // Các thứ không phải thực phẩm thật (gia vị) vẫn bị lọc bởi sàn carbs >= 20 và DEFAULT_SERVING_CAP_G giới hạn mọi trường hợp cực đoan còn sót.
   const carbFoodsAll = allowedFoods
     .filter((food) => food.carbs >= 20 && food.calories >= 30)
     .sort(
@@ -1079,10 +994,8 @@ export function buildNutritionPlanFromTemplate(params: {
         b.carbs / Math.max(1, b.calories) -
         a.carbs / Math.max(1, a.calories),
     );
-  // Curated staples that can actually deliver this meal's carbs within their realistic portion come first (rice at 350 g ≈
-  // 99 g carbs; a banana capped at 200 g cannot) — without it a 2370 kcal / 3-meal day picked banana + potato by density,
-  // stayed ~11% short on carbs and fell back to the non-curated catalog (test/ai-quality-eval, 2026-11-08). Only applies
-  // when curated foods are present, so other catalogs keep the previous ordering.
+  // Món chính đã tuyển chọn thật sự cung cấp được lượng carb của bữa này trong khẩu phần thực tế đứng đầu (cơm 350 g ≈ 99 g carb; chuối bị chặn 200 g thì không): nếu không, một ngày 2370 kcal / 3 bữa chọn chuối + khoai theo mật độ, vẫn thiếu ~11% carb và rơi về catalog không tuyển chọn (test/ai-quality-eval, 2026-11-08).
+  // Chỉ áp khi có thực phẩm tuyển chọn, nên catalog khác giữ thứ tự cũ.
   const carbNeedPerMeal = carbTargetG && mealsPerDay > 0 ? carbTargetG / mealsPerDay : undefined;
   const carbFoods = preferredPool(carbFoodsAll, [
     (f) => !!f.curated && carbNeedPerMeal !== undefined && f.protein < LOW_PROTEIN_THRESHOLD_G_PER_100G
@@ -1104,23 +1017,13 @@ export function buildNutritionPlanFromTemplate(params: {
     isCapFriendly,
   ]);
   const fallbackFoods = allowedFoods.length > 0 ? allowedFoods : proteinFoods;
-  // Curated vegetables (low-energy, low-fat; fruit excluded by name) for the lunch/dinner side below.
+  // Rau tuyển chọn (ít năng lượng, ít béo; trái cây loại theo tên) cho món ăn kèm bữa trưa/tối bên dưới.
   const VEGETABLE_SIDE_G = 150, VEG_ROTATION = 8;
   const vegetableFoods = allowedFoods.filter((f) => f.curated && f.calories <= 45 && (f.fat ?? f.fats ?? 0) < 1 && f.protein < 4.5 && f.carbs <= 9
     && !/\b(watermelon|pummelo|papaya|orange|apple|mango|grape|pineapple|banana|guava|melon|berr)/i.test(f.name));
 
-  // Root-cause fix: quantities used to be sized from FIXED calorie-role
-  // percentages (primary=5%, secondary=70%, tertiary=25% of meal
-  // calories) regardless of the actual requested protein/carb/fat gram
-  // targets. For a high-protein target (e.g. 200g protein / 3200 kcal =
-  // 25% of calories from protein) this let the plan overshoot the real
-  // protein target by ~45%+ — caught by validateNutritionPlanInvariants's
-  // 35% tolerance and correctly rejected (status=FAILED), but that means
-  // the pipeline could silently keep failing to produce a usable plan for
-  // any genuinely high-protein request, exactly the muscle-gain scenario
-  // this feature exists for. Quantities are now sized directly from the
-  // real per-meal MACRO GRAM target (protein/carb/fat), not a calorie
-  // share — the actual thing the plan is supposed to hit.
+  // Sửa nguyên nhân gốc: số lượng từng được tính từ phần trăm calo theo vai trò CỐ ĐỊNH (chính=5%, phụ=70%, thứ ba=25% calo bữa) bất kể mục tiêu gram protein/carb/fat thật được yêu cầu. Với mục tiêu protein cao (ví dụ 200g protein / 3200 kcal = 25% calo từ protein) điều này để plan vượt mục tiêu protein thật ~45%+: bị dung sai 35% của
+  // validateNutritionPlanInvariants bắt và từ chối đúng (status=FAILED), nhưng nghĩa là pipeline có thể liên tục không tạo được plan dùng được cho mọi yêu cầu protein cao thật sự, đúng kịch bản tăng cơ mà tính năng này sinh ra để phục vụ. Nay số lượng được tính trực tiếp từ mục tiêu GRAM MACRO thật của từng bữa (protein/carb/fat), không phải phần trăm calo: đúng thứ plan phải đạt.
   const finalProteinTargetGrams =
     proteinTargetG ?? Math.round((targetCalories * 0.3) / 4);
   const finalCarbTargetGrams =
@@ -1130,13 +1033,10 @@ export function buildNutritionPlanFromTemplate(params: {
   const carbPerMeal = finalCarbTargetGrams / mealsPerDay;
   const fatPerMeal = finalFatTargetGrams / mealsPerDay;
 
-  /** Grams of `food` needed to supply `targetGrams` of the given macro,
-   * e.g. macroTargetQuantity(chicken, 30, "protein") -> how many grams of
-   * chicken deliver ~30g protein. Falls back to a neutral 100g when the
-   * food has none of that macro (avoids divide-by-zero / a nonsensical
-   * huge quantity trying to hit a target from a food that can't supply it
-   * — the category-specific fallback candidate selection above already
-   * tries to avoid this case, this is just a safety floor). */
+  /**
+   * Số gram `food` cần để cung cấp `targetGrams` của macro đã cho, ví dụ macroTargetQuantity(chicken, 30, "protein") -> bao nhiêu gram gà cho ~30g protein. Rơi về 100g trung tính khi thực phẩm không có macro đó (tránh chia cho 0 / lượng khổng lồ vô nghĩa khi cố đạt mục tiêu từ thực phẩm không cung cấp được:
+   * phần chọn ứng viên dự phòng theo loại ở trên đã cố tránh trường hợp này, đây chỉ là sàn an toàn).
+   */
   function macroTargetQuantity(
     food: AiFood,
     targetGrams: number,
@@ -1165,18 +1065,9 @@ export function buildNutritionPlanFromTemplate(params: {
       const templateMeal = template.meals[mealIndex] ?? template.meals[0];
       const wantedFoodId = templateMeal?.items?.[0]?.foodId;
       const wantedFood = wantedFoodId ? allowedById.get(wantedFoodId) : undefined;
-      // Part 6 hardening: cycle through a wider pool (top 6, not top 3) of
-      // candidates per macro category so the SAME 2-3 protein-dense foods
-      // don't repeat at every single meal for all 7 days — the original
-      // 448g-protein/day bug plan was built from just 3 recurring items.
+      // Part 6 hardening: xoay vòng qua pool rộng hơn (top 6, không phải top 3) ứng viên cho mỗi loại macro để cùng 2-3 thực phẩm giàu protein không lặp lại ở mọi bữa trong cả 7 ngày: plan lỗi 448g-protein/ngày ban đầu được dựng từ đúng 3 món lặp lại.
       const DIVERSITY_POOL_SIZE = 6;
-      // The LLM's suggested food is only honored as primary when it can
-      // actually deliver a meal-sized protein contribution — same
-      // cap-friendliness screen as the deterministic proteinFoods pool
-      // above, otherwise a single LLM-suggested dried/smoked/powder item
-      // silently becomes the protein bottleneck for that whole meal,
-      // regardless of how correctly the rest of the sizing math accounts
-      // for it (the real bug this whole check exists to close).
+      // Thực phẩm LLM gợi ý chỉ được dùng làm món chính khi nó thật sự đóng góp được protein cỡ bữa ăn: cùng bộ sàng thân thiện với trần như pool proteinFoods xác định ở trên, nếu không một món khô/hun khói/bột do LLM gợi ý lặng lẽ thành nút cổ chai protein của cả bữa, dù phần còn lại của phép tính kích cỡ tính đúng đến đâu (lỗi thật mà cả phép kiểm này sinh ra để đóng).
       const wantedFoodUsable =
         wantedFood && wantedFood.protein >= 15 && isCapFriendly(wantedFood)
           ? wantedFood
@@ -1204,32 +1095,12 @@ export function buildNutritionPlanFromTemplate(params: {
         // Different day stride from the carb role, so a carb is not always paired with the same fat (bún + dầu ô liu every time).
         fatFoods[(2 * dayIndex + mealIndex + 1) % Math.max(1, Math.min(DIVERSITY_POOL_SIZE, fatFoods.length))] ?? secondary;
 
-      // Sizing order matters: secondary (carb role) and tertiary (fat
-      // role) are computed FIRST, sized purely from the carb/fat targets,
-      // and immediately bounded to what will ACTUALLY be served —
-      // realistic-serving caps/floors applied right here, not deferred.
-      // Whole foods are never pure macros though — a fat-role food like
-      // salmon also carries real protein, a carb-role food may carry some
-      // too — so their INCIDENTAL protein contribution is subtracted from
-      // what primary (protein role) still needs to supply.
+      // Thứ tự tính kích cỡ có ý nghĩa: phụ (vai trò carb) và thứ ba (vai trò fat) được tính TRƯỚC, chỉ từ mục tiêu carb/fat, và được giới hạn ngay vào cái sẽ THỰC SỰ được phục vụ: trần/sàn khẩu phần thực tế được áp ngay tại đây, không hoãn. Thực phẩm nguyên không bao giờ là macro thuần: món vai trò fat như cá hồi cũng mang protein thật,
+      // món vai trò carb có thể mang một ít, nên phần protein NGẪU NHIÊN của chúng được trừ khỏi cái mà món chính (vai trò protein) còn phải cung cấp.
       //
-      // Root-cause fix (found via the real 13k-row USDA catalog, after the
-      // catalog-diversity fix above): this incidental-protein subtraction
-      // must be computed from the BOUNDED (post-cap) secondary/tertiary
-      // quantities, not their raw pre-cap targets. A carb-role food often
-      // needs a large raw quantity to hit carbPerMeal on its own (e.g. a
-      // fruit spread with modest carb density) — that raw quantity can
-      // carry substantial "incidental protein" on paper, causing primary
-      // to be shorted to compensate for protein that then never actually
-      // gets served once the cap truncates the real portion down. The
-      // previous version's final proportional-scale-down pass was a
-      // symptom fix for the opposite direction (overshoot) built on the
-      // same flawed raw-quantity accounting, and both the overshoot and
-      // this undershoot are direct consequences of crediting a serving
-      // that never makes it to the plate.
-      // A vegetable side at lunch/dinner from the curated everyday foods (test/ai-quality-eval 2026-11-08: plans had no
-      // vegetables at all). Its carbs/protein are taken off this meal's targets BEFORE the other roles are sized, so the
-      // day totals still land on target. No curated vegetables in the catalog -> no side (previous behaviour).
+      // Sửa nguyên nhân gốc (tìm thấy qua catalog USDA 13k dòng thật, sau bản sửa đa dạng catalog ở trên): việc trừ protein ngẫu nhiên này phải tính từ số lượng phụ/thứ ba ĐÃ GIỚI HẠN (sau trần), không từ mục tiêu thô trước trần. Món vai trò carb thường cần số lượng thô lớn để tự đạt carbPerMeal (ví dụ một loại mứt trái cây mật độ carb vừa phải): số lượng thô đó có thể mang
+      // nhiều "protein ngẫu nhiên" trên giấy, khiến món chính bị cắt bớt để bù cho protein mà rồi không bao giờ được phục vụ khi trần cắt khẩu phần thật xuống. Lượt co tỷ lệ cuối của bản trước là sửa triệu chứng cho chiều ngược lại (vượt) xây trên cùng cách tính số lượng thô sai đó, và cả việc vượt lẫn thiếu này đều là hệ quả trực tiếp của việc ghi có một khẩu phần không bao giờ lên đĩa.
+      // Món rau ăn kèm bữa trưa/tối từ thực phẩm hằng ngày đã tuyển chọn (test/ai-quality-eval 2026-11-08: plan không có rau nào). Carb/protein của nó được trừ khỏi mục tiêu của bữa này TRƯỚC khi các vai trò khác được tính kích cỡ, nên tổng ngày vẫn đạt mục tiêu. Catalog không có rau tuyển chọn -> không có món kèm (hành vi trước).
       const mealTypeHere = normalizeMealType(templateMeal?.mealType, mealIndex);
       const vegetable = (mealTypeHere === "LUNCH" || mealTypeHere === "DINNER") && vegetableFoods.length
         ? vegetableFoods[(dayIndex * mealsPerDay + mealIndex) % Math.min(VEG_ROTATION, vegetableFoods.length)]
@@ -1245,12 +1116,7 @@ export function buildNutritionPlanFromTemplate(params: {
         tertiary.id === primary.id || tertiary.id === secondary.id
           ? 0
           : macroTargetQuantity(tertiary, fatPerMeal, "fat");
-      // rawSecondaryQuantity/rawTertiaryQuantity are deliberately exactly
-      // 0 when that role duplicates an already-used food (see above) —
-      // applyServingBounds always bumps a quantity up to its category
-      // floor, so it must NOT be called in that case, or the "skip this
-      // duplicate role" intent silently breaks and the same food ends up
-      // listed twice in one meal.
+      // rawSecondaryQuantity/rawTertiaryQuantity cố ý đúng bằng 0 khi vai trò đó trùng một thực phẩm đã dùng (xem trên): applyServingBounds luôn nâng một số lượng lên sàn của loại, nên KHÔNG được gọi trong trường hợp đó, nếu không ý định "bỏ vai trò trùng này" bị phá lặng lẽ và cùng một thực phẩm xuất hiện hai lần trong một bữa.
       const secondaryQuantity =
         rawSecondaryQuantity === 0
           ? 0
@@ -1362,10 +1228,9 @@ function buildMealItem(food: AiFood, quantity: number, notes?: string) {
   };
 }
 
-/** Applies the category-aware realistic-serving bounds (Part 6) to a raw
- * quantity, regardless of how that quantity was computed. minimumQuantity
- * is itself clamped to the cap first so a tightly-capped category (e.g.
- * oil at 20g) can never be forced back up to a generic 50g floor. */
+/**
+ * Áp giới hạn khẩu phần thực tế theo loại (Part 6) lên một số lượng thô, bất kể số lượng đó được tính thế nào. minimumQuantity được chặn vào trần trước, để một loại bị chặn chặt (ví dụ dầu 20g) không bao giờ bị ép ngược lên sàn chung 50g.
+ */
 export function applyServingBounds(
   quantity: number,
   food: AiFood,

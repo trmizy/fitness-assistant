@@ -4,7 +4,7 @@ import { chatController } from "../controllers/chat.controller";
 
 const router: Router = Router();
 
-// All chat routes require authentication
+// Mọi route chat đều cần đăng nhập
 router.post(
   "/conversations/direct",
   authMiddleware,
@@ -25,8 +25,7 @@ router.post(
   authMiddleware,
   chatController.sendMessage as any,
 );
-// BR-mark-read: mark all unread messages by other participants as read for the
-// requesting user. Implemented using existing Message.readAt — no schema change.
+// Đánh dấu đã đọc mọi tin chưa đọc của người khác trong cuộc trò chuyện cho user đang gọi (dùng cột Message.readAt có sẵn).
 router.patch(
   "/conversations/:id/read",
   authMiddleware,

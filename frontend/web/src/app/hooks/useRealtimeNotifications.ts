@@ -5,6 +5,11 @@ import type { AppNotification } from "../types";
 import { useSocket } from "./useSocket";
 import { getSocket as getChatSocket } from "../services/socket";
 
+/**
+ * Nhận thông báo realtime và chèn thẳng vào cache ["notifications"] (giữ 10 mục mới nhất) và
+ * ["notifications-unread"] (tăng đếm chưa đọc), không refetch. Khoá cache ở đây không gắn userId;
+ * dữ liệu của người dùng trước được dọn bởi queryClient.clear() lúc đăng xuất/đổi tài khoản (AppContext).
+ */
 export function useRealtimeNotifications() {
   const queryClient = useQueryClient();
   const { socket, status } = useSocket();
@@ -37,10 +42,10 @@ export function useRealtimeNotifications() {
     };
 
     socket.on(REALTIME_EVENTS.notificationNew, handleNewNotification);
-    // user-service delivers `notification:new` through CHAT-service's socket, not the gateway's
-    // (see chat-service app.ts /internal/push-notification) — listening only on the gateway socket
-    // meant the bell never updated live (found 7/10). Same module-level instance the call layer
-    // connects; attaching a listener does not open it. The id check above drops a duplicate.
+    // user-service đẩy `notification:new` qua socket của CHAT-service chứ không phải của gateway
+    // (xem chat-service app.ts /internal/push-notification) — chỉ lắng nghe socket gateway thì chuông
+    // không bao giờ cập nhật live (phát hiện 7/10). Đây là cùng instance cấp module mà lớp cuộc gọi
+    // kết nối; gắn listener không tự mở kết nối. Kiểm tra id ở trên loại bỏ thông báo trùng.
     const chatSocket = getChatSocket();
     chatSocket.on(REALTIME_EVENTS.notificationNew, handleNewNotification);
     return () => {

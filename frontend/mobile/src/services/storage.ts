@@ -1,18 +1,15 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 /**
- * The RN stand-in for `@capacitor/preferences`, deliberately exposing the SAME shape
- * (`get({key}) -> {value}`, `set({key, value})`, `remove({key})`) rather than a nicer one.
+ * Lớp bọc AsyncStorage thay cho `@capacitor/preferences`, cố ý giữ NGUYÊN hình dạng gọi
+ * (`get({key}) -> {value}`, `set({key, value})`, `remove({key})`) thay vì một API gọn hơn.
  *
- * Why keep an awkward wrapper shape: `services/api.ts` and `services/session.ts` are ported
- * line-for-line from the web app and are expected to stay diffable against it for the rest of
- * the migration. Matching Preferences' call shape means those two files differ from web's only
- * in their import line, so a future fix on either side can be carried across by eye instead of
- * by re-reasoning the whole flow.
+ * Lý do giữ hình dạng này: `services/api.ts` và `services/session.ts` được port gần như từng dòng từ
+ * app web và cần so sánh (diff) được với web. Khớp cách gọi của Preferences thì hai file đó chỉ khác web
+ * ở dòng import, nên sửa lỗi bên nào cũng chuyển sang bên kia bằng mắt được.
  *
- * Backend is AsyncStorage, the true equivalent of Capacitor Preferences: durable, per-app, and
- * NOT encrypted. That is fine for what lives here (access token, cached user object, server
- * override) but not for the refresh token — see services/secureStorage.ts.
+ * Bên dưới là AsyncStorage: bền, riêng từng app, KHÔNG mã hoá. Phù hợp cho dữ liệu lưu ở đây (access
+ * token, user đã cache, địa chỉ server tự đặt) nhưng không dành cho refresh token, xem services/secureStorage.ts.
  */
 
 type KeyOptions = { key: string };
@@ -23,8 +20,8 @@ export const Preferences = {
     try {
       return { value: await AsyncStorage.getItem(key) };
     } catch {
-      // A storage read must never be the reason a user cannot use the app; every caller
-      // already treats a null value as "not stored".
+      // Lỗi đọc storage không được làm người dùng không dùng được app; mọi nơi gọi
+      // đều coi null là "chưa lưu".
       return { value: null };
     }
   },

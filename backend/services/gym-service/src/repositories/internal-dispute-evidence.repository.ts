@@ -1,7 +1,7 @@
 import { prisma } from './prisma';
 import type { DisputeEvidenceDeps } from '../routes/internal-dispute-evidence.routes';
 
-/** Read-only queries for the Dispute Case collector. Each selects exactly the evidence fields. */
+/** Các truy vấn chỉ đọc cho bộ thu thập Dispute Case. Mỗi cái chỉ chọn đúng các trường bằng chứng. */
 export const internalDisputeEvidenceRepository: DisputeEvidenceDeps = {
   findPtCheckin: async ({ ptUserId, gymId, localDate }) => {
     const row = await prisma.gymPtCheckIn.findUnique({

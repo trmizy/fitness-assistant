@@ -3,6 +3,8 @@ import { resolve } from "node:path";
 import { GetSecretValueCommand, SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 import { Client } from "pg";
 
+// Lambda chạy migration cho database của chat-service: lấy thông tin kết nối từ Secrets Manager, tạo database nếu chưa có,
+// rồi chạy `prisma migrate deploy` bằng tiến trình con. Có chốt chặn chỉ cho chạy trên đúng database chat.
 const CHAT_DATABASE_NAME = "fitness_assistant_chat";
 const REFUSAL_MESSAGE = "Refusing to run Chat Service migrations against non-chat database.";
 
@@ -22,6 +24,7 @@ type MigrationResult = {
   output: string;
 };
 
+// Chốt chặn: từ chối nếu secret trỏ tới database khác database chat, để không migrate nhầm database của service khác
 function assertChatDatabase(database: string): void {
   if (database !== CHAT_DATABASE_NAME) {
     throw new Error(REFUSAL_MESSAGE);
@@ -80,6 +83,7 @@ function quotePostgresIdentifier(identifier: string): string {
   return `"${identifier.replace(/"/g, '""')}"`;
 }
 
+// Kết nối vào database "postgres" (bảo trì) để tạo database chat nếu chưa có; trả true nếu vừa tạo. SSL bật nhưng không xác minh chứng chỉ.
 async function ensureChatDatabaseExists(secret: DatabaseSecret): Promise<boolean> {
   assertChatDatabase(secret.database);
 
@@ -108,6 +112,7 @@ async function ensureChatDatabaseExists(secret: DatabaseSecret): Promise<boolean
   }
 }
 
+// Cắt output dài quá 12000 ký tự để không phình response
 function truncateOutput(output: string): string {
   const maxLength = 12_000;
   if (output.length <= maxLength) return output;

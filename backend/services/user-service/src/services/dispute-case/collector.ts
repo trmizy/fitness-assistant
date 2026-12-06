@@ -3,12 +3,10 @@ import { contentHashOf } from "./canonical";
 import { defaultExternalSources, externalEvidenceDrafts, legacyUnavailableDrafts, type ExternalSources } from "./external-evidence";
 
 /**
- * DISPUTE CASE slice 1 - READ-ONLY evidence collection from the user-service database (§1.7, intake). Nothing here writes, nothing calls
- * another service. The cross-service sources (chat call_sessions, gym PT check-ins, gym check-ins) are recorded as UNAVAILABLE rows saying
- * the source is not integrated: they are never read, and never guessed.
+ * Thu thập bằng chứng CHỈ ĐỌC từ DB của user-service (giai đoạn tiếp nhận hồ sơ). Không ghi gì, không gọi service khác. Các nguồn liên service (chat call_sessions, check-in PT ở gym, check-in gym)
+ * được ghi là các dòng UNAVAILABLE nói nguồn chưa được tích hợp: không bao giờ đọc và không bao giờ đoán.
  *
- * Personal data kept OUT of the payloads: audit_logs.ip_address / user_agent and pt_terms_acceptances.ip_address / user_agent (12-month
- * retention, admin tooling only).
+ * Dữ liệu cá nhân KHÔNG đưa vào payload: audit_logs.ip_address / user_agent và pt_terms_acceptances.ip_address / user_agent (lưu 12 tháng, chỉ cho công cụ admin).
  */
 export type Db = Prisma.TransactionClient;
 
@@ -21,7 +19,7 @@ export interface EvidenceDraft {
   eventAt: Date | null;
   captureStatus: "OK" | "UNAVAILABLE" | "NOT_APPLICABLE";
   sensitivity: "NORMAL" | "SENSITIVE" | "RESTRICTED";
-  /** system-collected rows are NOT_APPLICABLE; a Client/PT submission is CLIENT_CLAIMED_UNVERIFIED (set by submitEvidence) */
+  /** các dòng hệ thống thu thập là NOT_APPLICABLE; bài nộp của Client/PT là CLIENT_CLAIMED_UNVERIFIED (đặt bởi submitEvidence) */
   verificationStatus?: "CLIENT_CLAIMED_UNVERIFIED" | "SERVER_VERIFIED" | "NOT_APPLICABLE";
   payload: Record<string, unknown>;
 }
@@ -48,9 +46,8 @@ export interface CollectedSession {
 const NULL_NOT_ABSENCE = "NULL không phải bằng chứng vắng mặt";
 
 /**
- * F5 (backend completion): the calls to OTHER services (chat, gym) made WITHOUT a transaction, so that no case row lock is held while the network is
- * waited on. The result is handed to {@link collectSources} as `prefetched`. Returns null when the session does not exist. Every failure is an
- * UNAVAILABLE draft (externalEvidenceDrafts never throws); with no external sources configured it is the Slice 1 placeholders.
+ * Các lời gọi sang service KHÁC (chat, gym) thực hiện KHÔNG trong transaction, để không giữ khoá dòng hồ sơ trong lúc chờ mạng. Kết quả được đưa cho {@link collectSources} làm `prefetched`.
+ * Trả null khi buổi không tồn tại. Mọi lỗi là một bản nháp UNAVAILABLE (externalEvidenceDrafts không bao giờ ném lỗi); khi không cấu hình nguồn ngoài thì là các chỗ giữ chỗ của giai đoạn 1.
  */
 export async function collectExternal(db: Db, sessionId: string, external: ExternalSources | null | undefined = defaultExternalSources()): Promise<EvidenceDraft[] | null> {
   const session = await db.session.findUnique({ where: { id: sessionId }, include: { contract: true } });
@@ -76,8 +73,7 @@ function externalDraftsFor(session: any, external: ExternalSources | null | unde
 }
 
 /**
- * Reads every source for one session. Returns null when the session does not exist. `prefetched` = the cross-service drafts already read by
- * {@link collectExternal} (no network call is made here then; use it inside a transaction).
+ * Đọc mọi nguồn cho một buổi. Trả null khi buổi không tồn tại. `prefetched` = các bản nháp liên service đã được {@link collectExternal} đọc (khi đó không gọi mạng ở đây; dùng trong transaction).
  */
 export async function collectSources(
   db: Db,
@@ -118,7 +114,7 @@ export async function collectSources(
     },
   });
 
-  // Room join timestamps: NULL means "not recorded", NEVER "absent" (§1.4.2). An OFFLINE session has no room at all.
+  // Mốc giờ vào phòng: NULL nghĩa là "không ghi nhận", KHÔNG BAO GIỜ là "vắng mặt". Buổi OFFLINE không có phòng.
   const offline = session.sessionMode === "OFFLINE";
   for (const [subject, value] of [
     ["ROOM_PT_JOINED_AT", session.roomPtJoinedAt],
@@ -172,7 +168,7 @@ export async function collectSources(
       terminatedAt: contract.terminatedAt,
     },
   });
-  // The revenue split and holdback are the financial part of the snapshot: for the investigator, never for a party.
+  // Phần chia doanh thu và holdback là phần tài chính của snapshot: dành cho điều tra viên, không bao giờ cho một bên.
   evidence.push({
     provenanceType: "SERVER_OBSERVED",
     source: src("contracts"),
@@ -251,7 +247,7 @@ export async function collectSources(
     });
   }
 
-  // Only the stable fields: attempts / next_attempt_at / last_error change on every retry and would make every recollect "a change".
+  // Chỉ các trường ổn định: attempts / next_attempt_at / last_error đổi ở mỗi lần thử lại và sẽ làm mọi lần thu thập lại bị coi là "có thay đổi".
   const settlements = await db.sessionSettlement.findMany({ where: { sessionId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
   evidence.push({
     provenanceType: "SERVER_OBSERVED",
@@ -273,11 +269,10 @@ export async function collectSources(
     },
   });
 
-  // Slice 2 / S2.3: the sources that live in other services. Read-only, one bounded call each, every failure is UNAVAILABLE (never 0 / false);
-  // with no external sources configured (null) the Slice 1 placeholders stay.
+  // Các nguồn nằm ở service khác. Chỉ đọc, mỗi nguồn một lời gọi có giới hạn, mọi lỗi là UNAVAILABLE (không bao giờ 0 / false); khi không cấu hình nguồn ngoài (null) thì giữ chỗ giữ chỗ của giai đoạn 1.
   evidence.push(...(prefetched ?? (await externalDraftsFor(session, external))));
 
-  // The two free-text legacy fields become statement v1 (their author is known from the session, their wording is the party's own).
+  // Hai trường văn bản tự do cũ trở thành lời khai v1 (tác giả biết từ buổi, lời lẽ là của chính bên đó).
   const statements: StatementDraft[] = [];
   if (session.disputeReason && session.disputeReason.trim()) {
     statements.push({ partyRole: "CLIENT", authorUserId: session.clientUserId, text: session.disputeReason.trim() });
@@ -300,23 +295,22 @@ export async function collectSources(
   };
 }
 
-/** The stored form of a draft (what the hash is taken over): the payload after a JSON round trip, exactly as jsonb returns it. */
+/** Dạng lưu của một bản nháp (thứ được băm): payload sau một vòng JSON, đúng như jsonb trả về. */
 export function draftHash(d: EvidenceDraft): string {
   return contentHashOf(d.payload);
 }
 
 /**
- * N13D-03: fields of a live contract slot that move whenever ANOTHER session of the same contract is settled (quota counters, money released so far).
- * They are not what a decision about THIS session rests on (rates, price, mode, status and dates are), and a quota correction re-checks the live counters
- * under lock when it is applied. Left in the staleness compare, every case on a contract whose other case had executed in the meantime hit
- * EVIDENCE_CHANGED with an empty changedIds list. Stored rows are NOT altered: only the "is the live source still what we stored?" comparison ignores them.
+ * Các trường của một slot hợp đồng đang sống mà đổi bất cứ khi nào một buổi KHÁC của cùng hợp đồng được tất toán (bộ đếm hạn mức, tiền đã giải ngân). Chúng không phải thứ một quyết định về buổi NÀY dựa vào
+ * (tỷ lệ, giá, hình thức, trạng thái và ngày mới là), và việc sửa hạn mức kiểm lại bộ đếm sống dưới khoá khi áp dụng. Nếu để trong phép so sánh "cũ", mọi hồ sơ trên hợp đồng có hồ sơ khác đã thực thi trong lúc đó
+ * đều dính EVIDENCE_CHANGED với danh sách changedIds rỗng. Các dòng đã lưu KHÔNG bị đổi: chỉ phép so sánh "nguồn sống còn giống thứ đã lưu không?" bỏ qua chúng.
  */
 export const VOLATILE_LIVE_FIELDS: Readonly<Record<string, readonly string[]>> = {
   "user-service.contracts#CONTRACT_SNAPSHOT": ["usedSessions", "compensatedSessions", "extraSessions"],
   "user-service.contracts#CONTRACT_FINANCIAL_SNAPSHOT": ["releasedToPt", "releasedToGym", "releasedToPlatform", "holdbackReleasedAt"],
 };
 
-/** Hash of a slot payload for the staleness compare: the volatile fields of that slot (if any) are left out first. */
+/** Hash payload của một slot để so sánh độ cũ: các trường hay đổi của slot đó (nếu có) bị bỏ trước. */
 export function stableSlotHash(source: string, subject: string, payload: unknown): string {
   const volatile = VOLATILE_LIVE_FIELDS[`${source}#${subject}`];
   if (!volatile || payload === null || typeof payload !== "object" || Array.isArray(payload)) return contentHashOf(payload);

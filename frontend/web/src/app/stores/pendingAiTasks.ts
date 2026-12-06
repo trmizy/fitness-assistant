@@ -31,8 +31,8 @@ export interface PendingAiTask {
   daysPerWeek?: number;
   durationWeeks?: number;
   error?: string | null;
-  // Durable identity of a chat send (see chat-request-identity.ts): created once per deliberate action, persisted BEFORE the
-  // request is sent, reused by every retry of that action, scoped to userId.
+  // Định danh bền của một lần gửi chat (xem chat-request-identity.ts): tạo một lần cho mỗi hành động có chủ ý, lưu TRƯỚC khi
+  // gửi request, dùng lại ở mọi lần thử lại của hành động đó, gắn với userId.
   clientRequestId?: string | null;
   question?: string | null;
   sessionKey?: string | null;
@@ -46,11 +46,9 @@ export interface AiChatMessage {
   text: string;
   time: string;
   evidenceUsed?: CoachEvidenceItem[];
-  // A local blob: URL for an image the user attached (image-chat feature).
-  // Transient only — like any blob: URL it doesn't survive a reload, so a
-  // persisted/reloaded message just won't show the thumbnail again. Never
-  // the image's actual data (that's sent to the AI service directly, never
-  // stored here) — just a same-tab preview convenience.
+  // blob: URL cục bộ của ảnh người dùng đính kèm (tính năng chat ảnh). Chỉ tạm thời — như mọi blob: URL, nó
+  // không sống qua reload, nên tin nhắn được lưu/nạp lại sẽ không hiện lại thumbnail. Không bao giờ là dữ liệu
+  // ảnh thật (ảnh được gửi thẳng tới AI service, không lưu ở đây) — chỉ là tiện ích xem trước trong cùng tab.
   imagePreviewUrl?: string;
 }
 
@@ -65,12 +63,12 @@ export interface AiCoachSessionState {
 const TASK_STORAGE_PREFIX = "ai_pending_tasks_v1";
 const COACH_STORAGE_PREFIX = "ai_coach_session_v1";
 const LAST_ACTIVE_COACH_SESSION_PREFIX = "ai_coach_last_active_session_v1";
-// Sentinel sessionKey prefix for a thread that hasn't been adopted by the
-// server yet (no real ChatSession row exists until the first message lands).
+// Tiền tố sessionKey giữ chỗ cho thread chưa được server nhận (chưa có dòng ChatSession thật
+// cho tới khi tin nhắn đầu tiên tới nơi).
 const DRAFT_SESSION_PREFIX = "draft:";
 
 const taskTimers = new Map<string, ReturnType<typeof setInterval>>();
-// Keyed by `${userId}:${sessionKey}` — one entry per open chat thread, not per user.
+// Khoá `${userId}:${sessionKey}` — mỗi thread chat đang mở một mục, không phải mỗi người dùng.
 const coachRequests = new Map<string, { token: string; cancel: () => void }>();
 const taskCache = new Map<string, PendingAiTask[]>();
 const coachCache = new Map<string, AiCoachSessionState>();
@@ -132,7 +130,7 @@ function writeJson(key: string, value: unknown): void {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    // Ignore storage quota and serialization failures.
+    // Bỏ qua lỗi hết quota storage và lỗi serialize.
   }
 }
 
@@ -265,7 +263,7 @@ function startPlanPolling(userId: string, taskId: string): void {
       }
     } catch (error: any) {
       if (error?.response?.status === 404) {
-        // Job not found means it's gone from backend (e.g. DB reset or failed to create properly)
+        // Không tìm thấy job nghĩa là nó đã mất khỏi backend (vd. DB bị reset hoặc tạo không thành công)
         updateTask(userId, taskId, {
           status: "FAILED",
           error: "Kế hoạch không tồn tại hoặc đã bị xóa.",
@@ -275,7 +273,7 @@ function startPlanPolling(userId: string, taskId: string): void {
         if (timer) clearInterval(timer);
         taskTimers.delete(timerKey);
       }
-      // Keep polling for other temporary network/API failures
+      // Các lỗi mạng/API tạm thời khác thì cứ tiếp tục poll
     }
   };
 
@@ -332,6 +330,11 @@ function removeTask(userId: string, taskId: string): void {
   taskTimers.delete(timerKey);
 }
 
+/**
+ * Xoá toàn bộ trạng thái AI đang chờ của MỘT người dùng: dừng timer poll, huỷ request chat đang bay,
+ * xoá cache trong bộ nhớ và các key localStorage (`ai_pending_tasks_v1:<userId>`, `ai_coach_session_v1:<userId>:*`).
+ * Được gọi khi đăng xuất (AppContext.logout). Mọi key đều gắn userId nên tài khoản khác không đọc nhầm dữ liệu này.
+ */
 export function clearPendingAiState(userId: string): void {
   const tasks = taskCache.get(userId) ?? [];
   for (const task of tasks) {
@@ -342,9 +345,8 @@ export function clearPendingAiState(userId: string): void {
   }
   taskCache.delete(userId);
 
-  // coachCache/coachRequests are keyed `${userId}:${sessionKey}` — one entry
-  // per open chat thread, so sweep every entry belonging to this user rather
-  // than a single fixed key.
+  // coachCache/coachRequests có khoá `${userId}:${sessionKey}` — mỗi thread chat đang mở một mục,
+  // nên quét mọi mục thuộc người dùng này thay vì một khoá cố định.
   const prefix = `${userId}:`;
   for (const key of Array.from(coachCache.keys())) {
     if (key.startsWith(prefix)) coachCache.delete(key);
@@ -398,7 +400,7 @@ export function usePendingAiTasks(userId?: string) {
   };
 }
 
-/** Generates a fresh local placeholder key for a not-yet-adopted "New Chat" thread. */
+/** Sinh key giữ chỗ cục bộ mới cho thread "New Chat" chưa được server nhận. */
 export function newDraftSessionKey(): string {
   return `${DRAFT_SESSION_PREFIX}${safeUuid()}`;
 }
@@ -418,7 +420,7 @@ export function setLastActiveCoachSessionId(userId: string | undefined, sessionI
     if (sessionId) localStorage.setItem(lastActiveCoachSessionKey(userId), sessionId);
     else localStorage.removeItem(lastActiveCoachSessionKey(userId));
   } catch {
-    // Ignore storage quota failures.
+    // Bỏ qua lỗi hết quota storage.
   }
 }
 
@@ -426,9 +428,8 @@ function isDraftSessionKey(sessionKey: string): boolean {
   return sessionKey.startsWith(DRAFT_SESSION_PREFIX);
 }
 
-/** Converts server-persisted turns (GET /ai/sessions/:id/messages) into the
- * store's message shape. Seeds only when the target bucket is empty so a
- * background refetch never clobbers a thread the user is actively typing in. */
+/** Đổi các lượt hội thoại đã lưu ở server (GET /ai/sessions/:id/messages) sang dạng tin nhắn của store.
+ * Chỉ nạp khi bucket đích đang rỗng, để refetch nền không bao giờ ghi đè thread mà người dùng đang gõ dở. */
 export function hydrateSessionMessages(
   userId: string,
   sessionId: string,
@@ -468,13 +469,11 @@ export function appendAgentReply(userId: string, reply: import("../services/fitn
   }], updatedAt: nowIso() });
 }
 
-/** Image-chat send (AICoachPage's "+" attach flow) — unlike appendAgentReply
- * (used by the one-shot goal-image button, which has no typed question and
- * so never shows a user bubble), this feature pairs a photo with a real
- * typed question, so omitting the user's own message would read as broken
- * chat UX ("did my question even send?"). Pushes both the user bubble
- * (question text + a same-tab image preview) and the AI's reply in one
- * state update, so no other tab/listener ever observes just one of the two. */
+/** Gửi chat kèm ảnh (luồng đính kèm "+" của AICoachPage) — khác appendAgentReply (dùng cho nút goal-image
+ * một lần, không có câu hỏi gõ nên không hiện bong bóng người dùng), tính năng này ghép ảnh với một câu hỏi
+ * thật, nên thiếu tin nhắn của chính người dùng sẽ trông như chat bị hỏng ("câu hỏi của mình có gửi không?").
+ * Đẩy cả bong bóng người dùng (câu hỏi + ảnh xem trước cùng tab) và câu trả lời của AI trong MỘT lần cập nhật
+ * state, để không tab/listener nào thấy chỉ một trong hai. */
 export function appendImageChatExchange(
   userId: string,
   reply: import("../services/fitnessAgent").AgentReply,
@@ -493,12 +492,12 @@ export function appendImageChatExchange(
   setCoachSession(userId, reply.sessionId, { ...current, messages: [...current.messages, userMessage, aiMessage], updatedAt: nowIso() });
 }
 
-/** Task ids of chat requests that currently have a live request object in THIS page lifetime. */
+/** Id task của các request chat hiện còn đối tượng request sống trong vòng đời trang NÀY. */
 const liveChatTasks = new Set<string>();
 
 /**
- * After a reload an interrupted send has no live request: mark it FAILED + uncertain (it keeps its id) so the user can
- * retry it faithfully, and reflect that in the thread. Never replays automatically.
+ * Sau reload, lần gửi bị gián đoạn không còn request sống: đánh dấu FAILED + uncertain (vẫn giữ id) để người dùng có thể
+ * thử lại đúng nghĩa, và phản ánh điều đó trong thread. Không bao giờ tự phát lại.
  */
 function recoverInterruptedChats(userId: string, sessionKey: string): void {
   const tasks = getUserTasks(userId);
@@ -546,7 +545,7 @@ export function useAiCoachSession(userId?: string, sessionKey?: string) {
     onSessionAdopted?: (sessionId: string) => void,
     opts?: { retryOfTaskId?: string },
   ): string | null => {
-    // An explicit retry re-sends the stored question of THIS user's failed request under its ORIGINAL clientRequestId.
+    // Thử lại tường minh sẽ gửi lại câu hỏi đã lưu của request lỗi CỦA NGƯỜI DÙNG NÀY với clientRequestId GỐC của nó.
     const retry = opts?.retryOfTaskId ? findRetryable(getUserTasks(userId), userId, key) : null;
     if (opts?.retryOfTaskId && (!retry || retry.id !== opts.retryOfTaskId)) return null;
     if (!userId || !key || (!retry && !question.trim())) return null;
@@ -555,11 +554,10 @@ export function useAiCoachSession(userId?: string, sessionKey?: string) {
     const current = getCoachSession(userId, key);
     if (current.status === "processing") return null;
 
-    // A draft thread has no real ChatSession row yet — don't send it to the
-    // backend as a sessionId, let the server auto-create one.
+    // Thread nháp chưa có dòng ChatSession thật — đừng gửi nó cho backend làm sessionId, để server tự tạo.
     const outgoingSessionId = isDraftSessionKey(key) ? undefined : key;
 
-    // One identity per deliberate action, generated once and persisted (with the question) before anything is sent.
+    // Một định danh cho mỗi hành động có chủ ý, sinh một lần và lưu (cùng câu hỏi) trước khi gửi bất cứ gì.
     const fresh = retry ? null : newChatRequestFields(userId, key, question, safeUuid);
     const taskId = retry ? retry.id : (fresh as { id: string }).id;
     const clientRequestId = retry ? (retry.clientRequestId as string) : (fresh as { clientRequestId: string }).clientRequestId;
@@ -638,9 +636,8 @@ export function useAiCoachSession(userId?: string, sessionKey?: string) {
       });
     };
 
-    // If this thread just got its first server-assigned sessionId, migrate
-    // the draft bucket's state into the real bucket and let the page know so
-    // it can update the URL/active-session state in the same tick.
+    // Nếu thread này vừa nhận sessionId đầu tiên do server cấp, chuyển state của bucket nháp sang bucket thật
+    // và báo cho trang để cập nhật URL/state phiên đang hoạt động trong cùng một nhịp.
     const adoptSessionIfNeeded = (newSessionId: string | undefined) => {
       if (!newSessionId || !isDraftSessionKey(key) || newSessionId === key) {
         return;
@@ -719,9 +716,8 @@ export function useAiCoachSession(userId?: string, sessionKey?: string) {
       question.trim(),
       {
         onStatus: (status) => {
-          // Real tokens have already started streaming in — a late status event
-          // (e.g. the client-side 10s "slow model" notice) must not clobber the
-          // answer text that's already visible.
+          // Token thật đã bắt đầu stream về — một sự kiện status tới muộn (vd. thông báo "model chậm" 10s
+          // phía client) không được ghi đè phần câu trả lời đang hiển thị.
           if (!isFirstToken) return;
           applyIfCurrent((sessionState) => ({
             ...sessionState,
@@ -805,7 +801,7 @@ export function useAiCoachSession(userId?: string, sessionKey?: string) {
     return nextTask.id;
   };
 
-  /** Re-sends this thread's newest failed/uncertain question under its ORIGINAL request id (the server never creates a second generation for it). */
+  /** Gửi lại câu hỏi lỗi/không chắc mới nhất của thread này với id request GỐC (server không bao giờ tạo lượt sinh thứ hai cho nó). */
   const retryQuestion = (onSessionAdopted?: (sessionId: string) => void): string | null => {
     if (!userId || !key) return null;
     const r = findRetryable(getUserTasks(userId), userId, key);
@@ -817,8 +813,7 @@ export function useAiCoachSession(userId?: string, sessionKey?: string) {
     if (userId && key) recoverInterruptedChats(userId, key);
   }, [userId, key]);
 
-  /** Cancels any in-flight request and drops this thread's local cache
-   * (memory + localStorage) — e.g. after the thread has been archived. */
+  /** Huỷ request đang bay và bỏ cache cục bộ của thread này (bộ nhớ + localStorage) — vd. sau khi thread được lưu trữ. */
   const resetSession = (): void => {
     if (!userId || !key) return;
     const bucketKey = coachKey(userId, key);

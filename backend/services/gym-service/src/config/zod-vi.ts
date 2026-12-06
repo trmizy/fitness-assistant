@@ -1,9 +1,10 @@
 import { z } from 'zod';
 
 /**
- * N09C-02: the default zod messages ("Required", "Unrecognized key(s) in object", "Invalid enum value ...") reached users as-is. This is the
- * global error map for gym-service: any schema that does NOT give its own message now answers in Vietnamese. A schema's own message (the
- * Vietnamese ones in brand/gym/plan/application schemas) always wins, zod only calls this map when none was given.
+ * N09C-02: các message mặc định của zod ("Required", "Unrecognized key(s) in object", "Invalid enum value ...") từng
+ * tới người dùng nguyên văn. Đây là error map toàn cục của gym-service: schema nào KHÔNG tự đặt message thì nay trả
+ * tiếng Việt. Message riêng của schema (các câu tiếng Việt trong schema brand/gym/plan/application) luôn thắng; zod chỉ
+ * gọi map này khi không có message nào.
  */
 const TYPE_VI: Record<string, string> = {
   string: 'văn bản',
@@ -49,7 +50,7 @@ export const viZodErrorMap: z.ZodErrorMap = (issue, ctx) => {
 };
 
 let installed = false;
-/** Idempotent. app.ts calls it once at start-up. */
+/** Idempotent. app.ts gọi một lần lúc khởi động. */
 export function installViZodErrorMap(): void {
   if (installed) return;
   z.setErrorMap(viZodErrorMap);

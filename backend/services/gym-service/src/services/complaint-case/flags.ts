@@ -1,18 +1,20 @@
 /**
- * GYM COMPLAINT CASE (Dispute V2.1 Slice 3) - feature flag, FAIL-CLOSED, same rule as user-service's dispute-case/flags.ts.
+ * HỒ SƠ KHIẾU NẠI GYM (Dispute V2.1 Slice 3) — cờ tính năng, FAIL-CLOSED, cùng quy tắc với dispute-case/flags.ts của
+ * user-service.
  *
- * GYM_COMPLAINT_CASE_ENABLED is EFFECTIVE only when ALL THREE hold:
- *   1. its value is exactly the string "true",
+ * GYM_COMPLAINT_CASE_ENABLED chỉ CÓ HIỆU LỰC khi CẢ BA đều đúng:
+ *   1. giá trị đúng bằng chuỗi "true",
  *   2. NODE_ENV === "test",
- *   3. the database-isolation preload (src/__tests__/setup/db-isolation.ts) accepted an isolated *_test database: DB_ISOLATION === "accepted".
- * Anything else - unset, "TRUE", "1", "true " - is OFF, even when the variable says true outside a test: a flag copied into a dev / production
- * environment by mistake cannot turn the new layer or its money execution on. The mistake is reported once (warning), never acted on.
+ *   3. bước preload cô lập database (src/__tests__/setup/db-isolation.ts) đã chấp nhận một database *_test cô lập: DB_ISOLATION === "accepted".
+ * Mọi trường hợp khác — chưa đặt, "TRUE", "1", "true " — là TẮT, kể cả khi biến nói true ngoài môi trường test: một cờ
+ * bị chép nhầm vào môi trường dev / production không bật được lớp mới hay việc thực thi tiền của nó. Lỗi cấu hình được
+ * báo một lần (cảnh báo), không bao giờ được thực hiện theo.
  *
- * What the flag gates: EVERY write of the case layer (open, assign, claims, assessments, finding, proposal, decision, statements, evidence, share,
- * execute, reconcile) and, above all, the money execution. Reads stay available (they write nothing but the access log) so an operator can see why
- * the layer is off. The OLD GymComplaint routes do not look at this flag.
+ * Cờ chặn gì: MỌI lần ghi của lớp case (mở, gán, claim, đánh giá, finding, đề xuất, quyết định, lời khai, bằng chứng,
+ * chia sẻ, thực thi, đối soát) và trên hết là việc thực thi tiền. Đọc vẫn dùng được (chỉ ghi nhật ký truy cập) để người
+ * vận hành thấy vì sao lớp đang tắt. Các route GymComplaint CŨ không nhìn cờ này.
  *
- * The function reads process.env on every call (a test flips it between cases); nothing is cached except the "already warned" marker.
+ * Hàm đọc process.env ở mỗi lần gọi (test đổi nó giữa các ca); không cache gì ngoài dấu "đã cảnh báo".
  */
 import { evaluateRuntimeGate, type GateRefusal, type GateVerdict } from './runtime-gate';
 
@@ -25,7 +27,7 @@ export interface FlagVerdict {
   refusedBecause?: GateRefusal;
 }
 
-/** The runtime gate (see runtime-gate.ts): NODE_ENV=test + accepted isolated DB, OR the explicitly named isolated e2e environment, OR the dev-shared stack (dispute-dev override). GYM_COMPLAINT_CASE is permitted in all three. */
+/** Cổng runtime (xem runtime-gate.ts): NODE_ENV=test + database cô lập được chấp nhận, HOẶC môi trường e2e cô lập được gọi tên, HOẶC stack dev dùng chung (override dispute-dev). GYM_COMPLAINT_CASE được phép ở cả ba. */
 export const gateVerdict = (env: NodeJS.ProcessEnv = process.env): GateVerdict => evaluateRuntimeGate(env, env.DB_ISOLATION === 'accepted');
 
 export function flagVerdict(env: NodeJS.ProcessEnv = process.env): FlagVerdict {
@@ -52,12 +54,12 @@ function warn(why: GateRefusal): FlagVerdict {
   return { effective: false, refusedBecause: why };
 }
 
-/** E3: replacing an approved decision has its OWN flag on top of the case flag; both go through the same runtime gate and fail closed. */
+/** E3: thay thế quyết định đã duyệt có cờ RIÊNG chồng lên cờ case; cả hai đi qua cùng cổng runtime và fail closed. */
 export const GYM_DECISION_REPLACEMENT_FLAG = 'GYM_COMPLAINT_DECISION_REPLACEMENT_ENABLED';
 export const replacementEnabled = (env: NodeJS.ProcessEnv = process.env): boolean =>
   gymCaseEnabled(env) && env[GYM_DECISION_REPLACEMENT_FLAG] === 'true' && gateVerdict(env).open;
 
 export const gymCaseEnabled = (env: NodeJS.ProcessEnv = process.env): boolean => flagVerdict(env).effective;
 
-/** For tests only: forget which warnings were already printed. */
+/** Chỉ cho test: quên các cảnh báo đã in. */
 export const __resetFlagWarnings = () => warned.clear();

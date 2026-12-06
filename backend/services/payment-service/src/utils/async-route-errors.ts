@@ -1,16 +1,11 @@
 /**
- * N13F-05 - Express 4 only catches SYNCHRONOUS throws in a route handler. A rejected promise from an `async` handler
- * with no try/catch of its own (GET /admin/payments/finance-overview, /reconciliation, /commissions, ...) never reached
- * Express: it became an unhandled rejection, and on modern Node that terminates the whole process - one transient
- * Prisma error (P2037 "too many connections") took every payment, wallet and webhook down until a manual restart.
+ * Express 4 chỉ bắt các lần ném ĐỒNG BỘ trong route handler. Promise bị reject từ một handler `async` không có try/catch riêng (GET /admin/payments/finance-overview, /reconciliation, /commissions, ...) không bao giờ tới
+ * Express: nó thành unhandled rejection, và trên Node hiện đại điều đó kết thúc cả process: một lỗi Prisma thoảng qua (P2037 "too many connections") từng làm sập mọi thanh toán, ví và webhook đến khi khởi động lại tay.
  *
- * This forwards the rejection of ANY route/middleware handler to `next(err)`, so it lands in the error middleware
- * (middleware/error-handler.ts). It is the same mechanism the `express-async-errors` package uses, kept in-repo (no new
- * dependency): Layer.handle_request is the one place Express 4 invokes every handler, so no route can be forgotten -
- * unlike wrapping ~100 handlers one by one. Handlers that already catch their own errors are unaffected (they never
- * reject). Idempotent; app.ts installs it before any router is created.
+ * Hàm này chuyển rejection của BẤT KỲ route/middleware handler nào sang `next(err)`, để nó rơi vào error middleware (middleware/error-handler.ts). Cùng cơ chế mà package `express-async-errors` dùng, giữ trong repo (không thêm dependency):
+ * Layer.handle_request là nơi duy nhất Express 4 gọi mọi handler, nên không route nào quên được, không như bọc từng trong ~100 handler. Handler đã tự bắt lỗi thì không bị ảnh hưởng (chúng không bao giờ reject). Idempotent;
+ * app.ts cài nó trước khi tạo bất kỳ router nào.
  */
-// eslint-disable-next-line @typescript-eslint/no-var-requires
 const Layer = require('express/lib/router/layer');
 
 const INSTALLED = Symbol.for('gymini.payment.asyncRouteErrors');
@@ -26,7 +21,7 @@ export function installAsyncRouteErrorForwarding(): void {
   ) {
     const fn = this.handle;
     if (fn.length > 3) {
-      // an error-handling middleware, not a request handler
+      // đây là error-handling middleware, không phải request handler
       return next();
     }
     try {

@@ -1,24 +1,24 @@
 /**
- * Listing Management (M2) — the "I am a new client" headers, and exactly which requests carry them.
+ * Listing Management (M2): header báo "tôi là client mới" và đúng những request nào phải mang header đó.
  *
- * gym-service (legacy-compat.service.ts) reads two headers:
- *  - `X-Gymini-Listing-Flow: <integer >= 2>` — a NEW client (one that knows the amenity step). Without it the
- *    server treats the request as an old APK: it accepts a branch/application with no amenities, and
- *    `GET /owner/application` does not list AMENITIES in `missing`.
- *  - `X-Gymini-Client: mobile/<expo version>/<build>` — measured only, never decides behaviour.
+ * gym-service (legacy-compat.service.ts) đọc hai header:
+ *  - `X-Gymini-Listing-Flow: <số nguyên >= 2>` cho biết đây là client MỚI (biết bước chọn tiện ích). Thiếu header,
+ *    server coi request như từ APK cũ: chấp nhận chi nhánh/hồ sơ không có tiện ích, và
+ *    `GET /owner/application` không đưa AMENITIES vào `missing`.
+ *  - `X-Gymini-Client: mobile/<expo version>/<build>` chỉ để thống kê, không quyết định hành vi.
  *
- * The header only matters on the routes the server lists as compat routes (COMPAT_ROUTES) plus the application
- * read, so it is attached to THOSE requests by a request interceptor (see the gymListingService region of
- * api.ts) rather than globally: every other request stays exactly as before.
+ * Header chỉ có ý nghĩa với các route server liệt kê là compat (COMPAT_ROUTES) và lệnh đọc hồ sơ, nên được gắn cho
+ * đúng các request đó bằng request interceptor (xem vùng gymListingService trong api.ts) thay vì gắn toàn cục:
+ * mọi request khác giữ nguyên như trước.
  *
- * Pure: no React Native, no Expo import — runs under `tsx --test`.
+ * Hàm thuần: không import React Native/Expo, chạy được dưới `tsx --test`.
  */
 export const LISTING_FLOW_HEADER = "X-Gymini-Listing-Flow";
 export const CLIENT_HEADER = "X-Gymini-Client";
-/** The first flow version of a new client (the amenity step). */
+/** Phiên bản flow đầu tiên của client mới (có bước tiện ích). */
 export const LISTING_FLOW_VERSION = "2";
 
-/** `mobile/<version>/<build>` — what gym-service stores as client_header (max 120 chars server side). */
+/** `mobile/<version>/<build>`: giá trị gym-service lưu vào client_header (server giới hạn 120 ký tự). */
 export function clientHeaderValue(version: string | null | undefined, build: string | number | null | undefined): string {
   const v = String(version ?? "").trim() || "0";
   const b = String(build ?? "").trim() || "0";
@@ -32,11 +32,11 @@ function pathOf(url: string | null | undefined): string {
 }
 
 /**
- * Whether a request is one the server decides differently for a new client:
- *  - every call under /owner/application (the read lists AMENITIES in `missing` only for a new client;
- *    the writes record the flow version),
- *  - POST /owner/gyms (quick create — 422 AMENITIES_REQUIRED without amenities),
- *  - POST /owner/gyms/draft, PATCH /owner/gyms/:id/draft, POST /owner/gyms/:id/submit (the wizard).
+ * Request có phải loại mà server xử lý khác đi với client mới hay không:
+ *  - mọi lệnh dưới /owner/application (lệnh đọc chỉ liệt kê AMENITIES trong `missing` cho client mới;
+ *    các lệnh ghi lưu lại phiên bản flow),
+ *  - POST /owner/gyms (tạo nhanh, trả 422 AMENITIES_REQUIRED nếu thiếu tiện ích),
+ *  - POST /owner/gyms/draft, PATCH /owner/gyms/:id/draft, POST /owner/gyms/:id/submit (wizard).
  */
 export function isListingFlowRequest(method: string | null | undefined, url: string | null | undefined): boolean {
   const m = String(method ?? "get").toUpperCase();
@@ -49,9 +49,9 @@ export function isListingFlowRequest(method: string | null | undefined, url: str
 }
 
 /**
- * U2 (discovery): `X-Gymini-Client` on EVERY request to the gateway, so the server can count which client versions
- * still call the legacy endpoints (`client_compat_events`). Measurement only — it never changes behaviour. Unlike
- * `listingFlowHeaders` (compat routes only) this one is unconditional.
+ * U2 (discovery): `X-Gymini-Client` gắn vào MỌI request tới gateway để server đếm phiên bản client nào còn gọi
+ * endpoint cũ (`client_compat_events`). Chỉ để đo, không đổi hành vi. Khác `listingFlowHeaders` (chỉ route compat),
+ * hàm này gắn vô điều kiện.
  */
 export function clientIdentityHeaders(client: {
   version: string | null | undefined;
@@ -60,7 +60,7 @@ export function clientIdentityHeaders(client: {
   return { [CLIENT_HEADER]: clientHeaderValue(client.version, client.build) };
 }
 
-/** The headers to add, or null when the request is not a listing-flow request. */
+/** Các header cần thêm, hoặc null nếu request không thuộc listing flow. */
 export function listingFlowHeaders(
   method: string | null | undefined,
   url: string | null | undefined,

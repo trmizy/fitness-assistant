@@ -7,17 +7,17 @@ import type { FoodDetail, NutritionFacts } from "../types";
 /**
  * Food Nutrition Resolver Service.
  *
- * Guarantees that final macro totals (calories, protein, carbs, fat)
- * always come from USDA when USDA data is available.
+ * Bảo đảm tổng macro cuối cùng (calo, protein, carb, chất béo)
+ * luôn đến từ USDA khi có dữ liệu USDA.
  *
- * This is the service the LLM pipeline and meal plan modules should call
- * when they need reliable nutrition numbers for a specific food.
+ * Đây là service mà pipeline LLM và các module thực đơn nên gọi
+ * khi cần số liệu dinh dưỡng đáng tin cậy cho một thực phẩm cụ thể.
  *
- * Resolution flow:
- *   1. Try USDA by name or fdcId → return immediately if found.
- *   2. If USDA unavailable/not found, try Open Food Facts.
- *   3. If both have data, USDA macros always override OFF macros.
- *   4. If neither has data, return null.
+ * Luồng giải quyết:
+ *   1. Thử USDA theo tên hoặc fdcId -> trả ngay nếu tìm thấy.
+ *   2. Nếu USDA không có/không tìm thấy, thử Open Food Facts.
+ *   3. Nếu cả hai đều có dữ liệu, macro USDA luôn ghi đè macro OFF.
+ *   4. Nếu cả hai đều không có, trả null.
  */
 export const foodNutritionResolverService = {
   /**

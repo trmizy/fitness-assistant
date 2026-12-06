@@ -7,11 +7,11 @@ import { gymPhotoService } from '../services/gym-photo.service';
 import { principalId } from '../middleware/partner-context.middleware';
 
 /**
- * GYM_BRANCH_FORM_SPEC.md, Phase 3 — Step 5 "Photos". Unlike complaint-photo.controller.ts
- * and branch-document-photo.controller.ts, these files are PUBLIC on purpose (a branch's
- * marketing gallery, same exposure level as a profile photo) — served via a plain
- * express.static mount in app.ts, so this controller only handles the write side
- * (upload/delete/set-cover/reorder). No `serve`/token-ownership-check function here at all.
+ * GYM_BRANCH_FORM_SPEC.md, Phase 3 — Bước 5 "Ảnh". Khác complaint-photo.controller.ts và
+ * branch-document-photo.controller.ts, các tệp này CỐ Ý công khai (thư viện quảng bá của chi nhánh, mức lộ như ảnh
+ * profile). Việc phục vụ ảnh công khai do /media/gym-photos/:photoId và /uploads/gym-photos/:file xử lý
+ * (gym-media.controller.ts, kiểm hiển thị ở mỗi request), không còn mount express.static ở app.ts; controller này chỉ
+ * lo phía ghi (tải lên / xóa / đặt ảnh bìa / sắp xếp). Không có hàm `serve` / kiểm quyền sở hữu token nào ở đây.
  */
 const UPLOAD_DIR = 'uploads/gym-photos/';
 

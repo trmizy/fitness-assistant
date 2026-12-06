@@ -2,13 +2,14 @@ import { prisma } from '../repositories/prisma';
 import { resolvePartnerId } from './gym-listing.helpers';
 
 /**
- * Gym Owner handoff item 3 (owner decision 22/11/2026): who must be told in the bell when an admin approves / rejects / pays a GYM
- * withdrawal. payment-service only knows the branch id (the GYM wallet owner), so it asks here — gym-service is the one that knows
- * which partner owns a branch (same lookup as `lifecycleRecipients` in gym-lifecycle-notify.ts and `resolvePartnerId`).
+ * Gym Owner handoff mục 3 (quyết định chủ dự án 22/11/2026): ai phải được báo qua chuông khi admin duyệt / từ chối /
+ * trả một lần rút tiền của GYM. payment-service chỉ biết id chi nhánh (chủ của ví GYM), nên hỏi ở đây — gym-service là
+ * nơi biết partner nào sở hữu một chi nhánh (cùng cách tra như `lifecycleRecipients` trong gym-lifecycle-notify.ts và
+ * `resolvePartnerId`).
  *
- * Recipients = the branch's `ownerId` (the principal the owner routes authorise as) + every ACTIVE OWNER account of the branch's partner,
- * once each. Managers are deliberately NOT included: only owners can request a withdrawal and see its payout account. The requester is
- * added by payment-service from `withdrawal_requests.requested_by_user_id`.
+ * Người nhận = `ownerId` của chi nhánh (principal mà các route owner ủy quyền theo) + mọi tài khoản OWNER ACTIVE của
+ * partner của chi nhánh, mỗi người một lần. Quản lý cố ý KHÔNG có: chỉ chủ mới xin rút tiền được và thấy tài khoản nhận
+ * tiền. Người yêu cầu do payment-service thêm từ `withdrawal_requests.requested_by_user_id`.
  */
 
 export interface WithdrawalRecipientsDb {

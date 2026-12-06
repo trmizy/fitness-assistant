@@ -8,18 +8,18 @@ import type { ExerciseItem, ExerciseSearchResult } from "../../types";
 let _cache: ExerciseItem[] | null = null;
 
 /**
- * free-exercise-db provider (SUPPLEMENTARY — local seed).
+ * Provider free-exercise-db (BỔ SUNG - dữ liệu seed cục bộ).
  *
- * Loads exercise data from a local JSON file seeded from
- * https://github.com/yuhonas/free-exercise-db (MIT license).
+ * Nạp dữ liệu bài tập từ một file JSON cục bộ được seed từ
+ * https://github.com/yuhonas/free-exercise-db (giấy phép MIT).
  *
- * This is the default exercise fallback and requires no network access.
- * Run `npm run seed:exercises` to populate the local data file.
+ * Đây là nguồn bài tập dự phòng mặc định và không cần truy cập mạng.
+ * Chạy `npm run seed:exercises` để tạo file dữ liệu cục bộ.
  */
 export const freeExerciseDbProvider = {
   /**
-   * Load all exercises from the local JSON file.
-   * Results are cached in memory after the first load.
+   * Nạp toàn bộ bài tập từ file JSON cục bộ.
+   * Kết quả được cache trong bộ nhớ sau lần nạp đầu.
    */
   load(localPath: string): ExerciseItem[] {
     if (_cache) return _cache;

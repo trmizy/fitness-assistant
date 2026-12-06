@@ -11,13 +11,18 @@ import { internalDisputeEvidenceRepository } from '../repositories/internal-disp
 import { withdrawalRecipientsForGym } from '../services/withdrawal-recipients.service';
 
 const router = Router();
+// Mọi route /internal chỉ dành cho service nội bộ: bắt buộc header x-service-secret hợp lệ (gateway không proxy
+// /internal ra ngoài).
 router.use(serviceSecretMiddleware);
 
-// Idempotent — the internal.controller verifies the transaction (§1.8) before mutating.
+// Idempotent — internal.controller kiểm giao dịch thanh toán (§1.8) trước khi thay đổi dữ liệu.
 router.post('/gym-memberships/:id/activate', asyncHandler(internalController.activate));
 router.post('/gym-memberships/:id/cancel-after-refund', asyncHandler(internalController.cancelAfterRefund));
-// E6 / F2 (Ngài, 05/11): payment-service asks this BEFORE POST /admin/payments/:id/refund writes anything. READ-ONLY (a POST only so it can travel the same service-call helper): 200 {allowed:true}, or the
-// refund-guard.ts 409 (GYM_CASE_OPEN / GYM_CASE_DECISION_EXISTS). Any other failure is a 5xx that payment-service reads as "refuse" (fail-closed).
+// E6 / F2: payment-service hỏi route này TRƯỚC khi POST /admin/payments/:id/refund ghi bất cứ thứ gì. CHỈ ĐỌC (dùng
+// POST chỉ để đi
+// chung helper gọi service): 200 {allowed:true}, hoặc 409 của refund-guard.ts (GYM_CASE_OPEN /
+// GYM_CASE_DECISION_EXISTS). Lỗi khác là 5xx và
+// payment-service hiểu là "từ chối" (fail-closed).
 router.post(
   '/gym-memberships/:id/refund-guard',
   asyncHandler(async (req, res) => {
@@ -34,8 +39,10 @@ router.post(
   }),
 );
 
-// Gym Owner handoff item 3: payment-service asks who to notify (bell) about a GYM withdrawal decision. READ-ONLY (a POST only so it can travel the same
-// service-call helper as refund-guard). 200 { userIds, gymName }, 404 when the branch does not exist. userIds = the branch's owner + the partner's ACTIVE OWNER accounts.
+// Gym Owner handoff mục 3: payment-service hỏi ai cần được báo (chuông) khi có quyết định rút tiền của GYM. CHỈ ĐỌC
+// (dùng POST chỉ để đi chung
+// helper với refund-guard). 200 { userIds, gymName }, 404 nếu chi nhánh không tồn tại. userIds = chủ chi nhánh + các
+// tài khoản OWNER ACTIVE của partner.
 router.post(
   '/gyms/:gymId/withdrawal-recipients',
   asyncHandler(async (req, res) => {
@@ -48,16 +55,16 @@ router.post(
   }),
 );
 
-// user-service resolves a PT-via-gym contract's frozen rate table here at signing time
-// (plan §1.4). 404 (NO_ACTIVE_COLLABORATION) means the caller must fall back to its own
-// 400 — this endpoint never invents a rate table.
+// user-service lấy bảng tỷ lệ đã đóng băng của hợp đồng PT-qua-gym tại thời điểm ký (plan §1.4). 404
+// (NO_ACTIVE_COLLABORATION)
+// nghĩa là caller phải tự trả 400 của nó — endpoint này không bao giờ tự bịa bảng tỷ lệ.
 router.get('/collaborations/active', asyncHandler(collaborationController.internalActiveRates));
 
-// Phase 3 / P3.1 - read-only membership lookups (new file, secret-protected by the router.use above).
+// Phase 3 / P3.1: tra cứu membership chỉ đọc (file riêng, đã nằm sau secret của router.use ở trên).
 router.use(internalMembershipRoutes);
-// FH-4 - read-only status facts (new file, secret-protected by the router.use above).
+// FH-4: các dữ kiện trạng thái chỉ đọc (file riêng, đã nằm sau secret ở trên).
 router.use(internalStatusRoutes);
-// Dispute Case slice 2 / S2.3 - read-only PT / member check-in evidence (secret-protected by the router.use above).
+// Dispute Case slice 2 / S2.3: bằng chứng check-in của PT / hội viên, chỉ đọc (đã nằm sau secret ở trên).
 router.use(createInternalDisputeEvidenceRoutes(internalDisputeEvidenceRepository));
 
 export default router;

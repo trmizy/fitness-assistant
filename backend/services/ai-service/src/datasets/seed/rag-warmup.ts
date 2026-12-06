@@ -1,15 +1,15 @@
 /**
- * OpenSearch Serverless (NextGen) pre-warm check for the AWS DEV demo (M9.6-T8). Pure logic with an INJECTED store / embedder, tested offline and run inside the temporary VPC runner Lambda.
+ * Kiểm tra làm nóng (pre-warm) OpenSearch Serverless (NextGen) cho bản demo AWS DEV (M9.6-T8). Logic thuần với store / embedder được TIÊM vào, test offline và chạy trong Lambda runner VPC tạm.
  *
- * Why: an idle NextGen collection answers its first requests slowly, and V1's OpenSearch client gives up after 5 s with no retry (`OPENSEARCH_TIMEOUT_MS`), so the first chat turns after an idle
- * period get NO retrieval context (T7: RAG COLD = FAIL, RAG WARM = PASS). This module reproduces what V1 does per collection — `getMapping` then a knn `search`, all collections in parallel — with the
- * SAME 5 s per-call limit, and polls (bounded, never endless) until several consecutive rounds pass.
+ * Vì sao: một collection NextGen nhàn rỗi trả lời các request đầu rất chậm, và client OpenSearch của V1 bỏ cuộc sau 5 giây không thử lại (`OPENSEARCH_TIMEOUT_MS`), nên các lượt chat đầu sau một
+ * khoảng nhàn rỗi KHÔNG có ngữ cảnh truy hồi (T7: RAG COLD = FAIL, RAG WARM = PASS). Module này tái tạo đúng điều V1 làm cho mỗi collection - `getMapping` rồi một lần knn `search`, mọi collection song song - với
+ * CÙNG giới hạn 5 giây mỗi lời gọi, và poll (có giới hạn, không bao giờ vô tận) cho tới khi vài vòng liên tiếp đều đạt.
  *
- * Evidence rules:
- *   - a round that times out or errors is NEVER evidence of readiness; only `requiredConsecutivePasses` consecutive passing rounds are;
- *   - the final verification is a real vector query (one `search_query` embedding, made once and reused) that must return documents from every non-empty index;
- *   - nothing is written, no LLM is called, only one Cohere embedding (a few tokens).
- * Results carry ids, counts, timings and short metadata only — no vectors, no secrets.
+ * Quy tắc bằng chứng:
+ *   - một vòng bị timeout hoặc lỗi KHÔNG BAO GIỜ là bằng chứng sẵn sàng; chỉ `requiredConsecutivePasses` vòng đạt liên tiếp mới là;
+ *   - kiểm chứng cuối là một truy vấn vector thật (một embedding `search_query`, làm một lần và dùng lại) phải trả về tài liệu từ mọi index không rỗng;
+ *   - không ghi gì, không gọi LLM, chỉ một embedding Cohere (vài token).
+ * Kết quả mang id, số đếm, thời gian và metadata ngắn - không vector, không bí mật.
  */
 import { toProbeHit, type SearchProbeHit } from "./rag-probe";
 

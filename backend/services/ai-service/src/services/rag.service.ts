@@ -1,3 +1,5 @@
+// Điểm vào của một lượt chat: xử lý idempotency (gửi lại cùng clientRequestId thì trả lại lượt đã lưu), xác định phiên chat, gọi orchestrator, lưu hội thoại và trả kết quả.
+// Danh tính người dùng (userId) đến từ token đã xác thực do controller truyền vào, không lấy từ nội dung tin nhắn.
 import { LLM_MODEL, llmService } from "./llm.service";
 import { conversationRepository } from "../repositories/conversation.repository";
 import type { RelevanceEval } from "../models/ai.models";
@@ -10,8 +12,8 @@ import { currentClientRequestId } from "./request-identity";
 type PersistedTurn = NonNullable<Awaited<ReturnType<typeof conversationRepository.findByClientRequestId>>>;
 
 /**
- * Replays an already-persisted turn for a retried action. The response has the shape of a fresh one (conversationId, sessionId, answer,
- * structuredBlocks…) so the client simply adopts the original session; `replayed: true` marks it. The model is NOT called again.
+ * Phát lại một lượt đã lưu cho thao tác được gửi lại. Phản hồi có cùng hình dạng như lượt mới (conversationId, sessionId, answer,
+ * structuredBlocks...) nên client chỉ việc dùng lại phiên gốc; `replayed: true` đánh dấu đây là bản phát lại. KHÔNG gọi model lần nữa.
  */
 function replayOfPersistedTurn(turn: PersistedTurn) {
   return {
@@ -31,7 +33,7 @@ function replayOfPersistedTurn(turn: PersistedTurn) {
     missingFields: [] as string[],
     validationNotes: [] as string[],
     recommendation: undefined,
-    // Present-but-empty so the replay has the same optional fields as a fresh turn (callers read them without branching).
+    // Có mặt nhưng rỗng để bản phát lại có cùng các trường tuỳ chọn như lượt mới (caller đọc mà không cần rẽ nhánh).
     evidenceUsed: undefined as any,
     adjustmentReasons: undefined as any,
     safetyNotes: undefined as any,
@@ -44,8 +46,8 @@ function replayOfPersistedTurn(turn: PersistedTurn) {
 }
 
 /**
- * The same clientRequestId may only ever mean the same action: same user (the lookup is per user), same question and, when the retry
- * names one, the same session. Anything else is a client bug or a collision and is refused rather than answered with another turn.
+ * Cùng một clientRequestId chỉ được mang nghĩa cùng một thao tác: cùng người dùng (tra cứu theo từng user), cùng câu hỏi và, khi lần gửi lại
+ * có nêu phiên, cùng phiên. Trường hợp khác là lỗi client hoặc va chạm key nên bị từ chối (409), không được trả lời bằng lượt khác.
  */
 function assertSameAction(turn: PersistedTurn, question: string, sessionId?: string): void {
   if (turn.question.trim() !== question.trim() || (sessionId && turn.sessionId && sessionId !== turn.sessionId)) {
@@ -53,14 +55,14 @@ function assertSameAction(turn: PersistedTurn, question: string, sessionId?: str
   }
 }
 
+// P2002 là mã lỗi vi phạm ràng buộc unique của Prisma.
 const isUniqueViolation = (e: unknown) => (e as { code?: string })?.code === "P2002";
 
 /**
- * LLM self-evaluation is DISABLED by default.
+ * LLM tự đánh giá (self-evaluation) MẶC ĐỊNH TẮT.
  *
- * It fires a second LLM call after every /ai/ask to score the answer's
- * relevance.  This adds latency and cost with no measurable user benefit in
- * production.  Enable it only for QA / offline evaluation:
+ * Nó gọi LLM lần thứ hai sau mỗi /ai/ask để chấm độ liên quan của câu trả lời. Việc này tăng độ trễ
+ * và chi phí mà không đem lại lợi ích đo được cho người dùng ở production. Chỉ bật cho QA / đánh giá offline:
  *
  *   ENABLE_LLM_SELF_EVAL=true
  */
@@ -79,6 +81,7 @@ Respond ONLY with valid JSON — no markdown:
 {"Relevance": "NON_RELEVANT" | "PARTLY_RELEVANT" | "RELEVANT", "Explanation": "..."}
 `.trim();
 
+// Chấm độ liên quan của câu trả lời bằng LLM (chỉ khi SELF_EVAL_ENABLED). Lỗi thì trả "UNKNOWN", không ảnh hưởng câu trả lời.
 async function evaluateRelevance(
   question: string,
   answer: string,
@@ -87,7 +90,7 @@ async function evaluateRelevance(
     const prompt = EVALUATION_PROMPT.replace("{question}", question).replace(
       "{answer}",
       answer.slice(0, 1500),
-    ); // cap to avoid huge prompts
+    ); // cắt 1500 ký tự để prompt không quá lớn
     const result = await llmService.callLLM(prompt);
     const jsonMatch = result.answer.match(/\{[\s\S]*\}/);
     if (jsonMatch) {
@@ -97,7 +100,7 @@ async function evaluateRelevance(
       }
     }
   } catch (err) {
-    // Self-eval failures must not propagate — log and continue.
+    // Lỗi self-eval không được lan ra ngoài - chỉ ghi log rồi đi tiếp.
     logger.warn(
       { err },
       "Self-evaluation failed, continuing without relevance score",
@@ -116,9 +119,9 @@ export const ragService = {
   ) {
     const startTime = Date.now();
 
-    // Retry of an action that already produced a persisted turn (lost response, refresh, 401 resend that landed twice): answer from
-    // the stored turn. No second model call, no second session, no duplicate message in the history. The verified userId scopes the
-    // lookup, so another account can never read or collide with this turn.
+    // Gửi lại một thao tác đã tạo ra lượt hội thoại được lưu (mất phản hồi, refresh, gửi lại sau 401 mà cả hai lần cùng tới nơi): trả lời từ
+    // lượt đã lưu. Không gọi model lần hai, không tạo phiên thứ hai, không nhân đôi tin nhắn trong lịch sử. userId đã xác thực giới hạn
+    // phạm vi tra cứu nên tài khoản khác không bao giờ đọc được hoặc va chạm với lượt này.
     const clientRequestId = userId ? currentClientRequestId() : null;
     if (userId && clientRequestId) {
       const prior = await conversationRepository.findByClientRequestId(userId, clientRequestId);
@@ -129,14 +132,13 @@ export const ragService = {
       }
     }
 
-    // Resolve the session BEFORE running the orchestrator so its chat-history
-    // fetch always has a real sessionId to scope against — a brand-new session
-    // then naturally returns zero prior rows (nothing written against it yet)
-    // instead of needing special-case branching for "no session".
+    // Xác định phiên TRƯỚC khi chạy orchestrator để bước lấy lịch sử chat của nó luôn có sessionId thật để giới hạn phạm vi -
+    // phiên mới tinh tự nhiên trả về 0 dòng cũ (chưa ghi gì vào đó) mà không cần rẽ nhánh riêng cho trường hợp "không có phiên".
     let effectiveSessionId: string | undefined;
-    let createdSessionId: string | undefined; // set only when THIS attempt created the session (so a lost race can clean it up)
+    let createdSessionId: string | undefined; // chỉ đặt khi CHÍNH lần này tạo phiên (để nếu thua cuộc đua thì dọn được)
     if (sessionId) {
       const session = await conversationRepository.findSessionById(sessionId);
+      // Phiên phải thuộc đúng người dùng đã xác thực và chưa lưu trữ; phiên của người khác trả 404 như không tồn tại.
       if (!session || session.userId !== userId || session.archivedAt) {
         throw new ApiError(
           "SESSION_NOT_FOUND",
@@ -155,7 +157,7 @@ export const ragService = {
       createdSessionId = created.id;
     }
 
-    // May throw LlmError if the LLM provider is down — propagates to controller.
+    // Có thể ném LlmError nếu nhà cung cấp LLM sập - lỗi lan lên controller.
     const orchestrated = await llmOrchestrator.run(
       question,
       userId,
@@ -165,7 +167,7 @@ export const ragService = {
     );
     const responseTime = (Date.now() - startTime) / 1000;
 
-    // Self-evaluation: second LLM call, gated behind env flag.
+    // Self-evaluation: lời gọi LLM thứ hai, chỉ chạy khi bật cờ env.
     let relevanceEval: RelevanceEval = {
       Relevance: null as unknown as RelevanceEval["Relevance"],
       Explanation: null as unknown as string,
@@ -174,8 +176,8 @@ export const ragService = {
       relevanceEval = await evaluateRelevance(question, orchestrated.answer);
     }
 
-    // Do NOT store infrastructure error messages as conversation content.
-    // If answer is a LlmError message it would have already thrown above.
+    // KHÔNG lưu thông báo lỗi hạ tầng làm nội dung hội thoại.
+    // Nếu answer là thông báo LlmError thì nó đã ném lỗi ở trên rồi.
     let conversation;
     try {
       conversation = await conversationRepository.create({
@@ -205,8 +207,8 @@ export const ragService = {
       warningCount: orchestrated.warningCount,
       });
     } catch (err) {
-      // Two attempts of the SAME action raced to persist: the unique (user, clientRequestId) index kept exactly one turn. This attempt
-      // answers with the winner, so the user sees one consistent turn (the redundant model call is the only cost of the race).
+      // Hai lần gửi của CÙNG một thao tác chạy đua để lưu: index unique (user, clientRequestId) chỉ giữ đúng một lượt. Lần này
+      // trả lời bằng lượt thắng cuộc để người dùng thấy một lượt nhất quán (cái giá duy nhất của cuộc đua là một lời gọi model thừa).
       if (!(isUniqueViolation(err) && userId && clientRequestId)) throw err;
       const winner = await conversationRepository.findByClientRequestId(userId, clientRequestId);
       if (!winner) throw err;
@@ -272,5 +274,5 @@ export const ragService = {
   },
 };
 
-// Re-export so callers can distinguish LLM failures.
+// Xuất lại để caller phân biệt được lỗi LLM.
 export { LlmError };

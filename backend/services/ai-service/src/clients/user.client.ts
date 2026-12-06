@@ -1,9 +1,7 @@
 /**
- * Minimal user-profile fetch for marketplace personalization
- * (marketplace.service.ts's "recommended" sort) — same
- * x-service-secret + GET /internal/profile/:userId pattern already used by
- * worker-user-context.ts, factored out here since that file fetches a much
- * heavier bundle (InBody, workouts, nutrition) this call site doesn't need.
+ * Lấy profile tối thiểu cho việc cá nhân hoá marketplace (sắp xếp "recommended" của marketplace.service.ts): cùng mẫu x-service-secret +
+ * GET /internal/profile/:userId mà worker-user-context.ts đã dùng, tách ra đây vì file kia lấy cả gói nặng hơn nhiều (InBody, workout, dinh dưỡng)
+ * mà chỗ gọi này không cần. Mọi hàm gọi user-service bằng INTERNAL_SERVICE_SECRET (header `x-service-secret`), không dùng token của người dùng.
  */
 import { logger } from "@gym-coach/shared";
 import { requestService } from "./service-lambda.client";
@@ -29,6 +27,7 @@ export interface PtMarketplaceEligibility {
   professionalBio?: string | null;
 }
 
+// Lấy goal/experienceLevel; best-effort: lỗi chỉ ghi log debug và trả null.
 export async function fetchUserGoalAndLevel(userId: string): Promise<UserGoalLevelSnapshot | null> {
   try {
     const res = await requestService({
@@ -47,6 +46,7 @@ export async function fetchUserGoalAndLevel(userId: string): Promise<UserGoalLev
   }
 }
 
+// Hỏi user-service xem userId có phải PT đã duyệt không (căn cứ để được bán gói/dịch vụ); best-effort: lỗi trả null, và người gọi coi null như "không đủ điều kiện".
 export async function fetchPtMarketplaceEligibility(userId: string): Promise<PtMarketplaceEligibility | null> {
   try {
     const res = await requestService({
@@ -74,10 +74,9 @@ export async function fetchPtMarketplaceEligibility(userId: string): Promise<PtM
 }
 
 /**
- * BR-27, asked BEFORE a personalized-service checkout starts: does this buyer already have a live PT contract
- * (requested, awaiting signature, awaiting payment or active) with this PT? Marketplace-originated contracts do not
- * count. FAILS CLOSED: if user-service cannot answer, this throws and the purchase does not start - a checkout that
- * could not be checked would send the buyer a payment request for a second concurrent contract with the same PT.
+ * BR-27, hỏi TRƯỚC khi checkout personalized-service bắt đầu: người mua đã có hợp đồng PT còn hiệu lực (đã yêu cầu, chờ thanh toán hoặc đang hoạt
+ * động) với PT này chưa? Hợp đồng sinh từ marketplace không tính. FAIL CLOSED: user-service không trả lời được thì hàm này ném lỗi và việc mua không bắt đầu:
+ * checkout không kiểm được sẽ gửi người mua một yêu cầu thanh toán cho hợp đồng đồng thời thứ hai với cùng PT.
  */
 export async function hasStandingPtContract(params: { ptUserId: string; clientUserId: string }): Promise<boolean> {
   const res = await requestService({
@@ -92,12 +91,9 @@ export async function hasStandingPtContract(params: { ptUserId: string; clientUs
 }
 
 /**
- * Creates the ACTIVE Contract (ContractSource.MARKETPLACE) that a
- * Personalized PT Service order's Intake submission requires — the single
- * event that turns on the entire existing PT-client authorization surface
- * (coach.service.ts's getClientSummary/generatePlanDraft/createAndAssignPlan,
- * computeChatEligibility) for this buyer/seller pair. See
- * contractService.createMarketplaceContract's doc comment (user-service).
+ * Tạo Contract ACTIVE (ContractSource.MARKETPLACE) mà việc gửi Intake của đơn Personalized PT Service cần: sự kiện duy nhất bật toàn bộ bề mặt
+ * phân quyền PT-client hiện có (getClientSummary/generatePlanDraft/createAndAssignPlan của coach.service.ts, computeChatEligibility) cho cặp
+ * buyer/seller này. Xem comment của contractService.createMarketplaceContract (user-service). Trả contractId; lỗi được ném cho người gọi.
  */
 export async function createMarketplaceContract(params: {
   ptUserId: string;

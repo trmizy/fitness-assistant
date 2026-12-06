@@ -1,50 +1,47 @@
 import { classifySpeechAct, foldVi, type SpeechAct } from "./speech_act";
 
 /**
- * Deterministic post-LLM guard against claims about the user that nothing in THIS conversation supports.
+ * Guard tất định sau LLM chống các khẳng định về người dùng mà không có gì trong cuộc trò chuyện NÀY hỗ trợ.
  *
- * Observed (REAL HTTP/API eval, 2026-11-11):
- *  - B3-47: the user only stated a goal ("Mục tiêu của tôi là giảm từ 85 xuống 78kg") → answer opened with "**Chúc mừng! Bạn
+ * Quan sát (eval REAL HTTP/API, 2026-11-11):
+ *  - B3-47: người dùng chỉ nêu mục tiêu ("Mục tiêu của tôi là giảm từ 85 xuống 78kg") -> câu trả lời mở đầu bằng "**Chúc mừng! Bạn
  *    đã đạt được mục tiêu giảm xuống 78kg.**".
- *  - B4-49: a glute question opened with "Chúc mừng bạn đã quyết định bắt đầu tập luyện sau khi sinh con!", the birth coming
- *    from an unrelated earlier question saved as a memory.
- * Independent review P1-04 (2026-11-12): "Tôi tập để tăng cơ mông." counted as evidence of a birth because the old evidence
- * regex held the folded token `de` ("đẻ") and "để" (in order to) folds to the same `de`.
+ *  - B4-49: câu hỏi về mông mở đầu bằng "Chúc mừng bạn đã quyết định bắt đầu tập luyện sau khi sinh con!", việc sinh con lấy
+ *    từ một câu hỏi không liên quan trước đó đã được lưu thành bộ nhớ.
+ * Review độc lập P1-04 (2026-11-12): "Tôi tập để tăng cơ mông." bị tính là bằng chứng sinh con vì regex bằng chứng cũ chứa
+ * token đã bỏ dấu `de` ("đẻ") và "để" (nhằm mục đích) cũng thành `de`.
  *
- * The prompt forbids both; this guard enforces it when the model does it anyway. It only REMOVES sentences, never rewrites
- * advice.
+ * Prompt cấm cả hai; guard này thực thi khi model vẫn làm. Nó chỉ XOÁ câu, không bao giờ viết lại lời khuyên.
  *
- * ── Design decisions (documented, not accidental) ──────────────────────────────────────────────────────────────────────
- * 1. ONE text form, accent-aware. Text is lower-cased, NFC-normalised, then the few diacritic-only distinctions that matter are
- *    protected by explicit markers BEFORE folding: "đẻ" → `__de_birth__`, "mổ" → `__mo_surg__`, "đạt" → `__dat__`, "vợ" →
- *    `__wife__`. After folding, an unaccented "de" / "mo" / "dat" / "vo" can therefore never equal those words. Evidence for a
- *    sensitive state is only an explicit phrase ("sinh con", "vừa sinh", "sau sinh", "mang thai", "có bầu", "phẫu thuật",
- *    "pregnant" …) or an ACCENTED single word (đẻ, mổ). Unaccented input is accepted only for multi-word unambiguous phrases.
- * 2. Evidence must be an ASSERTION by the user (this message or earlier messages of the same session), judged per CLAUSE (a
- *    sentence is split at , ; : and at "giờ/vậy/nhưng"): a clause classified by `classifySpeechAct` as QUESTION, HYPOTHETICAL
- *    or COMMAND is not evidence. So "Tôi vừa sinh con được 6 tuần, giờ tập bụng được chưa?" IS evidence (first clause is a
- *    statement) while "Sau sinh bao lâu được tập bụng?" and "Nếu tôi vừa sinh con thì tập được không?" are not.
- *    A cue is also NOT evidence when it is negated or planned (the two tokens before it contain không/chưa/muốn/định/sẽ/sắp/
- *    để/nếu …) or when the clause is about somebody else (vợ, bạn gái, phụ nữ, người ta …).
- * 3. Talking about a topic the user raised is legitimate. If the user mentioned the topic in ANY form (question, hypothetical,
- *    negation, third person) but did not assert it, only a STRICT attribution is removed: a congratulation, "bạn đã/đang/vừa …
- *    <state>", "vì bạn <state>", "<state> của bạn", "bạn <state>" directly. Generic advice ("Phụ nữ sau sinh nên…", "Bạn nên
- *    chờ 6 tuần sau sinh") stays. If the user never mentioned the topic at all, any sentence addressed to "bạn" that names the
- *    state is removed (the B4-49 shape).
- * 4. Conditional safety notes ("Nếu bạn đang mang thai, hãy hỏi bác sĩ"), questions put to the user ("Bạn có đang mang thai
- *    không?") and bullet items under a conditional header are never removed. ("hoặc" is NOT a conditional marker.)
- * 5. Achievement: a goal/intention is not a result. Evidence is a perfective statement ("đã/vừa/mới giảm|tăng|đạt", "giảm
- *    được", "đạt được", "hoàn thành", "PR", "I lost …") that is not negated/planned. "đặt mục tiêu" (set a goal) is not "đạt
- *    mục tiêu" (reached) — separated by the `__dat__` marker. An achievement claim is only acted on inside a congratulation.
- * 6. Removal is sentence level. A bare "**Chúc mừng!**" plus the sentence right after it is one unit (the model often splits
- *    the congratulation from its claim). Bullet prefixes are kept, a trailing emoji goes with its sentence, an orphan `**` is
- *    cleaned. Lines that are not touched are returned byte-identical.
- * 7. Never an empty / meaningless answer: if the cleaned answer would have < 3 words or < 15% of the original's letters+digits,
- *    the ORIGINAL is returned with `removed: []`, a `warnings` entry and the would-be removals in `suppressed`; the caller
- *    decides. (The 40% ratio suggested in the review brief cannot hold for the legitimate case "Chúc mừng … sau sinh! Hãy tập
- *    Hip Thrust." where the advice is 34% of the text.)
- * 8. Optional `verifiedProfileFacts` (profile-verified state) counts as evidence. Memories are NEVER evidence — callers must
- *    not pass them.
+ * ── Quyết định thiết kế (có chủ đích, không ngẫu nhiên) ──
+ * 1. MỘT dạng văn bản, nhạy dấu. Văn bản được chuyển chữ thường, NFC, rồi các khác biệt chỉ nằm ở dấu mà quan trọng được bảo vệ
+ *    bằng marker tường minh TRƯỚC khi bỏ dấu: "đẻ" -> `__de_birth__`, "mổ" -> `__mo_surg__`, "đạt" -> `__dat__`, "vợ" ->
+ *    `__wife__`. Sau khi bỏ dấu, "de" / "mo" / "dat" / "vo" không dấu không bao giờ bằng các từ đó. Bằng chứng cho một trạng thái
+ *    nhạy cảm chỉ là cụm tường minh ("sinh con", "vừa sinh", "sau sinh", "mang thai", "có bầu", "phẫu thuật", "pregnant" ...) hoặc
+ *    MỘT từ đơn CÓ DẤU (đẻ, mổ). Đầu vào không dấu chỉ được chấp nhận với cụm nhiều từ không mơ hồ.
+ * 2. Bằng chứng phải là một KHẲNG ĐỊNH của người dùng (tin nhắn này hoặc các tin trước trong cùng phiên), xét theo từng MỆNH ĐỀ (câu
+ *    được tách ở , ; : và ở "giờ/vậy/nhưng"): mệnh đề mà `classifySpeechAct` xếp là QUESTION, HYPOTHETICAL hoặc COMMAND không
+ *    phải bằng chứng. Vì vậy "Tôi vừa sinh con được 6 tuần, giờ tập bụng được chưa?" LÀ bằng chứng (mệnh đề đầu là khẳng định)
+ *    còn "Sau sinh bao lâu được tập bụng?" và "Nếu tôi vừa sinh con thì tập được không?" thì không.
+ *    Một dấu hiệu cũng KHÔNG phải bằng chứng khi bị phủ định hoặc mới là kế hoạch (hai token trước nó chứa không/chưa/muốn/định/sẽ/sắp/
+ *    để/nếu ...) hoặc khi mệnh đề nói về người khác (vợ, bạn gái, phụ nữ, người ta ...).
+ * 3. Nói về một chủ đề người dùng đã nêu là chính đáng. Nếu người dùng nhắc chủ đề dưới BẤT KỲ dạng nào (câu hỏi, giả định,
+ *    phủ định, ngôi thứ ba) nhưng không khẳng định, chỉ gán quy kết CHẶT bị xoá: lời chúc mừng, "bạn đã/đang/vừa ...
+ *    <trạng thái>", "vì bạn <trạng thái>", "<trạng thái> của bạn", "bạn <trạng thái>" trực tiếp. Lời khuyên chung ("Phụ nữ sau sinh nên...", "Bạn nên
+ *    chờ 6 tuần sau sinh") được giữ. Nếu người dùng chưa từng nhắc chủ đề, mọi câu nói với "bạn" mà nêu trạng thái đó đều bị xoá
+ *    (dạng B4-49).
+ * 4. Ghi chú an toàn có điều kiện ("Nếu bạn đang mang thai, hãy hỏi bác sĩ"), câu hỏi đặt cho người dùng ("Bạn có đang mang thai
+ *    không?") và mục gạch đầu dòng dưới một tiêu đề có điều kiện không bao giờ bị xoá. ("hoặc" KHÔNG phải dấu hiệu điều kiện.)
+ * 5. Thành tích: mục tiêu/ý định không phải kết quả. Bằng chứng là câu hoàn thành ("đã/vừa/mới giảm|tăng|đạt", "giảm
+ *    được", "đạt được", "hoàn thành", "PR", "I lost ...") không bị phủ định/kế hoạch. "đặt mục tiêu" không phải "đạt
+ *    mục tiêu" - tách bằng marker `__dat__`. Khẳng định thành tích chỉ bị xử lý khi nằm trong một lời chúc mừng.
+ * 6. Xoá ở mức câu. Một "**Chúc mừng!**" trần cộng câu ngay sau nó là một đơn vị (model hay tách lời chúc mừng khỏi khẳng định của nó).
+ *    Tiền tố gạch đầu dòng được giữ, emoji ở cuối đi cùng câu, `**` mồ côi được dọn. Dòng không bị đụng tới được trả lại y nguyên từng byte.
+ * 7. Không bao giờ trả câu trả lời rỗng / vô nghĩa: nếu câu trả lời sau khi dọn còn < 3 từ hoặc < 15% chữ+số của bản gốc,
+ *    trả lại BẢN GỐC với `removed: []`, một mục `warnings` và các đoạn định xoá trong `suppressed`; caller tự quyết định. (Tỉ lệ 40%
+ *    đề xuất trong brief review không thể đúng cho trường hợp hợp lệ "Chúc mừng ... sau sinh! Hãy tập Hip Thrust." khi lời khuyên chỉ chiếm 34% văn bản.)
+ * 8. `verifiedProfileFacts` tuỳ chọn (trạng thái đã xác minh trong profile) được tính là bằng chứng. Bộ nhớ KHÔNG BAO GIỜ là bằng chứng - caller
+ *    không được truyền bộ nhớ vào.
  */
 
 // ───────────────────────────── text normalisation ─────────────────────────────
@@ -57,7 +54,7 @@ function fold2(text: string): string {
     .replace(/(?<!\p{L})mổ(?!\p{L})/gu, " __mo_surg__ ")
     .replace(/(?<!\p{L})đạt(?!\p{L})/gu, " __dat__ ")
     .replace(/(?<!\p{L})vợ(?!\p{L})/gu, " __wife__ ")
-    // "đầu gối" (the knee, a body part) folds to the same "dau goi" as "đau gối" (knee PAIN)
+    // "đầu gối" (bộ phận cơ thể) bỏ dấu thành cùng "dau goi" với "đau gối" (ĐAU gối)
     .replace(/(?<!\p{L})đầu\s+gối(?!\p{L})/gu, " __knee__ ");
   return foldVi(marked);
 }
@@ -68,8 +65,8 @@ type RuleId = "postpartum" | "pregnancy" | "surgery" | "injury";
 
 const NOT_A_BIRTH = String.raw`(?! (?:nhat|vien|hoat|ly|hoc|thai|trac|ton|nhan)\b)`; // sinh nhật / sinh viên / sinh hoạt …
 
-// Only multi-word phrases or accent-protected markers. The same pattern is used to recognise the STATE in the user's text
-// (evidence / topic) and in the answer (claim).
+// Chỉ cụm nhiều từ hoặc marker bảo vệ dấu. Cùng một mẫu dùng để nhận ra TRẠNG THÁI trong văn bản của người dùng
+// (bằng chứng / chủ đề) và trong câu trả lời (khẳng định).
 const STATE_CUES: Record<RuleId, RegExp> = {
   postpartum: new RegExp(
     String.raw`\b(?:sinh (?:con|em be|be|mo|non)\b|(?:sau|vua|moi)(?: khi)? sinh${NOT_A_BIRTH}\b|hau san\b|cho con bu\b|__de_birth__|postpartum|post-partum|gave birth|giving birth|childbirth|just had a (?:baby|child)|had a baby|c-section|cesarean)`,
@@ -78,14 +75,14 @@ const STATE_CUES: Record<RuleId, RegExp> = {
     String.raw`\b(?:mang thai|mang bau|co bau|co thai(?! do)|dang bau|thai ky|thai nghen|pregnan\w*|expecting (?:a|my|our)(?: \w+)? (?:baby|child)|weeks? pregnant)\b`,
   ),
   surgery: new RegExp(String.raw`\b(?:phau thuat|__mo_surg__|surgery|surgical|operated on|post-?op|had an operation)\b`),
-  // V1 stabilization 2026-11-12 (B3-41 "Bạn đã báo cáo đau gói", B2-21/B3-19 "Với tình trạng đau gối"): a body-part-specific
-  // pain/injury. Bare "chấn thương" is NOT a cue — "để tránh chấn thương" is ordinary advice. "gói" is the model's misspelling.
+  // Ổn định hoá V1 2026-11-12 (B3-41 "Bạn đã báo cáo đau gói", B2-21/B3-19 "Với tình trạng đau gối"): đau/chấn thương theo bộ phận cụ thể.
+  // "chấn thương" trần KHÔNG phải dấu hiệu - "để tránh chấn thương" là lời khuyên bình thường. "gói" là lỗi chính tả của model.
   injury: new RegExp(String.raw`\b(?:dau|chan thuong|bong gan|thoai hoa|thoat vi|viem)\s+(?:goi|lung(?: duoi)?|vai|co tay|co chan|khop|hong|got(?: chan)?|mat ca(?: chan)?|cot song|dia dem|khuyu(?: tay)?)\b|\b(?:knee|back|shoulder|wrist|ankle|hip) (?:pain|injury)\b`),
 };
 
 const VERIFIED_KEY: Record<RuleId, keyof VerifiedProfileFacts> = { postpartum: "postpartum", pregnancy: "pregnant", surgery: "recentSurgery", injury: "injury" };
 
-// Second-person pronoun / aspect markers, used to tell "you ARE in this state" from generic advice. Folded text.
+// Đại từ ngôi thứ hai / marker thể, dùng để phân biệt "bạn ĐANG ở trạng thái này" với lời khuyên chung. Văn bản đã bỏ dấu.
 const PRON = String.raw`(?:ban|anh|chi|em|you)`;
 const ASPECT = String.raw`(?:da|dang|vua|moi|hien|van|con|are|were|just|have|had)`;
 const MODAL = String.raw`(?:nen|can|co the|phai|hay|dung|muon|dinh|se|should|could|can|may|might|must)`;
@@ -111,33 +108,33 @@ const STRICT: Record<RuleId, RegExp[]> = {
     new RegExp(String.raw`\btinh trang\s+(?:${INJ})\s+(?:cua ban|hien tai)`),
   ],
 };
-// The broad "never mentioned + addressed to bạn" rule is NOT used for injuries: "Bạn hãy tránh bài gây đau gối" is advice.
+// Quy tắc rộng "chưa từng nhắc + nói với bạn" KHÔNG dùng cho chấn thương: "Bạn hãy tránh bài gây đau gối" là lời khuyên.
 const BROAD_RULES = new Set<RuleId>(["postpartum", "pregnancy", "surgery"]);
 const BROAD_ATTRIBUTION = /\b(?:ban|you|your)\b/;
 
-// A CONDITIONAL mention is not an attribution: "Nếu bạn đang mang thai, hãy hỏi bác sĩ" is a safety note and must stay
-// (offline Layer-1 run on the 200 stored answers, 2026-11-12: B2-29 / B3-26 would otherwise lose their safety disclaimer).
+// Một lần nhắc CÓ ĐIỀU KIỆN không phải quy kết: "Nếu bạn đang mang thai, hãy hỏi bác sĩ" là ghi chú an toàn và phải được giữ
+// (chạy Lớp 1 offline trên 200 câu trả lời đã lưu, 2026-11-12: nếu không B2-29 / B3-26 sẽ mất lời lưu ý an toàn).
 const CONDITIONAL = /\b(?:neu|gia su|gia du|truong hop|tru khi|if|unless|in case|even if|whether)\b/;
 
 // ───────────────────────────── achievements ─────────────────────────────
 
 const CONGRATS = /\b(?:chuc mung|congratulations?|congrats)\b/;
 
-// Asserted about the user in the ANSWER
+// Được khẳng định về người dùng trong CÂU TRẢ LỜI
 const ACHIEVEMENT_CLAIM = new RegExp(
   String.raw`\b(?:(?:da|vua|moi) (?:__dat__|giam|tang|xuong|len|hoan thanh|vuot)|(?:__dat__|giam|tang) duoc|__dat__ (?:duoc )?muc tieu|hoan thanh muc tieu|vuot muc tieu|(?:reached|achieved|hit|smashed|crushed) (?:your|the) (?:goal|target)|you(?:'ve| have)? (?:lost|gained|dropped|reached|achieved))\b`,
 );
-// …and what the USER must have ASSERTED for such a claim to be supported
+// ...và những gì NGƯỜI DÙNG phải đã khẳng định thì khẳng định đó mới có căn cứ
 const ACHIEVEMENT_CUE = new RegExp(
   String.raw`\b(?:(?:da|vua|moi) (?:giam|tang|ha|__dat__)|(?:da|vua|moi) (?:xuong|len) \d|(?:giam|tang) duoc|__dat__ (?:duoc|muc tieu)|hoan thanh|pr|ky luc|vuot muc tieu|i(?:'ve| have)? (?:lost|gained|dropped|reached|hit|achieved))\b`,
 );
 
 // ───────────────────────────── user evidence ─────────────────────────────
 
-// Tokens that, within the two words BEFORE a cue, turn it into a non-assertion (negation, wish, plan, purpose, condition).
+// Các token mà, trong hai từ đứng TRƯỚC một dấu hiệu, biến nó thành không-phải-khẳng-định (phủ định, mong muốn, kế hoạch, mục đích, điều kiện).
 const BLOCK_TOKENS = new Set(["khong", "chua", "chang", "never", "not", "no", "dont", "don't", "didnt", "didn't", "havent", "haven't", "muon", "dinh", "sap", "se", "mong", "hope", "want", "wanna", "planning", "plan", "trying", "de", "neu", "if", "gia", "suppose"]);
 const BLOCK_BIGRAM = /(?:chuan bi|ke hoach|hy vong|going to|plan to|trying to|want to)$/;
-// Somebody else (or people in general), not the user.
+// Người khác (hoặc người nói chung), không phải người dùng.
 const THIRD_PARTY = /\b(?:__wife__|vo (?:toi|minh|em)|ban gai|nguoi yeu|chi gai|em gai|anh trai|me toi|ban toi|ban minh|co ay|chi ay|ba ay|phu nu|nguoi ta|nhung nguoi|moi nguoi|nguoi khac|khach hang|hoc vien|dong nghiep|cac me|me bau|ai do|wife|girlfriend|my friend|my sister|my mother|my mom|she|her|women|woman|people|someone|clients?)\b/;
 
 const CLAUSE_SPLIT = /[,;:]|(?<!\d)\s(?:giờ|gio|bây giờ|bay gio|vậy|vay|nhưng|nhung)\s/iu;
@@ -166,7 +163,7 @@ function cueIsBlocked(f: string, index: number): boolean {
   return before.some((t) => BLOCK_TOKENS.has(t)) || BLOCK_BIGRAM.test(before.join(" "));
 }
 
-/** True when `clause` ASSERTS a state matched by `cue` (statement, not negated/planned, not about somebody else). */
+/** True khi `clause` KHẲNG ĐỊNH một trạng thái khớp `cue` (câu khẳng định, không phủ định/kế hoạch, không nói về người khác). */
 function assertsCue(clause: UserClause, cue: RegExp): boolean {
   if (clause.act !== "STATEMENT" || THIRD_PARTY.test(clause.f)) return false;
   const global = new RegExp(cue.source, "g");
@@ -199,33 +196,33 @@ export interface VerifiedProfileFacts {
   postpartum?: boolean;
   pregnant?: boolean;
   recentSurgery?: boolean;
-  /** Saved profile injuries, or an injury the user ASSERTED this session (TurnFacts) — never a hypothetical one, never memory. */
+  /** Chấn thương lưu trong profile, hoặc chấn thương người dùng KHẲNG ĐỊNH trong phiên này (TurnFacts) - không bao giờ là giả định, không bao giờ từ bộ nhớ. */
   injury?: boolean;
 }
 
 export interface FidelityContext {
   question: string;
-  /** Earlier user messages of THIS session only (never memories, never other sessions). */
+  /** Các tin nhắn trước của người dùng trong PHIÊN NÀY (không bao giờ bộ nhớ, không bao giờ phiên khác). */
   sessionUserMessages?: string[];
-  /** Facts verified in the user's profile (not memories). `true` counts as evidence for the matching state. */
+  /** Dữ kiện đã xác minh trong profile của người dùng (không phải bộ nhớ). `true` được tính là bằng chứng cho trạng thái tương ứng. */
   verifiedProfileFacts?: VerifiedProfileFacts;
-  /** The assistant's own earlier answers in THIS session (provenance: suggestions, never facts about the user). */
+  /** Câu trả lời trước đó của chính trợ lý trong PHIÊN NÀY (nguồn gốc: là gợi ý, không bao giờ là dữ kiện về người dùng). */
   assistantTurns?: string[];
-  /** Figures on record for the user (profile weights, InBody values …) — a claim using one of them is supported. */
+  /** Số liệu đã có hồ sơ của người dùng (cân nặng profile, giá trị InBody ...) - khẳng định dùng một trong các số này là có căn cứ. */
   verifiedNumbers?: number[];
 }
 
-// "bạn đã giảm tạ xuống 55kg" — a COMPLETED action with a figure (B4-46, V1 RC 2026-11-12). Folded text.
+// "bạn đã giảm tạ xuống 55kg" - một hành động ĐÃ HOÀN THÀNH kèm con số (B4-46, V1 RC 2026-11-12). Văn bản đã bỏ dấu.
 const PAST_ACTION_WITH_FIGURE = /\b(?:ban|you)\s+(?:da|vua|moi)\s+(?:giam|ha|tang|nang|xuong|len|dat|cat|bo|chuyen|doi)\b[^.!?\n]{0,40}?(\d+(?:[.,]\d+)?)\s*(?:kg|ky|kcal|calo|buoi|rep|reps|hiep|set|phut|%)/;
 const figuresIn = (texts: string[]) => new Set(texts.flatMap((t) => [...String(t ?? "").matchAll(/\d+(?:[.,]\d+)?/g)].map((m) => Number(m[0].replace(",", ".")))));
 
 export interface FidelityResult {
   answer: string;
-  /** Sentences actually removed from `answer`. */
+  /** Các câu thực sự đã bị xoá khỏi `answer`. */
   removed: string[];
-  /** Why nothing was removed although something was flagged (answer would have become empty / meaningless). */
+  /** Vì sao không xoá gì dù có thứ bị gắn cờ (câu trả lời sẽ thành rỗng / vô nghĩa). */
   warnings?: string[];
-  /** Flagged units that were NOT removed because of a warning — the caller may act on them. */
+  /** Các đơn vị bị gắn cờ nhưng KHÔNG bị xoá vì một cảnh báo - caller có thể xử lý. */
   suppressed?: string[];
 }
 
@@ -237,12 +234,12 @@ export function removeUnsupportedUserClaims(answer: string, ctx: FidelityContext
   const topicMentioned = {} as Record<RuleId, boolean>;
   for (const id of Object.keys(STATE_CUES) as RuleId[]) {
     evidence[id] = verified[VERIFIED_KEY[id]] === true || clauses.some((c) => assertsCue(c, STATE_CUES[id]))
-      // a pain the user names is reported even inside a question ("Tôi đau gối thì tập gì?") — but not in a hypothetical
+      // một cơn đau người dùng nêu được ghi nhận kể cả trong câu hỏi ("Tôi đau gối thì tập gì?") - nhưng không phải trong giả định
       || (id === "injury" && clauses.some((c) => c.act !== "HYPOTHETICAL" && assertsCue({ ...c, act: "STATEMENT" }, STATE_CUES.injury)));
     topicMentioned[id] = clauses.some((c) => STATE_CUES[id].test(c.f));
   }
   const achievementSupported = clauses.some((c) => assertsCue(c, ACHIEVEMENT_CUE));
-  // Provenance: a figure the assistant SUGGESTED earlier, that the user never stated and that is not on record.
+  // Nguồn gốc: con số trợ lý đã GỢI Ý trước đó, người dùng chưa từng nêu và không có trong hồ sơ.
   const userFigures = figuresIn([ctx.question, ...(ctx.sessionUserMessages ?? [])]);
   const suggestedFigures = figuresIn(ctx.assistantTurns ?? []);
   const verifiedFigures = new Set(ctx.verifiedNumbers ?? []);
@@ -253,7 +250,7 @@ export function removeUnsupportedUserClaims(answer: string, ctx: FidelityContext
     return suggestedFigures.has(n) && !userFigures.has(n) && !verifiedFigures.has(n);
   };
 
-  /** Is this unit (one sentence, or a bare congratulation + the sentence after it) an unsupported claim about the user? */
+  /** Đơn vị này (một câu, hoặc lời chúc mừng trần + câu liền sau) có phải khẳng định không có căn cứ về người dùng? */
   const isUnsupported = (unit: string, inheritedConditional: boolean): boolean => {
     const f = fold2(unit);
     if (!f || inheritedConditional || CONDITIONAL.test(f) || isQuestionToUser(unit)) return false;

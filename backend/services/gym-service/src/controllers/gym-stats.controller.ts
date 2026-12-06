@@ -5,9 +5,9 @@ import { gymStatsService } from '../services/gym-stats.service';
 
 export const gymStatsController = {
   /**
-   * GET /owner/gyms/:gymId/stats?from=YYYY-MM-DD&to=YYYY-MM-DD - KPI counts for the owner dashboard (see gym-stats.service.ts).
-   * The route gate is any-of (checkin.list | membership.full | membership.sales); each block of the answer is then included
-   * only if the role holds the permission of the neighbouring endpoint that exposes the same data, else it is null.
+   * GET /owner/gyms/:gymId/stats?from=YYYY-MM-DD&to=YYYY-MM-DD — số liệu KPI cho dashboard chủ gym (xem
+   * gym-stats.service.ts). Cổng của route là any-of (checkin.list | membership.full | membership.sales); mỗi khối của
+   * câu trả lời chỉ được đưa vào nếu vai trò có quyền của endpoint lân cận lộ cùng dữ liệu đó, nếu không là null.
    */
   async get(req: Request, res: Response) {
     try {

@@ -112,6 +112,7 @@ function parseRssItems(
   });
 }
 
+// Lấy bài từ RSS và đổi thành tài liệu thô (tiêu đề + mô tả đã bỏ HTML); contentHash tính từ nguồn + url + tiêu đề + mô tả.
 export async function fetchRssDocuments(
   options: RssFetchOptions,
 ): Promise<RawKnowledgeDocument[]> {

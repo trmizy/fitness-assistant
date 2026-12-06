@@ -2,30 +2,30 @@ import { Prisma } from '../generated/prisma';
 import type { LedgerOps } from './wallet.service';
 
 /**
- * FIX3-PAY (owner decision 15/11/2026) - automatic recovery of an open GYM_DEBT from the gym's NEXT income.
+ * Tự động thu hồi một GYM_DEBT đang mở từ thu nhập TIẾP THEO của gym (quyết định của chủ dự án 15/11/2026).
  *
- * A GYM_DEBT obligation (membership-appeal-supplement.service.ts) is what the PLATFORM fronted out of REVENUE when a gym's AVAILABLE wallet could not fund its share of a
- * supplementary refund. From then on, EVERY credit that lands in that gym wallet's AVAILABLE bucket first repays the platform, inside the SAME DB transaction as the credit:
+ * Nghĩa vụ GYM_DEBT (membership-appeal-supplement.service.ts) là phần mà NỀN TẢNG đã ứng từ REVENUE khi AVAILABLE của ví gym không tài trợ nổi phần của nó trong một khoản hoàn bổ sung. Từ đó,
+ * MỌI khoản ghi có vào bucket AVAILABLE của ví gym trước hết trả nền tảng, trong CÙNG DB transaction với khoản ghi có đó:
  *
- *   recovered = min(the credit that just landed, what is still unpaid), oldest obligation first
- *   gym wallet AVAILABLE   -recovered      (never more than the credit, so the wallet can never go negative because of this)
- *   REVENUE wallet AVAILABLE +recovered    (the platform gets back what it fronted; escrow does not move, so assertInvariant stays exact)
- *   obligation.paid += recovered, unpaid -= recovered; unpaid = 0 closes it as RESOLVED_OTHER (the same status holdback-review.service.ts uses when a ledger path
- *     settles an obligation; the "paid to the CLIENT by the session settlement" status stays single-writer, audited by fh-d77)
- *   one append-only RECOVER_FROM_INCOME event per obligation per credit (the timeline the admin reads)
+ *   recovered = min(khoản ghi có vừa vào, số còn chưa trả), nghĩa vụ cũ nhất trước
+ *   ví gym AVAILABLE   -recovered      (không bao giờ hơn khoản ghi có, nên ví không bao giờ âm vì việc này)
+ *   ví REVENUE AVAILABLE +recovered    (nền tảng nhận lại số đã ứng; escrow không đổi nên assertInvariant vẫn chính xác)
+ *   obligation.paid += recovered, unpaid -= recovered; unpaid = 0 thì đóng thành RESOLVED_OTHER (cùng trạng thái mà holdback-review.service.ts dùng khi một đường sổ cái settle nghĩa vụ;
+ *     trạng thái "đã trả cho CLIENT bởi lần settle buổi" vẫn chỉ một nơi ghi, do fh-d77 kiểm toán)
+ *   một sự kiện RECOVER_FROM_INCOME chỉ-thêm cho mỗi nghĩa vụ mỗi khoản ghi có (dòng thời gian admin đọc)
  *
- * Idempotency: the credit event IS a wallet ledger entry (unique id, created exactly once inside an idempotent ledger operation). The event row is keyed
- * `GYM_DEBT_RECOVERY:<obligationId>:<creditEntryId>` (unique), so a replayed operation moves nothing and even a re-run of this function cannot recover twice for one credit.
+ * Idempotency: sự kiện ghi có CHÍNH LÀ một dòng sổ cái ví (id duy nhất, tạo đúng một lần trong một thao tác sổ cái idempotent). Dòng sự kiện có khoá `GYM_DEBT_RECOVERY:<obligationId>:<creditEntryId>`
+ * (duy nhất), nên thao tác phát lại không di chuyển gì và kể cả chạy lại hàm này cũng không thu hồi hai lần cho một khoản ghi có.
  *
- * Only OPEN / UNDER_REVIEW obligations are touched. APPROVED_FOR_PAYMENT / AWAITING_EVIDENCE mean a person is collecting it manually outside the ledger - the money is
- * left alone (it is still kept out of the gym's withdrawable amount, see withdrawal.service.ts) so the two collection routes can never both take it.
+ * Chỉ nghĩa vụ OPEN / UNDER_REVIEW bị đụng tới. APPROVED_FOR_PAYMENT / AWAITING_EVIDENCE nghĩa là có người đang thu thủ công ngoài sổ cái: tiền được để yên (vẫn bị giữ ngoài số rút được của gym,
+ * xem withdrawal.service.ts) để hai đường thu không bao giờ cùng lấy.
  */
 
 export const GYM_DEBT_RECOVERY_ACTOR = 'SYSTEM:GYM_DEBT_AUTO_RECOVERY';
-/** Ledger description fragment (wallet-entry-category.ts reads it): both legs carry it. */
+/** Mảnh mô tả dòng sổ cái (wallet-entry-category.ts đọc nó): cả hai chân đều mang nó. */
 export const GYM_DEBT_RECOVERED_FRAGMENT = '— gym debt recovered from income';
 
-/** 9000 -> "9.000đ" (the admin reads these notes). */
+/** 9000 -> "9.000đ" (admin đọc các ghi chú này). */
 const vnd = (v: Prisma.Decimal) => `${v.toFixed(0).replace(/\B(?=(\d{3})+(?!\d))/g, '.')}đ`;
 
 interface DebtRow {
@@ -36,7 +36,7 @@ interface DebtRow {
   unpaid: unknown;
 }
 
-/** The gym's recoverable obligations, oldest first, row-locked (the admin lifecycle takes the same lock). */
+/** Các nghĩa vụ của gym thu hồi được, cũ nhất trước, khoá dòng (vòng đời admin lấy cùng khoá). */
 export async function lockRecoverableGymDebts(tx: Prisma.TransactionClient, gymId: string): Promise<DebtRow[]> {
   return tx.$queryRaw<DebtRow[]>(Prisma.sql`
     SELECT o.id, o.status::text AS status, o.owed, o.paid, o.unpaid
@@ -51,8 +51,7 @@ export async function lockRecoverableGymDebts(tx: Prisma.TransactionClient, gymI
 }
 
 /**
- * Called by the wallet layer right after `credit` landed in a GYM wallet's AVAILABLE bucket. Both wallets are already locked by `ops`.
- * Returns what was recovered (0 when the gym has no recoverable debt).
+ * Ví gọi ngay sau khi `credit` vào bucket AVAILABLE của ví GYM. Cả hai ví đã bị `ops` khoá. Trả số đã thu hồi (0 khi gym không có nợ thu hồi được).
  */
 export async function recoverGymDebtFromCredit(
   ops: LedgerOps,
@@ -109,7 +108,7 @@ export async function recoverGymDebtFromCredit(
   return total;
 }
 
-/** What a gym still owes the platform through open GYM_DEBT obligations that are not closed (any non-terminal status). */
+/** Gym còn nợ nền tảng bao nhiêu qua các nghĩa vụ GYM_DEBT đang mở chưa đóng (mọi trạng thái chưa cuối). */
 export async function gymDebtUnpaid(client: Prisma.TransactionClient | { $queryRaw: Prisma.TransactionClient['$queryRaw'] }, gymId: string): Promise<Prisma.Decimal> {
   const rows = await client.$queryRaw<Array<{ total: unknown }>>(Prisma.sql`
     SELECT COALESCE(SUM(o.unpaid), 0) AS total
@@ -122,15 +121,15 @@ export async function gymDebtUnpaid(client: Prisma.TransactionClient | { $queryR
 }
 
 export interface GymDebtSummary {
-  /** Still owed to the platform (open GYM_DEBT, any non-terminal status). */
+  /** Còn nợ nền tảng (GYM_DEBT đang mở, mọi trạng thái chưa cuối). */
   openUnpaid: string;
-  /** Total already recovered automatically from the gym's income. */
+  /** Tổng đã tự động thu hồi từ thu nhập của gym. */
   recoveredTotal: string;
-  /** Newest first, at most 10: one row per automatic recovery (the gym-owner wallet view shows them as "Đã trừ nợ nền tảng"). */
+  /** Mới nhất trước, tối đa 10: một dòng cho mỗi lần tự động thu hồi (view ví chủ gym hiển thị chúng là "Đã trừ nợ nền tảng"). */
   recent: Array<{ at: string; amount: string; unpaidAfter: string }>;
 }
 
-/** Read-only summary for the gym-owner wallet view (GET /internal/wallets/GYM/:gymId adds it, additive). */
+/** Tóm tắt chỉ đọc cho view ví chủ gym (GET /internal/wallets/GYM/:gymId thêm nó, bổ sung). */
 export async function gymDebtSummary(client: { $queryRaw: Prisma.TransactionClient['$queryRaw'] }, gymId: string): Promise<GymDebtSummary> {
   const openUnpaid = await gymDebtUnpaid(client, gymId);
   const rows = await client.$queryRaw<Array<{ at: Date; amount: unknown; unpaid_after: unknown }>>(Prisma.sql`

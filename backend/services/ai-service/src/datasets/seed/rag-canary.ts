@@ -1,15 +1,15 @@
 /**
- * One-document AWS canary (M9.6-T6). Pure logic with an INJECTED store and embedder — the AWS window runs it inside a temporary runner Lambda, the tests run it against in-memory fakes.
- * It proves, step by step and stopping at the FIRST failure (so a failed canary can never lead into the full ingest):
- *   1 mapping accepted    ensureIndex creates `<index>_canary`; describeIndex reads back what the collection accepted (dimension / method / space type / knn)
- *   2 embedding           ONE embed call (Cohere multilingual v3 in AWS); the vector must be 1024-dimensional
- *   3 custom id + bulk    store.upsert (the pipeline's real path: a `bulk` index action with `_id`) writes revision 1
- *   4 searchable          bounded poll (NextGen refresh_interval is ~5 s; no fixed sleep is assumed) until count == 1 and the id is retrievable
- *   5 vector retrieval    knn search with the document's own vector: top hit must be the stable id
- *   6 metadata            the stored payload carries the source key, hash and revision
- *   7 re-upsert           the SAME id again with revision 2 and a changed payload field (the vector is reused: no second embedding call)
- *   8 idempotent          count is still 1, the document now shows revision 2, the vector search still returns the same single id
- * Nothing here logs or returns the document text or the vector; only ids, counts, status codes, timings.
+ * Canary một document trên AWS (M9.6-T6). Logic thuần với store và embedder được TIÊM vào - cửa sổ AWS chạy nó trong một Lambda runner tạm, test chạy với bản giả trong bộ nhớ.
+ * Nó chứng minh từng bước và dừng ở LỖI ĐẦU TIÊN (để canary hỏng không bao giờ dẫn sang ingest đầy đủ):
+ *   1 mapping accepted    ensureIndex tạo `<index>_canary`; describeIndex đọc lại những gì collection đã chấp nhận (số chiều / method / space type / knn)
+ *   2 embedding           MỘT lần gọi embed (Cohere multilingual v3 trên AWS); vector phải 1024 chiều
+ *   3 custom id + bulk    store.upsert (đường thật của pipeline: action `bulk` index kèm `_id`) ghi revision 1
+ *   4 searchable          poll có giới hạn (refresh_interval của NextGen ~5 giây; không giả định sleep cố định) tới khi count == 1 và lấy được id
+ *   5 vector retrieval    tìm knn bằng chính vector của document: hit đầu phải là id ổn định
+ *   6 metadata            payload đã lưu mang key nguồn, hash và revision
+ *   7 re-upsert           CÙNG id lần nữa với revision 2 và một field payload đã đổi (dùng lại vector: không embed lần hai)
+ *   8 idempotent          count vẫn là 1, document giờ hiện revision 2, tìm vector vẫn trả về đúng một id đó
+ * Ở đây không log hay trả về nội dung document hay vector; chỉ id, số đếm, mã trạng thái, thời gian.
  */
 import type { IngestDoc } from "./rag-ingest-core";
 
@@ -27,12 +27,13 @@ export interface CanaryResult { ok: boolean; index: string; documentId: string; 
 
 const safeError = (err: unknown): CanaryStep["error"] => { const e = err as { statusCode?: number; meta?: { statusCode?: number }; message?: string }; return { status: e?.statusCode ?? e?.meta?.statusCode, type: String(e?.message ?? "error").split(":")[0].slice(0, 80) }; };
 
+// Chạy tám bước theo thứ tự; mỗi bước có throw hoặc ok:false thì dừng và trả failedStep. Mặc định poll mỗi 2000ms, tối đa 60000ms cho các bước chờ đọc-sau-ghi.
 export async function runCanary(doc: IngestDoc, indexSuffix: string, deps: CanaryDeps): Promise<CanaryResult> {
   const { store, embed } = deps; const dimension = deps.dimension ?? 1024; const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))); const now = deps.now ?? Date.now;
   const interval = deps.pollIntervalMs ?? 2000, maxWait = deps.pollMaxMs ?? 60_000;
   const index = `${doc.index}${indexSuffix}`; const steps: CanaryStep[] = []; const t0 = now(); let embedCalls = 0;
   const result = (failed: string | null): CanaryResult => ({ ok: failed === null, index, documentId: doc.id, documentKey: doc.key, embedCalls, steps, failedStep: failed, totalMs: now() - t0 });
-  /** runs one step; a throw or `ok:false` ends the canary at this step */
+  /** chạy một bước; throw hoặc `ok:false` kết thúc canary tại bước này */
   const step = async (name: string, fn: () => Promise<{ ok: boolean; detail?: Record<string, unknown> }>): Promise<boolean> => {
     const s0 = now();
     try { const r = await fn(); steps.push({ step: name, ok: r.ok, ms: now() - s0, detail: r.detail }); return r.ok; }

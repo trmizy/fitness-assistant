@@ -196,7 +196,7 @@ export function computeFromPricesByMode(packages: PricedPackage[]) {
 
 /**
  * N15C-03 — the delivery mode shown on discovery cards / the detail sheet follows the packages the PT is SELLING
- * (same rule as the ONLINE/OFFLINE/HYBRID search filter, Ngài 15/11 Q3), never the mode ticked on the application.
+ * (same rule as the ONLINE/OFFLINE/HYBRID search filter, chốt 15/11 Q3), never the mode ticked on the application.
  * Only when the PT has no usable package at all do we fall back to the application's value.
  */
 export function derivePublicServiceMode(

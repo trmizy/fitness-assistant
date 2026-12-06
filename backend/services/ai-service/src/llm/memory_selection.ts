@@ -2,18 +2,17 @@ import { classifyMemoryDomain, classifyMemoryFact, type MemoryDomain } from "./m
 import { foldVi } from "./speech_act";
 
 /**
- * Read-side memory policy: which saved UserMemory rows may reach THIS prompt.
+ * Chính sách bộ nhớ phía đọc: dòng UserMemory đã lưu nào được phép tới prompt LƯỢT NÀY.
  *
- * Before (eval 2026-11-11, B4-49): every saved row of the user (≤20, all sessions) was injected into every LLM prompt as
- * "Thông tin đã ghi nhớ về user", so a QUESTION saved by the old keyword policy ("Em vừa sinh con được 6 tuần, giờ tập bụng
- * được chưa") made a later, unrelated glute question open with "…sau khi sinh con!".
+ * Trước đây (eval 2026-11-11, B4-49): mọi dòng đã lưu của người dùng (<= 20, mọi phiên) đều được đưa vào mỗi prompt LLM dưới tiêu đề
+ * "Thông tin đã ghi nhớ về user", nên một CÂU HỎI bị chính sách từ khoá cũ lưu nhầm ("Em vừa sinh con được 6 tuần, giờ tập bụng
+ * được chưa") khiến một câu hỏi không liên quan về mông sau đó mở đầu bằng "...sau khi sinh con!".
  *
- * Now, non-destructively (nothing is deleted or rewritten in the database):
- *  1. QUARANTINE — every row is re-checked with the CURRENT write policy (speech act + preference rules). A legacy row that
- *     would not be accepted today (a question, a hypothetical, a mutable number) is never injected. It stays visible and
- *     deletable through /ai/memories.
- *  2. RELEVANCE — a trusted row is injected only when its domain matches what the turn is about.
- *  3. BUDGET — at most MAX_PROMPT_MEMORIES rows, MAX_MEMORY_CHARS each.
+ * Nay, không phá huỷ (không xoá hay sửa gì trong database):
+ *  1. CÁCH LY - mọi dòng được kiểm lại bằng chính sách ghi HIỆN TẠI (speech act + luật sở thích). Dòng cũ mà ngày nay sẽ không được
+ *     nhận (một câu hỏi, một giả định, một con số hay đổi) không bao giờ được đưa vào prompt. Nó vẫn hiện và xoá được qua /ai/memories.
+ *  2. LIÊN QUAN - dòng đáng tin chỉ được đưa vào khi domain của nó khớp với chủ đề của lượt chat.
+ *  3. NGÂN SÁCH - tối đa MAX_PROMPT_MEMORIES dòng, mỗi dòng MAX_MEMORY_CHARS ký tự.
  */
 export const MAX_PROMPT_MEMORIES = 5;
 export const MAX_MEMORY_CHARS = 200;
@@ -47,6 +46,8 @@ const SCHEDULE_WORDS = /\b(lich|buoi|gio|khung gio|sang|toi|tuan|ngay|schedule|t
 
 const KNOWN_DOMAINS: ReadonlySet<string> = new Set(["dietary", "schedule", "exercise_preference", "other"]);
 
+// Domain bộ nhớ liên quan tới lượt chat: dinh dưỡng -> "dietary", tập luyện -> "exercise_preference", tập luyện có yếu tố lịch -> thêm "schedule".
+// Domain "other" không bao giờ được đưa vào tự động.
 export function relevantMemoryDomains(question: string, intent?: string): Set<MemoryDomain> {
   const q = foldVi(question);
   const domains = new Set<MemoryDomain>();
@@ -58,6 +59,8 @@ export function relevantMemoryDomains(question: string, intent?: string): Set<Me
   return domains; // "other" is never injected automatically
 }
 
+// Chọn bộ nhớ cho prompt: bỏ (cách ly) dòng không qua chính sách ghi hiện tại hoặc dài > 300 ký tự, bỏ dòng khác domain, giữ tối đa MAX_PROMPT_MEMORIES.
+// provenance "user_statement" khi dòng có category thuộc các domain đã biết, "legacy_revalidated" khi category thiếu/lạ và domain phải tính lại từ nội dung.
 export function selectPromptMemories(memories: StoredMemory[] | undefined, turn: { question: string; intent?: string }): MemorySelection {
   const out: MemorySelection = { selected: [], quarantined: 0, irrelevant: 0 };
   if (!memories?.length) return out;

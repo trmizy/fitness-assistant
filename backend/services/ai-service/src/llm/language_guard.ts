@@ -3,9 +3,9 @@ import type { LanguageDecision, ResponseLanguage } from "./types";
 const userLanguageLock = new Map<string, ResponseLanguage>();
 
 /**
- * Strips diacritics / tone marks so that both accented ("trả lời bằng tiếng việt")
- * and unaccented ("tra loi bang tieng viet") forms reduce to the same ASCII string.
- * Steps: lowercase → NFD decompose → remove combining marks → collapse whitespace.
+ * Bỏ dấu / dấu thanh để dạng có dấu ("trả lời bằng tiếng việt")
+ * và không dấu ("tra loi bang tieng viet") cùng quy về một chuỗi ASCII.
+ * Các bước: chữ thường -> tách NFD -> bỏ dấu kết hợp -> gộp khoảng trắng.
  */
 function normalizeForMatch(text: string): string {
   return text
@@ -17,10 +17,10 @@ function normalizeForMatch(text: string): string {
 }
 
 /**
- * Unaccented Vietnamese ("toi bi dau nguc va kho tho khi tap") has no diacritics for the check above and may contain none of its fixed
- * phrases; it was answered in ENGLISH — including the medical-emergency reply, to the user who most needs to understand it. A phrase list
- * can never be complete, so also count Vietnamese FUNCTION/SYMPTOM syllables once the diacritics are gone. Only syllables that are not
- * ordinary English words are listed (no "la", "do", "an", "ban", "mat", "tap", "can"…), and the English stop-words are counted against them.
+ * Tiếng Việt không dấu ("toi bi dau nguc va kho tho khi tap") không có dấu cho phép kiểm tra ở trên và có thể không chứa cụm cố định nào;
+ * nó từng được trả lời bằng TIẾNG ANH - kể cả câu trả lời cấp cứu y tế, cho đúng người dùng cần hiểu nó nhất. Danh sách cụm không
+ * bao giờ đầy đủ, nên đếm thêm các âm tiết CHỨC NĂNG/TRIỆU CHỨNG tiếng Việt khi đã bỏ dấu. Chỉ liệt kê các âm tiết không phải
+ * từ tiếng Anh thông thường (không có "la", "do", "an", "ban", "mat", "tap", "can"...), và các từ dừng tiếng Anh được đếm đối trọng.
  */
 const VI_PLAIN_SYLLABLES = new Set([
   "toi", "khong", "nhung", "duoc", "nhu", "muon", "minh", "cua", "nay", "roi", "voi", "thi", "hay", "gi", "sao", "dang", "nen", "khi", "bi", "va",
@@ -40,11 +40,11 @@ function looksLikeUnaccentedVietnamese(text: string): boolean {
 
 function detectLanguage(message: string): ResponseLanguage {
   const text = message.toLowerCase();
-  // Vietnamese-specific diacritics (tone marks + vowel modifiers outside basic Latin)
+  // Dấu riêng của tiếng Việt (dấu thanh + dấu nguyên âm ngoài Latin cơ bản)
   const hasVietnameseDiacritics = /[\u00C0-\u024F\u1E00-\u1EFF]/.test(message);
-  // Common Vietnamese words without diacritics as fallback — kept as multi-word
-  // phrases (not single short words) to avoid false-positives against English
-  // (e.g. a bare "la"/"do"/"an" could be English too; "cho toi"/"an uong" can't be).
+  // Từ tiếng Việt thông dụng không dấu làm phương án dự phòng - giữ dưới dạng cụm nhiều từ
+  // (không phải từ ngắn đơn) để tránh dương tính giả với tiếng Anh
+  // (vd "la"/"do"/"an" trần cũng có thể là tiếng Anh; "cho toi"/"an uong" thì không).
   const viSignals =
     /(lich tap|bai tap|giam mo|tang co|thuc don|tieng viet|tap gym|buoi tap|tuan nay|hom nay|hom qua|ngay mai|cho toi|minh nen|minh muon|lam sao|nhu the nao|the nao|xin chao|chao ban|cam on|giup toi|giup minh|cho hoi|bao nhieu|bao lau|khi nao|o dau|tai sao|duoc khong|an uong|dinh duong|giam can|tang can|suc khoe|the duc|khong the|khong biet)/i;
   if (hasVietnameseDiacritics || viSignals.test(text)) return "vi";
@@ -54,7 +54,7 @@ function detectLanguage(message: string): ResponseLanguage {
 function parseExplicitLanguageRequest(
   message: string,
 ): ResponseLanguage | undefined {
-  // Normalize so accented + unaccented variants both match the same ASCII patterns.
+  // Chuẩn hoá để cả dạng có dấu lẫn không dấu cùng khớp một pattern ASCII.
   const norm = normalizeForMatch(message);
   if (
     /(tra loi bang tieng viet|chi dung tieng viet|noi tieng viet|speak vietnamese)/i.test(

@@ -1,6 +1,7 @@
+// Đọc chỉ số từ ảnh phiếu InBody bằng AI vision. Ảnh được đọc từ file tạm, mã hoá base64 và GỬI RA NGOÀI cho nhà cung cấp AI (Anthropic Claude mặc định, Gemini là dự phòng hoặc lựa chọn qua INBODY_VISION_PROVIDER).
+// Chỉ kết quả đã chuẩn hoá (VisionResult) được trả cho bên gọi; file ảnh không được lưu ở đây (controller xoá file tạm sau khi xong). Nhánh Ollama chạy local đang tắt.
 import Anthropic from "@anthropic-ai/sdk";
-// axios/AxiosError were only used by the now-disabled extractWithOllama() below —
-// re-import when re-enabling the local Ollama vision path.
+// axios/AxiosError chỉ dùng cho extractWithOllama() đang bị tắt bên dưới; import lại khi bật lại nhánh vision local bằng Ollama.
 // import axios, { AxiosError } from "axios";
 import fs from "fs";
 import path from "path";
@@ -34,10 +35,7 @@ export interface VisionResult {
 
 const SEGMENT_KEYS = ["right_arm", "left_arm", "trunk", "right_leg", "left_leg"] as const;
 
-// Shared between Claude (as a tool's input_schema) and Ollama (as a
-// structured-output `format` schema — supported since Ollama 0.5, confirmed
-// against the 0.30.5 build this project runs). One schema, two callers, so
-// the two providers can never silently drift into different output shapes.
+// Dùng chung cho Claude (làm input_schema của tool) và Ollama (làm schema `format` của structured output, hỗ trợ từ Ollama 0.5). Một schema cho hai nhà cung cấp, nên hai bên không thể lặng lẽ lệch nhau về dạng kết quả; Gemini cũng nhận schema này trong prompt.
 const INBODY_JSON_SCHEMA = {
   type: "object",
   properties: {
@@ -99,40 +97,23 @@ const INBODY_TOOL: Anthropic.Tool = {
   name: "extract_inbody_metrics",
   description:
     "Extract all numeric measurements from an InBody body composition report image.",
-  // Anthropic.Tool's input_schema type wants a plain JSON-schema object;
-  // the `as const` tuple types above are structurally compatible but not
-  // nominally identical, so this needs an explicit cast rather than a
-  // second copy of the schema.
+  // input_schema của Anthropic.Tool cần một object JSON-schema thường; các kiểu tuple `as const` ở trên tương thích về cấu trúc nhưng không trùng danh nghĩa, nên cần ép kiểu tường minh thay vì giữ bản sao schema thứ hai.
   input_schema: INBODY_JSON_SCHEMA as unknown as Anthropic.Tool.InputSchema,
 };
 
 const EXTRACTION_PROMPT =
   "Extract all body composition metrics from this InBody report, including the Visceral Fat Level and the BMR (kcal) when they are printed. DATES: InBody reports print the Test Date DAY-FIRST (DD.MM.YYYY) — e.g. \"07. 08. 2026\" is 7 August 2026 = 2026-08-07, and the last date in the Body Composition History row (DD.MM.YY) is the same test date; use it to confirm. SEGMENTS: on the silhouettes the value printed on the side labelled \"Left\" is left_arm / left_leg and the side labelled \"Right\" is right_arm / right_leg. IMPORTANT: Also extract the measurement_date printed on the report (the date when the test was taken) — it may appear near the patient name, header, or footer in formats like YYYY.MM.DD, MM/DD/YYYY, or similar. Convert it to YYYY-MM-DD format. The Segmental Lean Analysis and Segmental Fat Analysis sections show a body silhouette with kg values labeled per body part (right arm, left arm, trunk, right leg, left leg). Use null for any value that is not visible or cannot be read. Respond with ONLY the JSON object matching the schema — no extra commentary.";
 
-// Product decision (2026-09-01): InBody extraction defaulted to a LOCAL
-// vision model via Ollama, not the Claude API — no image or health data
-// would leave the machine unless a caller explicitly opted back into
-// INBODY_VISION_PROVIDER=anthropic.
+// Quyết định sản phẩm (01/09/2026): ban đầu trích xuất InBody mặc định dùng model vision CHẠY LOCAL qua Ollama, không dùng Claude API, nên ảnh và dữ liệu sức khoẻ không rời máy trừ khi bên gọi chủ động chuyển lại INBODY_VISION_PROVIDER=anthropic.
 //
-// TEMPORARILY REVERTED (2026-09-05): back to Claude as the active provider
-// for now. The local-first Ollama architecture below is intentionally KEPT
-// (not deleted) for future re-enablement — see the commented-out constants
-// and `extractWithOllama`/`extractJsonPayload` further down, and the
-// commented-out branch in `extractInBodyVision`. To turn it back on: set
-// INBODY_VISION_PROVIDER=ollama and uncomment those blocks back in.
+// Đã HOÀN LẠI TẠM THỜI (05/09/2026): hiện dùng Claude làm nhà cung cấp chính. Kiến trúc local-first bằng Ollama được CỐ Ý GIỮ (không xoá) để bật lại sau: xem các hằng số và hàm đã comment `extractWithOllama`/`extractJsonPayload` bên dưới
+// và nhánh đã comment trong `extractInBodyVision`. Muốn bật lại: đặt INBODY_VISION_PROVIDER=ollama và bỏ comment các đoạn đó. Giá trị mặc định khi chưa đặt biến là anthropic.
 const getProvider = () => (process.env.INBODY_VISION_PROVIDER || "anthropic").toLowerCase();
 
-// --- Local Ollama vision path — inactive, kept for future re-enablement ---
-// qwen2.5vl:3b default — chosen for running CPU-only on a modest dev
-// machine (no GPU passthrough into the `ollama` container by default;
-// verified via `docker exec gymcoach-ollama nvidia-smi` failing). It has
-// materially better OCR/document-chart reading than llava/moondream at a
-// similar size, which matters here: the InBody report is a mix of a
-// numbers table AND a segmental-analysis body silhouette chart, not plain
-// text. Override with a larger model (qwen2.5vl:7b, llama3.2-vision:11b,
-// minicpm-v) via INBODY_VISION_OLLAMA_MODEL if the host has a GPU or more
-// patience — accuracy on a health-data extraction task should win over
-// speed once the hardware allows it.
+// --- Nhánh vision local bằng Ollama: đang tắt, giữ để bật lại sau ---
+// Mặc định qwen2.5vl:3b: chọn để chạy được chỉ bằng CPU trên máy dev khiêm tốn (container `ollama` mặc định không có GPU; đã kiểm bằng `docker exec gymcoach-ollama nvidia-smi` thất bại). Đọc OCR / biểu đồ tài liệu tốt hơn hẳn llava/moondream ở cùng cỡ,
+// điều quan trọng ở đây vì phiếu InBody gồm cả bảng số LẪN biểu đồ phân tích từng phần cơ thể (hình người), không phải văn bản thuần. Đổi sang model lớn hơn (qwen2.5vl:7b, llama3.2-vision:11b, minicpm-v) bằng INBODY_VISION_OLLAMA_MODEL
+// nếu máy có GPU hoặc chịu chờ: độ chính xác của việc trích dữ liệu sức khoẻ nên được ưu tiên hơn tốc độ khi phần cứng cho phép.
 // const OLLAMA_VISION_MODEL = process.env.INBODY_VISION_OLLAMA_MODEL || "qwen2.5vl:3b";
 // const OLLAMA_BASE_URL =
 //   process.env.INBODY_VISION_OLLAMA_BASE_URL ||
@@ -154,18 +135,13 @@ function normalizeSegment(value: unknown): VisionResult["segmental_lean_analysis
   return out;
 }
 
-// Local models — even a good one like qwen2.5vl — are far more likely than
-// Claude's forced tool-use to drop a key, return a numeric value as a
-// string, or wrap the JSON in markdown fences despite the prompt asking
-// otherwise. Claude's response never needed this because tool_use.input is
-// already schema-validated server-side by Anthropic; Ollama's `format`
-// schema is a strong steering hint, not a hard guarantee, so this app
-// re-validates on the way in rather than trusting either provider blindly.
+// Model local, kể cả loại tốt như qwen2.5vl, dễ làm rơi một khoá, trả số dưới dạng chuỗi hoặc bọc JSON trong markdown hơn nhiều so với tool-use bắt buộc của Claude, dù prompt đã dặn khác. Với Claude thì chưa từng cần bước này vì tool_use.input
+// đã được Anthropic kiểm schema phía server; schema `format` của Ollama chỉ là gợi ý mạnh chứ không đảm bảo, nên app tự kiểm lại dữ liệu trước khi dùng thay vì tin mù quáng nhà cung cấp nào (chuẩn hoá: số không hữu hạn thành null, giá trị ngoài khoảng hợp lý thành null).
 function inRangeOrNull(v: number | null, min: number, max: number): number | null {
   return v != null && v >= min && v <= max ? v : null;
 }
 
-/** Unit-test seam only. */
+/** Điểm chèn cho unit test, không dùng ở code production. */
 export const __testing = { normalizeVisionResult: (raw: unknown) => normalizeVisionResult(raw) };
 
 function normalizeVisionResult(raw: unknown): VisionResult {
@@ -177,7 +153,7 @@ function normalizeVisionResult(raw: unknown): VisionResult {
     height: toFiniteNumberOrNull(source.height),
     skeletal_muscle_mass: toFiniteNumberOrNull(source.skeletal_muscle_mass),
     body_fat_mass: toFiniteNumberOrNull(source.body_fat_mass),
-    // Plausibility-bounded: a value outside these ranges is a misread (e.g. visceral fat AREA read as the level), not data.
+    // Bị chặn theo khoảng hợp lý: giá trị ngoài khoảng là đọc sai (vd đọc DIỆN TÍCH mỡ nội tạng thành chỉ số), không phải dữ liệu.
     visceral_fat_level: inRangeOrNull(toFiniteNumberOrNull(source.visceral_fat_level), 1, 30),
     bmr: inRangeOrNull(toFiniteNumberOrNull(source.bmr), 700, 4000),
     segmental_lean_analysis: normalizeSegment(source.segmental_lean_analysis),
@@ -292,7 +268,7 @@ async function extractWithClaude(
   return normalizeVisionResult(toolUse.input);
 }
 
-// ── Gemini fallback (REST, no SDK) ──────────────────────────────────────────
+// ── Gemini dự phòng (gọi REST, không dùng SDK). Danh sách model thử lần lượt qua GEMINI_VISION_MODELS; 503 / 429 / 404 hoặc lỗi mạng thì chuyển sang model kế tiếp ──
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 const GEMINI_NEXT_MODEL_STATUSES = new Set([503, 429, 404]);
 
@@ -350,7 +326,7 @@ async function extractWithGemini(
           signal: AbortSignal.timeout(timeoutMs),
         });
       } catch (err) {
-        // network/timeout: treat like an overloaded model, try the next one
+        // lỗi mạng / hết giờ: coi như model đang quá tải, thử model kế tiếp
         throw new GeminiHttpError(503, `Gemini network error: ${err instanceof Error ? err.name : "unknown"}`);
       }
       if (!res.ok) throw new GeminiHttpError(res.status, `Gemini HTTP ${res.status}`);
@@ -378,9 +354,8 @@ async function extractWithGemini(
   throw lastErr;
 }
 
-// True when Anthropic cannot serve the request at all (billing, auth, limits,
-// overload, outage, network). A 400/404/413/422 that is not a billing message
-// is a problem with the request itself, so it is NOT retried on Gemini.
+// True khi Anthropic không phục vụ được yêu cầu nào cả (hết tiền/gói, sai xác thực, giới hạn, quá tải, sự cố, lỗi mạng). Lỗi 400/404/413/422 không phải thông báo hết tiền là do chính yêu cầu
+// (ảnh) có vấn đề, nên KHÔNG được thử lại trên Gemini.
 export function shouldFallbackFromAnthropic(err: unknown): boolean {
   if (err instanceof VisionValidationError) return false;
   const status = (err as { status?: number } | null)?.status;
@@ -401,8 +376,7 @@ export async function extractInBodyVision(
   deps: VisionDeps = {},
 ): Promise<VisionResult> {
   const base64Data = fs.readFileSync(imagePath).toString("base64");
-  // BUG FIX (2026-09-05): multer's disk storage names temp files with a random hex string and
-  // NO extension — prefer the already-validated upload mimetype, sniff the path only as fallback
+  // Sửa lỗi: multer lưu file tạm bằng tên hex ngẫu nhiên và KHÔNG có đuôi, nên ưu tiên mimetype upload đã được kiểm, chỉ đoán theo đuôi đường dẫn khi không có (Claude từ chối thẳng khi khai sai loại ảnh).
   // (Claude rejects a wrong declared image type outright).
   const mediaType: MediaType =
     uploadMimeType === "image/png"

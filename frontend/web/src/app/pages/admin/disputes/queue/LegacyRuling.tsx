@@ -22,7 +22,7 @@ import {
 } from "./queueModel";
 
 /**
- * C3 - the pre-case ruling, kept (Ngài's pending recommendation R-06) but demoted: one secondary disclosure per session, a warning,
+ * C3 - the pre-case ruling, kept (pending recommendation R-06) but demoted: one secondary disclosure per session, a warning,
  * and a confirmation with a required note. SAME endpoint and body as before (`POST /admin/sessions/:id/resolve {resolution, note}`).
  * It does not read the case and needs one admin only; the page says so. Nothing here computes or sends an amount.
  */

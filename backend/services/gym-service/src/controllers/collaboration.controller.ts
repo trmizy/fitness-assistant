@@ -6,20 +6,20 @@ import { partnerGuard } from '../services/partner-guard.service';
 import { withCollaborationLifecycle } from '../services/collaboration-lifecycle';
 
 /**
- * Both sides of a negotiation share this one controller. Which side is acting is never taken
- * from the request body — it is fixed by which route the request arrived on (pt.routes.ts
- * mounts the PT-actor handlers, owner.routes.ts mounts the GYM-actor ones under `/owner`).
- * Trusting a body field for this would let a caller claim to be "the gym" on a PT's own
- * proposal.
+ * Cả hai phía của một cuộc đàm phán dùng chung controller này. Phía nào đang thao tác không bao giờ lấy từ body — nó
+ * được cố định bởi route mà request đến (pt.routes.ts mount các handler phía PT, owner.routes.ts mount các handler phía
+ * GYM dưới `/owner`). Tin một trường trong body sẽ cho phép người gọi tự nhận là "gym" trên chính đề xuất của PT.
  */
 
 function err(message: string, status: number) {
   return Object.assign(new Error(message), { status });
 }
 
-/** Vòng 4 / Phase E3 — optional notice-period date for terminate(). Omitted/blank means
- * immediate (unchanged default behavior); a value that fails to parse is a 400, not a silent
- * fall-through to "immediate" — a caller who typed a real date does not mean "right now". */
+/**
+ * Vòng 4 / Phase E3 — ngày hết thông báo trước (tùy chọn) cho terminate(). Bỏ trống/rỗng nghĩa là có hiệu lực ngay (mặc
+ * định không đổi); giá trị không parse được là 400, không lặng lẽ rơi về "ngay lập tức" — người gọi gõ một ngày thật
+ * không có ý "ngay bây giờ".
+ */
 function parseEffectiveAt(raw: unknown): Date | undefined {
   if (raw === undefined || raw === null || raw === '') return undefined;
   const date = new Date(raw as string);
@@ -28,7 +28,7 @@ function parseEffectiveAt(raw: unknown): Date | undefined {
 }
 
 export const collaborationController = {
-  // PT proposes to a gym — POST /gyms/:gymId/collaborations
+  // PT đề xuất với một gym — POST /gyms/:gymId/collaborations
   async proposeAsPt(req: Request, res: Response) {
     try {
       const ptUserId = req.user!.userId;
@@ -48,7 +48,7 @@ export const collaborationController = {
     }
   },
 
-  // Gym owner invites a PT — POST /owner/gyms/:gymId/collaborations
+  // Chủ gym mời một PT — POST /owner/gyms/:gymId/collaborations
   async proposeAsGym(req: Request, res: Response) {
     try {
       const ownerId = principalId(req);
@@ -58,10 +58,11 @@ export const collaborationController = {
         return;
       }
       const ptUserId = String(rawPtUserId).trim();
-      // Same authorization gate propose() itself would apply to a response — verified up
-      // front here since propose() does not otherwise check gym ownership for the GYM actor.
+      // Cùng cổng phân quyền mà chính propose() sẽ áp cho một phản hồi — kiểm trước ở đây vì propose() không tự kiểm
+      // quyền sở hữu gym với actor GYM.
       await collaborationService.assertParty({ gymId: req.params.gymId, ptUserId }, 'GYM', ownerId);
-      // N13E-03: a real, active trainer only (UUID format -> 400, unknown -> 404, not a PT / locked -> 422); after the ownership gate so it is no probe for strangers
+      // N13E-03: chỉ nhận huấn luyện viên thật, đang hoạt động (sai định dạng UUID -> 400, không tồn tại -> 404, không
+      // phải PT / bị khóa -> 422); đặt sau cổng quyền sở hữu nên không thành công cụ dò cho người lạ.
       await assertInvitablePt(ptUserId);
       // Phase 5 mục 5.1 — "Cộng tác PT mới ❌ dừng" khi đối tác bị tạm khoá/chấm dứt; hợp
       // tác đang chạy (ACCEPTED trước đó) không bị đụng tới ở đây.
@@ -141,8 +142,8 @@ export const collaborationController = {
     }
   },
 
-  // Shared by both roles (route allows PT and GYM_OWNER) — dispatches on who is actually
-  // calling rather than on which URL prefix was hit, so both land on GET /me/collaborations.
+  // Dùng chung cho cả hai vai trò (route cho PT và GYM_OWNER) — rẽ nhánh theo người đang gọi chứ không theo tiền tố
+  // URL, nên cả hai cùng đến GET /me/collaborations.
   async listMine(req: Request, res: Response) {
     const list =
       req.user!.role === 'GYM_OWNER'
@@ -151,14 +152,14 @@ export const collaborationController = {
     res.json({ success: true, data: list });
   },
 
-  // GET /pt/:ptUserId/gyms — public: which gyms this trainer has an accepted partnership
-  // with, for the client-side "where do you train?" picker.
+  // GET /pt/:ptUserId/gyms — công khai: các gym mà huấn luyện viên này có thỏa thuận chia doanh thu đã chấp nhận, cho ô
+  // chọn "bạn tập ở đâu?" phía client.
   async listAcceptedGymsForPt(req: Request, res: Response) {
     const list = await collaborationService.listAcceptedGymsForPt(req.params.ptUserId);
     res.json({ success: true, data: list });
   },
 
-  // GET /internal/collaborations/active — user-service resolves a contract's rate table here.
+  // GET /internal/collaborations/active — user-service lấy bảng tỷ lệ của một hợp đồng tại đây.
   async internalActiveRates(req: Request, res: Response) {
     const { gymId, ptUserId } = req.query;
     if (typeof gymId !== 'string' || typeof ptUserId !== 'string') {

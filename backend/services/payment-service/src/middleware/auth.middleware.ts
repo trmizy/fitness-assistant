@@ -18,25 +18,14 @@ declare global {
 }
 
 /**
- * Verifies the caller's JWT directly against auth-service — the same
- * pattern fitness-service/user-service/chat-service already use for their
- * public, gateway-facing routes (see fitness-service's authMiddleware).
+ * Xác minh JWT của caller trực tiếp với auth-service, cùng mẫu mà fitness-service/user-service/chat-service đã dùng cho các route công khai hướng gateway của chúng (xem authMiddleware của fitness-service).
  *
- * This REPLACES the previous behavior of trusting x-user-id/x-user-role
- * headers directly off the incoming request. Those are ordinary HTTP
- * headers any caller can set, and payment-service's port is published
- * directly on the host in docker-compose.dev.yml — combined with the
- * wallet top-up endpoint's since-removed MOCK provider, bypassing the gateway
- * and setting x-user-id by hand would previously have let anyone credit ANY
- * wallet with fake money. Verifying the JWT independently means an attacker needs a
- * real, valid token for the specific identity they want to act as — not
- * just knowledge of a header name — regardless of how the request reached
- * this service.
+ * Cách này THAY cho hành vi trước đây là tin thẳng các header x-user-id/x-user-role trên request đến. Đó là header HTTP thường mà ai cũng đặt được, và cổng của payment-service được publish thẳng ra host trong
+ * docker-compose.dev.yml; kết hợp với provider MOCK (nay đã gỡ) của endpoint nạp ví, bỏ qua gateway và tự đặt x-user-id từng cho phép ai cũng cộng tiền giả vào BẤT KỲ ví nào. Xác minh JWT độc lập nghĩa là kẻ
+ * tấn công cần một token thật, hợp lệ cho đúng danh tính họ muốn đóng giả, chứ không chỉ biết tên một header, bất kể request đến service này bằng đường nào.
  *
- * Every call site in this service chains `extractUser` immediately with
- * `requireAuth` (never used for "optional auth" alone), so combining
- * identity-extraction and verification into one network call here doesn't
- * change any route's externally-visible behavior.
+ * Mọi chỗ gọi trong service này đều nối `extractUser` ngay với `requireAuth` (không bao giờ dùng cho "auth tuỳ chọn" riêng), nên gộp trích danh tính và xác minh vào một lời gọi mạng ở đây không làm đổi hành vi nhìn
+ * thấy từ ngoài của route nào.
  */
 export async function extractUser(req: Request, _res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.headers.authorization;

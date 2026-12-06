@@ -1,15 +1,13 @@
 /**
- * Phase 4.1 — rolling-window training analytics (docs/ai-product/phase4-1-training-coach-state.md).
+ * Phase 4.1 — phân tích tập luyện theo cửa sổ trượt (docs/ai-product/phase4-1-training-coach-state.md).
  *
- * NOT a new analytics engine. Every number here is produced by the same
- * functions the TrainingCycle report already uses (computeAdherence,
- * computeWorkoutMetrics, computeExerciseProgression,
- * computePerformanceConsistencyScore, computeFatigueRecoveryMetrics) — their
- * "cycleStart" parameter is already just a window start. This module only
- * (a) picks the window, (b) attaches explicit data-quality states and
- * (c) applies the EXISTING cycleThresholds to emit deterministic signals.
+ * KHÔNG phải engine phân tích mới. Mọi con số ở đây do chính các hàm mà báo cáo TrainingCycle đã dùng
+ * tạo ra (computeAdherence, computeWorkoutMetrics, computeExerciseProgression,
+ * computePerformanceConsistencyScore, computeFatigueRecoveryMetrics) — tham số "cycleStart" của chúng vốn
+ * chỉ là mốc đầu cửa sổ. Module này chỉ (a) chọn cửa sổ, (b) gắn các trạng thái chất lượng dữ liệu tường
+ * minh và (c) áp cycleThresholds SẴN CÓ để phát ra các tín hiệu tất định.
  *
- * No LLM, no cache, no mutation.
+ * Không LLM, không cache, không ghi.
  */
 import { prisma } from "../repositories/prisma";
 import { cycleThresholds } from "../config/cycle-thresholds.config";
@@ -39,15 +37,15 @@ export const TRAINING_WINDOW_MIN_DAYS = 7;
 export const TRAINING_WINDOW_MAX_DAYS = 90;
 
 export interface TrainingWindowAdherence {
-  /** NO_SCHEDULE: no WorkoutSchedule rows in the window (no denominator).
-   * Never rendered as 0%. */
+  /** NO_SCHEDULE: không có dòng WorkoutSchedule nào trong cửa sổ (không có mẫu số).
+     * Không bao giờ hiển thị thành 0%. */
   state: "NO_SCHEDULE" | "MEASURED";
   scheduledSessions: number;
   completedSessions: number;
-  /** Same definition as cycle report's missedSessionCount: scheduled − completed
-   * (includes SKIPPED/CANCELLED/NOT_STARTED rows dated ≤ now). null when NO_SCHEDULE. */
+  /** Cùng định nghĩa với missedSessionCount của báo cáo cycle: đã lên lịch − đã hoàn thành
+     * (gồm các dòng SKIPPED/CANCELLED/NOT_STARTED có ngày <= bây giờ). null khi NO_SCHEDULE. */
   missedSessions: number | null;
-  /** 0..1, null when NO_SCHEDULE. */
+  /** 0..1, null khi NO_SCHEDULE. */
   completionRate: number | null;
   dataQuality: TrainingDataQuality;
 }
@@ -55,23 +53,23 @@ export interface TrainingWindowAdherence {
 export interface TrainingWindowFrequency {
   completedPerWeek: number | null;
   scheduledPerWeek: number | null;
-  /** Distinct calendar days with ≥1 completed logged set. */
+  /** Số ngày lịch riêng biệt có >=1 set hoàn thành đã log. */
   trainingDaysLogged: number;
-  /** 0..1 from computePerformanceConsistencyScore (weekly volume CV); null with <2 weeks. */
+  /** 0..1 từ computePerformanceConsistencyScore (CV volume theo tuần); null khi có dưới 2 tuần. */
   weeklyVolumeConsistency: number | null;
   dataQuality: TrainingDataQuality;
 }
 
 export interface TrainingWindowVolume {
-  /** Σ weight×reps (kg) over completed sets with both values. Same basis as the cycle report. */
+  /** Σ tạ×rep (kg) trên các set hoàn thành có đủ cả hai giá trị. Cùng cơ sở với báo cáo cycle. */
   totalVolumeLoadKg: number;
-  /** Each activated muscle group receives the set's full load (existing engine semantics —
-   * groups are not split, so the by-group values do not sum to the total). */
+  /** Mỗi nhóm cơ được kích hoạt nhận toàn bộ tải của set (ngữ nghĩa engine hiện có —
+     * các nhóm không bị chia, nên các giá trị theo nhóm không cộng lại bằng tổng). */
   byMuscleGroupKg: Record<string, number>;
   byWeek: VolumeWeek[];
   volumeTrendPercent: number | null;
   completedSetCount: number;
-  /** Completed sets that contributed to volume (weight and reps present). */
+  /** Các set hoàn thành có đóng góp vào volume (có cả tạ lẫn rep). */
   loadedSetCount: number;
   dataQuality: TrainingDataQuality;
 }
@@ -79,12 +77,12 @@ export interface TrainingWindowVolume {
 export interface TrainingWindowExerciseProgression {
   exerciseId: string | null;
   exerciseName: string;
-  /** Best estimated 1RM (kg) in the first / last week that has data inside the window. */
+  /** e1RM ước tính tốt nhất (kg) trong tuần đầu / tuần cuối có dữ liệu bên trong cửa sổ. */
   baselineE1rmKg: number;
   currentE1rmKg: number;
-  /** % change first→last observed week; null with a single observed week. */
+  /** % thay đổi từ tuần quan sát đầu đến cuối; null khi chỉ quan sát được một tuần. */
   changePct: number | null;
-  /** Number of distinct window weeks with a qualifying (non-warm-up, loaded) set. */
+  /** Số tuần riêng biệt của cửa sổ có một set đủ điều kiện (không khởi động, có tạ). */
   weeksObserved: number;
   dataQuality: TrainingDataQuality;
 }
@@ -99,7 +97,7 @@ export interface TrainingWindowEffortSeries {
 
 export interface TrainingWindowSignal {
   code: "TRAINING_ADHERENCE_GOOD" | "TRAINING_ADHERENCE_LOW" | "INSUFFICIENT_TRAINING_HISTORY";
-  /** Plain-data basis so the consumer can show/verify why without recomputing. */
+  /** Dữ liệu cơ sở dạng thuần để nơi dùng hiển thị/kiểm chứng vì sao mà không phải tính lại. */
   basis: Record<string, number | string>;
 }
 
@@ -109,13 +107,13 @@ export interface TrainingAnalyticsWindow {
   frequency: TrainingWindowFrequency;
   volume: TrainingWindowVolume;
   progression: {
-    /** Top-N most frequently trained exercises only (computeE1rmTrend topN). */
+    /** Chỉ N bài được tập thường xuyên nhất (computeE1rmTrend topN). */
     exercises: TrainingWindowExerciseProgression[];
     dataQuality: TrainingDataQuality;
   };
-  /** The existing plateau logic is a composite inside the cycle decision engine
-   * (needs cycle scope + InBody + adherence gates); it is not a standalone
-   * rolling-window classifier, so it is not faked here. */
+  /** Logic plateau hiện có là một tổ hợp bên trong decision engine của cycle
+     * (cần phạm vi cycle + InBody + cổng adherence); nó không phải một bộ phân loại cửa sổ
+     * trượt độc lập, nên không được làm giả ở đây. */
   plateau: { status: "NOT_AVAILABLE"; reason: string };
   effort: {
     rpe: TrainingWindowEffortSeries;
@@ -125,7 +123,7 @@ export interface TrainingAnalyticsWindow {
       averageSessionRpe: number | null;
       sessionRpeSource: "session_feedback" | "set_rpe_fallback" | "none";
       averagePainScore: number | null;
-      /** 0..1 (mean readiness ÷ 10). null if nobody filled readiness. */
+      /** 0..1 (trung bình readiness ÷ 10). null nếu không ai điền readiness. */
       recoveryScore: number | null;
       dataQuality: TrainingDataQuality;
     };
@@ -134,7 +132,7 @@ export interface TrainingAnalyticsWindow {
   dataQuality: TrainingDataQuality;
 }
 
-// ─── window ──────────────────────────────────────────────────────────────
+// ─── cửa sổ ─────────────────────────────────────────────────────────
 
 function startOfUtcDay(date: Date): Date {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
@@ -150,16 +148,16 @@ export function normalizeWindowDays(days: number | undefined): number {
   return days;
 }
 
-/** Window = the `days` UTC calendar days ending on (and including) asOf's UTC day,
- * start at 00:00:00Z (WorkoutSchedule.date is stored date-only at UTC midnight), end at
- * the asOf instant — so rows dated after asOf (future sessions) are excluded, exactly
- * the `date >= start AND date <= asOf` convention computeAdherence/fetchCompletedSets use. */
+/** Cửa sổ = `days` ngày lịch UTC kết thúc ở (và gồm) ngày UTC của asOf, bắt đầu
+ * 00:00:00Z (WorkoutSchedule.date được lưu chỉ-ngày ở UTC midnight), kết thúc tại
+ * thời điểm asOf — nên các dòng có ngày sau asOf (buổi tương lai) bị loại, đúng quy ước
+ * `date >= start AND date <= asOf` mà computeAdherence/fetchCompletedSets dùng. */
 export function resolveTrainingWindow(asOf: Date, days: number): { from: Date; to: Date } {
   const from = new Date(startOfUtcDay(asOf).getTime() - (days - 1) * 86_400_000);
   return { from, to: asOf };
 }
 
-// ─── pure assembly (unit-testable without a DB) ─────────────────────────
+// ─── lắp ráp thuần (unit test được không cần DB) ─────────────────────────
 
 export interface TrainingWindowSetRow {
   date: Date;
@@ -191,7 +189,7 @@ export interface TrainingWindowInputs {
     painScore: number | null;
     date: string;
   }>;
-  /** True when an earlier workout exists before `from` — distinguishes STALE from NO_DATA. */
+  /** True khi có một workout trước `from` — phân biệt STALE với NO_DATA. */
   hasActivityBeforeWindow: boolean;
 }
 
@@ -223,7 +221,7 @@ function effortSeries(
     observedSets: observed,
     totalCompletedSets: total,
     weeklyAvg: trend.weeklyAvg,
-    // The existing trend labels need ≥3 weeks; below that "stable" is a default, not a finding.
+    // Các nhãn xu hướng sẵn có cần >=3 tuần; dưới đó "stable" là mặc định, không phải một kết luận.
     trend: trend.weeklyAvg.length >= 3 ? trend.trend : null,
     dataQuality,
   };
@@ -251,7 +249,7 @@ export function buildTrainingAnalyticsWindow(input: TrainingWindowInputs): Train
         : "PARTIAL",
   };
 
-  // ── frequency
+  // ── tần suất
   const weeks = days / 7;
   const sessionsObserved = Math.max(adherence.completed, trainingDaysLogged);
   const frequency: TrainingWindowFrequency = {
@@ -306,7 +304,7 @@ export function buildTrainingAnalyticsWindow(input: TrainingWindowInputs): Train
             : "PARTIAL",
   };
 
-  // ── progression
+  // ── tiến triển
   const idByName = new Map<string, string>();
   for (const s of completedSets) {
     if (s.exerciseId && !idByName.has(s.exerciseName)) idByName.set(s.exerciseName, s.exerciseId);
@@ -322,9 +320,9 @@ export function buildTrainingAnalyticsWindow(input: TrainingWindowInputs): Train
       currentE1rmKg: p.lastWeekE1rm,
       changePct: p.changePct,
       weeksObserved,
-      // plateauWindowWeeks (existing config) is the repository's own "weeks of
-      // history needed before a stall can be judged" — reused as the minimum
-      // for a trend that is more than a two-point difference.
+      // plateauWindowWeeks (config sẵn có) là "số tuần lịch sử cần trước khi đánh giá
+      // được một lần chững" của chính repository — dùng lại làm mức tối thiểu cho một
+      // xu hướng nhiều hơn chênh lệch hai điểm.
       dataQuality:
         weeksObserved >= cycleThresholds.assessment.plateauWindowWeeks
           ? "SUFFICIENT"
@@ -342,7 +340,7 @@ export function buildTrainingAnalyticsWindow(input: TrainingWindowInputs): Train
           ? "PARTIAL"
           : "INSUFFICIENT_HISTORY";
 
-  // ── effort / recovery signals
+  // ── tín hiệu nỗ lực / hồi phục
   const fatigue = computeFatigueRecoveryMetrics(input.sessionFeedback, workout.rpeTrend);
   const feedbackCount = input.sessionFeedback.length;
   const hasReadiness = input.sessionFeedback.some((f) => f.readinessScore != null);
@@ -360,14 +358,14 @@ export function buildTrainingAnalyticsWindow(input: TrainingWindowInputs): Train
         : "PARTIAL") as TrainingDataQuality,
   };
 
-  // ── overall quality
+  // ── chất lượng tổng thể
   let dataQuality: TrainingDataQuality;
   if (!hasAnyActivity) dataQuality = input.hasActivityBeforeWindow ? "STALE" : "NO_DATA";
   else if (sessionsObserved < 2) dataQuality = "INSUFFICIENT_HISTORY";
   else if (meetsMinimumSample(days, sessionsObserved)) dataQuality = "SUFFICIENT";
   else dataQuality = "PARTIAL";
 
-  // ── signals: thresholds are the repository's own (cycleThresholds.classification)
+  // ── tín hiệu: ngưỡng là của chính repository (cycleThresholds.classification)
   const signals: TrainingWindowSignal[] = [];
   if (adherenceBlock.state === "MEASURED" && adherenceBlock.dataQuality === "SUFFICIENT") {
     const pct = Math.round((adherenceBlock.completionRate ?? 0) * 100);
@@ -421,7 +419,7 @@ export async function getTrainingAnalyticsWindow(
   const asOf = opts.asOf ?? new Date();
   const { from, to } = resolveTrainingWindow(asOf, days);
 
-  // Bounded, user-scoped queries — no per-workout / per-set round trips.
+  // Truy vấn có giới hạn, theo người dùng — không có lượt gọi riêng theo từng workout / từng set.
   const [adherence, workout, feedbackRows] = await Promise.all([
     computeAdherence(userId, null, from, to),
     computeWorkoutMetrics(userId, from, to, null),

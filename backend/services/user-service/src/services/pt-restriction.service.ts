@@ -50,9 +50,8 @@ type Db = typeof prisma | Prisma.TransactionClient;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * An episode still active this many days after it started — or after the last time an admin
- * justified continuing it — is reported as overdue. Reporting is ALL it does: no auto-lift, no
- * auto-fault, no money.
+ * Một đợt hạn chế còn hiệu lực quá chừng này ngày kể từ lúc bắt đầu (hoặc từ lần cuối admin xác nhận nên tiếp tục) thì bị báo là quá hạn.
+ * Chỉ báo cáo, không làm gì khác: không tự gỡ, không tự quy lỗi, không tiền.
  */
 export const PT_RESTRICTION_OVERDUE_DAYS = Number(process.env.PT_RESTRICTION_OVERDUE_DAYS ?? 14);
 
@@ -175,12 +174,9 @@ function refusal(
 // ── reading the restriction ────────────────────────────────────────────────────────────────
 
 /**
- * The PT's active ACCOUNT-level restriction (temporary suspension or ban), or null. A restriction on a
- * single contract is NOT returned here: it does not restrict the PT, only that contract (see
- * {@link getActiveContractRestriction} / {@link getBlockingRestriction}). The restriction table is the
- * truth; the profile flag is its mirror. A flag that is set with NO matching row (legacy data, or
- * drift) fails CLOSED: it is reported as a synthetic permanent ban rather than silently allowing
- * business. `id` is "LEGACY_FLAG" for such a synthetic row.
+ * Hạn chế cấp TÀI KHOẢN đang hiệu lực của PT (tạm đình chỉ hoặc cấm), hoặc null. Hạn chế trên một hợp đồng KHÔNG trả ở đây: nó không hạn chế PT, chỉ hợp đồng đó
+ * (xem {@link getActiveContractRestriction} / {@link getBlockingRestriction}). Bảng hạn chế là sự thật; cờ trên profile chỉ là bản phản chiếu. Cờ được đặt mà KHÔNG có dòng khớp
+ * (dữ liệu cũ hoặc lệch) thì fail-CLOSED: báo như một lệnh cấm vĩnh viễn giả thay vì lặng lẽ cho kinh doanh. `id` là "LEGACY_FLAG" cho dòng giả đó.
  */
 export async function getActiveRestriction(ptUserId: string, db: Db = prisma): Promise<PtRestriction | null> {
   const row = await db.ptRestriction.findFirst({ where: { ptUserId, endedAt: null, scope: PtRestrictionScope.ACCOUNT } });
@@ -225,9 +221,8 @@ export async function getActiveContractRestriction(contractId: string, db: Db = 
 }
 
 /**
- * What blocks coaching on this contract right now: the PT's account restriction if there is one, else
- * the contract's own. Null = the contract is running. The account restriction wins only for the answer
- * (it is the wider one); both can exist at once and each is lifted on its own.
+ * Cái gì đang chặn việc huấn luyện trên hợp đồng này: hạn chế tài khoản của PT nếu có, nếu không thì hạn chế riêng của hợp đồng. Null = hợp đồng đang chạy.
+ * Hạn chế tài khoản thắng chỉ ở câu trả lời (nó rộng hơn); hai loại có thể cùng tồn tại và mỗi loại được gỡ riêng.
  */
 export async function getBlockingRestriction(
   contract: { id: string; ptUserId: string },
@@ -246,9 +241,8 @@ export async function activeRestrictedContractIds(db: Db = prisma): Promise<stri
 }
 
 /**
- * Every PT that is restricted AS A WHOLE right now (either type; includes the fail-closed flag-only
- * case). A PT with only a contract restriction is not in this list: their other contracts keep running
- * (use {@link activeRestrictedContractIds} for the contracts that are paused on their own).
+ * Mọi PT đang bị hạn chế TỔNG THỂ lúc này (cả hai loại; gồm cả trường hợp fail-closed chỉ có cờ). PT chỉ có hạn chế trên hợp đồng không nằm trong danh sách này:
+ * các hợp đồng khác của họ vẫn chạy (dùng {@link activeRestrictedContractIds} cho các hợp đồng bị tạm dừng riêng).
  */
 export async function activeRestrictedPtUserIds(db: Db = prisma): Promise<string[]> {
   const [rows, flagged] = await Promise.all([
@@ -267,10 +261,8 @@ export function effectiveStatusOf(status: ContractStatus, restriction: Pick<PtRe
 }
 
 /**
- * THE central check. An ACTIVE contract whose PT is restricted as a whole (temporarily suspended, or
- * banned and not yet unwound) OR that has its own contract restriction is PAUSED_BY_ADMIN: still
- * ACTIVE in the database, but nothing may progress, expire, release or be booked on it. Every other
- * status is its own effective status.
+ * Kiểm tra TRUNG TÂM. Hợp đồng ACTIVE mà PT bị hạn chế tổng thể (tạm đình chỉ, hoặc bị cấm mà chưa gỡ xong) HOẶC có hạn chế riêng là PAUSED_BY_ADMIN: vẫn ACTIVE trong DB nhưng
+ * không gì được tiến, hết hạn, giải ngân hay đặt trên nó. Mọi trạng thái khác giữ trạng thái hiệu lực của chính nó.
  */
 export async function getEffectiveContractStatus(
   contract: { id: string; status: ContractStatus; ptUserId: string },
@@ -281,10 +273,8 @@ export async function getEffectiveContractStatus(
 }
 
 /**
- * Batch form for list endpoints: one query for the distinct PTs, one for the contracts' own
- * restrictions. Also answers, per contract, `canExitWithoutPenalty` (the client may end it now for a
- * full refund of the unused value and no fee) — derived from the same restriction read, through
- * {@link canExitWithoutPenalty}.
+ * Dạng gộp cho các endpoint danh sách: một truy vấn cho các PT khác nhau, một truy vấn cho hạn chế riêng của các hợp đồng. Cũng trả theo từng hợp đồng `canExitWithoutPenalty`
+ * (client có thể kết thúc ngay và nhận hoàn đầy đủ phần chưa dùng, không phí), suy từ cùng lần đọc hạn chế, qua {@link canExitWithoutPenalty}.
  */
 export async function getEffectiveContractStatuses<
   T extends { id: string; status: ContractStatus; ptUserId: string } & Partial<ExitContractFacts>,
@@ -324,8 +314,7 @@ export async function getEffectiveContractStatuses<
 }
 
 /**
- * Guard for flows aimed AT a PT (a client requests, pays, books...). Throws a PtRestrictionError
- * (409, machine-readable `code`, Vietnamese message that blames nobody) while the PT is restricted.
+ * Chốt chặn cho các luồng hướng TỚI một PT (client yêu cầu, trả tiền, đặt lịch...). Ném PtRestrictionError (409, `code` máy đọc được, thông báo tiếng Việt không đổ lỗi cho ai) khi PT bị hạn chế.
  */
 export async function assertPtAcceptsNewBusiness(
   ptUserId: string,
@@ -337,9 +326,8 @@ export async function assertPtAcceptsNewBusiness(
 }
 
 /**
- * Guard for a PT's own mutating coaching action ("restricted mode"): reads stay available, anything
- * that writes is refused server-side with 409 + code. The caller passes the id of the PT who is the
- * ACTOR — never a client id, and never an id taken from a request body.
+ * Chốt chặn cho hành động huấn luyện có ghi của chính PT ("chế độ hạn chế"): đọc vẫn được, mọi thứ ghi bị server từ chối 409 kèm mã. Bên gọi truyền id của PT là NGƯỜI THỰC HIỆN,
+ * không bao giờ id của client và không bao giờ id lấy từ body request.
  */
 export async function assertPtMayAct(ptUserId: string, db: Db = prisma): Promise<void> {
   const restriction = await getActiveRestriction(ptUserId, db);
@@ -352,10 +340,8 @@ export async function isPtRestricted(ptUserId: string, db: Db = prisma): Promise
 }
 
 /**
- * {@link assertPtMayAct} for a coaching action on ONE contract: refused while the PT is restricted as a
- * whole OR this contract has its own restriction. Every action on a contract's sessions (confirm, complete,
- * cancel as the PT, no-show, notes, join, reschedule, feedback) goes through this one function — an
- * action with no contract in sight keeps assertPtMayAct.
+ * {@link assertPtMayAct} cho hành động huấn luyện trên MỘT hợp đồng: bị từ chối khi PT bị hạn chế tổng thể HOẶC hợp đồng này có hạn chế riêng. Mọi hành động trên các buổi của hợp đồng
+ * (xác nhận, hoàn thành, PT huỷ, no-show, ghi chú, vào phòng, dời lịch, nhận xét) đi qua hàm này; hành động không có hợp đồng thì vẫn dùng assertPtMayAct.
  */
 export async function assertPtMayActOnContract(
   ptUserId: string,
@@ -367,8 +353,7 @@ export async function assertPtMayActOnContract(
 }
 
 /**
- * {@link assertPtAcceptsNewBusiness} for a client action on an EXISTING contract (book, reschedule,
- * report the PT never came): refused while the PT is restricted as a whole OR the contract is paused.
+ * {@link assertPtAcceptsNewBusiness} cho hành động của client trên hợp đồng ĐÃ CÓ (đặt, dời, báo PT không tới): bị từ chối khi PT bị hạn chế tổng thể HOẶC hợp đồng đang bị tạm dừng.
  */
 export async function assertContractAcceptsClientAction(
   contract: { id: string; ptUserId: string },
@@ -386,7 +371,7 @@ export async function isContractRestricted(contract: { id: string; ptUserId: str
 
 // ── the client's no-penalty exit (slice 4) ─────────────────────────────────────────────────
 
-/** The termination reason the SERVER substitutes — payment-service refunds 100% of the unused value for it, no fee, no PT fault. */
+/** Lý do kết thúc mà SERVER thay vào: payment-service hoàn 100% phần chưa dùng, không phí, không lỗi PT. */
 export const CLIENT_EXIT_DUE_TO_PT_RESTRICTION = "CLIENT_EXIT_DUE_TO_PT_RESTRICTION" as const;
 
 /** The contract facts the exit rules read (a row from the contracts table has all of them). */
@@ -400,9 +385,8 @@ export interface ExitContractFacts {
 }
 
 /**
- * How long an ACCEPTED no-fee exit request keeps its terms after the restriction that justified it has ended.
- * Long enough for the client's retries after a payment-service outage, short enough that an abandoned
- * attempt cannot grant a free exit weeks later.
+ * Một yêu cầu thoát không phí ĐÃ ĐƯỢC CHẤP NHẬN giữ điều khoản bao lâu sau khi hạn chế biện minh cho nó đã kết thúc. Đủ dài cho client thử lại sau sự cố payment-service,
+ * đủ ngắn để một lần thử bị bỏ dở không cấp được lần thoát miễn phí nhiều tuần sau.
  */
 export const CLIENT_EXIT_ACCEPTANCE_TTL_MS = Number(process.env.CLIENT_EXIT_ACCEPTANCE_TTL_HOURS ?? 24) * 60 * 60 * 1000;
 
@@ -412,20 +396,16 @@ export function hasFreshExitAcceptance(c: Pick<ExitContractFacts, "clientExitAcc
 }
 
 /**
- * "ACTIVE and actually paid" — the same test as payableOrNull in contract-payout.service.ts (a
- * payment transaction, a price and a session count), plus the status. A contract that is not paid
- * has no money to give back, so there is nothing for a no-penalty exit to be about.
+ * "ACTIVE và thật sự đã trả": cùng phép thử với payableOrNull trong contract-payout.service.ts (có giao dịch thanh toán, giá và số buổi), cộng trạng thái.
+ * Hợp đồng chưa trả không có tiền để hoàn nên không có gì để một lần thoát không phí nói tới.
  */
 export function isLivePaidContract(c: ExitContractFacts): boolean {
   return c.status === ContractStatus.ACTIVE && !!c.paymentTransactionId && c.price != null && (c.totalSessions ?? 0) > 0;
 }
 
 /**
- * THE rule behind both the read flag and the substitution: a paid ACTIVE contract whose PT has an
- * active restriction — a temporary suspension, OR a permanent ban whose unwind has not reached this
- * contract yet (the outcome for the client is the same 100% refund the unwind itself would pay, so
- * waiting for the unwind is not made a precondition). A fail-closed legacy flag counts too: it
- * blocks the PT exactly like a ban does (getActiveRestriction).
+ * Quy tắc đứng sau cả cờ đọc lẫn việc thay lý do: hợp đồng ACTIVE đã trả mà PT có hạn chế đang hiệu lực: tạm đình chỉ, HOẶC cấm vĩnh viễn mà việc gỡ chưa tới hợp đồng này
+ * (kết quả cho client giống nhau, hoàn 100% như việc gỡ sẽ trả, nên không bắt chờ việc gỡ). Cờ cũ fail-closed cũng tính: nó chặn PT y như lệnh cấm (getActiveRestriction).
  */
 export function canExitWithoutPenalty(contract: ExitContractFacts, restriction: Pick<PtRestriction, "type"> | null): boolean {
   // An exit request the server already ACCEPTED keeps its terms after the restriction ends (bổ sung 11/10, B).
@@ -441,26 +421,21 @@ export interface ClientExitOverride {
 }
 
 /**
- * HOOK called by the client-termination flow (client-exit.service.ts). Decides — from facts the
- * server reads itself, never from the request — whether a client's plain cancellation must be
- * settled as {@link CLIENT_EXIT_DUE_TO_PT_RESTRICTION}.
+ * HOOK do luồng client kết thúc hợp đồng gọi (client-exit.service.ts). Quyết định, từ dữ kiện server tự đọc chứ không từ request, việc client huỷ thường có phải tất toán như
+ * {@link CLIENT_EXIT_DUE_TO_PT_RESTRICTION} hay không.
  *
- * All of these must hold:
- *   · the client asked for the reason a client always sends, CLIENT_CANCELLED (any other reason —
- *     PT_REPEATED_NO_SHOW, or anything an admin picks — keeps its own formula and is never rewritten);
- *   · the caller IS the contract's client (the PT, a third party, or an anonymous call can never get it);
- *   · the contract is ACTIVE and paid;
- *   · the contract is restricted right now (its PT's account restriction, or the contract's own) — OR the server already accepted this
- *     contract's no-fee exit (contracts.client_exit_accepted_at, recent) and that request is being
- *     finished or retried after the restriction ended.
+ * Tất cả điều sau phải đúng:
+ *   · client yêu cầu lý do mà client luôn gửi, CLIENT_CANCELLED (lý do khác như PT_REPEATED_NO_SHOW hoặc cái admin chọn giữ công thức riêng và không bao giờ bị viết lại);
+ *   · người gọi LÀ client của hợp đồng (PT, bên thứ ba hay lời gọi ẩn danh không bao giờ có được);
+ *   · hợp đồng ACTIVE và đã trả;
+ *   · hợp đồng đang bị hạn chế (hạn chế tài khoản của PT, hoặc của chính hợp đồng), HOẶC server đã chấp nhận lần thoát không phí của hợp đồng này
+ *     (contracts.client_exit_accepted_at, còn mới) và yêu cầu đó đang được hoàn tất hoặc thử lại sau khi hạn chế đã kết thúc.
  *
- * THE ONE PLACE every "is this contract restricted for the client's exit?" decision goes through: the
- * terminate flow, the refund preview and the contract reads all call this function (or the pure
- * {@link canExitWithoutPenalty} it is built on). Contract-scoped restrictions extend it here (getBlockingRestriction).
+ * Nơi DUY NHẤT mọi quyết định "hợp đồng này có bị hạn chế cho việc thoát của client không?" đi qua: luồng kết thúc, bản xem trước hoàn tiền và các lần đọc hợp đồng đều gọi hàm này
+ * (hoặc {@link canExitWithoutPenalty} thuần mà nó dựa vào). Hạn chế theo hợp đồng được mở rộng ở đây (getBlockingRestriction).
  *
- * The caller must pass a contract row it read AFTER taking the PT lock (lockPt) and must keep that
- * lock until the money step is done: that is what makes "the restriction was active" and "the refund
- * was priced as an exit" one fact (see client-exit.service.ts).
+ * Bên gọi phải truyền dòng hợp đồng đọc SAU khi lấy khoá PT (lockPt) và giữ khoá đó tới khi bước tiền xong: nhờ vậy "hạn chế đang hiệu lực" và "hoàn tiền được tính như một lần thoát" là một sự thật
+ * (xem client-exit.service.ts).
  */
 export async function clientExitOverrideWhilePtRestricted(
   contract: ExitContractFacts & { id: string; clientUserId: string; ptUserId: string },
@@ -480,16 +455,12 @@ export async function clientExitOverrideWhilePtRestricted(
 // ── pure maths ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * How many milliseconds of a contract's OWN running time an episode blocked.
+ * Một đợt hạn chế đã chặn bao nhiêu mili giây THỜI GIAN CHẠY của chính hợp đồng.
  *
- *   from = max(episode start, contract activation)
- *   blocked = lift − from, but only if the contract had not already run out when `from` came:
- *   an end date at or before `from` means nothing was left to block, and extending it would
- *   revive a contract that had already ended its run.
+ *   from = max(lúc đợt bắt đầu, lúc hợp đồng được kích hoạt)
+ *   blocked = lúc gỡ - from, nhưng chỉ khi hợp đồng chưa hết hạn khi `from` tới: ngày kết thúc tại hoặc trước `from` nghĩa là không còn gì để chặn, và kéo dài sẽ hồi sinh hợp đồng đã hết hạn.
  *
- * Worked example (instants shown as day numbers): activated day 0, end day 30, suspended day 20,
- * lifted day 41 → blocked 21 days → new end day 51. The client had 10 days left at day 20 and
- * has exactly 10 left at day 41.
+ * Ví dụ (mốc là số ngày): kích hoạt ngày 0, kết thúc ngày 30, bị đình chỉ ngày 20, gỡ ngày 41 -> chặn 21 ngày -> ngày kết thúc mới là 51. Client còn 10 ngày ở ngày 20 và còn đúng 10 ngày ở ngày 41.
  */
 export function computeBlockedMs(episodeStart: Date, liftAt: Date, activation: Date, endDate: Date): number {
   const from = Math.max(episodeStart.getTime(), activation.getTime());
@@ -498,9 +469,8 @@ export function computeBlockedMs(episodeStart: Date, liftAt: Date, activation: D
 }
 
 /**
- * The instant that is `idleMs` of NON-suspended time before `now`: walks back from `now` over the
- * gaps between the PT's restriction intervals. Used by the idle-holdback sweep so suspended time
- * does not count toward the idle days. Intervals are [start, end) with end = now when still open.
+ * Thời điểm cách `now` đúng `idleMs` thời gian KHÔNG bị đình chỉ: đi lùi từ `now` qua các khoảng trống giữa các đoạn hạn chế của PT. Hiện không nơi nào gọi hàm này (sweep holdback theo thời gian
+ * nhàn rỗi trước đây dùng nó để thời gian bị đình chỉ không tính vào số ngày nhàn rỗi; cơ chế đó đã bỏ). Các đoạn là [start, end) với end = now khi còn mở.
  */
 export function idleCutoffExcludingRestrictions(
   now: Date,
@@ -544,14 +514,13 @@ export function overdueInfo(
 
 /** Serialises everything that changes one PT's restriction, bookings and confirmations (same key as bookSession). */
 export async function lockPt(tx: Prisma.TransactionClient, ptUserId: string): Promise<void> {
-  // Bounded wait (503 PT_LOCK_BUSY after PT_LOCK_WAIT_MS) - see contract-lock.ts: the PT lock used to wait without limit.
+  // Chờ có giới hạn (503 PT_LOCK_BUSY sau PT_LOCK_WAIT_MS), xem contract-lock.ts: khoá PT trước đây chờ không giới hạn.
   await acquirePtLock(tx, ptUserId);
 }
 
 /**
- * The mirror flag: set from the rows, never from the caller's intent. It mirrors ACCOUNT-scope episodes
- * only — a PT whose only restriction is on one contract is NOT `ptSuspended` (still discoverable, still
- * accepting new contracts).
+ * Cờ phản chiếu: đặt từ các dòng, không bao giờ từ ý định của bên gọi. Chỉ phản chiếu các đợt phạm vi TÀI KHOẢN: PT chỉ có hạn chế trên một hợp đồng KHÔNG phải `ptSuspended`
+ * (vẫn tìm thấy được, vẫn nhận hợp đồng mới).
  */
 export async function syncPtSuspendedFlag(tx: Prisma.TransactionClient, ptUserId: string): Promise<boolean> {
   const active = (await tx.ptRestriction.count({ where: { ptUserId, endedAt: null, scope: PtRestrictionScope.ACCOUNT } })) > 0;
@@ -565,8 +534,7 @@ export interface EpisodeEndSummary {
 }
 
 /**
- * Contracts whose ending is RECORDED but not yet confirmed by payment-service (D59) are on their way out: a restriction that is
- * lifted meanwhile neither extends their end date nor tells their client the contract "resumes". They are left out here.
+ * Hợp đồng đã ghi việc kết thúc nhưng payment-service chưa xác nhận (D59) đang trên đường ra đi: hạn chế được gỡ trong lúc đó không kéo dài ngày kết thúc và không báo client là hợp đồng "tiếp tục". Chúng bị loại khỏi đây.
  */
 async function withoutEndingContracts<T extends { id: string }>(tx: Prisma.TransactionClient, rows: T[]): Promise<T[]> {
   if (rows.length === 0) return rows;
@@ -584,28 +552,19 @@ async function withoutEndingContracts<T extends { id: string }>(tx: Prisma.Trans
 }
 
 /**
- * Closes the active episode `episode` (a compare-and-swap on endedAt IS NULL) and, in the SAME
- * transaction, gives back the time it blocked:
- *   · every contract the episode covered (an ACCOUNT episode: all of the PT's contracts; a CONTRACT
- *     episode: that one contract) that is STILL ACTIVE and has an end date is brought up to date by the
- *     INTERVAL rule below; a unique (episode, contract) marker row records what this close added, so a
- *     repeat can never extend twice; contracts that ended (any reason) before this instant are not ACTIVE
- *     and are neither extended nor revived; contracts without an end date stay without one;
- *   · a session waiting for the client's confirmation keeps the same remaining window (the
- *     auto-confirm clock was frozen while it was restricted), again without counting an instant twice.
+ * Đóng đợt đang hoạt động `episode` (compare-and-swap trên endedAt IS NULL) và, trong CÙNG transaction, trả lại thời gian nó đã chặn:
+ *   · mọi hợp đồng đợt đó bao phủ (đợt TÀI KHOẢN: mọi hợp đồng của PT; đợt HỢP ĐỒNG: hợp đồng đó) mà VẪN ACTIVE và có ngày kết thúc được cập nhật theo QUY TẮC KHOẢNG bên dưới;
+ *     một dòng đánh dấu duy nhất (episode, contract) ghi lần đóng này đã cộng gì nên lặp lại không bao giờ kéo dài hai lần; hợp đồng đã kết thúc (mọi lý do) trước thời điểm này không còn ACTIVE
+ *     nên không bị kéo dài hay hồi sinh; hợp đồng không có ngày kết thúc thì vẫn không có;
+ *   · buổi đang chờ client xác nhận giữ cùng cửa sổ còn lại (đồng hồ auto-confirm bị đóng băng khi bị hạn chế), cũng không đếm một thời điểm hai lần.
  *
- * THE INTERVAL RULE (how overlapping episodes never double count). A contract can be blocked by an
- * account episode and by its own contract episode at once, overlapping, closing in either order, or one
- * raised into the other. For a contract the time owed back is the LENGTH OF THE UNION of the closed
- * episodes' intervals (clipped to the contract's activation, see totalGiveBackMs). This close computes
- * that total from all closed episodes that applied to the contract, subtracts what the contract was
- * ALREADY granted (the sum of its marker rows, whichever episodes wrote them), and adds only the
- * difference. Every instant is therefore paid once, whichever episode closes first: the later close adds
- * just the part the earlier one did not cover. An episode that is still open contributes nothing yet.
- * (Limit: the guard "the contract had not already run out" reads the end date minus the grants, so it
- * assumes nothing else moves a restricted contract's end date.)
+ * QUY TẮC KHOẢNG (đợt chồng nhau không bao giờ đếm đôi). Một hợp đồng có thể bị chặn bởi một đợt tài khoản và đợt riêng của nó cùng lúc, chồng nhau, đóng theo thứ tự nào cũng được, hoặc một đợt
+ * được nâng vào đợt kia. Với một hợp đồng, thời gian nợ lại là ĐỘ DÀI CỦA HỢP các khoảng của các đợt đã đóng (cắt theo lúc kích hoạt hợp đồng, xem totalGiveBackMs). Lần đóng này tính tổng
+ * đó từ mọi đợt đã đóng áp dụng cho hợp đồng, trừ đi phần hợp đồng ĐÃ được cấp (tổng các dòng đánh dấu, đợt nào ghi cũng được), và chỉ cộng phần chênh lệch. Nên mọi thời điểm được trả một lần,
+ * đợt nào đóng trước cũng vậy: lần đóng sau chỉ cộng phần lần trước chưa phủ. Đợt còn mở chưa đóng góp gì.
+ * (Giới hạn: chốt "hợp đồng chưa hết hạn" đọc ngày kết thúc trừ các lần cấp, nên giả định không gì khác di chuyển ngày kết thúc của hợp đồng bị hạn chế.)
  *
- * Returns null when someone else already closed the episode (the caller treats that as "no-op").
+ * Trả null khi người khác đã đóng đợt đó (bên gọi coi là "không làm gì").
  */
 export async function closeEpisode(
   tx: Prisma.TransactionClient,
@@ -728,7 +687,7 @@ function spanOf(r: { startedAt: Date; endedAt: Date | null }): Span {
   return { start: r.startedAt.getTime(), end: (r.endedAt as Date).getTime() };
 }
 
-/** Opens a new active episode. Throws the Prisma unique violation if one is already active (callers read first, under the PT lock). */
+/** Mở một đợt hoạt động mới. Ném lỗi unique của Prisma nếu đã có đợt hoạt động (bên gọi đọc trước, dưới khoá PT). */
 export async function openEpisode(
   tx: Prisma.TransactionClient,
   input: {
@@ -765,11 +724,9 @@ export async function openEpisode(
 }
 
 /**
- * A contract has just ended (any termination that went through settleContractTermination): a CONTRACT-scope
- * restriction on it has nothing left to restrict, so its episode is closed (CONTRACT_ENDED, by SYSTEM). No
- * give-back — the contract is no longer ACTIVE, and an ended contract is never revived. Idempotent and
- * best-effort by design: a failure here leaves an episode on an ended contract, which every reader ignores
- * (they all look at ACTIVE contracts) and an admin can still lift.
+ * Một hợp đồng vừa kết thúc (mọi lần kết thúc đi qua settleContractTermination): hạn chế phạm vi HỢP ĐỒNG trên nó không còn gì để hạn chế nên đợt đó được đóng (CONTRACT_ENDED, bởi SYSTEM).
+ * Không trả lại thời gian: hợp đồng không còn ACTIVE, và hợp đồng đã kết thúc không bao giờ được hồi sinh. Idempotent và cố ý best-effort: lỗi ở đây để lại một đợt trên hợp đồng đã kết thúc,
+ * mọi nơi đọc đều bỏ qua (họ chỉ nhìn hợp đồng ACTIVE) và admin vẫn gỡ được.
  */
 export async function closeContractEpisodeOnContractEnd(contractId: string, at: Date = new Date()): Promise<number> {
   const { count } = await prisma.ptRestriction.updateMany({
@@ -827,23 +784,16 @@ function validateText(value: unknown, label: string, max: number): string {
 
 export const ptRestrictionService = {
   /**
-   * Temporarily suspends a PT. Contracts are NOT touched (no status change, no termination, no
-   * refund, no compensation) and the auth-service account keeps working (restricted mode).
+   * Tạm đình chỉ một PT. Hợp đồng KHÔNG bị đụng tới (không đổi trạng thái, không chấm dứt, không hoàn, không đền) và tài khoản auth-service vẫn dùng được (chế độ hạn chế).
    *
-   * Idempotent: suspending a PT who is already temporarily suspended changes nothing. A PT who is
-   * permanently banned answers 409 PT_ALREADY_BANNED (a suspension is not a downgrade of a ban).
+   * Idempotent: đình chỉ PT đã bị tạm đình chỉ thì không đổi gì. PT bị cấm vĩnh viễn trả 409 PT_ALREADY_BANNED (đình chỉ không phải hạ cấp một lệnh cấm).
    *
-   * In ONE transaction under the PT's lock (the lock bookSession/confirmSession also take, so no
-   * booking can slip in between): the episode row, the mirror flag, and the cancellation of every
-   * session that has not finished yet as an ADMINISTRATIVE interruption — the shared FORCE_MAJEURE
-   * outcome of session-outcome.ts (status CANCELLED, quota kept, no compensation, no payout), with
-   * `cancelledBy` = SYSTEM so the idle-holdback "PT cancelled counts as activity" rule is not
-   * triggered, no `ptAtFault`, no no-show, no late fee, no money call.
+   * Trong MỘT transaction dưới khoá của PT (khoá mà bookSession/confirmSession cũng lấy, nên không lần đặt nào chen vào được): dòng đợt, cờ phản chiếu, và việc huỷ mọi buổi chưa kết thúc
+   * như một gián đoạn HÀNH CHÍNH, kết quả FORCE_MAJEURE chung của session-outcome.ts (trạng thái CANCELLED, giữ hạn mức, không đền, không trả), với `cancelledBy` = SYSTEM
+   * (không phải id của PT), không `ptAtFault`, không no-show, không phí muộn, không gọi tiền.
    *
-   * Sessions already waiting for the client's confirmation, disputed, or with a pending no-show
-   * report are NOT touched: nothing is decided against either party while the PT is suspended; the
-   * auto-confirm and room-close sweeps skip this PT, and the confirmation window is given back at
-   * lift (closeEpisode).
+   * Buổi đang chờ client xác nhận, bị tranh chấp, hoặc có báo cáo no-show đang chờ thì KHÔNG bị đụng: không gì được quyết định chống lại bên nào khi PT bị đình chỉ; các sweep auto-confirm và đóng phòng
+   * bỏ qua PT này, và cửa sổ xác nhận được trả lại khi gỡ (closeEpisode).
    */
   async suspend(input: SuspendInput) {
     const reasonText = validateText(input.reasonText, "Lý do", 1000);
@@ -884,14 +834,10 @@ export const ptRestrictionService = {
       });
       await syncPtSuspendedFlag(tx, input.ptUserId);
       const cancelled = await cancelUpcomingSessionsAdministratively(tx, input.ptUserId, at);
-      // Who is told: read in THE transaction that opened the episode, under the PT lock, so the list
-      // is exactly the contracts this suspension paused — a contract that is not ACTIVE-and-paid right
-      // now is not paused by it and gets nothing.
-      // A contract that already has its own restriction is paused and its client already told: no second notice.
+      // Ai được báo: đọc trong CHÍNH transaction đã mở đợt, dưới khoá PT, nên danh sách đúng là các hợp đồng lần đình chỉ này đã tạm dừng: hợp đồng hiện không phải ACTIVE-và-đã-trả thì không bị nó tạm dừng và không nhận gì.
+      // Hợp đồng đã có hạn chế riêng thì đã bị tạm dừng và client đã được báo: không báo lần hai.
       const paused = await findLiveContracts(tx, input.ptUserId, { exceptContractRestricted: true });
-      // The notice rows are written HERE, in the transaction that opened the episode: they exist if and only
-      // if the suspension does, whatever happens to the process afterwards (a crash before the push loses
-      // only the realtime nudge - the notice is in the person's list).
+      // Các dòng thông báo được ghi Ở ĐÂY, trong transaction đã mở đợt: chúng tồn tại khi và chỉ khi lần đình chỉ tồn tại, dù tiến trình sau đó ra sao (sập trước khi push chỉ mất lần đẩy realtime; thông báo vẫn nằm trong danh sách của người đó).
       const notices = await storeSuspensionNotices(
         tx,
         input.ptUserId,
@@ -929,8 +875,7 @@ export const ptRestrictionService = {
       });
       if (s.isOnline) endOpenRoomCall(s.sessionId, "pt_suspended");
     }
-    // Pushed only on this branch - the transaction above really opened the episode (and stored the rows).
-    // A repeated or retried suspend returned `changed: false` earlier and never reaches here.
+    // Chỉ push ở nhánh này: transaction ở trên thật sự đã mở đợt (và lưu các dòng). Lần đình chỉ lặp lại hoặc thử lại đã trả `changed: false` trước đó và không bao giờ tới đây.
     notices.stored.forEach((n) => notificationService.publish(n));
     logger.info(
       `[PtRestriction] pt=${input.ptUserId} temporarily suspended by ${input.adminId}; sessions called off=${state.cancelled.length}`,
@@ -939,9 +884,8 @@ export const ptRestrictionService = {
   },
 
   /**
-   * Lifts a temporary suspension. Idempotent: lifting when nothing is active (or lifting twice)
-   * changes nothing. A permanent ban cannot be lifted here (409) — that is the account unlock.
-   * Closing the episode, the end-date extension and the mirror flag happen in one transaction.
+   * Gỡ một lần tạm đình chỉ. Idempotent: gỡ khi không có gì đang hoạt động (hoặc gỡ hai lần) không đổi gì. Lệnh cấm vĩnh viễn không gỡ được ở đây (409): đó là mở khoá tài khoản.
+   * Đóng đợt, kéo dài ngày kết thúc và cờ phản chiếu xảy ra trong một transaction.
    */
   async lift(input: { ptUserId: string; adminId: string; reason: string; at?: Date }) {
     const reason = validateText(input.reason, "Lý do mở lại", 1000);
@@ -964,10 +908,8 @@ export const ptRestrictionService = {
       if (!summary) return { changed: false as const, restriction: null, summary: null, resumed: [] as ResumedContractInfo[], notices: NO_NOTICES };
       await syncPtSuspendedFlag(tx, input.ptUserId);
       const closed = await tx.ptRestriction.findUniqueOrThrow({ where: { id: active.id } });
-      // Who is told: the contracts that are STILL ACTIVE-and-paid after the episode closed, read in
-      // this transaction under the PT lock (an exit takes the same lock, so a contract that ended
-      // meanwhile is not in the list). Each carries what the lift did to its end date.
-      // A contract that still has its OWN restriction is not resumed by this lift: it stays paused and is told nothing.
+      // Ai được báo: các hợp đồng VẪN ACTIVE-và-đã-trả sau khi đợt đóng, đọc trong transaction này dưới khoá PT (một lần thoát lấy cùng khoá nên hợp đồng đã kết thúc trong lúc đó không có trong danh sách). Mỗi cái kèm điều lần gỡ đã làm với ngày kết thúc.
+      // Hợp đồng vẫn còn hạn chế RIÊNG thì không được lần gỡ này cho chạy lại: nó vẫn bị tạm dừng và không ai được báo.
       const extended = new Map(summary.extendedContracts.map((e) => [e.contractId, e]));
       const resumed: ResumedContractInfo[] = (await findLiveContracts(tx, input.ptUserId, { exceptContractRestricted: true })).map((c) => ({
         ...c,
@@ -998,7 +940,7 @@ export const ptRestrictionService = {
       },
     });
     await recordExtensionAudit(input.adminId, outcome.restriction.id, outcome.summary);
-    // Only here - the transaction really closed the episode (and stored the rows). A repeated or late lift returned above.
+    // Chỉ ở đây: transaction thật sự đã đóng đợt (và lưu các dòng). Lần gỡ lặp lại hoặc muộn đã trả về ở trên.
     outcome.notices.stored.forEach((n) => notificationService.publish(n));
     logger.info(
       `[PtRestriction] pt=${input.ptUserId} suspension lifted by ${input.adminId}; contracts extended=${outcome.summary.extendedContracts.length}`,
@@ -1008,8 +950,7 @@ export const ptRestrictionService = {
   },
 
   /**
-   * Records that an admin looked at an active temporary suspension and decided to keep it. With
-   * `contractId` it is that contract's restriction; without, the PT's account-level suspension.
+   * Ghi nhận admin đã xem một lần tạm đình chỉ đang hoạt động và quyết định giữ. Có `contractId` thì là hạn chế của hợp đồng đó; không có thì là lần đình chỉ cấp tài khoản của PT.
    */
   async justifyContinuing(input: { ptUserId: string; adminId: string; reason: string; contractId?: string | null; at?: Date }) {
     const reason = validateText(input.reason, "Lý do tiếp tục", 1000);
@@ -1048,7 +989,7 @@ export const ptRestrictionService = {
     return toAdminView(await prisma.ptRestriction.findUniqueOrThrow({ where: { id: restrictionId } }));
   },
 
-  /** One PT's full restriction history, newest first, with what each episode did to contract end dates (admin view). */
+  /** Toàn bộ lịch sử hạn chế của một PT, mới nhất trước, kèm tác động của từng đợt lên ngày kết thúc hợp đồng (góc nhìn admin). */
   async history(ptUserId: string, now: Date = new Date()) {
     const rows = await prisma.ptRestriction.findMany({
       where: { ptUserId },
@@ -1106,10 +1047,8 @@ export const ptRestrictionService = {
   },
 
   /**
-   * What a PT may read about their OWN restriction: the type, since when, the category label and the
-   * reason an admin chose to publish — never the internal note, who imposed it, or the overdue state.
-   * `restricted`/`mode` are about the PT AS A WHOLE; the restrictions on single contracts are listed
-   * apart (contractRestrictions), so a PT with only one paused contract is still in NORMAL mode.
+   * Điều PT được đọc về hạn chế của CHÍNH mình: loại, từ khi nào, nhãn danh mục và lý do admin chọn công bố; không bao giờ ghi chú nội bộ, ai áp dụng hay trạng thái quá hạn.
+   * `restricted`/`mode` nói về PT như một TỔNG THỂ; hạn chế trên từng hợp đồng được liệt kê riêng (contractRestrictions), nên PT chỉ có một hợp đồng bị tạm dừng vẫn ở chế độ NORMAL.
    */
   async ownStatus(ptUserId: string) {
     const rows = await prisma.ptRestriction.findMany({
@@ -1140,14 +1079,11 @@ export const ptRestrictionService = {
   },
 
   /**
-   * Single internal read for other services (gym-service's PT coaching check-in, a later phase):
-   * "is this PT restricted right now, and how". A restricted PT must not gain coaching access.
+   * Một lần đọc nội bộ duy nhất cho các service khác (check-in huấn luyện của PT ở gym-service, giai đoạn sau): "PT này hiện có bị hạn chế không, và thế nào". PT bị hạn chế không được có quyền huấn luyện.
    *
-   * Without `contractId` the answer is about the PT as a whole: `restricted`/`mayCoach` follow the ACCOUNT
-   * restriction only (a restriction on one contract must not stop the PT teaching someone else), and
-   * `restrictedContractIds` lists the contracts paused on their own. With `contractId` the answer is for
-   * coaching THAT contract: `mayCoach` is false when the account is restricted OR the contract is — which is
-   * what a check-in for a session of that contract must use. A contract that is not this PT's answers 404.
+   * Không có `contractId` thì câu trả lời về PT tổng thể: `restricted`/`mayCoach` chỉ theo hạn chế TÀI KHOẢN (hạn chế trên một hợp đồng không được chặn PT dạy người khác), và `restrictedContractIds` liệt kê các
+   * hợp đồng bị tạm dừng riêng. Có `contractId` thì câu trả lời cho việc huấn luyện hợp đồng ĐÓ: `mayCoach` false khi tài khoản bị hạn chế HOẶC hợp đồng bị hạn chế, đúng thứ check-in của một buổi thuộc hợp đồng đó phải dùng.
+   * Hợp đồng không phải của PT này trả 404.
    */
   async internalStatus(ptUserId: string, contractId?: string | null) {
     const [r, own] = await Promise.all([
@@ -1185,18 +1121,13 @@ export const ptRestrictionService = {
   // ── CONTRACT scope (owner's decision D38): restrict / lift one contract, change scope ─────────
 
   /**
-   * Restricts coaching on ONE contract. The PT keeps every other contract, can take new ones, stays
-   * discoverable and is NOT `ptSuspended`. For this contract only: the PT cannot teach, confirm, complete,
-   * reschedule or cancel it as the PT; the client cannot book on it; its not-yet-happened sessions are
-   * called off as an administrative interruption (the same FORCE_MAJEURE outcome, `cancelledBy` SYSTEM:
-   * no no-show, no quota, no money, no PT-cancel); sessions awaiting the client's confirmation or
-   * disputed are left as they are; its expiry, auto-confirm, room-close and idle-holdback clocks stop; its
-   * effective status is PAUSED_BY_ADMIN and the client may leave it without a fee. Only the PT and this
-   * contract's client are told.
+   * Hạn chế việc huấn luyện trên MỘT hợp đồng. PT giữ mọi hợp đồng khác, nhận được hợp đồng mới, vẫn tìm thấy được và KHÔNG phải `ptSuspended`. Chỉ với hợp đồng này: PT không dạy, xác nhận, hoàn thành,
+   * dời lịch hay huỷ (với tư cách PT) được; client không đặt được trên nó; các buổi chưa diễn ra bị huỷ như gián đoạn hành chính (cùng kết quả FORCE_MAJEURE, `cancelledBy` SYSTEM: không no-show,
+   * không hạn mức, không tiền, không PT huỷ); buổi đang chờ client xác nhận hay bị tranh chấp giữ nguyên; đồng hồ hết hạn, auto-confirm và đóng phòng của nó dừng; trạng thái hiệu lực là PAUSED_BY_ADMIN
+   * và client được rời không phí. Chỉ PT và client của hợp đồng này được báo.
    *
-   * Idempotent: a contract that already has an active restriction changes nothing. A banned PT answers 409
-   * PT_ALREADY_BANNED; a contract that is not ACTIVE answers 409 CONTRACT_NOT_RESTRICTABLE; a contract that is
-   * not this PT's answers 404. An ACCOUNT suspension may be active at the same time (the combined state).
+   * Idempotent: hợp đồng đã có hạn chế đang hoạt động thì không đổi gì. PT bị cấm trả 409 PT_ALREADY_BANNED; hợp đồng không ACTIVE trả 409 CONTRACT_NOT_RESTRICTABLE; hợp đồng không phải của PT này trả 404.
+   * Có thể cùng lúc có lần đình chỉ TÀI KHOẢN (trạng thái kết hợp).
    */
   async restrictContract(input: RestrictContractInput) {
     const reasonText = validateText(input.reasonText, "Lý do", 1000);
@@ -1242,8 +1173,7 @@ export const ptRestrictionService = {
         contractId: contract.id,
       });
       const cancelled = await cancelUpcomingSessionsAdministratively(tx, input.ptUserId, at, contract.id);
-      // The client is told only if this is news to them: under an active account suspension the contract was
-      // already paused (and announced). The PT always gets the contract-sized notice.
+      // Client chỉ được báo nếu đây là tin mới với họ: dưới lần đình chỉ tài khoản đang hoạt động, hợp đồng đã bị tạm dừng (và đã được thông báo). PT luôn nhận thông báo cỡ hợp đồng.
       const live = !!contract.paymentTransactionId;
       const notices = await storeContractPausedNotices(tx, contract, cancelled.length, live && !account);
       return { restriction, changed: true as const, cancelled, notices };
@@ -1283,10 +1213,8 @@ export const ptRestrictionService = {
   },
 
   /**
-   * Lifts the restriction on one contract. Idempotent (nothing active → changed:false). The contract's end
-   * date is extended by the time it was blocked that nobody has been paid back for yet (the interval rule in
-   * closeEpisode), so a lift next to an overlapping account suspension never counts a day twice. If the PT's
-   * ACCOUNT restriction is still active the contract stays paused and nobody is told it resumed.
+   * Gỡ hạn chế trên một hợp đồng. Idempotent (không có gì đang hoạt động -> changed:false). Ngày kết thúc của hợp đồng được kéo dài thêm thời gian bị chặn mà chưa ai được trả lại
+   * (quy tắc khoảng trong closeEpisode), nên một lần gỡ cạnh một lần đình chỉ tài khoản chồng nhau không bao giờ đếm một ngày hai lần. Nếu hạn chế TÀI KHOẢN của PT vẫn còn thì hợp đồng vẫn bị tạm dừng và không ai được báo là đã tiếp tục.
    */
   async liftContractRestriction(input: { ptUserId: string; contractId: string; adminId: string; reason: string; at?: Date }) {
     const reason = validateText(input.reason, "Lý do mở lại", 1000);
@@ -1341,16 +1269,12 @@ export const ptRestrictionService = {
   },
 
   /**
-   * An admin changes the SCOPE of a restriction, on the record (reason, who, when) — never automatically:
-   *   · to ACCOUNT, with `contractId`: the contract's restriction is raised into a PT-wide suspension. The
-   *     contract episode closes (SCOPE_RAISED, the time so far is given back once) and an account episode
-   *     opens at the same instant (supersedesRestrictionId points at it): the contract has no gap and no
-   *     overlap. If the PT is already suspended as a whole the contract episode is simply folded in.
-   *   · to CONTRACT, with `contractIds`: the PT's account suspension is narrowed to those contracts. The
-   *     account episode closes (SCOPE_NARROWED), one contract episode per listed contract opens at the same
-   *     instant, every other contract resumes (and is told). A permanent ban is not narrowed (409).
-   * Both are idempotent: asking for the end state that already holds changes nothing. Both write
-   * history rows (the closed episode + the opened ones) and one audit entry.
+   * Admin đổi PHẠM VI của một hạn chế, có ghi lại (lý do, ai, khi nào), không bao giờ tự động:
+   *   · lên ACCOUNT, kèm `contractId`: hạn chế của hợp đồng được nâng thành đình chỉ cả PT. Đợt hợp đồng đóng (SCOPE_RAISED, thời gian đã qua được trả lại một lần) và đợt tài khoản mở ở cùng thời điểm
+   *     (supersedesRestrictionId trỏ vào nó): hợp đồng không có khoảng hở hay chồng. Nếu PT đã bị đình chỉ tổng thể thì đợt hợp đồng chỉ được gộp vào.
+   *   · xuống CONTRACT, kèm `contractIds`: lần đình chỉ tài khoản của PT được thu hẹp vào các hợp đồng đó. Đợt tài khoản đóng (SCOPE_NARROWED), mỗi hợp đồng liệt kê mở một đợt hợp đồng ở cùng thời điểm,
+   *     mọi hợp đồng khác tiếp tục (và được báo). Lệnh cấm vĩnh viễn không thu hẹp được (409).
+   * Cả hai idempotent: yêu cầu trạng thái cuối đã đúng thì không đổi gì. Cả hai ghi các dòng lịch sử (đợt đã đóng + các đợt đã mở) và một dòng audit.
    */
   async changeScope(input: ChangeScopeInput) {
     const reason = validateText(input.reason, "Lý do", 1000);
@@ -1410,7 +1334,7 @@ async function raiseToAccount(input: ChangeScopeInput, reason: string, at: Date)
     }
     const contractEpisode = await getActiveContractRestriction(contractId, tx);
     if (!contractEpisode) {
-      // Nothing left to raise. Already suspended as a whole = the end state holds (a repeat); otherwise there was nothing to raise.
+      // Không còn gì để nâng. Đã bị đình chỉ tổng thể = trạng thái cuối đã đúng (lặp lại); nếu không thì không có gì để nâng.
       if (account) return { changed: false as const, account, contractEpisode: null, summary: null, cancelled: [] as CancelledSessionInfo[], notices: NO_NOTICES };
       throw new PtRestrictionError("Hợp đồng này không có hạn chế nào đang hoạt động", 409, NO_ACTIVE_CONTRACT_RESTRICTION);
     }
@@ -1586,7 +1510,7 @@ interface ContractNoticeFacts {
   ptUserId: string;
 }
 
-/** CONTRACT scope opened: the PT (always) and this contract's client (unless an account suspension already told them). */
+/** Phạm vi HỢP ĐỒNG đã mở: báo PT (luôn luôn) và client của hợp đồng này (trừ khi lần đình chỉ tài khoản đã báo họ). */
 async function storeContractPausedNotices(
   tx: Prisma.TransactionClient,
   contract: ContractNoticeFacts,
@@ -1660,9 +1584,8 @@ async function storeContractResumedNotices(
 // ── helpers for suspend ────────────────────────────────────────────────────────────────────
 
 /**
- * Calls off every REQUESTED / CONFIRMED session that has not finished by `at` (of one contract when
- * `contractId` is given, else all of the PT's), as an administrative interruption. Compare-and-swap on the status that was read; a pending reschedule proposal on a
- * called-off session is closed with it. Runs inside the suspend transaction.
+ * Huỷ mọi buổi REQUESTED / CONFIRMED chưa kết thúc tại `at` (của một hợp đồng nếu có `contractId`, không thì của cả PT), như một gián đoạn hành chính. Compare-and-swap trên trạng thái đã đọc;
+ * đề xuất dời lịch đang chờ của buổi bị huỷ được đóng cùng. Chạy trong transaction đình chỉ.
  */
 async function cancelUpcomingSessionsAdministratively(
   tx: Prisma.TransactionClient,
@@ -1686,8 +1609,7 @@ async function cancelUpcomingSessionsAdministratively(
       actor: "FORCE_MAJEURE",
       event: "CANCEL",
     });
-    // The shared matrix is the contract of this path: if it ever stopped being a no-penalty
-    // cancellation, refuse to apply it rather than quietly charge somebody.
+    // Ma trận chung là hợp đồng của đường này: nếu nó từng không còn là huỷ không phạt thì từ chối áp dụng thay vì lặng lẽ tính phí ai đó.
     if (
       outcome.sessionStatus !== SessionStatus.CANCELLED ||
       outcome.clientQuotaEffect !== "KEEP" ||
@@ -1747,9 +1669,8 @@ export interface ResumedContractInfo extends PausedContractInfo {
 }
 
 /**
- * ACTIVE-and-paid contracts of a PT, read on the given connection (the transaction that changed the episode).
- * `exceptContractRestricted` leaves out the ones that have their own active restriction: an account-level
- * change does not pause or resume those (they were paused, and told, by their own episode).
+ * Các hợp đồng ACTIVE-và-đã-trả của một PT, đọc trên connection được truyền (transaction đã đổi đợt). `exceptContractRestricted` bỏ các hợp đồng có hạn chế riêng đang hoạt động:
+ * thay đổi cấp tài khoản không tạm dừng hay cho chạy lại chúng (chúng bị tạm dừng, và được báo, bởi đợt riêng của chúng).
  */
 async function findLiveContracts(
   tx: Prisma.TransactionClient,
@@ -1820,8 +1741,7 @@ export function resumedPtText(contracts: number, stillPaused = 0): string {
   return stillPaused > 0 ? `${base} ${stillPaused} hợp đồng vẫn tạm dừng theo quyết định riêng của quản trị viên.` : base;
 }
 
-// CONTRACT scope: the same two notice types, worded about ONE contract. They never say or imply that the
-// PT, or anyone else's contract, is affected, never name a reason or a complainant.
+// Phạm vi HỢP ĐỒNG: cùng hai loại thông báo, viết về MỘT hợp đồng. Không bao giờ nói hay ngụ ý PT, hay hợp đồng của người khác, bị ảnh hưởng, không bao giờ nêu lý do hay người khiếu nại.
 export function contractPausedClientText(packageName: string, sessionsCalledOff: number): string {
   const sessions =
     sessionsCalledOff > 0
@@ -1864,11 +1784,8 @@ interface StoredNotices {
 const NO_NOTICES: StoredNotices = { stored: [], clients: 0, pt: false };
 
 /**
- * The suspension opened: store the notice for the PT, and for every client whose ACTIVE paid contract it
- * paused, once per contract - on `tx`, the transaction that opened the episode. Replaces the earlier
- * SESSION_CANCELLED stopgap (sent only to people with a called-off session): the paused-contract notice
- * carries the same facts - and the called-off count when there is one - so no one gets both. The
- * per-session audit rows are unchanged.
+ * Lần đình chỉ đã mở: lưu thông báo cho PT, và cho mỗi client có hợp đồng ACTIVE đã trả bị tạm dừng, mỗi hợp đồng một lần, trên `tx` là transaction đã mở đợt. Thay cho giải pháp tạm SESSION_CANCELLED trước đây
+ * (chỉ gửi cho người có buổi bị huỷ): thông báo hợp đồng bị tạm dừng mang cùng dữ kiện, kèm số buổi bị huỷ khi có, nên không ai nhận cả hai. Các dòng audit theo từng buổi không đổi.
  */
 async function storeSuspensionNotices(
   tx: Prisma.TransactionClient,
@@ -1876,7 +1793,7 @@ async function storeSuspensionNotices(
   restrictionId: string,
   paused: PausedContractInfo[],
   cancelled: CancelledSessionInfo[],
-  /** Contracts the PT's text counts as paused; defaults to the ones notified now (a raised scope also counts the one already paused). */
+  /** Các hợp đồng mà nội dung của PT tính là bị tạm dừng; mặc định là các hợp đồng được báo lần này (phạm vi được nâng cũng tính cái đã bị tạm dừng). */
   ptContractCount = paused.length,
 ): Promise<StoredNotices> {
   const out: StoredNotices = { stored: [], clients: 0, pt: false };
@@ -1910,7 +1827,7 @@ async function storeSuspensionNotices(
   return out;
 }
 
-/** The suspension was lifted: store the notice for the PT and every client whose contract is STILL ACTIVE, once per contract, on `tx`. */
+/** Lần đình chỉ đã được gỡ: lưu thông báo cho PT và mọi client có hợp đồng VẪN ACTIVE, mỗi hợp đồng một lần, trên `tx`. */
 async function storeLiftNotices(
   tx: Prisma.TransactionClient,
   ptUserId: string,

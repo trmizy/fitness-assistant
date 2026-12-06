@@ -21,9 +21,10 @@ export const referralRepository = {
     });
   },
 
-  /** P0 cluster E4 — settleReferral failed after the membership itself already activated.
-   * Distinct from PENDING (never attempted) so referral-settlement-sweep.service.ts can find
-   * exactly the rows that need a retry, not every still-genuinely-unsettled one. */
+  /**
+   * P0 cluster E4 — settleReferral lỗi sau khi chính membership đã kích hoạt. Khác PENDING (chưa từng thử) để
+   * referral-settlement-sweep.service.ts tìm đúng các dòng cần thử lại, không phải mọi dòng còn chưa chốt.
+   */
   async markFailed(membershipContractId: string) {
     return prisma.gymMembershipReferral.update({
       where: { membershipContractId },
@@ -39,10 +40,11 @@ export const referralRepository = {
     });
   },
 
-  /** P0 cluster E2 — the membership never activated, so settleReferral never ran and no
-   * commission ever moved to the referring PT. Voids the PENDING row so it does not sit
-   * looking unresolved forever (nothing will ever act on it either way — there is no sweep
-   * that retro-settles a PENDING referral, this is bookkeeping hygiene, not a money move). */
+  /**
+   * P0 cluster E2 — membership chưa từng kích hoạt, nên settleReferral chưa chạy và không hoa hồng nào chuyển cho PT
+   * giới thiệu. Vô hiệu dòng PENDING để nó không nằm đó như chưa giải quyết mãi (dù sao cũng không gì sẽ động tới nó —
+   * không có sweep nào chốt bù một referral PENDING; đây là dọn sổ sách, không phải chuyển tiền).
+   */
   async markVoided(membershipContractId: string) {
     return prisma.gymMembershipReferral.update({
       where: { membershipContractId },

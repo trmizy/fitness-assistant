@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto";
 
 /**
- * Canonical JSON for evidence hashing (DISPUTE CASE slice 1): keys sorted recursively, `undefined` dropped, Date / Prisma.Decimal
- * (anything with toJSON) turned into their JSON form first. Two payloads with the same content in a different key order, or read
- * back from a jsonb column, hash identically; that is what lets "recollect" tell a real change from a re-read.
+ * JSON chuẩn tắc để băm bằng chứng: khoá được sắp đệ quy, bỏ `undefined`, Date / Prisma.Decimal (thứ có toJSON) đổi sang dạng JSON trước. Hai payload cùng nội dung khác thứ tự khoá, hoặc đọc lại từ cột jsonb,
+ * băm ra giống nhau; nhờ vậy "thu thập lại" phân biệt được thay đổi thật với việc đọc lại.
  */
 export function canonicalize(value: unknown): unknown {
   if (value === null) return null;
@@ -32,7 +31,7 @@ export function sha256Hex(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-/** sha256 (hex) of the canonical JSON of a payload: the `contentHash` of an evidence row / statement. */
+/** sha256 (hex) của JSON chuẩn tắc của một payload: `contentHash` của một dòng bằng chứng / lời khai. */
 export function contentHashOf(payload: unknown): string {
   return sha256Hex(canonicalJson(payload));
 }

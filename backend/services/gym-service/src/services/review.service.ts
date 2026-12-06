@@ -9,20 +9,21 @@ function err(message: string, status: number, code?: string) {
   return Object.assign(new Error(message), { status, ...(code ? { code } : {}) });
 }
 
-/** N09C-03: a review comment is a short opinion, not a document (the web form shows the same cap). */
+/** N09C-03: bình luận đánh giá là một ý kiến ngắn, không phải một tài liệu (form web áp cùng giới hạn). */
 export const REVIEW_COMMENT_MAX = 1000;
 
-/** At most this many authors are looked up per request (one auth-service call each); the rest read "Hội viên". */
+/** Mỗi request tra tối đa chừng này tác giả (mỗi người một lần gọi auth-service); phần còn lại hiện "Hội viên". */
 const NAME_LOOKUP_LIMIT = 50;
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 export const reviewService = {
   /**
-   * Public list. B45: it used to return the raw rows, i.e. every reviewer's user id (clientId) to anyone who is not logged
-   * in. Now each review is { id, gymId, rating, comment, createdAt, updatedAt, reviewerName, isMine } - a short author label
-   * ("Phạm T.") and an `isMine` flag computed from the (optional) caller. `clientId` appears ONLY on the caller's own review
-   * (so apps built before this change, which compared clientId with the signed-in user, still find "their" review).
+   * Danh sách công khai. B45: trước đây trả dòng thô, tức user id (clientId) của mọi người đánh giá cho cả người chưa
+   * đăng nhập. Nay mỗi đánh giá là { id, gymId, rating, comment, createdAt, updatedAt, reviewerName, isMine } — một
+   * nhãn tác giả ngắn ("Phạm T.") và cờ `isMine` tính từ người gọi (tùy chọn). `clientId` CHỈ xuất hiện trên đánh giá
+   * của chính người gọi (để app xây trước thay đổi này, vốn so clientId với user đang đăng nhập, vẫn tìm thấy đánh giá
+   * "của họ").
    */
   async listForGym(gymId: string, viewerId?: string | null) {
     const [rows, agg] = await Promise.all([
@@ -48,8 +49,8 @@ export const reviewService = {
   },
 
   /**
-   * Create/update the caller's single review for a gym. Eligibility: the client must have at least
-   * one *paid* membership (status ACTIVE or EXPIRED) at this gym — PENDING_PAYMENT does not count.
+   * Tạo/sửa đánh giá duy nhất của người gọi cho một gym. Điều kiện: client phải có ít nhất một membership ĐÃ TRẢ
+   * (status ACTIVE hoặc EXPIRED) tại gym này — PENDING_PAYMENT không tính.
    */
   async submit(gymId: string, clientId: string, rating: number, comment?: string) {
     if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw err('Số sao phải là số nguyên từ 1 đến 5', 400, 'INVALID_RATING');
@@ -58,8 +59,8 @@ export const reviewService = {
       throw err(`Nhận xét tối đa ${REVIEW_COMMENT_MAX} ký tự`, 400, 'COMMENT_TOO_LONG');
     }
 
-    // B46: a review is written about a branch that is open to the public - APPROVED and operationally OPEN (and whose
-    // partner is not hidden). A suspended / closed / unapproved branch refuses it.
+    // B46: đánh giá chỉ viết về chi nhánh đang mở cho công chúng — APPROVED và vận hành OPEN (và partner không bị ẩn).
+    // Chi nhánh bị khóa / đóng / chưa duyệt từ chối nó.
     const gym = await prisma.gym.findUnique({ where: { id: gymId }, select: { id: true, dataOrigin: true } });
     if (!gym) throw err('Không tìm thấy phòng gym', 404, 'GYM_NOT_FOUND');
     assertNotSynthetic(gym);
@@ -79,13 +80,13 @@ export const reviewService = {
       throw err('NOT_A_MEMBER', 403);
     }
 
-    // B46: tell the caller whether this created a review (201) or edited their existing one (200).
+    // B46: báo cho caller lần gọi này tạo đánh giá mới (201) hay sửa đánh giá có sẵn (200).
     const existing = await reviewRepository.findOwn(gymId, clientId);
     const review = await reviewRepository.upsert(gymId, clientId, rating, comment?.trim() || null);
     return { review, created: !existing };
   },
 
-  /** B46: deleting a review that does not exist is a 404, not a silent 200. */
+  /** B46: xóa đánh giá không tồn tại là 404, không phải 200 lặng lẽ. */
   async remove(gymId: string, clientId: string) {
     const gym = await prisma.gym.findUnique({ where: { id: gymId }, select: { dataOrigin: true } });
     assertNotSynthetic(gym);

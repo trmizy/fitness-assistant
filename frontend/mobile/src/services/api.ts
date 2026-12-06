@@ -1,8 +1,8 @@
 import axios from "axios";
-// React Native's global fetch is an XMLHttpRequest polyfill: `response.body` is always null, so
-// an SSE stream read via `.getReader()` would silently never produce a token. expo/fetch is the
-// native-backed implementation whose Response DOES expose a real ReadableStream — the AI Coach
-// stream below is the one caller that needs it (everything else goes through axios).
+// fetch toàn cục của React Native là polyfill dựa trên XMLHttpRequest: `response.body` luôn là null,
+// nên đọc luồng SSE bằng `.getReader()` sẽ lặng lẽ không bao giờ nhận được token nào. expo/fetch là bản
+// cài native mà Response CÓ ReadableStream thật; luồng AI Coach bên dưới là nơi duy nhất cần nó
+// (mọi lệnh khác đều đi qua axios).
 import { fetch as streamingFetch } from "expo/fetch";
 import { File as FSFile, UploadType as FSUploadType } from "expo-file-system";
 import Constants from "expo-constants";
@@ -25,49 +25,45 @@ export interface PlanExplanationResponse {
   warnings: string[];
 }
 
-// An absolute URL straight to the gateway — a native app has no origin for web's relative "/api"
-// default to be same as (see config/serverUrl.ts for the full priority chain and why the /api
-// prefix is a browser-only proxy convention that must NOT be sent here).
+// URL tuyệt đối trỏ thẳng vào gateway: app native không có origin để "/api" tương đối của web có thể cùng
+// origin (xem config/serverUrl.ts về thứ tự ưu tiên đầy đủ, và vì sao tiền tố /api chỉ là quy ước proxy của
+// trình duyệt, KHÔNG được gửi từ đây).
 //
-// Unlike web, this is a `let`: saving a new address in-app cannot reload a native app the way a
-// browser reloads a page, so the live axios instances are re-pointed instead (see the
-// onServerUrlChange subscription below). Anything reading this at call time (gymPhotoUrl, the
-// streaming fetch) therefore sees the current address, not the one from app launch.
+// Khác web, đây là `let`: lưu địa chỉ mới trong app không reload được app native như trình duyệt reload trang,
+// nên các axios instance đang chạy được trỏ lại (xem onServerUrlChange bên dưới). Nơi nào đọc biến này lúc gọi
+// (gymPhotoUrl, streaming fetch) sẽ thấy địa chỉ hiện tại chứ không phải địa chỉ lúc mở app.
 export let API_URL = apiBaseUrl();
 
-// GYM_BRANCH_FORM_SPEC.md, Phase 3 — Step 5 "Photos". Public gallery, no auth. Web could return
-// a bare relative path because the browser resolves it against its own origin; an <Image source>
-// here needs a fully-qualified URL, so the gateway address is prefixed explicitly.
 /**
- * Checkout requests only (Phase 14.1). Where the gateway sends the payer afterwards is decided by
- * payment-service from the `platform` stored on the transaction — the app's own deep link
- * `fitnessassistant://client/payments/result` for mobile, the web result page otherwise — and every
- * calling service (gym, user, ai) reads that platform off `Origin: http://localhost`, the fixed
- * origin of the old Capacitor app (`detectPlatform` in each controller). This app keeps the same
- * scheme, so it identifies itself the same way instead of the backend growing a second convention.
- * Never set globally: the gateway also builds emailed links from a trusted Origin, and those must
- * stay web links.
+ * Chỉ dùng cho request checkout (Phase 14.1). Sau khi thanh toán, payment-service quyết định đưa người trả tiền
+ * về đâu dựa trên `platform` lưu trong transaction: deep link của app `fitnessassistant://client/payments/result`
+ * cho mobile, trang kết quả web cho các trường hợp còn lại. Mọi service gọi sang (gym, user, ai) suy ra platform
+ * từ `Origin: http://localhost` (`detectPlatform` trong từng controller), là origin cố định mà app Capacitor cũ
+ * từng dùng. App Expo này giữ nguyên quy ước đó, tự nhận diện theo cùng cách thay vì để backend thêm quy ước thứ hai.
+ * Không được gắn toàn cục: gateway còn dựng link gửi email từ Origin tin cậy, và các link đó phải vẫn là link web.
  */
 export const MOBILE_CHECKOUT = { headers: { Origin: "http://localhost" } } as const;
 
+// GYM_BRANCH_FORM_SPEC.md, Phase 3, bước 5 "Photos". Thư viện ảnh công khai, không cần auth. Web trả được
+// đường dẫn tương đối vì trình duyệt tự ghép với origin của nó; <Image source> ở đây cần URL đầy đủ nên
+// địa chỉ gateway được ghép vào tường minh.
 export function gymPhotoUrl(fileName: string, url?: string | null): string {
   return absolutePhotoUrl(url) ?? `${API_URL}/uploads/gym-photos/${fileName}`;
 }
 
 /**
- * The `url` gym-service puts on every photo (`resolvePhotoUrl`) is a signed S3 link for new photos
- * but a bare `/uploads/gym-photos/<file>` path for disk-stored ones. A browser resolves that path
- * against the page; an `<Image>` here cannot, so a relative one is joined to the server URL.
+ * `url` mà gym-service gắn cho mỗi ảnh (`resolvePhotoUrl`) là link S3 đã ký với ảnh mới, nhưng là đường dẫn
+ * trần `/uploads/gym-photos/<file>` với ảnh lưu trên đĩa. Trình duyệt ghép đường dẫn đó với trang hiện tại;
+ * `<Image>` ở đây không làm được, nên đường dẫn tương đối được nối với URL server.
  */
 export function absolutePhotoUrl(url: string | null | undefined): string | null {
   if (!url) return null;
   return /^[a-z][a-z0-9+.-]*:/i.test(url) ? url : `${API_URL}${url.startsWith("/") ? "" : "/"}${url}`;
 }
 
-// Exported so a screen can make an ad-hoc call without a dedicated service method — but always
-// through THIS instance. Its request interceptor is what attaches the token; reaching for a bare
-// `axios` import instead skips it and silently sends every request unauthenticated, which is
-// exactly what put two admin screens into a permanent "failed to load" state on web.
+// Export để màn hình gọi tạm một request không cần method riêng, nhưng luôn phải qua instance NÀY. Request
+// interceptor của nó mới là nơi gắn token; dùng `axios` trần thì bỏ qua và mọi request đi mà không xác thực,
+// đúng là lỗi từng làm hai màn admin trên web kẹt vĩnh viễn ở trạng thái "failed to load".
 // eslint-disable-next-line import/no-named-as-default-member -- axios.create() is axios's documented API
 export const api = axios.create({
   baseURL: API_URL,
@@ -76,13 +72,12 @@ export const api = axios.create({
 });
 
 /**
- * What every upload call takes in place of web's `File`.
+ * Thứ mọi hàm upload nhận thay cho `File` của web.
  *
- * RN has no `File`/`Blob` to hand to FormData; its FormData instead accepts this shape directly
- * and the native networking layer streams the file off disk. `uri` is whatever the picker gave
- * back (`expo-image-picker`, `expo-camera`, `expo-document-picker` — see
- * MOBILE_PLATFORM_ADAPTERS.md §1/§2); `name` and `type` are what the backend's multer sees, so
- * they must be real (a missing `type` makes the server reject an otherwise valid image).
+ * RN không có `File`/`Blob` để đưa vào FormData; FormData của RN nhận thẳng object dạng này và tầng
+ * mạng native đọc file từ đĩa để gửi. `uri` là giá trị picker trả về (`expo-image-picker`, `expo-camera`,
+ * `expo-document-picker`, xem MOBILE_PLATFORM_ADAPTERS.md §1/§2); `name` và `type` là thứ multer của backend
+ * nhìn thấy nên phải đúng thật (thiếu `type` thì server từ chối cả ảnh hợp lệ).
  */
 export type UploadFile = {
   uri: string;
@@ -90,20 +85,21 @@ export type UploadFile = {
   type: string;
 };
 
-/** RN's FormData accepts the descriptor object itself; the cast is only to satisfy the DOM-shaped
- *  FormData typings TypeScript resolves here. */
+/** FormData của RN nhận chính object mô tả file; phép ép kiểu chỉ để thoả typing FormData kiểu DOM
+ *  mà TypeScript đang dùng ở đây. */
 function appendUpload(formData: FormData, field: string, file: UploadFile): void {
   formData.append(field, file as unknown as Blob);
 }
 
+// Các cờ nội bộ gắn vào config của request: `_sessionGeneration` là phiên đã gửi request (để huỷ kết quả nếu đã
+// đổi phiên), `_retry` bảo đảm chỉ thử lại một lần sau khi refresh token.
 type RetriableRequestConfig = {
   _sessionGeneration?: number;
   _retry?: boolean;
   /**
-   * Set by the startup/session-restore path (services/session.ts), which owns its own
-   * "give up and show the login screen" decision. Without it, a 401 during bootstrap would
-   * trigger the interceptor's own hard redirect and reload the whole app mid-restore —
-   * exactly the login-screen flash this flow exists to prevent.
+   * Do luồng khởi động/khôi phục phiên (services/session.ts) đặt, vì nó tự quyết định "bỏ cuộc và hiện màn
+   * đăng nhập". Thiếu cờ này, một lỗi 401 lúc bootstrap sẽ kích hoạt redirect cứng của interceptor và làm app
+   * chuyển màn giữa chừng khi đang khôi phục, đúng cái chớp màn đăng nhập mà luồng này sinh ra để tránh.
    */
   _skipAuthRedirect?: boolean;
   headers?: Record<string, string>;
@@ -163,20 +159,21 @@ const refreshClient = axios.create({
   timeout: 10000,
 });
 
-// Web reloaded the whole page when the server address changed, which re-ran this module. A
-// native app cannot, so re-point everything that captured the old address instead. Registered
-// once at module load; fires only when the in-app server setting is actually saved.
+// Web reload cả trang khi đổi địa chỉ server, nên module này chạy lại. App native không làm vậy được,
+// nên trỏ lại mọi thứ đã giữ địa chỉ cũ. Đăng ký một lần lúc load module; chỉ chạy khi cài đặt
+// server trong app thực sự được lưu.
 onServerUrlChange((nextBaseUrl) => {
   API_URL = nextBaseUrl;
   api.defaults.baseURL = nextBaseUrl;
   refreshClient.defaults.baseURL = nextBaseUrl;
 });
 
-/** Shared across the app: concurrent 401s and the startup path all funnel through this one
- *  in-flight refresh instead of each firing their own /auth/refresh. */
+/** Dùng chung toàn app: các lỗi 401 đồng thời và luồng khởi động đều dồn vào một lần refresh đang chạy
+ *  này, thay vì mỗi nơi tự gọi /auth/refresh. */
 export const refreshOnce = makeRefreshOnce(refreshAccessToken, sessionGuard.current);
 
-/** Clears only the session keys — theme, language and other preferences survive. */
+/** Chỉ xoá các khoá của phiên (token, user); theme, ngôn ngữ và các tuỳ chọn khác được giữ.
+ *  Bắt đầu một generation mới để tác vụ của phiên cũ không ghi lại token sau khi đã xoá. */
 export async function clearStoredSession(expected = sessionGuard.current()): Promise<void> {
   sessionGuard.assertCurrent(expected);
   const generation = sessionGuard.begin();
@@ -190,19 +187,19 @@ export async function clearStoredSession(expected = sessionGuard.current()): Pro
 
 async function clearSessionAndRedirectToLogin(expected: number) {
   await clearStoredSession(expected);
-  // Emit rather than navigating from here: this module is outside the React tree. AppContext
-  // listens and navigates with expo-router instead (see services/sessionEvents.ts).
+  // Phát sự kiện thay vì điều hướng tại đây vì module này nằm ngoài cây React. AppContext lắng nghe, xoá trạng
+  // thái đăng nhập và cache; các guard RequireRole thấy `isAuthenticated` thành false sẽ redirect về /login
+  // (xem services/sessionEvents.ts).
   emitSessionExpired();
 }
 
 /**
- * Thrown when /auth/refresh could not be reached or answered with a server error —
- * i.e. we do NOT know whether the session is still valid.
+ * Ném ra khi không gọi được /auth/refresh hoặc server trả lỗi phía server, tức là ta KHÔNG biết phiên còn
+ * hợp lệ hay không.
  *
- * This is deliberately distinct from `refreshAccessToken` returning null, which means the
- * server actively rejected the refresh token. Collapsing the two (the old behaviour: catch
- * everything, return null) meant a dropped connection or a backend hiccup was indistinguishable
- * from a revoked session, and logged the user out over a bad network.
+ * Cố ý khác với việc `refreshAccessToken` trả null, nghĩa là server chủ động từ chối refresh token. Gộp hai
+ * trường hợp (cách cũ: bắt mọi lỗi rồi trả null) khiến mất mạng hoặc backend trục trặc không phân biệt được
+ * với phiên đã bị thu hồi, và người dùng bị đăng xuất vì mạng yếu.
  */
 export class RefreshUnavailableError extends Error {
   constructor(cause?: unknown) {
@@ -240,16 +237,16 @@ export async function refreshAccessToken(): Promise<string | null> {
       if (await readRefreshToken() !== refreshToken) throw new SessionChangedError();
     });
     const status = (err as { response?: { status?: number } })?.response?.status;
-    // Only authentication refusals revoke a session; 408/429 and malformed
-    // responses must not erase valid credentials.
+    // Chỉ việc từ chối xác thực mới thu hồi phiên; 408/429 và response sai định dạng
+    // không được xoá thông tin đăng nhập còn hợp lệ.
     if (status === 401 || status === 403) {
-      // A newer login on another phone signed this one out: remember why so the login screen can say so.
+      // Một lần đăng nhập mới trên thiết bị khác đã đăng xuất phiên này: ghi lại lý do để màn đăng nhập báo cho người dùng.
       if ((err as { response?: { data?: { code?: string } } })?.response?.data?.code === SESSION_REPLACED_CODE) {
         setSessionNotice(SESSION_REPLACED_NOTICE);
       }
       return null;
     }
-    // No response, or the server failed on its own account: we simply don't know.
+    // Không có response, hoặc server tự lỗi: không có cơ sở để kết luận phiên còn hay mất.
     throw new RefreshUnavailableError(err);
   }
 }
@@ -258,11 +255,10 @@ api.interceptors.request.use(async (config) => {
   const request = config as typeof config & RetriableRequestConfig;
   if (request._sessionGeneration !== undefined) sessionGuard.assertCurrent(request._sessionGeneration);
   request._sessionGeneration = sessionGuard.current();
-  // U2: X-Gymini-Client on every gateway request (measurement only; see services/clientHeader.ts).
+  // U2: gắn X-Gymini-Client vào mọi request tới gateway (chỉ để đo, xem services/clientHeader.ts).
   for (const [name, value] of Object.entries(currentClientHeaders())) config.headers[name] = value;
-  // Vòng 4 / Phase D3 — was `await Preferences.get({ key: "accessToken" })` here: a
-  // native-bridge round-trip on EVERY single request. tokenStore is kept in sync with
-  // storage on every write (see tokenStore.ts's doc comment) — reading it is synchronous.
+  // Đọc token từ tokenStore (đồng bộ) thay vì `await Preferences.get(...)`, vốn là một lượt qua native bridge
+  // cho MỌI request. tokenStore được giữ khớp với storage ở mọi chỗ ghi (xem comment trong tokenStore.ts).
   const token = tokenStore.get();
   if (hasUsableToken(token)) {
     config.headers.Authorization = `Bearer ${token}`;
@@ -285,19 +281,18 @@ api.interceptors.response.use(
     const status = error?.response?.status;
     const requestUrl = originalRequest.url || "";
 
-    // /auth/logout is deliberately NOT in this list: it is called with an already-dead
-    // session on purpose, and must never trigger a refresh-and-retry loop.
+    // Các endpoint auth không được refresh-và-thử-lại khi gặp 401. /auth/logout cũng nằm trong danh sách này:
+    // nó được gọi cả khi phiên đã chết, và không bao giờ được kích hoạt vòng lặp refresh.
     const isAuthEndpoint =
       requestUrl.includes("/auth/login") ||
       requestUrl.includes("/auth/register") ||
       requestUrl.includes("/auth/refresh") ||
       requestUrl.includes("/auth/logout");
 
-    // Any 401 from a non-auth endpoint is worth ONE refresh attempt. This used to also
-    // require an error code of "UNAUTHORIZED" or a /token|unauthorized/i match on the
-    // server's message — which silently disabled the whole refresh mechanism whenever a
-    // service worded its 401 differently. The retry is already bounded by _retry, and a
-    // refresh that isn't needed simply succeeds and costs one request.
+    // Mọi lỗi 401 từ endpoint không phải auth đều đáng được thử refresh MỘT lần. Trước đây còn đòi mã lỗi
+    // "UNAUTHORIZED" hoặc message khớp /token|unauthorized/i, khiến cơ chế refresh bị vô hiệu lặng lẽ mỗi khi
+    // một service diễn đạt 401 theo cách khác. Số lần thử đã bị chặn bởi _retry, và refresh không cần thiết
+    // chỉ thành công và tốn thêm một request.
     if (status === 401 && !isAuthEndpoint && !originalRequest._retry) {
       originalRequest._retry = true;
 
@@ -305,9 +300,9 @@ api.interceptors.response.use(
       try {
         newToken = await refreshOnce();
       } catch (refreshErr) {
-        // RefreshUnavailableError: we could not reach /auth/refresh, so we do NOT know the
-        // session is dead. Fail this one request and leave the stored session intact —
-        // destroying it here would log the user out over a flaky connection.
+        // RefreshUnavailableError: không gọi được /auth/refresh nên KHÔNG biết phiên đã chết hay chưa.
+        // Chỉ cho request này thất bại và giữ nguyên phiên đã lưu; xoá ở đây sẽ đăng xuất người dùng
+        // chỉ vì kết nối chập chờn.
         if (refreshErr instanceof RefreshUnavailableError || refreshErr instanceof SessionChangedError) {
           return Promise.reject(refreshErr);
         }
@@ -321,8 +316,8 @@ api.interceptors.response.use(
         return api(originalRequest);
       }
 
-      // Refresh genuinely failed — the session is over. The bootstrap path opts out of the
-      // redirect because it renders the login screen itself, without reloading the app.
+      // Refresh thực sự thất bại: phiên đã hết. Luồng bootstrap tắt redirect này vì nó tự hiện
+      // màn đăng nhập mà không phải reload app.
       if (!originalRequest._skipAuthRedirect) {
         await clearSessionAndRedirectToLogin(generation);
       }
@@ -336,7 +331,8 @@ export const authService = {
   login: async (email: string, password: string) => {
     let generation = sessionGuard.begin();
     const { data } = await api.post("/auth/login", { email, password });
-    // Store tokens directly from auth service response
+    // Lưu token lấy thẳng từ response của auth service. begin() hai lần: lần đầu huỷ kết quả của phiên cũ
+    // đang chạy dở, lần hai đánh dấu phiên mới trước khi ghi token.
     if (data.accessToken) {
       sessionGuard.assertCurrent(generation);
       generation = sessionGuard.begin();
@@ -387,27 +383,26 @@ export const authService = {
 
   logout: async () => {
     const generation = sessionGuard.begin();
-    // Revoke the refresh token server-side FIRST. Clearing local storage alone left the
-    // refresh token valid in the database, so a copy of it kept working after "logging out".
-    // Best-effort by design: a network failure here must not trap the user in a session they
-    // asked to end, so we always fall through to clearing locally either way.
+    // Thu hồi refresh token ở server TRƯỚC. Chỉ xoá storage cục bộ thì refresh token vẫn còn hiệu lực trong
+    // database, một bản sao của nó vẫn dùng được sau khi "đăng xuất". Cố ý làm theo kiểu best-effort: lỗi mạng
+    // ở đây không được giữ người dùng kẹt trong phiên họ đã muốn kết thúc, nên luôn đi tiếp xoá cục bộ.
     try {
       const refreshToken = await sessionGuard.run(generation, readRefreshToken);
       if (hasUsableToken(refreshToken)) {
         await api.post("/auth/logout", { refreshToken });
       }
     } catch {
-      // Ignored on purpose — see above.
+      // Bỏ qua có chủ đích, xem ở trên.
     }
 
-    // Only clear session keys — keep theme, language and other non-session preferences.
+    // Chỉ xoá khoá của phiên; giữ theme, ngôn ngữ và các tuỳ chọn khác.
     await clearStoredSession(generation);
-    // Same reasoning as clearSessionAndRedirectToLogin: router navigation, not a reload.
+    // Cùng lý do với clearSessionAndRedirectToLogin: chỉ phát sự kiện, việc về màn đăng nhập do guard làm, không reload.
     emitSessionExpired();
   },
 
-  // Settings Center → Account. Backend (`PATCH /auth/me`) only accepts
-  // firstName/lastName — no email/phone change exists (verified, see
+  // Settings Center, mục Account. Backend (`PATCH /auth/me`) chỉ nhận firstName/lastName,
+  // không có thao tác đổi email/số điện thoại (đã kiểm chứng, xem
   // docs/features/PRODUCT_COMPLETENESS_IMPACT_ANALYSIS.md §6/§11).
   updateMe: async (updates: { firstName?: string; lastName?: string }) => {
     const { data } = await api.patch("/auth/me", updates);
@@ -422,7 +417,7 @@ export const authService = {
     return data;
   },
 
-  /** GAP-5 — a new code for a sign-up still waiting on email verification. */
+  /** GAP-5: gửi mã mới cho lượt đăng ký đang chờ xác minh email. */
   resendRegistrationOtp: async (email: string) => {
     const { data } = await api.post("/auth/register/resend", { email });
     return data as {
@@ -434,8 +429,8 @@ export const authService = {
   },
 
   /**
-   * GAP-4 — self-service password reset. Resolves with the same message whether or not the email
-   * has an account (the server never reveals which); the emailed link opens the web reset page.
+   * GAP-4: tự đặt lại mật khẩu. Trả về cùng một thông báo dù email có tài khoản hay không (server không
+   * tiết lộ điều đó); link trong email mở trang đặt lại mật khẩu trên web.
    */
   requestPasswordReset: async (email: string) => {
     const { data } = await api.post("/auth/password-reset/request", { email });
@@ -469,8 +464,8 @@ export const profileService = {
     return data;
   },
 
-  // Same presign → confirm flow as web (required on AWS, where the multipart route is disabled),
-  // falling back to multipart on a backend without an upload bucket (local dev).
+  // Cùng luồng presign -> confirm như web (bắt buộc trên AWS, nơi route multipart bị tắt),
+  // và lùi về multipart khi backend không có upload bucket (môi trường dev local).
   uploadPhoto: async (file: UploadFile) =>
     (await uploadViaPresignOrLegacy(file, {
       presign: "/profile/me/photo/presign",
@@ -490,8 +485,8 @@ export const profileService = {
   },
 
   /**
-   * Location-aware cursor search (D0b-2). GPS, when the user chose it, travels ONLY in this POST body (rounded to
-   * 3 decimals by discoverySearch.buildPtSearchBody) — never in the URL — and is not logged or stored.
+   * Tìm PT theo vị trí, phân trang bằng cursor (D0b-2). GPS, nếu người dùng chọn dùng, chỉ đi trong body POST này
+   * (làm tròn 3 chữ số thập phân bởi discoverySearch.buildPtSearchBody), không bao giờ nằm trên URL, và không bị log hay lưu.
    */
   searchPTs: async (body: Record<string, any>) => {
     const { data } = await api.post("/profile/pts/search", body);
@@ -503,18 +498,16 @@ export const profileService = {
     };
   },
 
-  /** One PT's public profile (D1): the full discovery fields (ptApplication, availableSlotsNext28Days, trainingLocations,
-   *  avgRating) plus recentReviews and ratingDistribution. A PT with no package on sale still answers 200; a hidden PT 404. */
+  /** Hồ sơ công khai của một PT (D1): đủ các trường khám phá (ptApplication, availableSlotsNext28Days, trainingLocations,
+   *  avgRating) cùng recentReviews và ratingDistribution. PT chưa có gói nào đang bán vẫn trả 200; PT bị ẩn trả 404. */
   getPTDetail: async (ptUserId: string, region?: { areaProvince?: number; areaWard?: number }) => {
     const { data } = await api.get(`/profile/pts/${ptUserId}`, region?.areaProvince ? { params: region } : undefined);
     return data;
   },
 
-  // Settings Center → Privacy & Data. This deletes ONLY the UserProfile
-  // row (+ a fire-and-forget AI-conversation cascade) — it does NOT delete
-  // the login account, workouts/programs, contracts, payments, or chat
-  // history (verified, see impact analysis §11). The UI must label this
-  // accurately as "xoá dữ liệu hồ sơ", never "xoá tài khoản".
+  // Settings Center, mục Privacy & Data. Chỉ xoá dòng UserProfile (kèm một cascade xoá hội thoại AI chạy nền,
+  // không chờ kết quả); KHÔNG xoá tài khoản đăng nhập, bài tập/chương trình, hợp đồng, thanh toán hay lịch sử chat
+  // (đã kiểm chứng, xem impact analysis §11). UI phải ghi đúng là "xoá dữ liệu hồ sơ", không phải "xoá tài khoản".
   deleteProfileData: async () => {
     const { data } = await api.delete("/profile/me");
     return data;
@@ -608,11 +601,11 @@ export const inbodyService = {
   },
 
   getLatest: async () => {
-    const { data } = await api.get("/inbody/latest"); // We need to add /latest to backend too or just use history[0]
+    const { data } = await api.get("/inbody/latest"); // TODO cũ: cần chắc backend có /latest, hoặc dùng history[0]
     return data;
   },
 
-  /** "Giải thích thể trạng" — same endpoint and contract as the web InBodyExplanationCard. */
+  /** "Giải thích thể trạng": cùng endpoint và hợp đồng dữ liệu với InBodyExplanationCard trên web. */
   interpret: async (entryId?: string) => {
     const { data } = await api.post("/ai/inbody/interpret", entryId ? { entryId } : {}, { timeout: 35000 });
     return (data?.data ?? data) as {
@@ -644,7 +637,7 @@ export const inbodyService = {
     appendUpload(formData, "image", file);
     const { data } = await api.post("/inbody/upload", formData, {
       headers: { "Content-Type": "multipart/form-data" },
-      // OCR can take longer than normal API calls on larger or low-quality images.
+      // Quét OCR có thể lâu hơn lệnh API thường với ảnh lớn hoặc chất lượng thấp.
       timeout: 180000,
     });
     return data;
@@ -654,11 +647,9 @@ export const inbodyService = {
 export interface WorkoutSessionPr {
   exerciseId: string;
   exerciseName: string;
-  // "WEIGHT_E1RM" (existing) — weighted exercises, beaten by estimated 1RM.
-  // "REPS" (new) — bodyweight exercises (no added load), beaten by rep count
-  // alone since there's no weight to compute an e1RM from. Older API
-  // responses (pre-migration) omit this field entirely — treat missing as
-  // "WEIGHT_E1RM" for backward compatibility.
+  // "WEIGHT_E1RM": bài có tạ, phá kỷ lục khi e1RM ước tính cao hơn.
+  // "REPS": bài bodyweight (không thêm tải), chỉ so số rep vì không có tạ để tính e1RM.
+  // Response API cũ (trước migration) không có trường này; thiếu thì coi là "WEIGHT_E1RM" để tương thích ngược.
   prType?: "WEIGHT_E1RM" | "REPS";
   weightKg: number | null;
   reps: number | null;
@@ -3390,9 +3381,8 @@ function extractCurrentPlans(payload: unknown): WorkoutPlanRecord[] {
 function extractPlanRecord(payload: unknown): WorkoutPlanRecord {
   const unwrapped = unwrapApiPayload<unknown>(payload);
 
-  // Double cast because isRecord only proves "some object", which TypeScript will not narrow
-  // straight to WorkoutPlanRecord under `strict`. The shape is the server's to guarantee here —
-  // web has no tsconfig at all, so this latent cast only started being checked on this side.
+  // Ép kiểu hai bước vì isRecord chỉ chứng minh "là một object", TypeScript không thu hẹp thẳng về
+  // WorkoutPlanRecord khi bật `strict`. Hình dạng dữ liệu do server bảo đảm ở đây.
   if (isRecord(unwrapped) && isRecord(unwrapped.plan)) {
     return unwrapped.plan as unknown as WorkoutPlanRecord;
   }
@@ -3504,7 +3494,7 @@ function extractLlmHealth(payload: unknown): LlmHealthStatus {
   };
 }
 
-/** A fresh Idempotency-Key (accepted charset/length: [A-Za-z0-9._:-]{8,128}). */
+/** Idempotency-Key mới (server nhận ký tự và độ dài: [A-Za-z0-9._:-]{8,128}). */
 export const newIdempotencyKey = (): string => `m-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}${Math.random().toString(36).slice(2, 8)}`;
 
 export const planService = {
@@ -3522,7 +3512,7 @@ export const planService = {
     daysPerWeek: number;
     exercisesPerDay?: number;
     contractId?: string;
-    // Accepted by ai-service's generateWorkoutPlanSchema (plan.schemas.ts); web sends them too.
+    // ai-service nhận các trường này trong generateWorkoutPlanSchema (plan.schemas.ts); web cũng gửi chúng.
     trainingLocation?: "HOME" | "GYM";
     equipmentPreference?: "MACHINE_ONLY" | "MIXED_GYM";
   }): Promise<PlanJobResponse> => {
@@ -3681,12 +3671,12 @@ export const planService = {
     if (typeof options?.expectedVersion === "number") {
       body.expectedVersion = options.expectedVersion;
     }
-    // One key per business action: a retry of the SAME action after a timeout is answered from the original operation instead of being run twice.
+    // Mỗi thao tác nghiệp vụ một key: thử lại CÙNG thao tác sau khi timeout sẽ nhận kết quả của lần đầu thay vì chạy hai lần.
     const { data } = await api.post("/plans/adjust", body, options?.idempotencyKey ? { headers: { "Idempotency-Key": options.idempotencyKey } } : undefined);
     return extractPlanJobResponse(data);
   },
 
-  /** Undo an AI adjustment. An in-place revision restores the previous content into the SAME plan (version still goes up); a legacy adjustment returns the restored plan's id. */
+  /** Hoàn tác một lần AI điều chỉnh plan. Revision tại chỗ khôi phục nội dung cũ vào CHÍNH plan đó (version vẫn tăng); điều chỉnh kiểu cũ trả về id của plan được khôi phục. */
   revertPlanAdjustment: async (planId: string): Promise<{ planId: string; version?: number }> => {
     const { data } = await api.post(`/plans/${planId}/revert`);
     const unwrapped = unwrapApiPayload<unknown>(data);
@@ -3834,11 +3824,11 @@ export const coachService = {
       "/ai/ask",
       { question: message, ...(sessionId ? { sessionId } : {}) },
       {
-        // AI generation can take longer than standard API calls.
+        // Sinh câu trả lời AI có thể lâu hơn các lệnh API thường.
         timeout: 120000,
       },
     );
-    // AI service wraps responses in {success, data}; unwrap to get answer at top level.
+    // AI service bọc response trong {success, data}; bóc ra để lấy câu trả lời ở cấp trên cùng.
     return data?.data ?? data;
   },
 
@@ -3879,6 +3869,9 @@ export const coachService = {
     },
     sessionId?: string,
   ): () => void {
+    // Luồng SSE của AI Coach, dùng expo/fetch (axios không đọc được stream). Trả về hàm huỷ. Mọi callback bị
+    // bọc bằng isCurrent(): nếu người dùng đã đổi phiên (đăng xuất/đổi tài khoản) hoặc đã huỷ thì không còn
+    // callback nào chạy, nên chữ trả lời của tài khoản cũ không hiện sang tài khoản mới.
     const generation = sessionGuard.current();
     let cancelled = false;
     const isCurrent = () => !cancelled && sessionGuard.current() === generation;
@@ -3918,8 +3911,8 @@ export const coachService = {
             signal: controller.signal,
           });
 
-        // Vòng 4 / Phase D3 — raw fetch() bypasses the axios interceptor above (needs a
-        // streaming response body), so it used to do its own Preferences.get round-trip here.
+        // fetch() thô không đi qua interceptor của axios (cần body dạng stream) nên token được gắn tay ở đây,
+        // đọc đồng bộ từ tokenStore. Gặp 401 thì refresh một lần (dùng chung refreshOnce) rồi gửi lại.
         let response = await sendStreamRequest(tokenStore.get());
         sessionGuard.assertCurrent(generation);
         if (controller.signal.aborted) return;
@@ -3990,12 +3983,12 @@ export const coachService = {
                 );
               }
             } catch {
-              // Ignore malformed SSE lines.
+              // Bỏ qua dòng SSE sai định dạng.
             }
           }
         }
 
-        // Stream ended without a final event: connection was dropped unexpectedly.
+        // Luồng kết thúc mà không có sự kiện cuối (done/error): kết nối bị đứt bất ngờ.
         if (!receivedFinalEvent) {
           callbacks.onError("Connection lost. Please try again.");
         }
@@ -4208,9 +4201,8 @@ export const adminService = {
     return data;
   },
 
-  // Exceptional gym-membership refund (money-flow §2.4) — gym violation/closure/transaction
-  // error only. Route has existed since the money-flow redesign with no caller anywhere in
-  // the admin UI.
+  // Hoàn tiền ngoại lệ cho gói phòng gym (money-flow §2.4): chỉ khi gym vi phạm/đóng cửa/giao dịch lỗi.
+  // Route có từ khi thiết kế lại money-flow nhưng trước đây chưa có UI admin nào gọi.
   refundGymMembership: async (
     membershipId: string,
     reason: "GYM_VIOLATION_SUSPENDED" | "GYM_CLOSED" | "TRANSACTION_ERROR",
@@ -4459,9 +4451,8 @@ export const adminService = {
     const { data } = await api.post(`/admin/gyms/${gymId}/request-changes`, payload);
     return data?.data ?? data;
   },
-  // GYM_BRANCH_FORM_SPEC.md, Phase 4 — the SEPARATE by-category "Request Changes" for a
-  // branch's first-time PENDING_REVIEW wizard submission (sends it back to DRAFT). Distinct
-  // from requestGymChanges above, which is name/address only and never changes status.
+  // GYM_BRANCH_FORM_SPEC.md, Phase 4: "Request Changes" RIÊNG theo hạng mục cho lần nộp wizard đầu tiên của chi
+  // nhánh (PENDING_REVIEW), đưa nó về DRAFT. Khác requestGymChanges ở trên, chỉ sửa tên/địa chỉ và không đổi status.
   requestBranchChanges: async (gymId: string, issues: { category: import('../types').BranchReviewCategory; message: string }[]) => {
     const { data } = await api.post(`/admin/gyms/${gymId}/branch-review-issues`, { issues });
     return data?.data ?? data;
@@ -4471,9 +4462,8 @@ export const adminService = {
     return data?.data ?? data;
   },
 
-  // GYM_BRANCH_FORM_SPEC.md, Phase 6 — admin review workspace: the wizard collects opening
-  // hours/facilities/photos/verification documents a bare gym row doesn't carry (facilities
-  // does — it's a plain column already on GET /admin/gyms's rows).
+  // GYM_BRANCH_FORM_SPEC.md, Phase 6: workspace duyệt của admin. Wizard thu thập giờ mở cửa/tiện nghi/ảnh/giấy tờ
+  // xác minh mà một dòng gym thô không mang (riêng facilities thì có, là cột thường trên các dòng của GET /admin/gyms).
   getGymHoursForAdmin: async (gymId: string): Promise<import('../types').GymOperatingHoursDay[]> => {
     const { data } = await api.get(`/admin/gyms/${gymId}/hours`);
     return data?.data ?? data;
@@ -4702,8 +4692,8 @@ export const nutritionService = {
     const { data } = await api.post("/nutrition", log);
     return data;
   },
-  // 14B.3 — PATCH, the only method fitness-service routes for `/nutrition/:id`. Web (and this copy
-  // until now) sent PUT, which 404s ("Cannot PUT"), so editing a log has never worked on web.
+  // 14B.3: dùng PATCH, là method duy nhất fitness-service định tuyến cho `/nutrition/:id`. Web (và bản copy này
+  // trước đó) gửi PUT, bị 404 ("Cannot PUT"), nên sửa log chưa từng hoạt động trên web.
   updateLog: async (id: string, log: any) => {
     const { data } = await api.patch(`/nutrition/${id}`, log);
     return data;
@@ -4851,9 +4841,8 @@ export const nutritionService = {
     waterMl?: number;
     goalMode?: "RECOMMENDED" | "CUSTOM";
   }) => {
-    // Response shape changed to { goal, planConsistency } — planConsistency
-    // lets the UI immediately show a "your plan may no longer match" banner
-    // right after saving, instead of only finding out on next page load.
+    // Response có dạng { goal, planConsistency }: planConsistency cho UI hiện ngay banner "kế hoạch có thể không còn
+    // khớp" sau khi lưu, thay vì chỉ biết ở lần tải trang sau.
     const { data } = await api.put("/nutrition/goals", goal);
     return data as { goal: any; planConsistency: NutritionGoalPlanConsistency };
   },
@@ -4969,17 +4958,14 @@ export interface PTServicePackage {
 
 export const ptServicePackageService = {
   getPackagesForPT: async (ptUserId: string) => {
-    // Backend responds { packages: [...] } — the caller (PTDiscoveryPage) has always
-    // expected a bare array (`packagesData?.length`, `packagesData.map(...)`), so every
-    // PT's package list silently rendered as empty ("Liên hệ huấn luyện viên để biết chi
-    // tiết giá.") regardless of how many real packages existed. Real bug, found live
-    // while testing the PT-hiring flow — unwrap here to match what callers actually use.
+    // Backend trả { packages: [...] } nhưng nơi gọi (PTDiscoveryPage) luôn mong một mảng trần, nên danh sách gói của
+    // mọi PT từng hiển thị rỗng ("Liên hệ huấn luyện viên để biết chi tiết giá.") dù có bao nhiêu gói thật. Lỗi thật,
+    // phát hiện khi test luồng thuê PT; bóc ra ở đây cho khớp thứ nơi gọi dùng.
     const { data } = await api.get(`/profile/pts/${ptUserId}/service-packages`);
     return data.packages ?? [];
   },
-  // The PT's own view — everything including archived. Route existed on the backend
-  // (controller + service) with no route declaration wired to it, so every call here used
-  // to 404; the UI instead showed static placeholder packages that were never real.
+  // Góc nhìn của chính PT: gồm cả gói đã lưu trữ. Route có ở backend (controller + service) nhưng chưa được khai báo
+  // route nào trỏ tới, nên mọi lệnh gọi từng bị 404; UI khi đó hiện gói mẫu tĩnh không có thật.
   getMyPackages: async (): Promise<{ packages: PTServicePackage[] }> => {
     const { data } = await api.get("/profile/me/service-packages");
     return data;
@@ -5012,7 +4998,7 @@ export const ptServicePackageService = {
     const { data } = await api.patch(`/profile/me/service-packages/${id}`, payload);
     return data;
   },
-  // Soft-archive — the backend never hard-deletes a package (signed contracts reference it).
+  // Lưu trữ mềm: backend không bao giờ xoá cứng gói (hợp đồng đã ký tham chiếu tới nó).
   archivePackage: async (id: string): Promise<{ archived: boolean; hasActiveContracts: boolean }> => {
     const { data } = await api.delete(`/profile/me/service-packages/${id}`);
     return data;
@@ -5022,26 +5008,26 @@ export const ptServicePackageService = {
 export type TerminateContractReason = "CLIENT_CANCELLED" | "PT_CANCELLED" | "PT_REPEATED_NO_SHOW";
 
 export type TerminateContractOptions = {
-  /** Client cancel only: the client was shown a no-fee exit; a changed rule answers 409 instead of charging. */
+  /** Chỉ khi client huỷ: client đã được cho thấy lối thoát không phí; nếu luật đã đổi, server trả 409 thay vì tính phí. */
   expectNoPenalty?: boolean;
 };
 
 export type TerminateContractResult = {
   contractId?: string;
   reason?: string;
-  /** True when the server ended the contract under the no-fee (trainer restricted) terms. */
+  /** True khi server kết thúc hợp đồng theo điều kiện không phí (PT đang bị hạn chế). */
   exitWithoutPenalty?: boolean;
   alreadyTerminated?: boolean;
   settlement?: { refund?: string | number | null } | null;
 };
 
-/** `GET /contracts/:id/money-breakdown` — the server-computed preview; figures arrive as strings. */
+/** `GET /contracts/:id/money-breakdown`: bản xem trước do server tính; các số tiền về dạng chuỗi. */
 export type ContractMoneyBreakdownResponse = {
   refundIfCancelledNow?: string | number | null;
-  /** Strictly `true` only while the trainer is restricted and the client may leave with no fee. */
+  /** Chỉ đúng `true` khi PT đang bị hạn chế và client được rời đi không mất phí. */
   canExitWithoutPenalty?: boolean;
   exitReasonIfCancelledNow?: string | null;
-  /** Sessions the trainer reported done that still await the client's confirmation or a review. */
+  /** Các buổi PT đã báo hoàn thành nhưng còn chờ client xác nhận hoặc đánh giá. */
   unresolvedSessions?: number;
   unresolvedAmountHeld?: string | number | null;
   [key: string]: unknown;
@@ -5055,13 +5041,13 @@ export const contractService = {
     clientMessage?: string;
     gymId?: string;
     acknowledgedLowAvailability?: boolean;
-    /** `version` of the package on screen; a changed package answers 409 PACKAGE_CHANGED with the current one. */
+    /** `version` của gói đang hiện trên màn; gói đã đổi thì server trả 409 PACKAGE_CHANGED kèm bản hiện tại. */
     expectedPackageVersion?: number;
-    /** N15M-14: the client accepted the "venue outside Gymini" warning (offline/hybrid with no Gymini gym). */
+    /** N15M-14: client đã chấp nhận cảnh báo "địa điểm ngoài Gymini" (offline/hybrid mà không có phòng gym của Gymini). */
     acknowledgedIndependentVenue?: boolean;
   }) => {
-    // N15M-14 grace: this build knows the venue-consent step. The server accepts a request without the flag ONLY from an app that
-    // lacks this header (an older install), so a new client that skips the dialog is still refused.
+    // N15M-14 (giai đoạn chuyển tiếp): bản build này biết bước đồng ý về địa điểm. Server chỉ chấp nhận request thiếu cờ
+    // này từ app KHÔNG có header (bản cài cũ), nên client mới bỏ qua hộp thoại vẫn bị từ chối.
     const { data } = await api.post("/contracts/request", requestData, { headers: { "X-Gymini-Venue-Consent": "1" } });
     return data;
   },
@@ -5084,18 +5070,17 @@ export const contractService = {
     const { data } = await api.patch(`/contracts/${id}/reject`, { reason });
     return data;
   },
-  // Withdraw/cancel BEFORE any money has settled (PENDING_REVIEW / PENDING_PAYMENT) — a
-  // plain status flip, nothing to refund because nothing was ever paid.
+  // Rút/huỷ TRƯỚC khi có tiền nào được chốt (PENDING_REVIEW / PENDING_PAYMENT): chỉ đổi trạng thái,
+  // không có gì để hoàn vì chưa từng thanh toán.
   cancelContract: async (id: string, reason: string) => {
     const { data } = await api.patch(`/contracts/${id}/cancel`, { reason });
     return data;
   },
-  // End an ACTIVE (paid) contract and settle everyone per the termination reason's formula
-  // — see docs/money-flow.md §3.3–3.6. CLIENT_CANCELLED refunds 90% of the unused value
-  // (10% penalty); PT_REPEATED_NO_SHOW (Vòng 4 / Phase E2) refunds 100% — the backend
-  // independently re-counts confirmed PT no-shows before allowing it, never trusting this call.
-  // `expectNoPenalty` (client cancel only): the client was shown a no-fee exit. If those terms no
-  // longer apply the server answers 409 PT_RESTRICTION_LIFTED instead of silently charging a fee.
+  // Kết thúc hợp đồng ACTIVE (đã thanh toán) và chia tiền cho các bên theo công thức của lý do chấm dứt, xem
+  // docs/money-flow.md §3.3–3.6. CLIENT_CANCELLED hoàn 90% giá trị chưa dùng (phạt 10%); PT_REPEATED_NO_SHOW
+  // (Vòng 4 / Phase E2) hoàn 100%, backend tự đếm lại các lần PT vắng đã xác nhận trước khi cho phép, không tin lệnh gọi này.
+  // `expectNoPenalty` (chỉ khi client huỷ): client đã được cho thấy lối thoát không phí. Nếu điều kiện đó không còn,
+  // server trả 409 PT_RESTRICTION_LIFTED thay vì lặng lẽ tính phí.
   terminateContract: async (
     id: string,
     reason: TerminateContractReason,
@@ -5107,8 +5092,8 @@ export const contractService = {
     });
     return data;
   },
-  // Read-only preview of what a CLIENT_CANCELLED termination would pay out right now —
-  // shown before the client confirms so they see the actual refund, not a guess.
+  // Xem trước (chỉ đọc) số tiền một lần chấm dứt CLIENT_CANCELLED sẽ trả ngay lúc này; hiện trước khi client xác nhận
+  // để họ thấy số hoàn thật chứ không phải ước đoán.
   getMoneyBreakdown: async (id: string): Promise<ContractMoneyBreakdownResponse> => {
     const { data } = await api.get(`/contracts/${id}/money-breakdown`);
     return data;
@@ -5151,8 +5136,8 @@ export const contractService = {
   },
 
   getPdfUrl: (contractId: string) => `${API_URL}/contracts/${contractId}/pdf`,
-  // Phase 4 — pay a PENDING_PAYMENT contract via wallet
-  // Starts a gateway checkout; the response carries a redirectUrl, not a settled payment.
+  // Phase 4: thanh toán hợp đồng PENDING_PAYMENT (comment cũ ghi "qua ví", nhưng code bắt đầu checkout cổng thanh toán).
+  // Response mang redirectUrl chứ không phải một khoản thanh toán đã chốt.
   pay: async (contractId: string, provider?: string) => {
     const { data } = await api.post(
       `/contracts/${contractId}/pay`,
@@ -5550,12 +5535,11 @@ export const availabilityService = {
 };
 
 /**
- * WB-15/16 — the gym-partner self-onboarding flow, ported from web's `services/partnerApplication.ts`.
+ * WB-15/16: luồng đối tác phòng gym tự onboarding, port từ `services/partnerApplication.ts` của web.
  *
- * `accessState` is the routing authority for the whole gym-owner space: gym-service derives it
- * from partner status + verification + account status + onboardingCompletedAt
- * (partner-application.state.ts `deriveAccessState`), and the operational routes are gated on the
- * same value server-side. The app must never decide for itself that someone is "approved enough".
+ * `accessState` là nguồn quyết định định tuyến cho cả không gian chủ gym: gym-service suy ra nó từ trạng thái đối tác
+ * + xác minh + trạng thái tài khoản + onboardingCompletedAt (partner-application.state.ts `deriveAccessState`), và các
+ * route vận hành cũng được chặn theo chính giá trị đó ở server. App không bao giờ tự quyết ai đó "đã đủ điều kiện".
  */
 export type PartnerAccessState =
   | "LEGACY"
@@ -5688,23 +5672,12 @@ export type PartnerPresignResult = {
   maxBytes: number;
 };
 
-/** Tệp người dùng chọn từ máy — cùng hình dạng `UploadFile` mà các multipart khác trong tệp này dùng. */
+/** Loại tệp đang tải lên cho hồ sơ đối tác (ảnh, giấy tờ hoặc logo); ánh xạ sang tham số xin uỷ quyền của máy chủ. */
 export type ApplicationUploadTarget =
   | { kind: "PHOTO"; photoCategory?: PartnerPhotoCategory }
   | { kind: "DOCUMENT"; docType: PartnerDocType }
   | { kind: "LOGO" };
 
-/**
- * Tải một tệp của hồ sơ lên: **xin uỷ quyền → POST multipart tới đúng đích máy chủ trả về → xác
- * nhận**. Ứng dụng không biết (và không được biết) đích là S3 hay kho tương thích nào — nó chỉ đẩy
- * tới `url` với đúng `fields` được cấp.
- *
- * Hai điều kiện của biểu mẫu presigned POST, sai là hỏng: mọi `fields` phải đi TRƯỚC, và phần `file`
- * phải là phần tử CUỐI.
- *
- * Dùng `fetch` chứ không dùng `api` (axios của Gymini): đích tải lên là bên thứ ba, gửi kèm JWT của
- * mình sang đó là rò rỉ vô cớ.
- */
 /** Số byte thật của một tệp cục bộ; ném lỗi nói được nếu không đọc nổi, chứ không gửi bừa số 0. */
 async function fileSizeBytes(uri: string): Promise<number> {
   try {
@@ -5717,9 +5690,9 @@ async function fileSizeBytes(uri: string): Promise<number> {
 }
 
 /**
- * Private evidence files (complaint photos, branch documents). On AWS the API runs on Lambda, which cannot write to disk,
- * so they go presign -> multipart POST straight to storage -> confirm, and are read back through a short-lived link.
- * Same upload mechanics as `uploadApplicationFile` (expo-file-system MULTIPART: signed fields first, file LAST, no JWT to storage).
+ * File bằng chứng riêng tư (ảnh khiếu nại, giấy tờ chi nhánh). Trên AWS, API chạy trên Lambda, không ghi được ra đĩa,
+ * nên file đi theo presign -> POST multipart thẳng tới storage -> confirm, và được đọc lại qua link ngắn hạn.
+ * Cơ chế tải giống `uploadApplicationFile` (expo-file-system MULTIPART: field đã ký trước, file SAU CÙNG, không gửi JWT tới storage).
  */
 export class EvidenceUploadError extends Error {
   constructor(message: string) {
@@ -5752,7 +5725,7 @@ async function uploadPrivateEvidence<T>(presignPath: string, confirmPath: string
   return (c?.data ?? c) as T;
 }
 
-/** Asks for a short-lived link (authorised server-side) and downloads it WITHOUT our JWT. A token saved on local disk before this flow existed (local dev) still goes through the old authenticated route. */
+/** Xin một link ngắn hạn (server tự kiểm quyền) rồi tải về KHÔNG kèm JWT. Token của file lưu trên đĩa local trước khi có luồng này (dev local) vẫn đi qua route cũ có xác thực. */
 async function fetchPrivateEvidenceFile(basePath: string, token: string, namePrefix: string): Promise<string> {
   let url: string;
   try {
@@ -5817,10 +5790,9 @@ export const adminPartnerApplications = {
   reopen: async (id: string) => unwrapPartner(await api.post(`/admin/partners/${id}/application/reopen`)),
 };
 
-// AD-02 — admin side of PT applications (user-service /pt-applications/admin). The server does NOT
-// check the current status before a review action; the screen gates actions by status itself
-// (features/admin/adminModeration.ts#ptActions).
-// FIX5-ADMIN-PERF: one page; the total is in the X-Total-Count header (10k applications on the official data).
+// AD-02: phía admin của hồ sơ PT (user-service /pt-applications/admin). Server KHÔNG kiểm tra trạng thái hiện tại
+// trước một thao tác duyệt; màn hình tự chặn thao tác theo trạng thái (features/admin/adminModeration.ts#ptActions).
+// FIX5-ADMIN-PERF: một trang mỗi lần; tổng số nằm ở header X-Total-Count (10k hồ sơ trên dữ liệu chính thức).
 async function fetchPtApplicationsPage(params: Record<string, string | number> = {}): Promise<{ rows: any[]; total: number }> {
   const res = await api.get("/pt-applications/admin", { params: { page: 1, limit: 20, ...params } });
   const rows = Array.isArray(res.data) ? res.data : [];
@@ -5842,6 +5814,16 @@ export const adminPtApplications = {
   },
 };
 
+/**
+ * Tải một tệp của hồ sơ lên: **xin uỷ quyền → POST multipart tới đúng đích máy chủ trả về → xác
+ * nhận**. Ứng dụng không biết (và không được biết) đích là S3 hay kho tương thích nào — nó chỉ đẩy
+ * tới `url` với đúng `fields` được cấp.
+ *
+ * Hai điều kiện của biểu mẫu presigned POST, sai là hỏng: mọi `fields` phải đi TRƯỚC, và phần `file`
+ * phải là phần tử CUỐI.
+ *
+ * Không gửi JWT của Gymini tới đích tải lên: đó là bên thứ ba, gửi kèm token sang đó là rò rỉ vô cớ.
+ */
 export async function uploadApplicationFile(file: UploadFile, target: ApplicationUploadTarget): Promise<void> {
   // `sizeBytes` phải là số byte THẬT: máy chủ nhét nó vào điều kiện `content-length-range` của biểu
   // mẫu presigned, nên khai sai thì kho lưu trữ từ chối chính tệp vừa ký. Đọc từ hệ tệp, không đoán.
@@ -6002,17 +5984,16 @@ export const trainingLocationService = {
 // ── Wallet (Phase 4) ─────────────────────────────────────────────────
 export const paymentService = {
   /**
-   * Which gateways this deployment can actually take money through. Server-decided: the set
-   * depends on which credentials are configured, so the UI must not carry its own list.
+   * Những cổng thanh toán mà bản triển khai này thực sự nhận tiền được. Do server quyết định: tập cổng phụ thuộc
+   * thông tin xác thực nào được cấu hình, nên UI không được tự giữ danh sách riêng.
    */
   getMethods: async () => {
     const { data } = await api.get('/me/payments/methods');
     return data?.data ?? data;
   },
-  // Actively asks the gateway for this transaction's status — works for any purchase
-  // (membership, PT contract), not just the old wallet top-up. Used by the gateway
-  // return-page (PaymentResultPage) for every provider, since none of them can reach this
-  // deployment's IPN URL.
+  // Chủ động hỏi cổng thanh toán trạng thái giao dịch, dùng được cho mọi khoản mua (gói gym, hợp đồng PT), không
+  // chỉ nạp ví kiểu cũ. Màn kết quả của cổng (PaymentResultPage) dùng cho mọi nhà cung cấp, vì không cổng nào gọi
+  // tới được IPN URL của bản triển khai này.
   syncTransaction: async (transactionId: string) => {
     const { data } = await api.post(`/me/payments/${transactionId}/sync`);
     return data?.data ?? data;
@@ -6020,8 +6001,8 @@ export const paymentService = {
 };
 
 // ── CL-22 PT application (web's services/ptApplicationService.ts) ─────────────────────────
-// Statuses: DRAFT → SUBMITTED → UNDER_REVIEW → NEEDS_MORE_INFO ⇄ … → APPROVED | REJECTED.
-// A draft can be saved only in DRAFT / NEEDS_MORE_INFO; REJECTED is final (server refuses).
+// Trạng thái: DRAFT -> SUBMITTED -> UNDER_REVIEW -> NEEDS_MORE_INFO <-> ... -> APPROVED | REJECTED.
+// Chỉ lưu nháp được ở DRAFT / NEEDS_MORE_INFO; REJECTED là kết thúc (server từ chối).
 export type PTApplicationStatus = "DRAFT" | "SUBMITTED" | "UNDER_REVIEW" | "NEEDS_MORE_INFO" | "APPROVED" | "REJECTED";
 
 export interface PTApplicationCertificate {
@@ -6096,14 +6077,13 @@ export interface PTApplication {
   media: Array<{ groupType: string; fileUrl: string; label?: string }>;
 }
 
-/** Presigned PUT target (web's PresignedUploadTarget). */
+/** Đích presigned PUT (tương ứng PresignedUploadTarget của web). */
 type PresignTarget = { uploadUrl: string; key: string; maxBytes?: number };
 
 /**
- * Upload a picked file through the presign → PUT → confirm flow (what AWS/Lambda requires), or —
- * when this backend has no upload bucket configured (the local dev stack answers
- * "USER_UPLOAD_BUCKET is not configured") — through the legacy multipart route, which is the
- * only one that works there. Web only does the first, so on the dev stack its uploads fail.
+ * Tải file đã chọn lên theo luồng presign -> PUT -> confirm (AWS/Lambda bắt buộc), hoặc, khi backend chưa cấu hình
+ * upload bucket (stack dev local trả "USER_UPLOAD_BUCKET is not configured"), qua route multipart cũ, là route duy nhất
+ * chạy được ở đó. Web chỉ làm kiểu thứ nhất nên trên stack dev upload của web lỗi.
  */
 async function uploadViaPresignOrLegacy(
   file: UploadFile,
@@ -6181,7 +6161,7 @@ export const ptApplicationService = {
 };
 
 export const walletService = {
-  // Always the CLIENT (buyer) wallet, regardless of the user's other roles.
+  // Luôn là ví CLIENT (người mua), bất kể các vai trò khác của người dùng.
   getWallet: async () => {
     const { data } = await api.get('/me/wallet');
     return data?.data ?? data;
@@ -6198,7 +6178,7 @@ export const walletService = {
     });
     return data?.data ?? data;
   },
-  // Always the PT earnings wallet.
+  // Luôn là ví thu nhập của PT.
   getPtWallet: async () => {
     const { data } = await api.get('/me/pt-wallet');
     return data?.data ?? data;
@@ -6207,9 +6187,9 @@ export const walletService = {
     const { data } = await api.get('/me/pt-wallet/transactions');
     return data?.data ?? data;
   },
-  // Money-flow plan 5.3 — self-service withdrawal requests. A PT is also a client, so the caller names the wallet:
-  // 'CLIENT' = refund/compensation wallet (client wallet page), 'PT' = teaching-income wallet (PT wallet page).
-  // Omitted -> the server's old default (role PT -> PT, otherwise CLIENT).
+  // Money-flow plan 5.3: yêu cầu rút tiền tự phục vụ. PT cũng là client nên nơi gọi chỉ rõ ví nào:
+  // 'CLIENT' = ví hoàn tiền/bồi thường (trang ví client), 'PT' = ví thu nhập dạy (trang ví PT).
+  // Bỏ trống thì dùng mặc định cũ của server (vai trò PT -> PT, còn lại CLIENT).
   requestWithdrawal: async (amount: string, payoutInfo: string, wallet?: 'CLIENT' | 'PT') => {
     const { data } = await api.post('/me/withdrawals', { amount, payoutInfo, ...(wallet ? { wallet } : {}) });
     return data?.data ?? data;
@@ -6222,11 +6202,10 @@ export const walletService = {
 
 // ── Gym marketplace (Phase 4) ────────────────────────────────────────
 /**
- * PT ↔ gym revenue-share partnerships.
+ * Đối tác chia doanh thu giữa PT và phòng gym.
  *
- * The two sides hit different paths for the same actions — gym-service mounts the owner
- * router under /owner — because the actor is derived from the route rather than taken from
- * the request body. Taking it from the body would let a caller claim to be the other party.
+ * Hai phía gọi hai đường dẫn khác nhau cho cùng một thao tác (gym-service gắn router của chủ gym dưới /owner)
+ * vì bên thực hiện được suy ra từ route chứ không lấy từ body; lấy từ body thì người gọi có thể tự nhận là bên kia.
  */
 export const collaborationService = {
   /** Gyms this PT has an accepted partnership with — the client's gym picker reads this. */
@@ -6322,8 +6301,8 @@ export const gymService = {
     return data?.data ?? data;
   },
   // Client
-  // A4 — "gyms where I already have an active membership elsewhere", for the warning shown
-  // before confirming a purchase at a *different* gym. Warns, never blocks (money-flow §2.6).
+  // A4: "các gym nơi tôi đã có gói còn hiệu lực ở chỗ khác", dùng cho cảnh báo trước khi xác nhận mua ở một gym
+  // *khác*. Chỉ cảnh báo, không chặn (money-flow §2.6).
   getMembershipWarnings: async (gymId: string): Promise<Array<{ gymId: string; gymName: string; endDate: string }>> => {
     const { data } = await api.get(`/gyms/${gymId}/membership-warnings`);
     return data?.data ?? data;
@@ -6343,7 +6322,7 @@ export const gymService = {
     }, MOBILE_CHECKOUT);
     return data;
   },
-  // Starts a gateway checkout; the response carries a redirectUrl, not a settled payment.
+  // Bắt đầu checkout cổng thanh toán; response mang redirectUrl chứ không phải khoản thanh toán đã chốt.
   payMembership: async (membershipId: string, provider?: string) => {
     const { data } = await api.post(
       `/me/gym-memberships/${membershipId}/pay`,
@@ -6356,10 +6335,9 @@ export const gymService = {
     const { data } = await api.post(`/me/gym-memberships/${membershipId}/cancel`);
     return data?.data ?? data;
   },
-  // Cancel an ACTIVE membership. Money-flow plan §2.4: the client forfeits the unused
-  // portion — there is no refund on this path (a prorated refund is now an admin-only
-  // exceptional action at POST /admin/gym-memberships/:id/refund). The old client-facing
-  // .../refund route this used to call no longer exists on the backend.
+  // Huỷ gói ACTIVE. Money-flow plan §2.4: client mất phần chưa dùng, đường này KHÔNG hoàn tiền (hoàn theo tỷ lệ nay
+  // là thao tác ngoại lệ chỉ admin làm ở POST /admin/gym-memberships/:id/refund). Route .../refund phía client mà
+  // hàm này từng gọi không còn ở backend.
   cancelActiveMembership: async (membershipId: string) => {
     const { data } = await api.post(`/me/gym-memberships/${membershipId}/cancel-membership`);
     return data?.data ?? data;
@@ -6535,10 +6513,10 @@ export const gymService = {
     const { data } = await api.get(`/owner/gyms/${gymId}/wallet`);
     return data?.data ?? data;
   },
-  // Money-flow plan 5.3 — gym-service verifies gym ownership itself before proxying to
-  // payment-service, same shape as getOwnedWallet above.
-  // 22/11/2026: the destination is the partner's REGISTERED payout account, resolved by gym-service (409 PAYOUT_ACCOUNT_REQUIRED
-  // when it is incomplete) — the client no longer sends `payoutInfo`.
+  // Money-flow plan 5.3: gym-service tự kiểm quyền sở hữu gym trước khi chuyển tiếp sang payment-service, cùng cách
+  // với getOwnedWallet ở trên.
+  // 22/11/2026: đích nhận tiền là tài khoản nhận tiền ĐÃ ĐĂNG KÝ của đối tác, do gym-service xác định (409
+  // PAYOUT_ACCOUNT_REQUIRED nếu chưa đủ); client không còn gửi `payoutInfo`.
   requestGymWithdrawal: async (gymId: string, amount: string) => {
     const { data } = await api.post(`/owner/gyms/${gymId}/withdrawals`, { amount });
     return data?.data ?? data;
@@ -6547,8 +6525,8 @@ export const gymService = {
     const { data } = await api.get(`/owner/gyms/${gymId}/withdrawals`);
     return data?.data ?? data;
   },
-  // Plans are brand-scoped now (one owner, one brand — a plan works at every branch under
-  // it), so these hang off /owner/brands/:brandId rather than any one gym's id.
+  // Gói tập nay gắn theo thương hiệu (một chủ, một thương hiệu: một gói dùng được ở mọi chi nhánh dưới nó), nên các
+  // hàm này nằm dưới /owner/brands/:brandId chứ không theo id của một gym.
   createPlan: async (
     brandId: string,
     payload: { name: string; description?: string; price: number; durationDays: number; visitLimit?: number; saleStartAt?: string; saleEndAt?: string },
@@ -6994,16 +6972,13 @@ export const importService = {
 // Roadmap P2.5 "Export / data portability"
 // (docs/features/JSON_CSV_EXPORT_IMPACT_ANALYSIS.md).
 //
-// PORT NOTE — every function on web that returned a `Blob` returns a local `file://` URI here
-// instead, and is named `...File` rather than `...Blob`. There is no Blob URL on native: a private
-// image is shown by pointing `<Image source>` at a real file, and a "download" is a file written
-// to app storage and handed to the OS share sheet (MOBILE_PLATFORM_ADAPTERS.md §3/§4). The rename
-// is deliberate — keeping the `Blob` name on something that no longer returns one would mislead
-// every screen ported later.
+// GHI CHÚ PORT: mọi hàm bên web trả `Blob` thì ở đây trả URI `file://` cục bộ, và đặt tên `...File` thay vì `...Blob`.
+// Native không có Blob URL: ảnh riêng tư hiển thị bằng cách trỏ `<Image source>` vào một file thật, còn "tải xuống" là
+// ghi file vào bộ nhớ app rồi đưa cho share sheet của hệ điều hành (MOBILE_PLATFORM_ADAPTERS.md §3/§4). Đổi tên là
+// có chủ đích: giữ tên `Blob` cho thứ không còn trả Blob sẽ làm mọi màn port sau này hiểu nhầm.
 //
-// These two keep going through axios rather than the native downloader in services/files.ts
-// because they need the response's Content-Disposition header to learn the server's file name;
-// the payloads are small JSON/CSV, so passing them through JS is not a concern.
+// Hai hàm này vẫn đi qua axios thay vì downloader native trong services/files.ts vì cần header Content-Disposition
+// của response để biết tên file do server đặt; dữ liệu là JSON/CSV nhỏ nên việc đi qua JS không đáng ngại.
 export const exportService = {
   downloadJson: async (): Promise<{ uri: string; fileName: string }> => {
     const res = await api.get("/exports/json", { responseType: "text" });
@@ -7022,8 +6997,8 @@ function extractFileName(contentDisposition: string | undefined, fallback: strin
   return match?.[1] ?? fallback;
 }
 
-/** The native stand-in for web's hidden-`<a download>` trick: hands an already-written local file
- *  to the OS share sheet, which is the only route out of the app sandbox. */
+/** Thay thế native cho thủ thuật `<a download>` ẩn của web: đưa file local đã ghi cho share sheet
+ *  của hệ điều hành, là lối duy nhất đưa file ra khỏi sandbox của app. */
 export async function shareDownloadedFile(uri: string, mimeType?: string): Promise<void> {
   return shareLocalFile(uri, mimeType);
 }
@@ -7254,10 +7229,10 @@ export const ptListingService = {
 };
 
 /**
- * Uploads one physique photo: **presign → multipart POST to the URL the server returned → confirm**.
- * Same mechanics as `uploadApplicationFile` (expo-file-system `File.upload` MULTIPART: signed fields first,
- * the file LAST, a known Content-Length, no Gymini JWT sent to the storage host). The server, not the phone,
- * judges the bytes: it re-encodes to WebP and strips EXIF.
+ * Tải một ảnh thể hình của PT: **presign -> POST multipart tới URL server trả về -> confirm**.
+ * Cơ chế giống `uploadApplicationFile` (expo-file-system `File.upload` MULTIPART: field đã ký trước, file SAU CÙNG,
+ * Content-Length biết trước, không gửi JWT của Gymini tới storage). Server, không phải điện thoại, đánh giá nội dung
+ * ảnh: nó mã hoá lại sang WebP và xoá EXIF.
  */
 export async function uploadPtPhysiquePhoto(file: UploadFile) {
   const contentType = file.type || "image/jpeg";
@@ -7291,14 +7266,14 @@ export async function uploadPtPhysiquePhoto(file: UploadFile) {
 // #endregion
 
 // ═══ #region gymListingService — Listing Management, Phase M2 (Gym Owner "Tin đăng & tiện ích") ═══
-// gym-service /owner/gyms/:id/listing/* and /owner/amenities/*. Success bodies are `{ success:true, data }`
-// (unwrapped here); every refusal is `{ success:false, error:{ code, message }, message, ...extra }`.
-// A revision payload is the COMPLETE desired state { description, amenityIds, proposalIds, photoIds, coverPhotoId };
-// every write carries `expectedDraftVersion`. Shapes are normalized in features/gymListing/gymListing.ts.
+// gym-service /owner/gyms/:id/listing/* và /owner/amenities/*. Response thành công có dạng `{ success:true, data }`
+// (được bóc ra ở đây); mọi lần từ chối có dạng `{ success:false, error:{ code, message }, message, ...extra }`.
+// Payload của một revision là TOÀN BỘ trạng thái mong muốn { description, amenityIds, proposalIds, photoIds, coverPhotoId };
+// mọi lệnh ghi đều mang `expectedDraftVersion`. Hình dạng dữ liệu được chuẩn hoá trong features/gymListing/gymListing.ts.
 //
-// Headers: the axios instance sets none globally (only Content-Type + the token). The "new client" headers
-// (services/listingFlow.ts) are attached by the interceptor below to the compat routes ONLY — the application
-// wizard and the branch create/draft routes — and to nothing else.
+// Header: instance axios không đặt header nào toàn cục (chỉ Content-Type và token). Header "client mới"
+// (services/listingFlow.ts) được interceptor bên dưới gắn CHỈ cho các route compat (wizard hồ sơ và route tạo/nháp
+// chi nhánh), không gắn cho request nào khác.
 api.interceptors.request.use((config) => {
   const headers = listingFlowHeaders(config.method, config.url, {
     version: Constants.expoConfig?.version,

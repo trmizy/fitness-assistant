@@ -9,24 +9,25 @@ function err(message: string, status: number) {
   return Object.assign(new Error(message), { status });
 }
 
-/** §95.4 — LEASE_OR_PROPERTY_DOC and FACILITY_PHOTOS are always required; a fire-safety
- * certificate isn't mandated in every locality, same discretion diligence.service.ts already
- * gives FIRE_SAFETY_CERTIFICATE at the partner level. Exported — gym-draft.service.ts's
- * Phase 4 submit-time check reuses these instead of a second, driftable copy. */
+/**
+ * §95.4 — LEASE_OR_PROPERTY_DOC và FACILITY_PHOTOS luôn bắt buộc; chứng nhận PCCC không bắt buộc ở mọi địa phương, cùng
+ * cách xử lý mà diligence.service.ts đã dành cho FIRE_SAFETY_CERTIFICATE ở cấp partner. Được export — bước kiểm lúc nộp
+ * Phase 4 của gym-draft.service.ts dùng lại chúng thay vì một bản sao thứ hai dễ lệch.
+ */
 export const REQUIRED_DOC_TYPES: BranchDocumentType[] = ['LEASE_OR_PROPERTY_DOC', 'FACILITY_PHOTOS'];
 export const ALL_DOC_TYPES: BranchDocumentType[] = ['LEASE_OR_PROPERTY_DOC', 'FIRE_SAFETY_CERTIFICATE', 'FACILITY_PHOTOS'];
 
 /**
- * GYM_BRANCH_FORM_SPEC.md, Phase 3 — Step 6 "Verification". §95.4: this is branch-level
- * verification ONLY (lease/property doc, fire-safety cert, facility photos) — never the
- * partner-level business registration/tax/rep-identity, already collected once at partner
- * vetting (GymPartnerDocument). listForOwner surfaces those partner-level documents too, but
- * strictly as read-only context (`partnerContext` below) — nothing here ever writes to them.
+ * GYM_BRANCH_FORM_SPEC.md, Phase 3 — Bước 6 "Xác minh". §95.4: đây CHỈ là xác minh cấp chi nhánh (giấy tờ thuê / sở hữu
+ * mặt bằng, chứng nhận PCCC, ảnh cơ sở) — không bao giờ là đăng ký kinh doanh / thuế / danh tính người đại diện cấp
+ * partner, vốn đã thu một lần ở bước thẩm định partner (GymPartnerDocument). listForOwner cũng trả các giấy tờ cấp
+ * partner đó, nhưng chặt chẽ chỉ như ngữ cảnh chỉ đọc (`partnerContext` bên dưới) — không gì ở đây ghi vào chúng.
  */
-/** Luôn trả đủ 3 dòng (kể cả chưa từng đụng tới), same "never make the caller infer a
- * missing row" discipline as gymHoursService.getHours/partnerDiligenceService.listDocuments.
- * Shared by listForOwner/listForAdmin below — the only difference between the two is HOW
- * `ownerId` was obtained (the caller's own identity vs. looked up from the gym row). */
+/**
+ * Luôn trả đủ 3 dòng (kể cả chưa từng đụng tới), cùng kỷ luật "không bắt caller tự suy ra dòng thiếu" như
+ * gymHoursService.getHours/partnerDiligenceService.listDocuments. Dùng chung bởi listForOwner/listForAdmin bên dưới —
+ * khác biệt duy nhất giữa hai hàm là CÁCH lấy `ownerId` (danh tính của chính người gọi so với tra từ dòng gym).
+ */
 async function buildDocumentsView(gymId: string, ownerId: string) {
   const [existing, account] = await Promise.all([
     gymBranchDocumentRepository.listByGym(gymId),
@@ -47,11 +48,10 @@ async function buildDocumentsView(gymId: string, ownerId: string) {
       },
   );
 
-  // §95.4 — read-only context so the owner/admin sees this branch's owner doesn't need to
-  // resubmit what was already collected once at partner vetting. Reuses
-  // partnerDiligenceService.listDocuments (not the bare repository call) specifically for its
-  // "always all 6 rows" padding. Empty array if this owner somehow has no partner record at
-  // all (pre-partner-model legacy gym) rather than failing the whole call.
+  // §95.4 — ngữ cảnh chỉ đọc để chủ gym/admin thấy chủ của chi nhánh này không phải nộp lại thứ đã thu một lần ở bước
+  // thẩm định partner. Dùng partnerDiligenceService.listDocuments (không phải lời gọi repository trần) chính vì cách nó
+  // luôn đệm đủ 6 dòng. Mảng rỗng nếu chủ này vì lý do nào đó không có hồ sơ partner (gym cũ trước mô hình partner)
+  // thay vì làm hỏng cả lời gọi.
   const partnerContext = account?.partnerId ? await partnerDiligenceService.listDocuments(account.partnerId) : [];
 
   return { documents, partnerContext, gymId };
@@ -63,9 +63,11 @@ export const gymBranchDocumentService = {
     return buildDocumentsView(gymId, gym.ownerId);
   },
 
-  /** GYM_BRANCH_FORM_SPEC.md, Phase 6 — admin review workspace. No ownership check (an admin
-   * reviews any gym); ownerId is looked up from the gym row instead of the caller's own
-   * identity, purely to resolve which partner's documents belong in `partnerContext`. */
+  /**
+   * GYM_BRANCH_FORM_SPEC.md, Phase 6 — workspace duyệt của admin. Không kiểm quyền sở hữu (admin duyệt mọi gym);
+   * ownerId được tra từ dòng gym thay vì danh tính của người gọi, chỉ để xác định giấy tờ của partner nào thuộc về
+   * `partnerContext`.
+   */
   async listForAdmin(gymId: string) {
     const gym = await gymRepository.findById(gymId);
     if (!gym) throw err('Gym not found', 404);
@@ -81,8 +83,8 @@ export const gymBranchDocumentService = {
   async attachFile(gymId: string, ownerId: string, docType: BranchDocumentType, fileToken: string) {
     await gymBranchDocumentService.assertCanUpload(gymId, ownerId, docType);
     if (!fileToken?.trim()) throw err('Chưa có tệp nào được tải lên', 400);
-    // Re-uploading resets any prior review — a new file needs a fresh look, not to silently
-    // keep an old VERIFIED/REJECTED status attached to different bytes.
+    // Tải lại làm mất mọi lần duyệt trước: tệp mới cần được xem lại từ đầu, không được lặng lẽ giữ trạng thái
+    // VERIFIED/REJECTED cũ gắn vào byte khác.
     return gymBranchDocumentRepository.upsert(gymId, docType, {
       fileToken: fileToken.trim(),
       required: REQUIRED_DOC_TYPES.includes(docType),

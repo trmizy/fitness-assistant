@@ -14,7 +14,7 @@ export const reviewRepository = {
     return { averageRating: agg._avg.rating ?? 0, count: agg._count };
   },
 
-  /** One grouped query for many gyms (used by the public gym list). */
+  /** Một truy vấn gom nhóm cho nhiều gym (dùng cho danh sách gym công khai). */
   async aggregateForGyms(gymIds: string[]): Promise<Map<string, { averageRating: number; count: number }>> {
     const map = new Map<string, { averageRating: number; count: number }>();
     if (gymIds.length === 0) return map;

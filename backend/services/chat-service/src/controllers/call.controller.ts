@@ -10,7 +10,8 @@ import { chatRepository } from "../repositories/chat.repository";
 import type { AuthRequest } from "../middleware/auth.middleware";
 import { callErrorText } from "../utils/callErrors";
 
-// Map service-level error strings to clean HTTP statuses.
+// REST báo hiệu cuộc gọi (tạo / nhận / kết thúc). Cuộc gọi thời gian thực vẫn đi qua socket (socket/call.handler.ts).
+// Đổi chuỗi lỗi của tầng service thành mã HTTP gọn (conflict 409, forbidden 403, not found 404, còn lại 400).
 function mapServiceError(err: string): { status: number; message: string } {
   if (/already in a call/i.test(err)) return { status: 409, message: callErrorText(err) };
   if (/busy/i.test(err)) return { status: 409, message: callErrorText(err) };
@@ -24,6 +25,7 @@ function mapServiceError(err: string): { status: number; message: string } {
 export const callController = {
   // POST /chat/calls
   // Body: { receiverId, callType: 'VOICE'|'VIDEO', conversationId?, coachingSessionId?, origin? }
+  // Người gọi luôn là user đã xác thực (req.user), không lấy từ body.
   async create(req: AuthRequest, res: Response) {
     try {
       const callerId = req.user?.id;
@@ -53,10 +55,10 @@ export const callController = {
         "",
       );
 
-      // Authorization gate — beyond just caller==auth user. Either a real conversation
-      // exists between the two, or a confirmed online coaching session is in window.
+      // Cổng phân quyền, không chỉ "người gọi là user đã đăng nhập": hoặc giữa hai người có cuộc trò chuyện thật,
+      // hoặc có buổi tập online đã xác nhận và đang trong khung giờ.
       if (callOrigin === CallOrigin.CHAT) {
-        // Prefer the conversation id supplied by caller; otherwise auto-find one.
+        // Ưu tiên id cuộc trò chuyện do client gửi (vẫn được kiểm tra thành viên ở policy bên dưới); không có thì tự tìm.
         let convId = conversationId;
         if (!convId) {
           const existing = await chatRepository.findExistingDirectConversation(
@@ -97,7 +99,7 @@ export const callController = {
           .json({ call: result.call ?? result.existingCall });
       }
 
-      // SESSION-origin call
+      // Cuộc gọi từ buổi tập (SESSION)
       if (!coachingSessionId) {
         return res.status(400).json({
           error: callErrorText("coachingSessionId is required for session-origin calls"),
@@ -153,8 +155,8 @@ export const callController = {
       const userId = req.user?.id;
       if (!userId) return res.status(401).json({ error: callErrorText("Unauthorized") });
       const reason = req.body?.reason;
-      // If the call is still RINGING (callee never picked up) treat as cancel/reject;
-      // otherwise it's a real hangup of an active call.
+      // Cuộc gọi còn đang RINGING (callee chưa nghe) thì coi là huỷ (người gọi) hoặc từ chối (người nhận);
+      // còn lại là dập máy thật của cuộc gọi đang diễn ra.
       const current = await callService.findById(req.params.id);
       if (!current) return res.status(404).json({ error: callErrorText("Call not found") });
       let result: any;

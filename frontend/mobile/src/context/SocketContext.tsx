@@ -24,17 +24,16 @@ type SocketContextValue = {
 const SocketContext = createContext<SocketContextValue | undefined>(undefined);
 
 /**
- * Keeps the gateway realtime socket open for as long as a session exists. Ported from web's
- * `context/SocketContext.tsx`: connect when authenticated (and realtime is enabled), disconnect
- * on logout.
+ * Giữ socket realtime của gateway mở suốt khi còn phiên. Port từ `context/SocketContext.tsx` của web:
+ * kết nối khi đã đăng nhập (và realtime được bật), ngắt khi đăng xuất.
  *
- * Found missing during Phase 5's "socket xác nhận sống" check: Phase 2 ported the chat socket
- * (`services/socket.ts`) but never this provider, so the mobile app never opened a realtime
- * connection at all. This is a parity port, not new behaviour.
+ * Phát hiện thiếu ở bước kiểm tra "socket xác nhận sống" của Phase 5: Phase 2 đã port socket chat
+ * (`services/socket.ts`) nhưng chưa port provider này, nên app mobile hoàn toàn không mở kết nối realtime.
+ * Đây là port cho đủ tính năng như web, không phải hành vi mới.
  *
- * Mobile addition (MOBILE_PLATFORM_ADAPTERS.md §8): Android tears down sockets of an app left in
- * the background, and socket.io's own reconnect timers do not run while the process is frozen, so
- * returning to the foreground reconnects deliberately instead of assuming the transport survived.
+ * Phần riêng của mobile (MOBILE_PLATFORM_ADAPTERS.md §8): Android đóng socket của app bị bỏ ở nền, và timer
+ * reconnect của socket.io không chạy khi process bị đóng băng, nên khi quay lại foreground phải chủ động
+ * nối lại thay vì giả định kết nối còn sống.
  */
 export function SocketProvider({ children }: { children: ReactNode }) {
   const { isAuthenticated } = useApp();
@@ -63,8 +62,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       setStatus("disconnected");
     };
     const handleConnectError = (err: Error) => {
-      // Surfacing the reason is the only way to diagnose transport/auth failures without a
-      // debugger attached — otherwise the socket just retries silently in the background.
+      // In lý do lỗi là cách duy nhất để chẩn đoán lỗi transport/auth khi không gắn debugger; nếu không
+      // socket chỉ lặng lẽ thử lại ở nền.
       console.error("[socket] connect_error:", err.message);
       setStatus("error");
     };

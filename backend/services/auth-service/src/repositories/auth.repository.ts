@@ -2,14 +2,13 @@ import { PrismaClient, Prisma, Role } from "../generated/prisma";
 import { logger, TEST_ACCOUNT_DOMAIN_PATTERNS } from "@gym-coach/shared";
 import type { DashboardSummary } from "../services/admin-dashboard-summary-query";
 
+// Truy cập database (Prisma) cho auth-service: user, refresh token, link đặt lại mật khẩu, OTP đăng ký, audit log.
 export const prisma = new PrismaClient();
 
-// Lets a caller run a write inside an existing `prisma.$transaction(async (tx) => ...)`
-// by passing `tx` through, instead of every method being hardcoded to the module-level
-// singleton. Defaults to the singleton so every existing non-transactional call site is
-// unaffected. Used by changePassword/resetPasswordWithToken (auth.service.ts) so a
-// password update and its refresh-token revocation commit or roll back together — see
-// docs/deployment/AWS_DEV_AUTH_SECURITY_REMEDIATION_2026-09-29.md.
+// Cho phép chạy một thao tác ghi bên trong `prisma.$transaction(async (tx) => ...)` có sẵn bằng cách truyền
+// `tx` vào, thay vì mọi hàm đều gắn cứng vào singleton của module. Mặc định vẫn là singleton nên các nơi
+// gọi không dùng transaction không bị ảnh hưởng. Dùng bởi changePassword (auth.service.ts) để đổi mật khẩu
+// và thu hồi refresh token cùng commit hoặc cùng rollback.
 type DbClient = PrismaClient | Prisma.TransactionClient;
 
 export type AdminListedUser = {
@@ -23,18 +22,18 @@ export type AdminListedUser = {
   updatedAt: Date;
 };
 
-/** Combining diacritical marks U+0300..U+036F (what NFD splits "ễ" into), as a Postgres regex. */
+/** Các dấu kết hợp U+0300..U+036F (phần NFD tách ra từ "ễ") dưới dạng regex Postgres. */
 const COMBINING_MARKS = "[\\u0300-\\u036f]";
 
-/** SQL twin of the gateway's `foldAdminSearch`: NFD, drop marks, đ -> d, lower-case. */
+/** Bản SQL của `foldAdminSearch` ở gateway: NFD, bỏ dấu, đ -> d, chữ thường. */
 function foldSql(expr: Prisma.Sql): Prisma.Sql {
   return Prisma.sql`lower(translate(regexp_replace(normalize(${expr}, NFD), ${COMBINING_MARKS}, '', 'g'), 'đĐ', 'dd'))`;
 }
 
 /**
- * SQL form of `isTestAccountEmail`: the email's domain is built exactly like the function builds it (after the LAST "@", trimmed, lower-cased,
- * one trailing dot removed) and compared with the shared patterns. An email without "@" has no domain: NULL -> COALESCE(false), like the
- * function's `false`. Shared by listTestAccountIds and the dashboard summary so both apply one rule.
+ * Bản SQL của `isTestAccountEmail`: domain của email được dựng đúng như hàm đó (sau dấu "@" CUỐI, trim, chữ thường,
+ * bỏ một dấu chấm cuối) rồi so với các pattern dùng chung. Email không có "@" thì không có domain: NULL -> COALESCE(false), giống
+ * `false` của hàm. listTestAccountIds và dashboard summary cùng dùng để áp một quy tắc duy nhất.
  */
 function testDomainPredicate(): Prisma.Sql {
   const [reservedTld, reservedDomain] = TEST_ACCOUNT_DOMAIN_PATTERNS;
@@ -43,11 +42,10 @@ function testDomainPredicate(): Prisma.Sql {
 }
 
 export const authRepository = {
-  // `role` narrows to one role (e.g. the admin "Quản lý gym & owner" page listing only
-  // GYM_OWNER accounts) — omitted, the original "everyone but ADMIN" behavior is unchanged.
-  // `isActive` was missing from this select entirely, which is why the generic admin user
-  // list hardcoded every row to "Active" (see gateway's /admin/users) — real disable/enable
-  // state existed in the column but no list endpoint ever surfaced it.
+  // `role` giới hạn về một role (vd trang admin "Quản lý gym & owner" chỉ liệt kê GYM_OWNER); bỏ trống thì
+  // vẫn là "mọi người trừ ADMIN" như cũ. `isActive` trước đây không có trong select nên danh sách user chung
+  // của admin gán cứng mọi dòng là "Active" (xem /admin/users ở gateway): trạng thái khoá/mở thật có trong
+  // cột nhưng không endpoint danh sách nào trả ra.
   listUsers: (role?: Role) =>
     prisma.user.findMany({
       where: role ? { role } : { role: { not: "ADMIN" } },
@@ -65,17 +63,16 @@ export const authRepository = {
     }),
 
   /**
-   * FIX5-ADMIN-PERF — one page of the admin user list, filtered and sorted in the database.
-   * Same rows, order (`createdAt` desc, `id` as the tie-break so paging is stable) and role rule as
-   * `listUsers` (no `role` = everyone but ADMIN). `search` is matched against the display name
-   * (first + last) and the email, lower-case and diacritics-free on BOTH sides, exactly like the
-   * gateway's old in-memory `foldAdminSearch` ("nguyen" finds "Nguyễn"). `total` is the number of
-   * rows matching the filters, not the page size. `limit` omitted = every matching row (no paging).
+   * Một trang danh sách user cho admin, lọc và sắp xếp ngay trong database.
+   * Cùng các dòng, thứ tự (`createdAt` giảm dần, `id` để phá hoà nên phân trang ổn định) và quy tắc role như
+   * `listUsers` (không có `role` = mọi người trừ ADMIN). `search` khớp với tên hiển thị (họ + tên) và email,
+   * chữ thường và không dấu ở CẢ HAI phía, giống `foldAdminSearch` cũ chạy trong bộ nhớ ở gateway ("nguyen" tìm ra
+   * "Nguyễn"). `total` là số dòng khớp bộ lọc, không phải kích thước trang. Bỏ `limit` = trả mọi dòng khớp (không phân trang).
    */
   async listUsersPage(q: {
     role?: Role;
     isActive?: boolean;
-    /** Already folded (lower-case, no diacritics) by the caller. */
+    /** Nơi gọi đã chuẩn hoá sẵn (chữ thường, không dấu). */
     searchKey?: string | null;
     id?: string;
     ids?: string[];
@@ -105,16 +102,16 @@ export const authRepository = {
     if (rows.length > 0) {
       return { users: rows.map(({ total: _t, ...u }) => u), total: Number(rows[0].total) };
     }
-    // Empty page: either nothing matches or the page is past the end — only then is a count needed.
+    // Trang rỗng: hoặc không có gì khớp, hoặc đã quá trang cuối; chỉ khi đó mới cần đếm riêng.
     if (!paged) return { users: [], total: 0 };
     const [{ n }] = await prisma.$queryRaw<Array<{ n: bigint }>>(Prisma.sql`SELECT count(*) AS n FROM "users" WHERE ${where}`);
     return { users: [], total: Number(n) };
   },
 
   /**
-   * Ids of the accounts on reserved test email domains, decided IN THE DATABASE (only ids are read). The domain is built exactly like
-   * `isTestAccountEmail` builds it (after the LAST "@", trimmed, lower-cased, one trailing dot removed) and compared with the shared patterns.
-   * An email without "@" has no domain: NULL -> COALESCE(false), like the function's `false`.
+   * Id các tài khoản dùng domain email test dành riêng, do DATABASE quyết định (chỉ đọc id). Domain được dựng đúng như
+   * `isTestAccountEmail` (sau dấu "@" CUỐI, trim, chữ thường, bỏ một dấu chấm cuối) rồi so với các pattern dùng chung.
+   * Email không có "@" thì không có domain: NULL -> COALESCE(false), giống `false` của hàm.
    */
   async listTestAccountIds(): Promise<string[]> {
     const rows = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT "id" FROM "users" WHERE ${testDomainPredicate()}`);
@@ -122,16 +119,16 @@ export const authRepository = {
   },
 
   /**
-   * Admin dashboard numbers for ALL accounts except admins and `excludeIds`, computed in the database in three small queries
-   * (totals + roles + trainers, accounts per month, newest accounts). Replaces reading every account into memory: at 37k accounts that
-   * answer (~8 MB) exceeds a Lambda's ~6 MB synchronous response. The two id lists travel as ONE JSON parameter each (not one bind
-   * parameter per id: Postgres allows 32767), unpacked with jsonb_array_elements_text.
+   * Số liệu dashboard admin cho MỌI tài khoản trừ admin và `excludeIds`, tính trong database bằng ba query nhỏ
+   * (tổng + role + trainer, tài khoản theo tháng, tài khoản mới nhất). Thay cho việc đọc mọi tài khoản vào bộ nhớ: với 37k tài khoản
+   * kết quả (~8 MB) vượt giới hạn response đồng bộ ~6 MB của Lambda. Hai danh sách id được gửi thành MỘT tham số JSON mỗi danh sách (không phải
+   * mỗi id một bind parameter, vì Postgres giới hạn 32767), rồi bung ra bằng jsonb_array_elements_text.
    */
   async dashboardSummary(q: { excludeIds: string[]; excludeTestDomains?: boolean; ptUserIds: string[]; since: Date; recentLimit: number }): Promise<DashboardSummary> {
     const exclude = JSON.stringify(q.excludeIds);
     const pt = JSON.stringify(q.ptUserIds);
-    // `excludeTestDomains`: the reserved-test-domain accounts are left out HERE (this service owns that rule) instead of the caller shipping
-    // ~37k of their ids in the request body (1.5 MB > the 1 MB body limit -> 413). `excludeIds` then only carries what auth cannot know.
+    // `excludeTestDomains`: tài khoản domain test được loại ngay Ở ĐÂY (service này giữ quy tắc đó) thay vì để nơi gọi gửi
+    // ~37k id của chúng trong body (1.5 MB > giới hạn body 1 MB nên bị 413). `excludeIds` chỉ còn chứa phần auth không tự biết.
     const testFilter = q.excludeTestDomains ? Prisma.sql` AND NOT ${testDomainPredicate()}` : Prisma.empty;
     const base = Prisma.sql`"role" <> 'ADMIN'::"Role" AND "id" NOT IN (SELECT jsonb_array_elements_text(${exclude}::jsonb))${testFilter}`;
 
@@ -174,14 +171,14 @@ export const authRepository = {
   },
 
   /**
-   * C4-01 / C1-01 — find an account by email regardless of letter case.
+   * Tìm tài khoản theo email, không phân biệt hoa/thường.
    *
-   * 1. exact spelling first (indexed; also how a legacy case-duplicate pair is told apart),
-   * 2. otherwise a case-insensitive match, accepted only when it is unambiguous.
+   * 1. Thử đúng cách viết trước (có index; cũng là cách phân biệt hai tài khoản cũ trùng nhau chỉ khác hoa/thường),
+   * 2. không thấy thì so không phân biệt hoa/thường, chỉ chấp nhận khi kết quả không mơ hồ.
    *
-   * If several accounts differ only by case (legacy duplicates created before emails were
-   * normalised) and none is the exact spelling, this refuses with 409 EMAIL_CASE_AMBIGUOUS and
-   * logs a warning — it never guesses which account is meant and never merges or deletes any.
+   * Nếu nhiều tài khoản chỉ khác nhau ở hoa/thường (bản trùng cũ tạo trước khi chuẩn hoá email) và không cái nào
+   * khớp đúng cách viết, hàm từ chối với 409 EMAIL_CASE_AMBIGUOUS và ghi warning: không đoán là tài khoản nào,
+   * không gộp hay xoá tài khoản nào.
    */
   async findUserByEmail(email: string) {
     const exact = await prisma.user.findUnique({ where: { email } });
@@ -214,8 +211,8 @@ export const authRepository = {
         firstName: true,
         lastName: true,
         role: true,
-        // isActive added by users_isactive migration. Returned to internal callers
-        // (chat-eligibility) so they can deny chat when a user is disabled.
+        // isActive do migration users_isactive thêm. Trả cho các nơi gọi nội bộ (chat-eligibility)
+        // để họ từ chối chat khi user bị vô hiệu hoá.
         isActive: true,
       },
     }),
@@ -234,7 +231,7 @@ export const authRepository = {
       },
     }),
 
-  /** Dispute: ACTIVE admins for the assignee / hand-over picker. Names only - no email, no other personal field. */
+  /** Tranh chấp: các admin ĐANG HOẠT ĐỘNG cho ô chọn người xử lý / bàn giao. Chỉ tên, không email hay thông tin cá nhân khác. */
   listActiveAdminsMinimal: (take = 200) =>
     prisma.user.findMany({
       where: { role: "ADMIN", isActive: true },
@@ -268,8 +265,8 @@ export const authRepository = {
       },
     }),
 
-  // Any successful password change clears mustChangePassword — a forced first-login change
-  // and a normal voluntary one both go through this same call, so both clear it the same way.
+  // Đổi mật khẩu thành công thì xoá cờ mustChangePassword: đổi bắt buộc ở lần đăng nhập đầu và đổi tự nguyện
+  // đều đi qua cùng lời gọi này nên cùng được xoá cờ.
   updateUserPasswordById: (id: string, password: string, client: DbClient = prisma) =>
     client.user.update({
       where: { id },
@@ -330,14 +327,14 @@ export const authRepository = {
       include: { user: true },
     }),
 
-  /** Deletes the row only while it is still live; count 0 = it was revoked (or already gone) meanwhile. */
+  /** Chỉ xoá dòng khi nó còn sống; count 0 nghĩa là trong lúc đó nó đã bị thu hồi (hoặc đã mất). */
   deleteRefreshToken: (id: string) =>
     prisma.refreshToken.deleteMany({ where: { id, revokedAt: null } }),
 
   /**
-   * Concurrent-login rule: marks every still-live session of `userId` on `platform` as superseded (kept, with
-   * `revokedAt`, so the signed-out device can be told why) and sweeps this user's long-expired tombstones.
-   * Returns how many live sessions were superseded.
+   * Quy tắc đăng nhập đồng thời: đánh dấu mọi phiên còn sống của `userId` trên `platform` là đã bị thay thế (giữ lại,
+   * kèm `revokedAt`, để thiết bị bị đăng xuất biết lý do) và dọn các dòng đã đánh dấu mà quá hạn từ lâu của user này.
+   * Trả về số phiên còn sống đã bị thay thế.
    */
   revokeSessionsOnPlatform: async (userId: string, platform: string) => {
     const now = new Date();
@@ -349,17 +346,17 @@ export const authRepository = {
     return result.count;
   },
 
-  /** Live (not superseded, not expired) sessions of `userId` on `platform`, other than the row `exceptId`. */
+  /** Số phiên còn sống (chưa bị thay thế, chưa hết hạn) của `userId` trên `platform`, không tính dòng `exceptId`. */
   countLiveSessionsOnPlatform: (userId: string, platform: string, exceptId: string) =>
     prisma.refreshToken.count({
       where: { userId, platform, revokedAt: null, expiresAt: { gt: new Date() }, id: { not: exceptId } },
     }),
 
-  /** Marks one session superseded (kept as a tombstone so the device is told why). */
+  /** Đánh dấu một phiên là đã bị thay thế (giữ lại để thiết bị biết lý do). */
   revokeRefreshTokenById: (id: string) =>
     prisma.refreshToken.updateMany({ where: { id, revokedAt: null }, data: { revokedAt: new Date() } }),
 
-  /** True when a newer login superseded the session with this id (`sid` claim of an access token). */
+  /** True khi một lần đăng nhập mới hơn đã thay thế phiên có id này (claim `sid` của access token). */
   isSessionRevoked: async (sessionId: string) =>
     (await prisma.refreshToken.findFirst({ where: { sessionId, revokedAt: { not: null } }, select: { id: true } })) !== null,
 
@@ -383,7 +380,11 @@ export const authRepository = {
   markPasswordResetUsed: (id: string, client: DbClient = prisma) =>
     client.passwordResetToken.update({ where: { id }, data: { usedAt: new Date() } }),
 
-  /** Claim the single-use link and change credentials atomically. A failed write rolls back the claim. */
+  /**
+   * Dùng link một lần và đổi mật khẩu trong cùng một transaction: "giành" link bằng updateMany có điều kiện
+   * (chưa dùng, chưa hết hạn, count phải bằng 1) nên hai request đồng thời chỉ một cái thắng; ghi lỗi thì
+   * việc giành link cũng rollback. Đổi xong xoá mọi refresh token của user. Trả null nếu không giành được.
+   */
   consumePasswordReset: (id: string, userId: string, password: string) =>
     prisma.$transaction(async (tx) => {
       const now = new Date();

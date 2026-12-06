@@ -1,21 +1,17 @@
 /**
- * JWT inspection helpers — read-only, and deliberately dependency-free so they
- * stay unit-testable in plain Node (no browser, no React Native, no axios).
+ * Hàm đọc JWT: chỉ đọc, và cố ý không phụ thuộc thư viện nào để test được trong Node thuần (không cần
+ * trình duyệt, React Native hay axios).
  *
- * These NEVER verify a signature. The server is the only thing that can do
- * that. All we need on the client is "is it worth sending this token, or
- * should we refresh first?", which is a scheduling question, not a security
- * one — a forged token still gets rejected by the backend.
+ * KHÔNG bao giờ kiểm tra chữ ký; chỉ server làm được việc đó. Client chỉ cần biết "token này còn đáng gửi
+ * hay nên refresh trước", là bài toán lên lịch chứ không phải bảo mật: token giả vẫn bị backend từ chối.
  *
- * Ported from web's services/token.ts. The one real difference: web decoded the payload with
- * `atob`, which is a browser global that Hermes does not provide. Rather than reach for a
- * polyfill (an extra dependency on the startup hot path, and a second code path that unit tests
- * in Node would not exercise), the base64url + UTF-8 decoding is done in plain JS below — which
- * also keeps this file honest about being importable anywhere.
+ * Port từ services/token.ts của web. Khác biệt chính: web giải mã payload bằng `atob`, là global của trình
+ * duyệt mà Hermes không có. Thay vì thêm polyfill (thêm phụ thuộc trên đường khởi động, và một nhánh code
+ * mà unit test Node không chạm tới), phần giải mã base64url + UTF-8 được viết bằng JS thuần bên dưới.
  */
 
-/** Treat a token as expired this many seconds BEFORE its real `exp`, so a
- *  request never leaves with a token that dies mid-flight. */
+/** Coi token là hết hạn sớm hơn `exp` thật chừng này giây, để request không đi kèm một token
+ *  chết giữa chừng. */
 export const EXPIRY_SKEW_SECONDS = 60;
 
 export function hasUsableToken(token: string | null | undefined): token is string {
@@ -25,7 +21,7 @@ export function hasUsableToken(token: string | null | undefined): token is strin
 const B64_ALPHABET =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-/** base64 (already un-url-ified and padded) -> raw bytes. Null for anything malformed. */
+/** base64 (đã đổi từ base64url và đã đệm "=") -> byte thô. Trả null nếu dữ liệu sai định dạng. */
 function base64ToBytes(base64: string): number[] | null {
   const bytes: number[] = [];
   let buffer = 0;
@@ -47,7 +43,7 @@ function base64ToBytes(base64: string): number[] | null {
   return bytes;
 }
 
-/** UTF-8 bytes -> string. Multi-byte sequences matter: a JWT can carry a non-ASCII name. */
+/** Byte UTF-8 -> chuỗi. Phải xử lý chuỗi nhiều byte vì JWT có thể chứa tên có dấu. */
 function bytesToUtf8(bytes: number[]): string {
   let out = "";
 
@@ -69,10 +65,10 @@ function bytesToUtf8(bytes: number[]): string {
       codePoint = byte & 0x07;
       extraBytes = 3;
     } else {
-      return ""; // invalid leading byte — caller treats "" as unparseable
+      return ""; // byte đầu không hợp lệ, nơi gọi coi "" là không đọc được
     }
 
-    if (i + extraBytes >= bytes.length) return ""; // truncated multi-byte sequence
+    if (i + extraBytes >= bytes.length) return ""; // chuỗi nhiều byte bị cắt cụt
     for (let n = 1; n <= extraBytes; n++) {
       const continuation = bytes[i + n];
       if ((continuation & 0xc0) !== 0x80) return "";
@@ -86,14 +82,14 @@ function bytesToUtf8(bytes: number[]): string {
   return out;
 }
 
-/** Decodes a JWT's payload. Returns null for anything malformed — callers must
- *  treat null as "assume expired" and take the refresh path. */
+/** Giải mã payload của JWT. Trả null nếu sai định dạng; nơi gọi phải hiểu null là
+ *  "coi như hết hạn" và đi đường refresh. */
 export function decodeJwtPayload(token: string): Record<string, unknown> | null {
   try {
     const parts = token.split(".");
     if (parts.length !== 3) return null;
 
-    // base64url → base64, then pad to a multiple of 4.
+    // base64url -> base64, rồi đệm cho độ dài chia hết cho 4.
     let base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
     base64 += "=".repeat((4 - (base64.length % 4)) % 4);
 
@@ -111,9 +107,9 @@ export function decodeJwtPayload(token: string): Record<string, unknown> | null 
 }
 
 /**
- * True when the token is missing, unreadable, has no `exp`, or expires within
- * EXPIRY_SKEW_SECONDS. Every one of those cases should send the caller down
- * the refresh path — an unreadable token is not a token we can rely on.
+ * True khi token thiếu, không đọc được, không có `exp`, hoặc sẽ hết hạn trong vòng
+ * EXPIRY_SKEW_SECONDS. Mọi trường hợp đó đều nên đưa nơi gọi sang đường refresh,
+ * vì token không đọc được thì không thể tin dùng.
  */
 export function isAccessTokenExpiringSoon(
   token: string | null | undefined,

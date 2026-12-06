@@ -1,6 +1,6 @@
 /**
- * B45 - what a public review shows about its author: a short label, never a user id. "Phạm Thu" -> "Phạm T." (first word
- * in full, every other word reduced to its initial); one word stays as is; no name at all -> "Hội viên".
+ * B45 — thứ một đánh giá công khai cho thấy về tác giả: nhãn ngắn, không bao giờ là user id. "Phạm Thu" -> "Phạm T."
+ * (từ đầu giữ nguyên, mọi từ khác rút còn chữ cái đầu); một từ thì giữ nguyên; không có tên -> "Hội viên".
  */
 export const ANONYMOUS_REVIEWER_LABEL = 'Hội viên';
 

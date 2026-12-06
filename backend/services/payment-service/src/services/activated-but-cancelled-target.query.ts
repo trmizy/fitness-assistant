@@ -2,38 +2,34 @@ import { Prisma } from '../generated/prisma';
 import { prisma } from '../repositories/prisma';
 
 /**
- * FH-5 / R2 - READ-ONLY detection of the rows the bug already damaged.
+ * PHÁT HIỆN chỉ đọc các dòng mà bug cũ đã làm hỏng.
  *
- * Before FH-5, a client who cancelled a personalized-service order or a gym membership while at the bank's page and
- * then paid left a transaction that the owning service answered "ok" to and payment-service marked ACTIVATED, while
- * the target is CANCELLED and the client's money sits in the partners' PENDING buckets. Those rows are NOT repaired
- * automatically (owner decision: FH-8, per group, after the production inventory) - this only lists them, for the
- * admin reconciliation report (FH-4).
+ * Trước đây, client huỷ đơn personalized-service hoặc membership gym khi đang ở trang ngân hàng rồi vẫn trả, để lại một giao dịch mà service sở hữu trả lời "ok" và payment-service
+ * đánh dấu ACTIVATED, trong khi đích đã CANCELLED và tiền của client nằm trong bucket PENDING của các đối tác. Các dòng này KHÔNG được tự sửa (quyết định của chủ dự án: xử lý theo
+ * từng nhóm sau khi kiểm kê production); hàm này chỉ liệt kê chúng cho báo cáo đối soát của admin.
  *
- * payment-service owns no order/membership status, so the caller supplies `lookupTargetStatus` (the report wires it
- * to read-only internal routes on gym-service / ai-service: target-status.client.ts).
+ * payment-service không sở hữu trạng thái đơn/membership nào, nên caller cung cấp `lookupTargetStatus` (báo cáo nối nó với các route nội bộ chỉ đọc của gym-service / ai-service:
+ * target-status.client.ts).
  *
- * Outcomes per PAID + ACTIVATED product payment:
- *   - owner says the target is alive (ACTIVE, EXPIRED, ...)              -> counted as `activeValid`, never listed;
- *   - owner says CANCELLED/REFUNDED, money still held, client unrefunded -> `cancelled` (the warning);
- *   - owner says CANCELLED/REFUNDED and the client was refunded          -> `refundCompleted` (refund >= expected) or
- *                                                                           `refundShort` (joined with the ledger and any OPEN obligation);
- *   - lookup failed / timed out / owner has no such row / no lookup      -> `unverified` (pending verification, neutral).
+ * Kết quả cho mỗi khoản thanh toán sản phẩm PAID + ACTIVATED:
+ *   - service sở hữu nói đích còn sống (ACTIVE, EXPIRED, ...)               -> đếm vào `activeValid`, không liệt kê;
+ *   - service sở hữu nói CANCELLED/REFUNDED, tiền còn giữ, client chưa hoàn -> `cancelled` (cảnh báo);
+ *   - service sở hữu nói CANCELLED/REFUNDED và client đã được hoàn           -> `refundCompleted` (hoàn >= kỳ vọng) hoặc
+ *                                                                              `refundShort` (nối với sổ cái và mọi nghĩa vụ OPEN);
+ *   - tra cứu lỗi / timeout / service sở hữu không có dòng đó / không có tra cứu -> `unverified` (chờ xác minh, trung tính).
  *
- * FH-4 accuracy rule: money still sitting in PENDING says NOTHING about the target's status (a normal ACTIVE membership
- * or order keeps its money in PENDING until release), so CANCELLED is never inferred from the ledger. A row is only
- * ever classified CANCELLED when `lookupTargetStatus` returns CANCELLED (or REFUNDED for an order); a lookup that returns
- * null / throws is "unverified"; any other status is "alive". Passing no lookup lists every row as unverified.
+ * Quy tắc chính xác: tiền còn nằm trong PENDING không nói GÌ về trạng thái đích (membership hay đơn ACTIVE bình thường giữ tiền trong PENDING cho đến khi release), nên CANCELLED không
+ * bao giờ được suy ra từ sổ cái. Một dòng chỉ được xếp CANCELLED khi `lookupTargetStatus` trả CANCELLED (hoặc REFUNDED với đơn); tra cứu trả null / ném lỗi là "unverified"; trạng thái
+ * khác là "còn sống". Không truyền tra cứu thì mọi dòng được liệt kê là unverified.
  *
- * A legitimate cancel-after-activation (which refunds or forfeits through its own ledger operation) is not mistaken
- * for the defect: a transaction that is itself a REFUND, carries an `unactivatedRefund` marker, or (unverified group
- * only) already has a REFUND child is skipped.
+ * Việc huỷ-sau-kích-hoạt hợp lệ (hoàn hoặc mất tiền qua thao tác sổ cái riêng) không bị nhầm với lỗi: giao dịch bản thân là REFUND, mang dấu `unactivatedRefund`, hoặc (chỉ nhóm unverified)
+ * đã có giao dịch con REFUND thì bị bỏ qua.
  */
 export type TargetRef = { id: string; relatedEntityType: string; relatedEntityId: string };
 
 /**
- * `prime` (optional) lets a lookup fetch every candidate in a few batched calls before the per-row loop;
- * `ownerRefundedAmount` (optional) exposes what the owning service says was refunded (personalized orders only).
+ * `prime` (tuỳ chọn) cho tra cứu lấy mọi ứng viên bằng vài lời gọi theo lô trước vòng lặp từng dòng;
+ * `ownerRefundedAmount` (tuỳ chọn) lộ ra số mà service sở hữu nói đã hoàn (chỉ với đơn personalized).
  */
 export type TargetStatusLookup = ((txn: TargetRef) => Promise<string | null>) & {
   prime?: (txns: TargetRef[]) => Promise<void>;
@@ -50,26 +46,26 @@ export interface ActivatedButCancelledRow {
   amount: string;
   targetStatus: string;
   outcome: ProductPaymentOutcome;
-  /** Still held in partners' PENDING buckets on behalf of this transaction. */
+  /** Vẫn đang được giữ trong bucket PENDING của đối tác thay cho giao dịch này. */
   partnerPendingRemaining: string;
-  /** Refund credits the client has received for this transaction (ledger; 0.00 for the warning group). */
+  /** Các khoản hoàn mà client đã nhận cho giao dịch này (sổ cái; 0.00 với nhóm cảnh báo). */
   clientRefundCredited: string;
-  /** What the owning service says was refunded (personalized orders only), else null. */
+  /** Số mà service sở hữu nói đã hoàn (chỉ đơn personalized), không thì null. */
   ownerRefundedAmount: string | null;
-  /** What the client should have got back minus what the ledger shows (refund-short rows), else 0.00. */
+  /** Số client lẽ ra được trả lại trừ số sổ cái cho thấy (dòng refund-short), không thì 0.00. */
   refundShortBy: string;
-  /** OPEN unpaid obligations recorded against this transaction. */
+  /** Các nghĩa vụ chưa trả OPEN ghi trên giao dịch này. */
   openObligationUnpaid: string;
 }
 
 const PRODUCTS = ['PERSONALIZED_SERVICE_PURCHASE', 'GYM_MEMBERSHIP'] as const;
-/** Owner statuses meaning "this target no longer exists as a live product". */
+/** Trạng thái của service sở hữu nghĩa là "đích này không còn tồn tại như một sản phẩm đang sống". */
 const TERMINATED = new Set(['CANCELLED', 'REFUNDED']);
 const CENT = new Prisma.Decimal('0.01');
 
 interface Scan {
   found: Array<{ outcome: ProductPaymentOutcome; row: ActivatedButCancelledRow }>;
-  /** Candidates the owning service confirmed alive: not a problem, only counted. */
+  /** Ứng viên mà service sở hữu xác nhận còn sống: không phải vấn đề, chỉ đếm. */
   activeValid: number;
 }
 
@@ -96,7 +92,7 @@ async function scanCandidates(lookupTargetStatus: TargetStatusLookup | null, opt
     try {
       await lookupTargetStatus.prime(usable.map(ref));
     } catch {
-      // a failed prime leaves every row unresolved -> pending verification below
+      // prime lỗi để mọi dòng chưa được giải quyết -> chờ xác minh ở dưới
     }
   }
 
@@ -113,7 +109,7 @@ async function scanCandidates(lookupTargetStatus: TargetStatusLookup | null, opt
     }
     const known = targetStatus !== null && targetStatus !== undefined;
     const terminated = known && TERMINATED.has(targetStatus as string);
-    // The owning service answered with a live status (ACTIVE, EXPIRED, ...): not a problem, only counted.
+    // Service sở hữu trả lời một trạng thái còn sống (ACTIVE, EXPIRED, ...): không phải vấn đề, chỉ đếm.
     if (known && !terminated) {
       activeValid += 1;
       continue;
@@ -148,7 +144,7 @@ async function scanCandidates(lookupTargetStatus: TargetStatusLookup | null, opt
         if (partnerPending.lessThanOrEqualTo(0)) continue; // released to the partners with no refund: a self-cancel, not this defect
         outcome = 'CANCELLED_PAID';
       } else {
-        // The refund the client should have got: what the owner says it refunded (orders), else the whole payment.
+        // Số hoàn client lẽ ra nhận: số mà chủ nói đã hoàn (đơn), không thì toàn bộ khoản thanh toán.
         const expected = ownerRefunded !== null && ownerRefunded > 0 ? new Prisma.Decimal(ownerRefunded) : amount;
         if (clientRefund.plus(CENT).greaterThanOrEqualTo(expected)) {
           outcome = 'REFUND_COMPLETED';
@@ -163,7 +159,7 @@ async function scanCandidates(lookupTargetStatus: TargetStatusLookup | null, opt
     }
 
     const open = await prisma.contractUnpaidObligation.findMany({
-      // still owed to the client: open, under review, or a payment approved / recorded but not yet VERIFIED
+      // vẫn còn nợ client: mở, đang xem, hoặc khoản thanh toán đã duyệt / ghi nhận nhưng chưa được XÁC MINH
       where: { transactionId: { in: ids }, status: { in: ['OPEN', 'UNDER_REVIEW', 'APPROVED_FOR_PAYMENT', 'AWAITING_EVIDENCE'] } },
       select: { unpaid: true },
     });
@@ -190,7 +186,7 @@ async function scanCandidates(lookupTargetStatus: TargetStatusLookup | null, opt
   return { found, activeValid };
 }
 
-/** Rows whose owning service reported the target CANCELLED (and whose money is still held, no client refund). */
+/** Các dòng mà service sở hữu báo đích CANCELLED (và tiền vẫn đang giữ, client chưa được hoàn). */
 export async function findActivatedButCancelledTargets(
   lookupTargetStatus: TargetStatusLookup,
   opts: { limit?: number } = {},
@@ -199,15 +195,15 @@ export async function findActivatedButCancelledTargets(
 }
 
 export interface ProductPaymentClassification {
-  /** Owner confirmed cancelled, money still held, client not refunded: the warning. */
+  /** Chủ xác nhận đã huỷ, tiền còn giữ, client chưa hoàn: cảnh báo. */
   cancelled: ActivatedButCancelledRow[];
-  /** Status could not be determined (lookup failed / timed out / unavailable): neutral "pending verification". */
+  /** Không xác định được trạng thái (tra cứu lỗi / timeout / không có): "chờ xác minh" trung tính. */
   unverified: ActivatedButCancelledRow[];
-  /** Owner confirmed cancelled and the client was refunded as expected. */
+  /** Chủ xác nhận đã huỷ và client đã được hoàn đúng kỳ vọng. */
   refundCompleted: ActivatedButCancelledRow[];
-  /** Owner confirmed cancelled and the client was refunded less than expected. */
+  /** Chủ xác nhận đã huỷ và client được hoàn ít hơn kỳ vọng. */
   refundShort: ActivatedButCancelledRow[];
-  /** Owner confirmed the target is alive: counted, never listed. */
+  /** Chủ xác nhận đích còn sống: chỉ đếm, không liệt kê. */
   activeValid: number;
 }
 

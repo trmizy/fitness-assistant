@@ -2,19 +2,16 @@ import { consumeRateLimit } from "../middleware/rate-limit.middleware";
 import { expensiveBudget } from "../middleware/ai-rate-limiters";
 
 /**
- * Admission for BILLABLE QUEUED GENERATION, enforced at the domain command (the queue*Generation
- * functions in conversation.service.ts) rather than at an HTTP route, so every entry point — the
- * REST /plans/* routes and the AI-chat nutrition propose/revise flow — draws on the SAME per-user
- * "ai-expensive" allowance exactly once per generation. Call it AFTER ownership/validation checks
- * and BEFORE any plan row is created or any job is published: a refused request leaves no
- * orphan plan and enqueues nothing.
+ * Cổng kiểm soát cho SINH NỘI DUNG THEO HÀNG ĐỢI TÍNH PHÍ, ép ở domain command (các hàm queue*Generation trong conversation.service.ts) thay vì
+ * ở route HTTP, để mọi điểm vào (route REST /plans/* và luồng propose/revise dinh dưỡng trong chat AI) cùng trừ vào MỘT hạn mức
+ * "ai-expensive" theo người dùng đúng một lần cho mỗi lần sinh. Gọi SAU các kiểm tra quyền sở hữu/hợp lệ và TRƯỚC khi tạo dòng plan hay
+ * publish job: request bị từ chối không để lại plan mồ côi và không đưa gì vào hàng đợi.
  *
- * `verifiedUserId` must be the authenticated actor (req.context.userId / the agent identity),
- * never a request-body value. Throws RateLimitedError (429, retryAfterSeconds) or
- * RateLimitUnavailableError (503, fail-closed); resolves when admitted.
+ * `verifiedUserId` phải là actor đã xác thực (req.context.userId / danh tính agent), không bao giờ là giá trị trong body request. Ném
+ * RateLimitedError (429, retryAfterSeconds) hoặc RateLimitUnavailableError (503, fail closed); trả về bình thường nghĩa là được nhận.
  *
- * This is a quota charge, NOT an idempotency key: two identical calls are two generations (see
- * V-T012_1_IMPLEMENTATION_REPORT.md for the durable operation-ID design that needs approval).
+ * Đây là trừ hạn mức, KHÔNG phải idempotency key: hai lần gọi giống hệt là hai lần sinh (xem V-T012_1_IMPLEMENTATION_REPORT.md về thiết kế
+ * operation-ID bền vững cần được duyệt).
  */
 export async function admitBillableGeneration(verifiedUserId: string): Promise<void> {
   await consumeRateLimit(expensiveBudget, verifiedUserId);

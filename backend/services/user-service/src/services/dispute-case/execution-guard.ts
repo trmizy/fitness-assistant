@@ -3,14 +3,11 @@ import { executionEnabled, t0Enabled } from "./flags";
 import { d77Key, phaseOf, type D77Read } from "./d77-key";
 
 /**
- * DISPUTE CASE slice 2 - what the ruling core (booking.service resolveDisputeCore) asks of a CaseDecision, UNDER THE CONTRACT LOCK, BEFORE its
- * compare-and-set. Kept apart from booking.service so that file only imports these small functions.
+ * Điều lõi phán quyết (resolveDisputeCore của booking.service) hỏi một CaseDecision, DƯỚI KHOÁ HỢP ĐỒNG, TRƯỚC compare-and-set của nó. Tách khỏi booking.service để file đó chỉ import các hàm nhỏ này.
  *
- * The contract lock is ONE lock: withContractLock / withRunningContract (contract-lock.ts) both take `pg_advisory_xact_lock(hashtext(contractId))`.
- * The late-arrival (D77) intent is written by recordLateArrivalIntent inside withRunningContract (room-close-resolution.service.ts), the ruling's CAS
- * runs inside withContractLock (claimRuling / deductQuotaOnce). Same key => the two are serialised: a guard that reads session_settlements inside
- * the ruling's transaction sees every D77 intent committed before it and makes every later D77 intent wait until the ruling committed. So guard + CAS
- * are one atomic step with respect to a D77 writer, and no second lock is needed.
+ * Khoá hợp đồng là MỘT khoá: withContractLock / withRunningContract (contract-lock.ts) đều lấy `pg_advisory_xact_lock(hashtext(contractId))`. Ý định đến muộn D77 được recordLateArrivalIntent ghi bên trong withRunningContract
+ * (room-close-resolution.service.ts), CAS của phán quyết chạy trong withContractLock (claimRuling / deductQuotaOnce). Cùng khoá => hai bên được tuần tự hoá: chốt chặn đọc session_settlements trong transaction của phán quyết
+ * thấy mọi ý định D77 đã commit trước nó và làm mọi ý định D77 sau phải chờ phán quyết commit. Nên chốt chặn + CAS là một bước nguyên tử đối với người ghi D77, và không cần khoá thứ hai.
  */
 
 type Tx = Prisma.TransactionClient;
@@ -24,10 +21,10 @@ export const EXECUTION_DISABLED = "EXECUTION_DISABLED";
 export const CASE_EXISTS = "CASE_EXISTS";
 
 /**
- * The D77 combinations Ngai has approved (A2, 04/11/2026, APPROVED WITH CONDITIONS): exactly FOUR keys, all with L fully paid in CASH by the ledger (no obligation, nothing unpaid), each proved by
- * cross-service-money-b1-key.e2e.test.ts through this production list (no test seam) against hand-computed ledger and quota. Key = outcome | L:<state> | C:<phase> (d77-key.ts).
- * EVERYTHING else stays EXEC_BLOCKED: L OPEN / PENDING / SETTLED_PARTIAL_OPEN / CLOSED_OTHER / UNKNOWN, every CANCELLED (assertCancelNotOverD77 is independent of this list), and any state that
- * changed between the executor's read and the ruling (re-verified under the contract lock in assertNoD77Combination).
+ * Các tổ hợp D77 chủ sản phẩm đã duyệt (duyệt có điều kiện): đúng BỐN khoá, đều với L được sổ cái trả đủ bằng TIỀN MẶT (không nghĩa vụ, không còn gì chưa trả), mỗi cái được chứng minh bởi
+ * cross-service-money-b1-key.e2e.test.ts qua danh sách production này (không có điểm chèn test) với sổ cái và hạn mức tính tay. Khoá = outcome | L:<trạng thái> | C:<giai đoạn> (d77-key.ts).
+ * MỌI thứ khác vẫn EXEC_BLOCKED: L OPEN / PENDING / SETTLED_PARTIAL_OPEN / CLOSED_OTHER / UNKNOWN, mọi CANCELLED (assertCancelNotOverD77 độc lập với danh sách này), và mọi trạng thái đổi giữa lúc executor đọc
+ * và lúc phán quyết (được xác minh lại dưới khoá hợp đồng trong assertNoD77Combination).
  */
 export const OPENED_D77_COMBINATIONS: ReadonlyArray<string> = [
   "COMPLETED|L:SETTLED_CASH|C:ACTIVE",
@@ -40,18 +37,17 @@ export const OPENED_D77_COMBINATIONS: ReadonlyArray<string> = [
 export interface CaseDecisionCtx {
   caseDecisionId: string;
   /**
-   * TEST SEAM (never set by production code): awaited right after the decision (status CAS + intent) committed and before the money step.
-   * A test makes it throw to model a process that died between the two.
+   * ĐIỂM CHÈN CHO TEST (code production không bao giờ đặt): được await ngay sau khi quyết định (CAS trạng thái + ý định) commit và trước bước tiền. Test làm nó ném lỗi để mô hình hoá một tiến trình chết giữa hai bước.
    */
   afterDecisionCommitted?: () => Promise<void>;
   /**
-   * TEST SEAM ONLY (B-1 release gate): D77 x outcome combinations an executor TEST may open to produce the evidence the owner asked for. Set only from ExecDeps, which only a test builds;
-   * production code never sets it, and OPENED_D77_COMBINATIONS (the constant above) stays empty. It cannot open CANCELLED (assertCancelNotOverD77 is independent of it).
+   * CHỈ ĐIỂM CHÈN CHO TEST: các tổ hợp D77 x kết quả mà một TEST của executor được mở để tạo bằng chứng chủ sản phẩm yêu cầu. Chỉ đặt từ ExecDeps, vốn chỉ test dựng; code production không bao giờ đặt nó,
+   * và OPENED_D77_COMBINATIONS (hằng số ở trên) vẫn rỗng. Nó không mở được CANCELLED (assertCancelNotOverD77 độc lập với nó).
    */
   openedD77Combinations?: ReadonlyArray<string>;
   /**
-   * B-1 (direction A): the state of L and of the contract the EXECUTOR read before the lock (settlement row + ledger). The core re-checks the parts it can see under the lock (the row's
-   * SETTLED-ness and the contract phase) and treats any disagreement as "state changed" = blocked. Absent = the key cannot be built = blocked unless a test opened the outcome-only legacy entry.
+   * Trạng thái của L và của hợp đồng mà EXECUTOR đã đọc trước khi lấy khoá (dòng tất toán + sổ cái). Lõi kiểm lại các phần nó thấy được dưới khoá (tình trạng SETTLED của dòng và giai đoạn hợp đồng) và coi mọi sự bất đồng là "trạng thái đã đổi" = bị chặn.
+   * Vắng = không dựng được khoá = bị chặn, trừ khi một test mở mục cũ chỉ-theo-kết-quả.
    */
   d77Read?: D77Read;
 }
@@ -66,9 +62,8 @@ export const caseRequiredError = () =>
   execError(409, CASE_REQUIRED, "Buổi khiếu nại chỉ được phán quyết thông qua hồ sơ khiếu nại (Case): quyết định được duyệt bốn mắt mới được thực thi");
 
 /**
- * Any trace of the late-arrival compensation of this session: a session_settlements row of ANY status under PT_LATE_ARRIVAL:<sessionId>, or any
- * PT_LATE_ARRIVAL_COMPENSATION row of the session. (An obligation / ledger operation of that key can only exist behind such a row: the money step is
- * always started from the intent row. The pre-lock check in the executor also asks the ledger, for rows older than the intents.)
+ * Bất kỳ dấu vết nào của khoản đền đến muộn của buổi này: dòng session_settlements ở TRẠNG THÁI BẤT KỲ dưới PT_LATE_ARRIVAL:<sessionId>, hoặc bất kỳ dòng PT_LATE_ARRIVAL_COMPENSATION của buổi. (Nghĩa vụ / thao tác sổ cái của khoá đó chỉ có thể
+ * tồn tại sau một dòng như vậy: bước tiền luôn bắt đầu từ dòng ý định. Bước kiểm trước khoá trong executor cũng hỏi sổ cái, cho các dòng cũ hơn các ý định.)
  */
 export async function hasD77Trace(tx: Tx, sessionId: string): Promise<boolean> {
   const row = await tx.sessionSettlement.findFirst({
@@ -81,9 +76,8 @@ export async function hasD77Trace(tx: Tx, sessionId: string): Promise<boolean> {
 export const CANCELLED_BLOCKED_BY_D77 = "CANCELLED_BLOCKED_BY_D77";
 
 /**
- * I6 = A (Ngai, 31/10): a session with a D77 late-arrival compensation (any trace, any state) can NOT be ruled CANCELLED. Applies to EVERY door of the
- * ruling core (the old admin route included), not only to the Case executor. Nothing is written: no status, no money, no quota. It does not turn the
- * ruling into COMPLETED or PT_NO_SHOW_CONFIRMED either - a person decides that. Called under the contract lock, before the compare-and-set.
+ * Buổi có khoản đền đến muộn D77 (bất kỳ dấu vết, trạng thái nào) KHÔNG được phán CANCELLED. Áp dụng cho MỌI cửa của lõi phán quyết (kể cả route admin cũ), không chỉ executor của Case. Không ghi gì: không trạng thái, không tiền, không hạn mức.
+ * Nó cũng không biến phán quyết thành COMPLETED hay PT_NO_SHOW_CONFIRMED: một người quyết định điều đó. Gọi dưới khoá hợp đồng, trước compare-and-set.
  */
 export async function assertCancelNotOverD77(tx: Tx, sessionId: string, resolution: string): Promise<void> {
   if (resolution !== "CANCELLED") return;
@@ -97,9 +91,9 @@ export async function assertCancelNotOverD77(tx: Tx, sessionId: string, resoluti
 }
 
 /**
- * D-NEW-12 (B-1 release gate). A dispute ruling may only be made on a contract whose NEWEST APPROVED policy-eligibility review says ELIGIBLE_CURRENT_POLICY.
- * Fail-closed and unconditional: no review, a review nobody approved yet, or EXCEPTION_APPLIES -> 409 and NOTHING written. There is no date rule, no "missing notice" rule and no
- * switch: it applies to EVERY contract, a brand-new one included, because no effective date of the policy exists. Called under the contract lock, before the compare-and-set.
+ * Chốt chặn phát hành B-1. Một phán quyết tranh chấp chỉ được đưa ra trên hợp đồng mà review điều kiện chính sách ĐÃ DUYỆT MỚI NHẤT nói ELIGIBLE_CURRENT_POLICY. Fail-closed và vô điều kiện: không có review, review chưa ai duyệt,
+ * hoặc EXCEPTION_APPLIES -> 409 và KHÔNG ghi gì. Không có quy tắc ngày, không quy tắc "thiếu thông báo", không công tắc: áp dụng cho MỌI hợp đồng, kể cả hợp đồng mới tinh, vì không tồn tại ngày hiệu lực của chính sách.
+ * Gọi dưới khoá hợp đồng, trước compare-and-set.
  */
 export async function assertPolicyEligibility(tx: Tx, contractId: string): Promise<void> {
   const latest = await tx.disputeCasePolicyEligibilityReview.findFirst({
@@ -120,16 +114,16 @@ export async function assertPolicyEligibility(tx: Tx, contractId: string): Promi
 }
 
 /**
- * B-1: EXEC_BLOCKED when the session has a D77 step in any state and its COMBINATION is not opened. The combination is the key outcome + state of L + contract phase (d77-key.ts), not the
- * outcome alone. A combination is open only if its full key is in OPENED_D77_COMBINATIONS (EMPTY in production) or in the executor's TEST-ONLY seam. For the seam only, an outcome-only entry
- * (the pre-key form, used by older suites) still opens that outcome whatever the state. Called under the contract lock, before the CAS.
+ * EXEC_BLOCKED khi buổi có một bước D77 ở trạng thái bất kỳ và TỔ HỢP của nó chưa được mở. Tổ hợp là khoá kết quả + trạng thái của L + giai đoạn hợp đồng (d77-key.ts), không chỉ kết quả. Một tổ hợp chỉ mở nếu khoá đầy đủ nằm trong
+ * OPENED_D77_COMBINATIONS (RỖNG ở production) hoặc trong điểm chèn CHỈ-TEST của executor. Chỉ với điểm chèn, một mục chỉ-theo-kết-quả (dạng trước khi có khoá, dùng bởi các bộ test cũ) vẫn mở kết quả đó bất kể trạng thái.
+ * Gọi dưới khoá hợp đồng, trước CAS.
  */
 export async function assertNoD77Combination(tx: Tx, sessionId: string, outcome: string, testOpened: ReadonlyArray<string> = [], read?: D77Read): Promise<void> {
   if (!(await hasD77Trace(tx, sessionId))) return;
   let key: string | null = null;
   let stateNote: Record<string, unknown> = {};
   if (read) {
-    // what this transaction can verify itself: the row's SETTLED-ness and the contract's phase must agree with what the executor read
+    // điều transaction này tự xác minh được: tình trạng SETTLED của dòng và giai đoạn của hợp đồng phải khớp với điều executor đã đọc
     const row = await tx.sessionSettlement.findUnique({ where: { idempotencyKey: `PT_LATE_ARRIVAL:${sessionId}` }, select: { status: true } });
     const sess = await tx.session.findUnique({ where: { id: sessionId }, select: { contractId: true } });
     const phase = sess ? await phaseOf(tx, sess.contractId) : null;
@@ -149,8 +143,7 @@ export async function assertNoD77Combination(tx: Tx, sessionId: string, outcome:
 }
 
 /**
- * The context re-read from the database (the caller is not trusted): the decision exists and is APPROVED, belongs to a case of THIS session,
- * its outcome is the ruling being made, and the executor holds the case in EXECUTING for exactly this decision.
+ * Ngữ cảnh được đọc lại từ DB (không tin bên gọi): quyết định tồn tại và APPROVED, thuộc hồ sơ của buổi NÀY, kết quả của nó là phán quyết đang được đưa ra, và executor đang giữ hồ sơ ở EXECUTING đúng cho quyết định này.
  */
 export async function assertCaseDecisionContext(tx: Tx, ctx: CaseDecisionCtx, sessionId: string, resolution: string): Promise<void> {
   if (!executionEnabled()) {
@@ -169,8 +162,7 @@ export async function assertCaseDecisionContext(tx: Tx, ctx: CaseDecisionCtx, se
 }
 
 /**
- * The ONE check the core makes before its compare-and-set, under the contract lock: the context (when given), and the D77 guard (when given).
- * T0 rules (entry-point enforcement) are applied by {@link assertEntryAllowed} before any lock is taken.
+ * Kiểm tra DUY NHẤT lõi làm trước compare-and-set, dưới khoá hợp đồng: ngữ cảnh (khi có) và chốt chặn D77 (khi có). Các quy tắc T0 (ép ở điểm vào) được {@link assertEntryAllowed} áp trước khi lấy bất kỳ khoá nào.
  */
 export async function assertBeforeRulingClaim(tx: Tx, ctx: CaseDecisionCtx | undefined, sessionId: string, resolution: string): Promise<void> {
   if (!ctx) return;
@@ -178,21 +170,19 @@ export async function assertBeforeRulingClaim(tx: Tx, ctx: CaseDecisionCtx | und
   await assertNoD77Combination(tx, sessionId, resolution, ctx.openedD77Combinations, ctx.d77Read);
 }
 
-/** T0: with the flag on, a call without a CaseDecision is refused (409 CASE_REQUIRED). With the flag off the old behaviour is untouched. */
+/** T0: khi cờ bật, lời gọi không có CaseDecision bị từ chối (409 CASE_REQUIRED). Khi cờ tắt, hành vi cũ không đổi. */
 export function assertEntryAllowed(ctx: CaseDecisionCtx | undefined): void {
   if (!ctx && t0Enabled()) throw caseRequiredError();
 }
 
 /**
- * D65 track B - the OLD door (no CaseDecision) must not rule independently of a Case. If the session has a Case in ANY non-terminal status
- * (everything except REJECTED_INTAKE - DECISION_APPROVED included: the approved decision is executed by the Case executor, not by a second ruling),
- * the old door is refused 409 CASE_EXISTS and NOTHING is written. Works with T0 off. A session with no Case keeps the old behaviour until T0.
- * The Case executor passes a ctx and is exempt. Called under the contract lock, before the compare-and-set, at the ruling core boundary, so every
- * door (route, scripts, any future caller) is covered.
+ * Cửa CŨ (không CaseDecision) không được phán độc lập với một Case. Nếu buổi có Case ở BẤT KỲ trạng thái chưa cuối nào (mọi trạng thái trừ REJECTED_INTAKE, kể cả DECISION_APPROVED: quyết định đã duyệt được executor của Case thực thi,
+ * không phải một phán quyết thứ hai), cửa cũ bị từ chối 409 CASE_EXISTS và KHÔNG ghi gì. Chạy được cả khi T0 tắt. Buổi không có Case giữ hành vi cũ tới khi có T0.
+ * Executor của Case truyền ctx và được miễn. Gọi dưới khoá hợp đồng, trước compare-and-set, ở biên của lõi phán quyết, nên mọi cửa (route, scripts, bất kỳ bên gọi nào sau này) đều được che.
  */
 export async function assertNoCaseForOldDoor(tx: Tx, ctx: CaseDecisionCtx | undefined, sessionId: string): Promise<void> {
   if (ctx) return;
-  // E2 (Ngai, 05/11): a case CLOSED as NOT_A_DISPUTE leaves the session DISPUTED; that session may get ONE new case, but the legacy one-admin door stays refused for it (CASE_EXISTS).
+  // Hồ sơ ĐÓNG với NOT_A_DISPUTE để buổi vẫn DISPUTED; buổi đó được MỘT hồ sơ mới, nhưng cửa cũ một-admin vẫn bị từ chối cho nó (CASE_EXISTS).
   const open = await tx.disputeCase.findFirst({
     where: { sessionId, OR: [{ status: { notIn: ["REJECTED_INTAKE", "CLOSED"] } }, { status: "CLOSED", closeReason: "NOT_A_DISPUTE" }] },
     select: { id: true, status: true },

@@ -184,22 +184,16 @@ function detectMealType(q: string): MealType {
   return "all";
 }
 
-// ── Root-cause fix ────────────────────────────────────────────────────────
-// The old hasNutritionSignal() alone gated a hard early-return in
-// orchestrator.ts that skips the LLM, the deterministic recommendation
-// engine, and safety validation entirely. Matching it against ANY mention
-// of "an|uong|thuc don|bua|meal|nutrition|diet|calo|macro|protein|carb|
-// fat|dam|chat beo|dinh duong" meant virtually every nutrition-related
-// message — including calorie/macro ESTIMATION requests, plan CREATION
-// requests, target ANALYSIS/validation requests, and general nutrition
-// Q&A — collapsed onto the same "no saved meal plan for today" template.
-// The topic check below is intentionally still broad (it only says "this
-// message is ABOUT nutrition") — the actual narrowing happens in
-// hasSavedLookupAction (must show an explicit "show me the saved/logged
-// meal" action) and hasNutritionReasoningAction (create/estimate/analyze/
-// decide verbs veto the lookup path even when a lookup-ish word is also
-// present), both required by detectNutritionLookupIntent's `enabled` gate
-// below.
+// ── Sửa tận gốc ────────────────────────────────────────
+// hasNutritionSignal() một mình từng làm cổng cho một early-return cứng trong
+// orchestrator.ts bỏ qua LLM, engine khuyến nghị tất định và kiểm tra an toàn hoàn toàn. Khớp nó với BẤT KỲ lần nhắc
+// "an|uong|thuc don|bua|meal|nutrition|diet|calo|macro|protein|carb|
+// fat|dam|chat beo|dinh duong" nghĩa là gần như mọi tin nhắn liên quan dinh dưỡng - gồm cả yêu cầu ƯỚC LƯỢNG calo/macro, yêu cầu
+// TẠO kế hoạch, yêu cầu PHÂN TÍCH/kiểm tra mục tiêu và hỏi đáp dinh dưỡng chung - đều bị dồn về cùng một template
+// "chưa có thực đơn đã lưu cho hôm nay". Kiểm tra chủ đề bên dưới cố ý vẫn rộng (nó chỉ nói "tin nhắn này NÓI VỀ dinh dưỡng") -
+// việc thu hẹp thật sự nằm ở hasSavedLookupAction (phải có hành động tường minh "cho tôi xem bữa ăn đã lưu/ghi nhận") và
+// hasNutritionReasoningAction (động từ tạo/ước lượng/phân tích/quyết định phủ quyết đường tra cứu kể cả khi có từ giống tra cứu),
+// cả hai đều được cổng `enabled` của detectNutritionLookupIntent bên dưới yêu cầu.
 function hasNutritionSignal(q: string): boolean {
   return /\b(an|uong|thuc\s*don|bua|meal|meal\s*plan|nutrition|diet|calo|calories|macro|protein|carb|fat|dam|chat\s*beo|dinh\s*duong)\b/.test(
     q,

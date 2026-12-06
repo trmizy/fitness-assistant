@@ -2,23 +2,17 @@ import { prisma } from '../../repositories/prisma';
 import { caseError } from './errors';
 
 /**
- * Q21 (Ngài): independent gym refunds are NOT blocked. Only a refund that would BYPASS a Gym Case or CONTRADICT an approved decision is refused (409,
- * stable code). A membership with no case, or only cases that never reached an approved decision (REJECTED_INTAKE), is refunded exactly as before.
+ * Q21 (chủ dự án): hoàn tiền độc lập của gym KHÔNG bị chặn. Chỉ khoản hoàn sẽ NÉ một Gym Case hoặc MÂU THUẪN với quyết
+ * định đã duyệt mới bị từ chối (409, mã ổn định). Membership không có case, hoặc chỉ có case chưa từng tới quyết định
+ * đã duyệt (REJECTED_INTAKE), được hoàn y như trước.
  *
- * Every refund door of a membership (searched in the code, 04/11):
- *   1. POST /admin/gym-memberships/:id/refund            -> membershipService.refundByAdmin   GUARDED here.
- *   2. partnerService.terminate (PRORATED_REFUND policy) -> membershipService.refundByAdmin   GUARDED here (same function; a refused membership is listed
- *                                                          in `refundErrors` with its code and is finished through its case).
- *   3. the Case executor                                  -> membershipService.refundByAdmin   the SANCTIONED door: allowed only with the id of the APPROVED
- *                                                          decision that is currently EXECUTING on this very membership.
- *   4. resolvePendingIssueByAdmin / activation failure   -> refundPendingIssue                 NOT guarded: only a PENDING_ISSUE membership (never
- *                                                          activated), which a refund outcome cannot target (it needs an ACTIVE one).
- *   5. cancelByClient (forfeit) and the expiry sweep     -> release with refund 0              not a refund of money to the member.
- *   6. payment-service POST /admin/payments/:id/refund -> gym POST /internal/gym-memberships/:id/cancel-after-refund   the money has ALREADY moved in
- *                                                          payment-service (owned by Financial Hardening, not changed here). gym-service cannot prevent it
- *                                                          and refusing the callback would leave an ACTIVE membership whose price was refunded; it only
- *                                                          RECORDS the fact on the open case (see membership.service cancelAfterRefundViaTransaction). The case
- *                                                          then cannot refund a second time: refundByAdmin needs an ACTIVE membership.
+ * Mọi "cửa" hoàn tiền của một membership (tìm trong code, 04/11):
+ *   1. POST /admin/gym-memberships/:id/refund            -> membershipService.refundByAdmin   ĐƯỢC CHẶN ở đây.
+ *   2. partnerService.terminate (chính sách PRORATED_REFUND) -> membershipService.refundByAdmin   ĐƯỢC CHẶN ở đây (cùng hàm; membership bị từ chối nằm trong `refundErrors` kèm mã và được xong qua case của nó).
+ *   3. bên thực thi Case                                  -> membershipService.refundByAdmin   cửa ĐƯỢC PHÉP: chỉ khi có id của quyết định ĐÃ DUYỆT đang EXECUTING trên chính membership này.
+ *   4. resolvePendingIssueByAdmin / lỗi kích hoạt         -> refundPendingIssue                KHÔNG chặn: chỉ membership PENDING_ISSUE (chưa từng kích hoạt), mà kết quả hoàn tiền không nhắm tới được (cần một membership ACTIVE).
+ *   5. cancelByClient (mất phần chưa dùng) và sweep hết hạn -> giải phóng với refund 0          không phải hoàn tiền cho hội viên.
+ *   6. payment-service POST /admin/payments/:id/refund -> gym POST /internal/gym-memberships/:id/cancel-after-refund   tiền ĐÃ chuyển ở payment-service (thuộc Financial Hardening, không đổi ở đây). gym-service không ngăn được và từ chối callback sẽ để lại một membership ACTIVE đã được hoàn giá; nó chỉ GHI NHẬN sự việc lên case đang mở (xem cancelAfterRefundViaTransaction của membership.service). Case khi đó không hoàn lần hai được: refundByAdmin cần membership ACTIVE.
  */
 export async function assertRefundNotBypassingCase(membershipId: string, opts: { caseDecisionId?: string } = {}): Promise<void> {
   const cases = await prisma.gymComplaintCase.findMany({
@@ -48,13 +42,15 @@ export async function assertRefundNotBypassingCase(membershipId: string, opts: {
 }
 
 /**
- * B1 (Ngài APPROVED WITH CONDITIONS) - the membership expiry sweep must HOLD the unsettled money of ONE membership while a case about THAT membership is
- * unfinished. Hold reasons (both about this membership only; never another membership, never the gym's other money):
- *   OPEN_CASE                    a case on the membership that is not DECISION_APPROVED / REJECTED_INTAKE (includes APPEAL_REVIEW and every step in between)
- *   APPROVED_REFUND_UNEXECUTED   the case is DECISION_APPROVED, its latest approved decision is a REFUND outcome, and its execution is not BUSINESS_DONE
- *                                (NOT_STARTED, EXECUTING, EXEC_BLOCKED, NEEDS_HUMAN: an unfinished money step is never released from under a person)
- * Released again - through the existing release path, idempotent by its MEMBERSHIP_RELEASE:<id> key - once the case is completed: closed with no refund
- * (REJECTED_INTAKE, or an approved no-money decision), or the refund executed (BUSINESS_DONE).
+ * B1 (chủ dự án DUYỆT CÓ ĐIỀU KIỆN) — sweep hết hạn membership phải GIỮ tiền chưa chốt của MỘT membership khi có case
+ * về CHÍNH membership đó chưa xong. Các lý do giữ (đều chỉ về membership này; không bao giờ membership khác, không bao
+ * giờ tiền khác của gym):
+ *   OPEN_CASE                    case trên membership chưa ở DECISION_APPROVED / REJECTED_INTAKE (gồm APPEAL_REVIEW và mọi bước ở giữa)
+ *   APPROVED_REFUND_UNEXECUTED   case ở DECISION_APPROVED, quyết định đã duyệt mới nhất có kết quả REFUND, và việc thực thi chưa BUSINESS_DONE
+ *                                (NOT_STARTED, EXECUTING, EXEC_BLOCKED, NEEDS_HUMAN: bước tiền chưa xong không bao giờ bị giải phóng từ dưới tay một người)
+ * Được giải phóng lại — qua đường giải phóng sẵn có, idempotent theo khóa MEMBERSHIP_RELEASE:<id> — khi case đã hoàn
+ * tất: đóng không hoàn tiền (REJECTED_INTAKE, hoặc quyết định đã duyệt không có tiền), hoặc khoản hoàn đã thực thi
+ * (BUSINESS_DONE).
  */
 export type HoldReason = 'OPEN_CASE' | 'APPROVED_REFUND_UNEXECUTED';
 export interface Hold {

@@ -9,7 +9,7 @@ import { workoutController } from "../controllers/workout.controller";
 const router = Router();
 router.use("/agentic", agentProgramRoutes);
 
-// NOTE: named routes must be declared BEFORE /:id to avoid route shadowing
+// LƯU Ý: route có tên phải khai báo TRƯỚC /:id để tránh bị route /:id che khuất
 router.post(
   "/generate",
   authMiddleware,
@@ -21,34 +21,33 @@ router.post(
   workoutController.importAiPlan as any,
 );
 router.get("/prs", authMiddleware, workoutController.getPRs as any);
-// "Previous performance" prefill — see workout.service.ts getPreviousPerformance.
-// Named route, must stay before /:id (see note above).
+// Điền sẵn "thành tích lần trước" — xem workout.service.ts getPreviousPerformance.
+// Route có tên, phải nằm trước /:id (xem lưu ý ở trên).
 router.get(
   "/exercises/:exerciseId/previous-performance",
   authMiddleware,
   workoutController.getPreviousPerformance as any,
 );
-// Deterministic per-exercise progression (docs/TRAINING_PROGRESSION_ARCHITECTURE.md).
-// Named route, must stay before /:id (see note above).
+// Progression tất định theo từng bài tập (docs/TRAINING_PROGRESSION_ARCHITECTURE.md).
+// Route có tên, phải nằm trước /:id (xem lưu ý ở trên).
 router.get(
   "/exercises/:exerciseId/progression",
   authMiddleware,
   workoutController.getExerciseProgression as any,
 );
-// openGym FINAL P0 CLOSURE PASS — OPTIONAL AI-explanation sibling of the
-// deterministic /progression route above. Separate endpoint (not a query
-// param on /progression) so the fast, always-available, purely-deterministic
-// route is structurally never coupled to ai-service being reachable.
-// Named route, must stay before /:id (see note above).
+// openGym FINAL P0 CLOSURE PASS — anh em GIẢI THÍCH BẰNG AI, TÙY CHỌN của route
+// /progression tất định ở trên. Là endpoint riêng (không phải query param của
+// /progression) để route nhanh, luôn có sẵn, thuần tất định về cấu trúc không bao giờ
+// gắn với việc ai-service có tới được hay không.
+// Route có tên, phải nằm trước /:id (xem lưu ý ở trên).
 router.get(
   "/exercises/:exerciseId/progression/explanation",
   authMiddleware,
   workoutController.getExerciseProgressionExplanation as any,
 );
-// Roadmap P3.6 "Exercise history detail page" — aggregates charts/PRs
-// (P3.3), recent sessions (pre-existing), and progression (above) into
-// one page-ready response. Named route, must stay before /:id (see note
-// above).
+// Roadmap P3.6 "Exercise history detail page" — gộp biểu đồ/PR (P3.3), các buổi
+// gần đây (có sẵn) và progression (ở trên) thành một phản hồi sẵn cho trang. Route có tên,
+// phải nằm trước /:id (xem lưu ý ở trên).
 router.get(
   "/exercises/:exerciseId/history",
   authMiddleware,
@@ -74,7 +73,7 @@ router.post(
   authMiddleware,
   workoutController.completeScheduleExercise as any,
 );
-// Roadmap P1.6 "undo last set" — sibling of /complete above.
+// Roadmap P1.6 "undo last set" — anh em của /complete ở trên.
 router.post(
   "/schedules/:id/exercises/:programExerciseId/undo-complete",
   authMiddleware,
@@ -90,7 +89,7 @@ router.post(
   authMiddleware,
   workoutController.skipSchedule as any,
 );
-// Roadmap P1.2 "Reschedule workout" — sibling of /skip and /cancel above.
+// Roadmap P1.2 "Reschedule workout" — anh em của /skip và /cancel ở trên.
 router.post(
   "/schedules/:id/reschedule",
   authMiddleware,
@@ -102,7 +101,7 @@ router.post(
   workoutController.cancelSchedule as any,
 );
 
-// Phase 2 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md
+// Phase 2 của docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md
 router.get(
   "/schedules/:id/feedback",
   authMiddleware,
@@ -167,7 +166,7 @@ router.delete(
   workoutController.deleteProgramExercise as any,
 );
 
-// Roadmap P1.3 "Superset / exercise grouping".
+// Roadmap P1.3 "Superset / nhóm bài tập".
 router.post(
   "/program-days/:id/exercise-groups",
   authMiddleware,
@@ -194,9 +193,9 @@ router.get("/:id", authMiddleware, workoutController.getWorkout as any);
 router.post("/", authMiddleware, workoutController.createWorkout as any);
 router.put("/:id", authMiddleware, workoutController.updateWorkout as any);
 router.delete("/:id", authMiddleware, workoutController.deleteWorkout as any);
-// Append a single set to an existing workout (BUG-007 / BR-WK-02).
+// Thêm một set vào workout đã có (BUG-007 / BR-WK-02).
 router.post("/:id/sets", authMiddleware, workoutController.addSet as any);
-// End-of-session PR/volume summary — see workout.service.ts getSessionSummary.
+// Tóm tắt PR/volume cuối buổi — xem workout.service.ts getSessionSummary.
 router.get(
   "/:id/summary",
   authMiddleware,

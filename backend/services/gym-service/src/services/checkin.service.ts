@@ -11,10 +11,11 @@ const INTERNAL_SERVICE_SECRET =
   process.env.INTERNAL_SERVICE_SECRET || 'dev_internal_service_secret_change_in_production';
 
 /**
- * Best-effort name lookup so the receptionist sees a person, not a UUID.
+ * Tra tên hội viên theo kiểu cố gắng hết sức, để lễ tân thấy một người thay vì UUID.
  *
- * Names live in auth-service, not on the user-service profile (whose firstName/lastName are
- * usually null — that service enriches them from auth on the way out too).
+ * Tên nằm ở auth-service, không phải ở profile user-service (firstName/lastName ở đó thường null — user-service cũng
+ * làm giàu
+ * từ auth khi trả ra).
  */
 async function fetchClientName(userId: string): Promise<string | null> {
   try {
@@ -28,16 +29,17 @@ async function fetchClientName(userId: string): Promise<string | null> {
 }
 
 export const checkinService = {
-  /** The QR a gym prints for its front desk. Owner-only. */
+  /** Mã QR gym in ra đặt ở quầy lễ tân. Chỉ chủ gym. */
   async getGymQr(gymId: string, ownerId: string) {
     const gym = await gymService.getOwnedGym(gymId, ownerId); // 403/404 if not the owner
-    // B46: no new QR for a branch nobody may check in at (temporarily/permanently closed, not approved) - the scan would be
-    // refused anyway (assertGymOpenForCheckin), and a printed QR for a closed branch only invites a pointless scan.
+    // B46: không cấp QR mới cho chi nhánh mà không ai được check-in (đóng tạm/vĩnh viễn, chưa được duyệt) — lượt quét
+    // cũng bị từ chối
+    // (assertGymOpenForCheckin), và QR in cho chi nhánh đang đóng chỉ rước thêm lượt quét vô ích.
     if (!isGymAcceptingCheckin(gym.status, gym.operationalStatus)) {
       throw Object.assign(new Error('Chi nhánh đang đóng cửa hoặc chưa hoạt động nên chưa cấp mã QR check-in'), {
         status: 409,
         code: 'GYM_NOT_OPEN',
-        // N15C-11: so the desk can say when the branch is expected back (display only; the owner still reopens by hand).
+        // N15C-11: để quầy lễ tân báo được khi nào chi nhánh mở lại (chỉ để hiển thị; chủ gym vẫn tự mở lại bằng tay).
         ...(gym.operationalStatus === 'TEMPORARILY_CLOSED' && gym.expectedReopenAt ? { expectedReopenAt: gym.expectedReopenAt.toISOString() } : {}),
       });
     }
@@ -46,17 +48,17 @@ export const checkinService = {
   },
 
   /**
-   * A member scans the gym's QR and their app posts the token here. Identity comes from the
-   * caller's own session, so the QR on the wall reveals nothing and cannot be used by
-   * someone without an active membership.
+   * Hội viên quét QR của gym và app gửi token lên đây. Danh tính lấy từ phiên của chính người gọi, nên QR trên tường
+   * không để lộ
+   * gì và người không có membership còn hiệu lực không dùng được.
    *
-   * The validate-then-increment runs inside one transaction with the membership row locked
-   * FOR UPDATE (mirroring payment-service's wallet ledger), so two quick scans can't
-   * over-count visits. Errors are typed codes the UI maps to messages:
+   * Kiểm tra rồi tăng lượt chạy trong MỘT transaction với dòng membership bị khóa FOR UPDATE (giống sổ cái ví của
+   * payment-service),
+   * nên hai lượt quét nhanh liên tiếp không đếm dư lượt. Lỗi là các mã có kiểu để UI map ra thông báo:
    * INVALID_TOKEN / TOKEN_EXPIRED / NO_MEMBERSHIP / NOT_ACTIVE / TOO_SOON / VISIT_LIMIT_REACHED.
    *
-   * The rules themselves live in checkin-core.ts (shared with the D15c assisted front-desk
-   * check-in) so the two ways in cannot drift.
+   * Bản thân các quy tắc nằm ở checkin-core.ts (dùng chung với check-in hộ ở quầy D15c) để hai đường vào không lệch
+   * nhau.
    */
   async checkInByGymToken(clientId: string, token: string) {
     const payload = verifyGymCheckinToken(token); // INVALID_TOKEN / TOKEN_EXPIRED
@@ -64,7 +66,7 @@ export const checkinService = {
 
     const result = await prisma.$transaction(async (tx) => {
       const m = await lockMembershipForCheckIn(tx, { gymId, clientId });
-      // The member performed this themselves, so there is no staff member to credit.
+      // Hội viên tự làm việc này nên không có nhân viên nào để ghi nhận.
       return applyMemberCheckIn(tx, m, { gymId, clientId, checkedInBy: clientId, source: 'QR' });
     });
 
@@ -74,7 +76,7 @@ export const checkinService = {
     ]);
 
     logger.info(`[Checkin] gym=${gymId} client=${clientId} visit=${result.usedVisits}`);
-    // Everything the front desk needs to eyeball on the member's screen.
+    // Mọi thứ lễ tân cần đối chiếu bằng mắt trên màn hình của hội viên.
     return { ok: true, ...result, clientName, gymName: gym?.name ?? null };
   },
 
@@ -83,7 +85,7 @@ export const checkinService = {
     return checkinRepository.listForGym(gymId);
   },
 
-  /** A member's own check-in history at a gym. */
+  /** Lịch sử check-in của chính hội viên tại gym (20 lượt gần nhất, mới trước). */
   async listForClient(clientId: string) {
     return prisma.gymCheckIn.findMany({
       where: { clientId },

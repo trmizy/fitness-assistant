@@ -1,40 +1,33 @@
 /**
- * Auth middleware for ai-service.
+ * Middleware xác thực của ai-service.
  *
- * Trust model — two accepted callers, in this order:
- * ──────────────────────────────────────────────────────────────────────────────
- * 1. TRUSTED SERVICE / GATEWAY  (proves knowledge of INTERNAL_SERVICE_SECRET)
- *    Header `x-internal-token` matching INTERNAL_SERVICE_SECRET. Only then are
- *    `x-user-id` / `x-user-role` trusted as the caller's claim of identity.
- *    This keeps working for:
- *      - the Express gateway (docker/local deployments), and
- *      - genuine service-to-service calls that carry no end-user JWT at all,
- *        e.g. fitness-service calling POST /ai/analyze-cycle, /ai/assess-cycle,
- *        /ai/analyze-feedback, /ai/generate-client-plan-draft.
+ * Mô hình tin cậy, có hai loại caller được chấp nhận, kiểm theo thứ tự:
+ * 1. Service / gateway tin cậy (chứng minh bằng INTERNAL_SERVICE_SECRET)
+ *    Header `x-internal-token` khớp INTERNAL_SERVICE_SECRET. Chỉ khi đó `x-user-id` / `x-user-role`
+ *    mới được tin là danh tính caller khai báo. Đường này dùng cho:
+ *      - Express gateway (docker/local), và
+ *      - các lời gọi service-to-service thật sự không mang JWT người dùng, ví dụ fitness-service gọi
+ *        POST /ai/analyze-cycle, /ai/assess-cycle, /ai/analyze-feedback, /ai/generate-client-plan-draft.
  *
- * 2. END USER  (proves possession of a real JWT)
- *    Header `Authorization: Bearer <JWT>`, verified against auth-service via
- *    AUTH_LAMBDA_NAME (direct Lambda Invoke) or AUTH_SERVICE_URL. Identity and
- *    role come from the VERIFIED token payload — never from `x-user-id` /
- *    `x-user-role`, which any caller can set. This is the path API Gateway
- *    uses when it invokes this Lambda directly, with no Express gateway in
- *    front to inject headers.
+ * 2. Người dùng cuối (chứng minh bằng JWT thật)
+ *    Header `Authorization: Bearer <JWT>`, được xác minh với auth-service qua AUTH_LAMBDA_NAME
+ *    (Lambda Invoke trực tiếp) hoặc AUTH_SERVICE_URL. Danh tính và role lấy từ payload token ĐÃ XÁC
+ *    MINH, không bao giờ từ `x-user-id` / `x-user-role` (ai cũng đặt được). Đây là đường API Gateway
+ *    dùng khi gọi thẳng Lambda này mà không có Express gateway chèn header.
  *
- * A request presenting neither is rejected with 401. `x-user-id` on its own is
- * accepted ONLY when INTERNAL_SERVICE_SECRET is unset AND NODE_ENV is not
- * production — the pre-existing local-dev convenience, unchanged.
+ * Request không thuộc hai loại trên bị từ chối 401. `x-user-id` đứng một mình chỉ được chấp nhận khi
+ * INTERNAL_SERVICE_SECRET chưa đặt VÀ NODE_ENV không phải production (tiện cho dev local).
  *
- * When INTERNAL_SERVICE_SECRET is unset in production the service still fails
- * closed: `/internal/*` has no other gate, so a misconfigured deployment must
- * not be reachable.
- * ──────────────────────────────────────────────────────────────────────────────
+ // Nếu INTERNAL_SERVICE_SECRET chưa đặt ở production thì requireAuth từ chối (500) thay vì tin `x-user-id`
+ // (fail closed). Lưu ý: router /internal/* (routes/internal.routes.ts) KHÔNG đi qua requireAuth; nó tự so header
+ // `x-service-secret` bằng requireInternalSecret.
  */
 import { Request, Response, NextFunction } from "express";
 import { ApiError } from "../errors/api-error";
 import { logger } from "@gym-coach/shared";
 import { verifyToken } from "../clients/auth-service.client";
 
-// Augment Express Request so every handler has strongly-typed context.
+// Mở rộng kiểu Request của Express để mọi handler có `req.context` đúng kiểu.
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace Express {
@@ -42,23 +35,21 @@ declare global {
       context: {
         userId: string;
         /**
-         * Caller's role. From the verified JWT on the Bearer path; from the
-         * `x-user-role` header on the trusted-service path.
+         * Role của caller. Với đường Bearer là role trong JWT đã xác minh; với đường service tin cậy
+         * là header `x-user-role`.
          */
         role: string;
-        /** Original Authorization header — forwarded to profile/fitness calls */
+        /** Header Authorization gốc, được chuyển tiếp khi gọi profile/fitness-service thay mặt người dùng */
         authorizationHeader?: string;
         /**
-         * How the caller proved itself — set only by requireAuth, never read from a
-         * request header:
-         *  - "service":      proved INTERNAL_SERVICE_SECRET and carries NO end-user
-         *                    bearer (a genuine service-to-service call such as
-         *                    fitness-service). The only kind a service-only route accepts.
-         *  - "gateway_user": proved INTERNAL_SERVICE_SECRET AND carries an end-user
-         *                    bearer — the Express gateway forwarding a logged-in user
-         *                    (the gateway stamps the secret on every proxied request, so
-         *                    the secret alone cannot tell it apart from fitness-service).
-         *  - "user":         end-user JWT verified against auth-service directly.
+         * Cách caller chứng minh danh tính; chỉ requireAuth gán, không bao giờ đọc từ header của request:
+         *  - "service":      chứng minh INTERNAL_SERVICE_SECRET và KHÔNG mang bearer của người dùng (lời gọi
+         *                    service-to-service thật, như fitness-service). Đây là loại duy nhất mà route
+         *                    chỉ dành cho service chấp nhận.
+         *  - "gateway_user": chứng minh INTERNAL_SERVICE_SECRET VÀ có bearer của người dùng, tức Express gateway
+         *                    chuyển tiếp người dùng đã đăng nhập (gateway gắn secret vào mọi request nó proxy,
+         *                    nên chỉ nhìn secret thì không phân biệt được với fitness-service).
+         *  - "user":         JWT người dùng được xác minh trực tiếp với auth-service.
          */
         callerKind?: "service" | "gateway_user" | "user";
       };
@@ -80,32 +71,29 @@ function bearerToken(req: Request): string | null {
 }
 
 /**
- * Distinguishes a genuine token rejection from a failure to even ask auth-service.
+ * Phân biệt token bị từ chối thật sự với việc không hỏi được auth-service.
  *
- * BUG (found live on AWS DEV, 2026-09-30, from real user-visible "Invalid or expired token"
- * errors while the token was actually still valid): `verifyToken()` calls auth-service via a
- * direct Lambda invoke (see clients/lambda-http.client.ts). When that invoke itself is throttled
- * by AWS (function/account concurrency limit — confirmed via the CloudWatch Throttles metric on
- * fitness-assistant-dev-auth, ~130 throttles in a 5-minute window coinciding with this exact
- * error) or times out, the SDK/axios call throws with no `.response` at all, since auth-service
- * never got the chance to answer. That was being reported identically to a real 401 FROM
- * auth-service (which throwForLambdaHttpError only ever throws with `.response.status` set,
- * since it runs on an already-received HTTP-shaped response) — telling a user with a perfectly
- * valid token that their session is invalid, which also defeats the frontend's refresh-and-retry
- * logic (a 401 looks like "log in again", not "the verification call itself failed transiently").
- * Only a real answer from auth-service is a genuine rejection; anything else is transient.
+ * Lỗi từng gặp trên AWS DEV (2026-09-30): người dùng có token còn hạn vẫn nhận "Invalid or expired
+ * token". verifyToken() gọi auth-service bằng Lambda invoke trực tiếp (clients/lambda-http.client.ts);
+ * khi invoke bị AWS throttle (chạm giới hạn concurrency, ~130 lần throttle trong 5 phút trên
+ * fitness-assistant-dev-auth) hoặc timeout thì SDK/axios ném lỗi không có `.response`, vì
+ * auth-service chưa kịp trả lời. Trước đây lỗi đó bị báo giống hệt 401 thật, khiến người có token hợp lệ
+ * bị báo phiên không hợp lệ, và làm hỏng cơ chế refresh-and-retry của frontend (401 nghĩa là "đăng nhập
+ * lại", không phải "lời gọi xác minh bị lỗi tạm thời"). Chỉ câu trả lời thật từ auth-service mới là
+ * từ chối thật; còn lại coi là lỗi tạm thời.
  */
 export function isDefiniteTokenRejection(error: unknown): boolean {
   const err = error as { response?: { status?: number } } | null | undefined;
   const status = err?.response?.status;
-  // auth-service's own /auth/verify handler (auth.service.ts's verifyToken) only ever throws
-  // 401 (invalid/expired/unknown user) or 403 (account disabled) as a deliberate, completed
-  // judgment on the token — any other status (its own 500 on an unexpected internal error) or no
-  // status at all (the invoke never got an HTTP-shaped answer — throttled, timed out, network
-  // error) means we don't actually know whether the token is valid.
+  // Handler /auth/verify của auth-service (verifyToken trong auth.service.ts) chỉ ném 401 (token sai/hết hạn/
+  // user không tồn tại) hoặc 403 (tài khoản bị khoá) khi đã kết luận xong về token. Status khác (500 do lỗi
+  // nội bộ) hoặc không có status (invoke chưa nhận được phản hồi HTTP: bị throttle, timeout, lỗi mạng) nghĩa
+  // là chưa biết token có hợp lệ hay không.
   return status === 401 || status === 403;
 }
 
+// Gắn `req.context` cho request. Thứ tự: (1) service/gateway có secret, (2) Bearer JWT xác minh
+// với auth-service, (3) chỉ dev khi không đặt secret. Lỗi xác minh tạm thời trả 503 chứ không phải 401.
 export async function requireAuth(
   req: Request,
   _res: Response,
@@ -115,7 +103,7 @@ export async function requireAuth(
   const isDev = process.env.NODE_ENV !== "production";
   const authorizationHeader = extractHeader(req, "authorization");
 
-  // ── 1. Trusted service / gateway ────────────────────────────────────────
+  // 1. Service / gateway tin cậy: có secret thì tin x-user-id / x-user-role
   if (secret && extractHeader(req, "x-internal-token") === secret) {
     const rawUserId = extractHeader(req, "x-user-id");
     if (!rawUserId || rawUserId.trim() === "") {
@@ -136,7 +124,7 @@ export async function requireAuth(
     return next();
   }
 
-  // ── 2. End user Bearer JWT, verified independently ──────────────────────
+  // 2. Bearer JWT của người dùng, xác minh độc lập với auth-service
   const token = bearerToken(req);
   if (token) {
     try {
@@ -169,9 +157,10 @@ export async function requireAuth(
     }
   }
 
-  // ── 3. Local dev convenience (no secret configured, non-production) ─────
+  // 3. Tiện cho dev local (chưa đặt secret, không phải production)
   if (!secret) {
     if (!isDev) {
+      // Production mà thiếu secret: cấu hình sai, từ chối cho an toàn.
       // Misconfigured production service — fail safe.
       return next(
         new ApiError(

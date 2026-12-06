@@ -1,19 +1,18 @@
 /**
- * D65-B - the four-eyes ADMIN RESOLUTION of the money HELD for one NO_SHOW session (03/11/2026).
+ * D65-B: ADMIN bốn mắt GIẢI QUYẾT số tiền đang GIỮ của MỘT buổi NO_SHOW.
  *
- * The situation: a PT no-show whose refund the ledger never paid (payment-service was down / the answer was lost), then the contract ended before it could be paid. The ending HELD the
- * session's value in the contract's own pending (the settlement row PT_NO_SHOW_COMPENSATION became UNCONFIRMED). Nothing could pay it: the dispute ruling accepts only DISPUTED sessions, the
- * late-open path needs a D77 and is flagged off, and resolveUnconfirmedSessionMoney had no caller. This module is that caller - for exactly ONE outcome and ONE session per action.
+ * Tình huống: PT no-show mà sổ cái chưa từng trả khoản hoàn (payment-service sập / mất câu trả lời), rồi hợp đồng kết thúc trước khi trả được. Việc kết thúc GIỮ giá trị buổi trong pending của chính hợp đồng
+ * (dòng tất toán PT_NO_SHOW_COMPENSATION thành UNCONFIRMED). Không gì trả được: phán quyết dispute chỉ nhận buổi DISPUTED, đường late-open cần một D77 và đang tắt cờ, và resolveUnconfirmedSessionMoney chưa có bên gọi.
+ * Module này là bên gọi đó, cho đúng MỘT kết quả và MỘT buổi mỗi hành động.
  *
- * What it is: propose (admin A) -> approve (admin B, B != A, neither is a party of the contract) -> the EXISTING resolveUnconfirmedSessionMoney(contractId, sessionId, "NOT_DELIVERED"),
- * i.e. the existing key UNRESOLVED_SESSION:<sessionId>. The value goes ONLY to the client, ONLY out of that contract's held pending; the ledger computes it.
- * What it is NOT: no amount, no outcome, no user id and no batch is accepted from a request (the controller bodies are strict); no DELIVERED branch; no automatic refund; not for a session
- * with a D77 trace, a Case, a ruling, or a dispute; it does not touch compensatedSessions, no_show_quota_booked_at, ptAtFault or usedSessions.
+ * Nó là: đề xuất (admin A) -> duyệt (admin B, B != A, không ai là một bên của hợp đồng) -> resolveUnconfirmedSessionMoney(contractId, sessionId, "NOT_DELIVERED") SẴN CÓ, tức khoá UNRESOLVED_SESSION:<sessionId> sẵn có.
+ * Tiền chỉ về client, chỉ từ pending đang giữ của chính hợp đồng đó; sổ cái tính.
+ * Nó KHÔNG là: không nhận số tiền, kết quả, user id hay lô nào từ request (body controller strict); không nhánh DELIVERED; không hoàn tiền tự động; không dành cho buổi có dấu vết D77, có Case, có phán quyết hay tranh chấp;
+ * không đụng compensatedSessions, no_show_quota_booked_at, ptAtFault hay usedSessions.
  *
- * Refusals write NOTHING (no event either): they are decided before the one transaction that writes the proposal / the approval stamp.
- * Execution is separate from approval and idempotent: a repeated approve by the recorded approver RESUMES it; the ledger de-duplicates on the key, so the money moves once however many times
- * it is replayed. The settlement sweep never runs a D65-B session's UNRESOLVED_SESSION row on its own (contract-payout assessSettlementRow waits) - a person resumes it.
- * Identity comes from the token only. The feature flag DISPUTE_CASE_D65B_RESOLUTION_ENABLED gates every mutation (route middleware + here).
+ * Từ chối KHÔNG ghi gì (kể cả event): quyết định trước MỘT transaction ghi đề xuất / dấu duyệt. Thực thi tách khỏi duyệt và idempotent: duyệt lặp lại bởi người duyệt đã ghi TIẾP TỤC nó; sổ cái chống trùng theo khoá nên tiền
+ * di chuyển một lần dù phát lại bao nhiêu lần. Sweep tất toán không bao giờ tự chạy dòng UNRESOLVED_SESSION của buổi D65-B (assessSettlementRow trong contract-payout chờ): một người tiếp tục nó.
+ * Danh tính chỉ từ token. Cờ DISPUTE_CASE_D65B_RESOLUTION_ENABLED chặn mọi thao tác ghi (middleware route + ở đây).
  */
 import { createHash } from "node:crypto";
 import { logger } from "@gym-coach/shared";
@@ -57,12 +56,12 @@ function assertEnabled() {
 function assertAdmin(a: Actor) {
   if (a.role !== "ADMIN") throw err(403, "ADMIN_ONLY", "Chỉ quản trị viên được thực hiện thao tác này");
 }
-/** The client and the PT of the contract may never act on it, even holding the ADMIN role. Read from the database, never from a request. */
+/** Client và PT của hợp đồng không bao giờ được hành động trên nó, dù có vai ADMIN. Đọc từ DB, không bao giờ từ request. */
 function assertNotParty(userId: string, c: { clientUserId: string; ptUserId: string }, who: string) {
   if (userId === c.clientUserId || userId === c.ptUserId) throw err(403, "CONFLICT_OF_INTEREST", `${who} là một bên của hợp đồng nên không được thực hiện thao tác này`);
 }
 
-// ── ledger readings (read-only; an OBSERVATION stored in the audit, never an input of the money) ───────────────────────────
+// ── các lần đọc sổ cái (chỉ đọc; là QUAN SÁT lưu trong audit, không bao giờ là đầu vào của tiền) ──
 
 export interface LedgerReading {
   readAt: string;
@@ -101,7 +100,7 @@ async function readLedger(contractId: string, sessionId: string): Promise<Ledger
   };
 }
 
-/** The ledger must agree with the system: the ending is recorded, no D77 of this session exists there, and the contract's own pending holds one session's value. */
+/** Sổ cái phải đồng ý với hệ thống: việc kết thúc đã ghi, không có D77 của buổi này ở đó, và pending của chính hợp đồng giữ giá trị của một buổi. */
 function assertLedgerAllows(l: LedgerReading) {
   if (!l.contractEnded) throw err(409, "LEDGER_NOT_ENDED", "Sổ cái chưa ghi nhận việc kết thúc hợp đồng, chưa giải quyết được");
   if (l.lateOperationExists || l.obligation) throw err(409, "SESSION_HAS_D77", "Sổ cái có khoản bồi thường đi muộn của buổi này: không dùng đường này");
@@ -110,7 +109,7 @@ function assertLedgerAllows(l: LedgerReading) {
   }
 }
 
-// ── assessment: is this session one the path may act on? (user database only; callable inside the contract-locked transaction) ─────
+// ── đánh giá: buổi này có phải thứ đường này được phép xử lý không? (chỉ DB user; gọi được trong transaction có khoá hợp đồng) ──
 
 type SettlementRow = NonNullable<Awaited<ReturnType<typeof sessionSettlementRepository.findById>>>;
 interface Assessed {
@@ -172,7 +171,7 @@ async function assessDb(db: Db, sessionId: string, mode: "PROPOSE" | "EXECUTE"):
   };
 }
 
-// ── events + idempotent mutation helper ─────────────────────────────────────────────────────────────────────────────────────
+// ── event + helper ghi idempotent ──
 
 interface EventInput {
   resolutionId: string;
@@ -210,7 +209,7 @@ async function findReplay<T>(key: string | null, requestHash: string): Promise<(
   return { ...(p.result as T), replayed: true };
 }
 
-// ── views ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── view ──
 
 type Resolution = NonNullable<Awaited<ReturnType<typeof prisma.d65bResolution.findUnique>>>;
 const statusOf = (r: Pick<Resolution, "approvedAt" | "outcome" | "rejectedAt">) => (r.rejectedAt ? "REJECTED" : r.outcome === "EXECUTED" ? "EXECUTED" : r.approvedAt ? "APPROVED_NOT_EXECUTED" : "PROPOSED");
@@ -238,7 +237,7 @@ const summaryOf = (r: Resolution) => ({
 const proposalOfSession = async (db: Db, sessionId: string) =>
   (await db.d65bResolution.findFirst({ where: { sessionId, rejectedAt: null } })) ?? (await db.d65bResolution.findFirst({ where: { sessionId }, orderBy: { createdAt: "desc" } }));
 
-// ── evidence: verifiable references only (Q26) ──────────────────────────────────────────────────────────────────────────
+// ── bằng chứng: chỉ tham chiếu kiểm chứng được ──
 
 export type EvidenceRef = { type: "EVIDENCE"; id: string; contentHash: string } | { type: "LEDGER_OP"; key: string };
 interface VerifiedEvidence {
@@ -247,8 +246,8 @@ interface VerifiedEvidence {
   detail: Record<string, unknown>;
 }
 /**
- * Every reference must point at something that EXISTS and belongs to THIS session / contract: a stored case evidence row (same session and contract, content hash equal to the one given) or a
- * ledger operation of THIS contract's payment transaction. Free text is not accepted. Nothing is written here; an unverifiable reference refuses the whole request (422, nothing written).
+ * Mọi tham chiếu phải trỏ tới thứ TỒN TẠI và thuộc buổi / hợp đồng NÀY: một dòng bằng chứng hồ sơ đã lưu (cùng buổi và hợp đồng, hash nội dung bằng hash được đưa) hoặc một thao tác sổ cái của giao dịch thanh toán của hợp đồng NÀY.
+ * Văn bản tự do không được nhận. Ở đây không ghi gì; một tham chiếu không kiểm chứng được từ chối cả request (422, không ghi gì).
  */
 async function verifyEvidence(refs: EvidenceRef[], sessionId: string, contractId: string, paymentTransactionId: string | null): Promise<VerifiedEvidence[]> {
   const out: VerifiedEvidence[] = [];
@@ -286,7 +285,7 @@ export interface ExecutionResult {
   replayed?: boolean;
 }
 
-/** What the system knows about one session right now, read-only: may this path act on it, and the ledger reading. Writes nothing. */
+/** Điều hệ thống biết về một buổi lúc này, chỉ đọc: đường này có được hành động trên nó không, và kết quả đọc sổ cái. Không ghi gì. */
 async function previewSession(sessionId: string) {
   let assessment: { eligible: boolean; code?: string; message?: string } = { eligible: true };
   let ledger: LedgerReading | null = null;
@@ -308,7 +307,7 @@ async function previewSession(sessionId: string) {
   return { sessionId, sessionStatus: session?.status ?? null, assessment, ledger, resolution: resolution ? summaryOf(resolution) : null };
 }
 
-// ── the service ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── service ──
 
 export const d65bResolutionService = {
   // ── reads (open even when the flag is off) ──
@@ -472,7 +471,7 @@ export const d65bResolutionService = {
     if (actor.id === r0.proposedBy) throw err(403, "SELF_APPROVAL_FORBIDDEN", "Người đề xuất không được tiếp quản việc chạy tiếp (cần quản trị viên thứ ba)");
     if (b.conflictOfInterestDeclaredNone !== true) throw err(403, "CONFLICT_OF_INTEREST", "Người tiếp quản phải khai báo không có xung đột lợi ích");
     if (r0.outcome !== "EXECUTED" && actor.id !== r0.approvedBy) await assertApproverGone(r0.approvedBy);
-    // the audit (append-only): who took over from whom and why - once per (proposal, new executor); the approval stamp itself is never altered
+    // audit (chỉ ghi thêm): ai tiếp quản từ ai và vì sao, một lần cho mỗi (đề xuất, người thực thi mới); chính dấu duyệt không bao giờ bị đổi
     await writeEvent(prisma, {
       resolutionId: id,
       rowId: r0.settlementRowId,
@@ -502,7 +501,7 @@ export const d65bResolutionService = {
     assertNotSynthetic(contract);
 
     if (r0.rejectedAt) throw err(409, "PROPOSAL_REJECTED", "Đề xuất này đã bị từ chối");
-    // a repeated approve by the RECORDED approver is a RESUME of the execution (idempotent); anybody else is refused
+    // duyệt lặp lại bởi người duyệt ĐÃ GHI là TIẾP TỤC việc thực thi (idempotent); người khác bị từ chối
     if (r0.approvedAt) {
       if (r0.approvedBy !== actor.id) throw err(409, "PROPOSAL_ALREADY_APPROVED", "Đề xuất này đã được người khác duyệt");
       assertNotParty(actor.id, contract, "Người duyệt");
@@ -571,7 +570,7 @@ export const d65bResolutionService = {
   },
 };
 
-/** The approver must be PROVABLY gone: auth-service says the account does not exist, is not an ADMIN, or is inactive. Unreachable auth-service = refuse (fail closed). */
+/** Người duyệt phải CHẮC CHẮN đã mất tư cách: auth-service nói tài khoản không tồn tại, không phải ADMIN, hoặc không hoạt động. auth-service không tới được = từ chối (fail-closed). */
 async function assertApproverGone(approverId: string): Promise<void> {
   let user: { role?: string; isActive?: boolean } | undefined;
   try {
@@ -585,7 +584,7 @@ async function assertApproverGone(approverId: string): Promise<void> {
   throw err(409, "APPROVER_STILL_ACTIVE", "Người duyệt vẫn là quản trị viên đang hoạt động: chính họ chạy tiếp");
 }
 
-// ── execution: after the approval stamp; outside every lock and transaction around the HTTP call ────────────────────────────
+// ── thực thi: sau dấu duyệt; ngoài mọi khoá và transaction quanh lời gọi HTTP ──
 
 async function execute(actor: Actor, id: string): Promise<ExecutionResult> {
   const r = await prisma.d65bResolution.findUniqueOrThrow({ where: { id } });
@@ -599,15 +598,15 @@ async function execute(actor: Actor, id: string): Promise<ExecutionResult> {
 
   let ledgerBefore: LedgerReading | null = null;
   if (!alreadyDone) {
-    // the premise is re-checked at execution (a Case may have been opened since the approval): a refusal here writes one BLOCKED event (the approval exists)
+    // tiền đề được kiểm lại lúc thực thi (một Case có thể đã được mở từ lần duyệt): từ chối ở đây ghi một event BLOCKED (lần duyệt tồn tại)
     try {
       await withContractLock(r.contractId, (tx) => assessDb(tx, r.sessionId, "EXECUTE"));
       ledgerBefore = await readLedger(r.contractId, r.sessionId);
-      // a resume after a lost answer: the ledger may already have done it (pending already dropped) - then the key replays and nothing more is paid
+      // tiếp tục sau khi mất câu trả lời: sổ cái có thể đã làm rồi (pending đã giảm), khi đó khoá phát lại và không trả thêm gì
       const done = await paymentClient.lookupLedgerOperation(unresolvedKey(r.sessionId)).catch(() => undefined);
       if (!done) assertLedgerAllows(ledgerBefore);
     } catch (e: any) {
-      // only a REFUSAL of the premise is audited (409); "the ledger cannot be read" (503) says nothing about the premise
+      // chỉ việc TỪ CHỐI tiền đề mới được audit (409); "không đọc được sổ cái" (503) không nói gì về tiền đề
       if (e?.status === 409) await writeEvent(prisma, { ...base, action: "EXECUTION_BLOCKED", note: String(e?.message ?? e).slice(0, 300), payload: { detail: { code: e?.code ?? null } } }).catch(() => {});
       throw e;
     }
@@ -629,7 +628,7 @@ async function execute(actor: Actor, id: string): Promise<ExecutionResult> {
   return finalize(actor, r, ledgerBefore);
 }
 
-/** The ledger credit is CONFIRMED (the key's stored operation says what moved): only now the outcome is stamped and the client told. */
+/** Khoản ghi có ở sổ cái đã được XÁC NHẬN (thao tác đã lưu của khoá nói gì đã di chuyển): chỉ lúc này kết quả mới được đóng dấu và client được báo. */
 async function finalize(actor: Actor, r: Resolution, ledgerBefore: LedgerReading | null): Promise<ExecutionResult> {
   const base = { resolutionId: r.id, rowId: r.settlementRowId, sessionId: r.sessionId, contractId: r.contractId, actor };
   const op = await paymentClient.lookupLedgerOperation(unresolvedKey(r.sessionId)).catch(() => null);

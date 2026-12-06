@@ -3,35 +3,34 @@ import type { Request, Response, NextFunction } from "express";
 import { isAcceptedServiceSecret } from "./serviceSecret.middleware";
 
 /**
- * The client's IP address, for the audit trail (auditMeta in services/audit.service.ts).
+ * Xác định IP của client để ghi audit (auditMeta trong services/audit.service.ts).
  *
- * user-service has no `trust proxy`, so `req.ip` is the socket peer - the API gateway's address on every request. The gateway
- * proxies with http-proxy-middleware and no `xfwd`, so it forwards the incoming X-Forwarded-For UNCHANGED and does not append the
- * address of its own peer. With the gateway behind ONE trusted front proxy (the same assumption as the gateway's own
- * `app.set("trust proxy", 1)`), the rightmost entry of that header is the address that proxy saw: the client.
+ * user-service không bật `trust proxy` nên `req.ip` luôn là peer của socket, tức địa chỉ gateway. Gateway proxy bằng
+ * http-proxy-middleware, không bật `xfwd`, nên X-Forwarded-For đi vào được chuyển tiếp NGUYÊN VẸN, không thêm địa chỉ peer của
+ * chính nó. Khi gateway đứng sau MỘT front proxy tin cậy (cùng giả định với `app.set("trust proxy", 1)` của gateway),
+ * phần tử ngoài cùng bên phải của header là địa chỉ mà proxy đó nhìn thấy, tức client.
  *
- * The gateway now stamps the address itself: it computes the client IP with its own `trust proxy` setting (`req.ip`), deletes any
- * client-supplied `x-client-ip` and sets `x-client-ip` on every proxied request (gateway/src/app.ts). On a request that carries the
- * gateway secret a valid `x-client-ip` WINS over everything below; the X-Forwarded-For arithmetic is only the fallback for a gateway that
- * does not stamp it yet (older deploy) or a stamp that is not a valid IP.
+ * Hiện gateway tự đóng dấu IP: nó tính IP client bằng `trust proxy` của chính nó (`req.ip`), xoá mọi `x-client-ip` do client gửi
+ * rồi gán `x-client-ip` cho mọi request proxy đi (gateway/src/app.ts). Với request mang secret của gateway, `x-client-ip` hợp lệ
+ * được ưu tiên hơn mọi cách tính bên dưới; phép tính trên X-Forwarded-For chỉ là phương án dự phòng cho gateway bản cũ chưa
+ * đóng dấu, hoặc dấu không phải IP hợp lệ.
  *
- * What is trusted, and what is not:
- *   - `x-client-ip` and X-Forwarded-For are read ONLY when the request carries the gateway's shared secret (`x-gateway-secret`, stamped by the gateway
- *     on every request after deleting any client-supplied copy). A caller that reaches user-service directly, or with a wrong
- *     secret, can never choose its IP: it gets the socket peer, exactly as `req.ip` gave before.
- *   - Only the entry GATEWAY_FRONT_PROXY_HOPS places from the right is used (default 1; entries further left are client-controlled
- *     and are never looked at). It must be a valid IP; anything else, or fewer entries than hops, falls back to the socket peer.
- *     0 means "the gateway is reached directly": the header is ignored.
- *   - The secret is checked HERE, before the auth middleware, because authMiddleware deletes x-gateway-secret from the request once
- *     the token is verified.
- * Limit of the FALLBACK only (gateway-owned): if the gateway itself is reached with no front proxy, the X-Forwarded-For it forwards
- * is whatever the client sent. The gateway's own x-client-ip stamp closes that, which is why it is preferred.
- * Unchanged when the request does not come through the gateway (AWS Lambda/API Gateway, direct calls, tests).
+ * Cái gì được tin, cái gì không:
+ *   - `x-client-ip` và X-Forwarded-For chỉ được đọc khi request mang secret dùng chung của gateway (`x-gateway-secret`, gateway gắn
+ *     cho mọi request sau khi xoá bản do client gửi). Ai gọi thẳng vào user-service, hoặc dùng sai secret, không bao giờ chọn
+ *     được IP của mình: sẽ nhận peer của socket, y như `req.ip` trước đây.
+ *   - Chỉ dùng phần tử đứng thứ GATEWAY_FRONT_PROXY_HOPS tính từ bên phải (mặc định 1; các phần tử bên trái do client kiểm soát
+ *     nên không bao giờ đọc). Phải là IP hợp lệ; nếu không, hoặc có ít phần tử hơn số hop, thì dùng peer của socket.
+ *     0 nghĩa là "gọi thẳng gateway": bỏ qua header.
+ *   - Secret được kiểm Ở ĐÂY, trước auth middleware, vì authMiddleware xoá x-gateway-secret khỏi request sau khi xác minh token.
+ * Hạn chế chỉ của phương án DỰ PHÒNG (do gateway quyết định): nếu gateway bị gọi mà không có front proxy, X-Forwarded-For nó
+ * chuyển tiếp chính là thứ client tự gửi. Dấu x-client-ip của gateway bịt lỗ hổng đó, nên được ưu tiên.
+ * Không đổi gì khi request không đi qua gateway (AWS Lambda/API Gateway, gọi trực tiếp, test).
  */
 
 export interface ClientIpInput {
   viaGateway: boolean;
-  /** The gateway's own stamp (`x-client-ip`); only looked at when viaGateway. */
+  /** Dấu IP của gateway (`x-client-ip`); chỉ xét khi viaGateway. */
   stamped?: string | string[] | undefined;
   forwardedFor: string | string[] | undefined;
   hops: number;
@@ -42,7 +41,7 @@ function normalise(ip: string): string {
   return ip.toLowerCase().startsWith("::ffff:") && net.isIPv4(ip.slice(7)) ? ip.slice(7) : ip;
 }
 
-/** Pure decision, exported for the tests. */
+/** Hàm quyết định thuần (không đụng request), export để test. */
 export function clientIpFrom(input: ClientIpInput): string | null {
   const peer = input.peer ?? null;
   if (input.viaGateway && input.stamped !== undefined) {
@@ -57,6 +56,7 @@ export function clientIpFrom(input: ClientIpInput): string | null {
   return candidate && net.isIP(candidate) ? normalise(candidate) : peer;
 }
 
+// Số front proxy tin cậy đứng trước gateway (env GATEWAY_FRONT_PROXY_HOPS, mặc định 1); giá trị không hợp lệ thì quay về 1.
 function frontProxyHops(): number {
   const raw = process.env.GATEWAY_FRONT_PROXY_HOPS;
   if (raw === undefined || raw.trim() === "") return 1;
@@ -64,6 +64,7 @@ function frontProxyHops(): number {
   return Number.isInteger(n) && n >= 0 ? n : 1;
 }
 
+// Gắn req.clientIp; chỉ coi là đi qua gateway khi x-gateway-secret hợp lệ (kiểm trước khi authMiddleware xoá header này).
 export function clientIpMiddleware(req: Request, _res: Response, next: NextFunction) {
   const secret = req.headers["x-gateway-secret"];
   const value = Array.isArray(secret) ? secret[0] : secret;

@@ -26,6 +26,8 @@ export async function resolvePartnerContext(req: Request, res: Response, next: N
     req.partner = await partnerService.resolveContextForUser(req.user!.userId);
     next();
   } catch (e: any) {
+    // Lỗi 403 mang mã riêng thì giữ mã đó; còn lại gộp thành PARTNER_CONTEXT_UNRESOLVED (chỉ thêm gymName khi quyền đối
+    // tác bị thu hồi).
     res.status(e.status || 500).json({
       success: false,
       error: {

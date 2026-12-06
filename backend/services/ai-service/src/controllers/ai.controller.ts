@@ -20,10 +20,11 @@ import type {
   GenerateWorkoutRequest,
 } from "../schemas/ai.schemas";
 
+// Controller chat AI: ask (trả JSON), askStream (SSE), lịch sử hội thoại, feedback, sinh workout nhanh. Danh tính lấy từ req.context (requireAuth); lỗi LLM được đổi thành 503/502 chung, không lộ chi tiết hạ tầng.
 export const aiController = {
   async ask(req: Request, res: Response, next: NextFunction): Promise<void> {
     const startTime = Date.now();
-    // userId is guaranteed by requireAuth middleware
+    // userId được requireAuth đảm bảo
     const { userId, authorizationHeader } = req.context;
     const { question, sessionId } = req.body as AskRequest;
 
@@ -44,7 +45,7 @@ export const aiController = {
       aiCoachQueryDuration.observe((Date.now() - startTime) / 1000);
 
       if (err instanceof LlmError) {
-        // Return structured 503 — do NOT leak infra details to the client.
+        // Trả 503 có cấu trúc: KHÔNG lộ chi tiết hạ tầng cho client.
         res
           .status(503)
           .json(
@@ -60,6 +61,7 @@ export const aiController = {
     }
   },
 
+  // Chat dạng stream (SSE). Có heartbeat khi chờ model và có thể chia nhỏ câu trả lời để tạo hiệu ứng gõ chữ, tuỳ transport (xem config/stream-pacing.ts).
   async askStream(
     req: Request,
     res: Response,
@@ -75,10 +77,7 @@ export const aiController = {
     res.setHeader("X-Accel-Buffering", "no");
     res.flushHeaders();
 
-    // Use res.on('close') — NOT req.on('close'). The req close event fires almost
-    // immediately when the HTTP client half-closes its write side after sending the
-    // request body (normal TCP behaviour), which does NOT mean the browser disconnected.
-    // res.close fires only when the response connection is truly gone.
+    // Dùng res.on('close'), KHÔNG dùng req.on('close'). Sự kiện close của req bắn gần như ngay khi client HTTP đóng nửa ghi sau khi gửi xong body (hành vi TCP bình thường), điều đó KHÔNG có nghĩa trình duyệt đã ngắt kết nối. res.close chỉ bắn khi kết nối response thật sự mất.
     let clientDisconnected = false;
     res.on("close", () => {
       clientDisconnected = true;
@@ -93,9 +92,7 @@ export const aiController = {
       }
     };
 
-    // SSE comment heartbeat while the answer is prepared, so a proxy with an idle
-    // timeout (CloudFront in front of stream-lambda.ts) never sees a silent origin
-    // during the model call. Live transports only — see config/stream-pacing.ts.
+    // Heartbeat comment SSE trong lúc câu trả lời được chuẩn bị, để proxy có timeout rảnh (CloudFront đứng trước stream-lambda.ts) không bao giờ thấy origin im lặng trong lúc gọi model. Chỉ cho transport live: xem config/stream-pacing.ts.
     const pacing = streamPacing();
     const heartbeat = pacing
       ? setInterval(() => {
@@ -122,12 +119,8 @@ export const aiController = {
       aiCoachQueriesTotal.inc({ status: "success" });
       aiCoachQueryDuration.observe((Date.now() - startTime) / 1000);
 
-      // Stream the answer in small chunks to create a typing effect in the browser.
-      // This is intentional UX pacing — the LLM returns the full answer at once, so
-      // chunking with a short interval prevents React from receiving everything in
-      // one batch and rendering the final text without animation. Behind a
-      // buffering transport (Lambda + API Gateway) the pacing is skipped: the
-      // client gets the response in one piece anyway — see config/stream-pacing.ts.
+      // Stream câu trả lời thành các đoạn nhỏ để tạo hiệu ứng gõ chữ trên trình duyệt. Đây là nhịp UX có chủ đích: LLM trả cả câu trả lời một lần, nên chia đoạn với khoảng ngắn để React không nhận mọi thứ trong một batch và render chữ cuối mà không có animation.
+      // Sau transport có đệm (Lambda + API Gateway) thì bỏ qua nhịp này: client dù sao cũng nhận response trọn một lần: xem config/stream-pacing.ts.
       const answer = result.answer;
       if (!pacing) {
         if (answer) sendEvent("token", { content: answer });
@@ -155,9 +148,7 @@ export const aiController = {
       aiCoachQueriesTotal.inc({ status: "failure" });
       aiCoachQueryDuration.observe((Date.now() - startTime) / 1000);
 
-      // Must check SESSION_NOT_FOUND before the LlmError check below —
-      // LlmError extends ApiError, so a generic ApiError check would need to
-      // come after it, not before, to avoid misclassifying LLM failures.
+      // Phải kiểm SESSION_NOT_FOUND trước kiểm LlmError bên dưới: LlmError kế thừa ApiError, nên kiểm ApiError chung phải đứng sau nó, không phải trước, để không phân loại nhầm lỗi LLM.
       if (err instanceof ApiError && err.code === "SESSION_NOT_FOUND") {
         sendEvent("error", { message: err.message });
       } else if (err instanceof LlmError) {
@@ -176,13 +167,14 @@ export const aiController = {
     }
   },
 
+  // Lịch sử hội thoại của chính người dùng (theo req.context.userId), có phân trang.
   async getConversations(
     req: Request,
     res: Response,
     next: NextFunction,
   ): Promise<void> {
     const { userId } = req.context;
-    // limit is already parsed and validated by validateQuery middleware
+    // limit đã được middleware validateQuery parse và kiểm
     const limit = Number(req.query["limit"]) || 10;
 
     try {
@@ -194,6 +186,7 @@ export const aiController = {
     }
   },
 
+  // Ghi feedback (+1/-1) cho một hội thoại theo conversationId trong body. Lưu ý: không có bước kiểm hội thoại đó thuộc người dùng nào (cả service lẫn repository.updateFeedback chỉ cập nhật theo id).
   async submitFeedback(
     req: Request,
     res: Response,
@@ -213,6 +206,7 @@ export const aiController = {
     }
   },
 
+  // Thống kê feedback tổng cho CẢ hệ thống (không lọc theo người dùng); route chỉ yêu cầu đã đăng nhập.
   async getFeedbackStats(
     _req: Request,
     res: Response,
@@ -227,6 +221,7 @@ export const aiController = {
     }
   },
 
+  // Sinh một buổi workout nhanh bằng LLM (cùng bucket "ai-expensive" ở route). Lỗi LLM -> 503, đầu ra sai cấu trúc -> 502.
   async generateWorkout(
     req: Request,
     res: Response,

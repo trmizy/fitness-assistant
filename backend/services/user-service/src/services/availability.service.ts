@@ -71,13 +71,10 @@ function minutesToTime(minutes: number): string {
 }
 
 /**
- * "YYYY-MM-DD" in the process timezone, which the containers set to Asia/Ho_Chi_Minh.
+ * "YYYY-MM-DD" theo múi giờ của tiến trình, mà container đặt là Asia/Ho_Chi_Minh.
  *
- * `toISOString().slice(0, 10)` was used for this and is wrong east of Greenwich: local
- * midnight on the 12th is 17:00 UTC on the 11th, so the day the loop was walking and the
- * day a booked session was keyed under never matched. Booked slots and days off were
- * therefore never subtracted — the count was just "every slot the PT publishes". Anything
- * that compares a wall-clock day has to read the same clock `getDay()` and `getHours()` do.
+ * Trước đây dùng `toISOString().slice(0, 10)` và sai ở phía đông Greenwich: nửa đêm địa phương ngày 12 là 17:00 UTC ngày 11, nên ngày vòng lặp đang đi và ngày mà một buổi đã đặt được khoá không bao giờ khớp.
+ * Slot đã đặt và ngày nghỉ vì thế không bao giờ bị trừ: con số chỉ là "mọi slot PT công bố". Mọi phép so sánh một ngày theo giờ treo tường phải đọc cùng đồng hồ mà `getDay()` và `getHours()` đọc.
  */
 function localDateKey(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -100,19 +97,14 @@ export interface SlotBookedRow {
 }
 
 /**
- * The slot arithmetic on its own, with the database already read.
+ * Phép tính slot thuần, với DB đã đọc xong.
  *
- * Split out from countAvailableSlotsForPTs so it can be tested against fixed rows: the
- * number this produces drives the purchase warning a client is shown, and until it was
- * pinned by tests it was silently ignoring every booking and day off.
+ * Tách khỏi countAvailableSlotsForPTs để test được trên các dòng cố định: con số này quyết định cảnh báo mua mà client thấy, và trước khi được test cố định nó lặng lẽ bỏ qua mọi lịch đặt và ngày nghỉ.
  */
 /**
- * Booked rows for the PTs' calendars, read from BOTH roles: a session where the PT TEACHES (`ptUserId`) and one where the
- * same person ATTENDS as a client (`clientUserId`), REQUESTED/CONFIRMED only. A trainer who also trains as a client is one
- * person with one clock (the booking path already refuses an overlap), so a free-slot count that ignored the client-role
- * hours would offer hours booking then rejects. Each row is keyed by the PT whose calendar it blocks.
- * (Same filters as sessionRepository.findBookedByPTsAndRange plus the client role; kept here so the shared repository
- * function stays untouched.)
+ * Các dòng đã đặt cho lịch của các PT, đọc từ CẢ HAI vai: buổi mà PT DẠY (`ptUserId`) và buổi mà cùng người đó THAM GIA như client (`clientUserId`), chỉ REQUESTED/CONFIRMED. Trainer cũng tập như client là một người với một đồng hồ
+ * (đường đặt lịch đã từ chối chồng lấn), nên đếm slot trống mà bỏ qua giờ ở vai client sẽ chào những giờ mà đặt lịch rồi từ chối. Mỗi dòng được khoá theo PT mà lịch của họ bị chặn.
+ * (Cùng bộ lọc với sessionRepository.findBookedByPTsAndRange cộng vai client; giữ ở đây để hàm repository dùng chung không đổi.)
  */
 export async function findBookedAsPtOrClient(
   ptUserIds: string[],
@@ -207,14 +199,10 @@ export function countSlotsFromRows(input: {
 }
 
 /**
- * The single nearest bookable slot, instead of a count. Walks the same day-by-day,
- * block-by-block arithmetic as countSlotsFromRows and stops at the first opening — used to
- * tell a client "PT is booked solid this week, but has an opening on the 14th" instead of
- * just a bare low-availability warning with no next step.
+ * Slot đặt được GẦN NHẤT, thay vì một con số đếm. Đi cùng phép tính theo ngày, theo block như countSlotsFromRows và dừng ở chỗ trống đầu tiên: dùng để nói với client "PT kín lịch tuần này, nhưng có chỗ ngày 14" thay vì
+ * một cảnh báo ít lịch trống trơ trọi không có bước tiếp theo.
  *
- * Split out as a pure function for the same reason countSlotsFromRows is: the day/hour
- * arithmetic is exactly the kind of thing that silently breaks (see the timezone bug fixed
- * above) and deserves tests pinned to fixed rows, not just "did the UI look right once".
+ * Tách thành hàm thuần cùng lý do như countSlotsFromRows: phép tính ngày/giờ đúng là loại lặng lẽ hỏng (xem lỗi múi giờ đã sửa ở trên) và đáng có test trên dòng cố định, chứ không phải "UI trông đúng một lần".
  */
 export function findEarliestSlotFromRows(input: {
   ptUserId: string;
@@ -247,8 +235,7 @@ export function findEarliestSlotFromRows(input: {
     const dateStr = localDateKey(current);
     if (!exceptionDates.has(dateStr)) {
       const dayOfWeek = DAY_MAP[current.getDay()];
-      // A day can have several blocks (e.g. morning + evening); check them in start-time
-      // order so "earliest" really means earliest, not just first-declared.
+      // Một ngày có thể có nhiều block (vd sáng + tối); kiểm theo thứ tự giờ bắt đầu để "sớm nhất" thật sự là sớm nhất, không phải cái khai báo trước.
       const blocks = ptAvail
         .filter((a) => a.dayOfWeek === dayOfWeek)
         .sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
@@ -328,14 +315,9 @@ export const availabilityService = {
     ptUserId: string,
     slots: { dayOfWeek: string; startTime: string; endTime: string }[],
   ) {
-    // DAY_NAME_NORMALIZE exists precisely for this call site's real caller — pt_application.
-    // service.ts's saveDraft forwards data.availabilityBlocks straight from the PT application
-    // wizard, whose day <select> options are the abbreviated "Mon".."Sun" values (see
-    // PTApplicationPage.tsx's dayOptions) — never the full DayOfWeek enum names. Without
-    // normalizing here first, validateAvailabilityBlocks's `DAY_ORDER[slot.dayOfWeek]` lookup
-    // always misses on "Mon" and every draft save with any availability block set throws
-    // "Invalid day: Mon" — confirmed live while building an E2E test for this wizard; the
-    // step is required to submit, so this made every new PT application unsubmittable.
+    // DAY_NAME_NORMALIZE tồn tại chính vì bên gọi thật của chỗ này: saveDraft của pt_application.service.ts chuyển thẳng data.availabilityBlocks từ wizard ứng tuyển PT, mà ô chọn ngày của wizard dùng giá trị viết tắt "Mon".."Sun"
+    // (xem dayOptions trong PTApplicationPage.tsx), không bao giờ tên đầy đủ của enum DayOfWeek. Không chuẩn hoá ở đây thì `DAY_ORDER[slot.dayOfWeek]` của validateAvailabilityBlocks luôn trượt với "Mon" và mọi lần lưu nháp
+    // có block lịch rảnh đều ném "Invalid day: Mon"; bước này bắt buộc để nộp, nên từng khiến mọi đơn ứng tuyển PT mới không nộp được.
     const normalized = slots.map((s) => ({
       ...s,
       dayOfWeek: DAY_NAME_NORMALIZE[s.dayOfWeek] ?? s.dayOfWeek,
@@ -379,7 +361,7 @@ export const availabilityService = {
   },
 
   /**
-   * @deprecated Used for one-time seeding from PTApplication to PTAvailability. Do not use for new flows.
+   * @deprecated Dùng để seed một lần từ PTApplication sang PTAvailability. Đừng dùng cho luồng mới.
    */
   async seedInitialAvailability(ptUserId: string, force = false) {
     const application =
@@ -464,18 +446,13 @@ export const availabilityService = {
   },
 
   /**
-   * Add a blocked date. Any session already sitting on that date must not just silently keep
-   * pointing at a PT who has now marked themselves unavailable that day:
-   *   - CONFIRMED → the PT is the one at fault, at ANY notice (owner decision 20/11/2026), same as a no-show (§3.4): the client
-   *     is compensated one session's value via compensateNoShowMoney, the session doesn't
-   *     count against quota, and the reason is recorded on the session itself.
-   *   - REQUESTED (never confirmed) → nothing was committed yet, so just cancel it, no
-   *     compensation — there is nothing to refund.
-   * Both notify the affected client with the block's reason.
+   * Thêm một ngày bị chặn. Buổi nào đã nằm trên ngày đó không được lặng lẽ giữ nguyên trỏ vào một PT vừa tự đánh dấu không rảnh ngày đó:
+   *   - CONFIRMED: PT là bên có lỗi, ở BẤT KỲ mức báo trước nào, giống một lần no-show: client được đền giá trị một buổi qua compensateNoShowMoney, buổi không tính vào hạn mức, và lý do được ghi trên chính buổi.
+   *   - REQUESTED (chưa từng xác nhận): chưa cam kết gì nên chỉ huỷ, không đền, vì không có gì để hoàn.
+   * Cả hai báo client bị ảnh hưởng kèm lý do của việc chặn.
    */
   async addException(ptUserId: string, dateStr: string, reason?: string) {
-    // Restricted mode, enforced here as well as at the route: blocking a date cancels sessions and can
-    // compensate clients on the PT's account — never something to run for a suspended PT.
+    // Chế độ hạn chế, ép cả ở đây lẫn ở route: chặn một ngày huỷ buổi và có thể đền client bằng tài khoản của PT, không bao giờ nên chạy cho PT bị đình chỉ.
     await assertPtMayAct(ptUserId);
     const date = new Date(dateStr);
     if (isNaN(date.getTime())) throw err("Invalid date", 400);
@@ -490,17 +467,13 @@ export const availabilityService = {
     const reasonSuffix = reason ? `: ${reason}` : "";
     for (const session of conflicts) {
       if (session.status === SessionStatus.CONFIRMED) {
-        // Money-flow plan 3.1: routed through the single shared matrix (session-outcome.ts). Owner decision 20/11/2026:
-        // a PT blocking a day with a CONFIRMED session ALWAYS compensates the client (no 24 h grace any more).
-        // F4 / D56: the CAS on the status that was read (L2: a session the contract's ending / the client / the sweep has
-        // already dealt with is never overwritten, and its compensation never triggered a second time) and the
-        // compensation are ONE critical section on the contract, decided while it is still running. A contract that has
-        // ended (or ends while this block is being applied) is skipped: its sessions are the ending's to call off.
+        // Đi qua ma trận chung (session-outcome.ts). PT chặn một ngày có buổi CONFIRMED LUÔN đền cho client (không còn ân hạn 24 giờ).
+        // CAS trên trạng thái đã đọc (buổi mà việc kết thúc hợp đồng / client / sweep đã xử lý không bao giờ bị ghi đè, và khoản đền của nó không bị kích hoạt lần hai) và khoản đền là MỘT đoạn găng trên hợp đồng,
+        // quyết định khi hợp đồng còn đang chạy. Hợp đồng đã kết thúc (hoặc kết thúc trong lúc việc chặn đang áp dụng) bị bỏ qua: các buổi của nó do việc kết thúc huỷ.
         let outcome: ReturnType<typeof resolveSessionOutcome>;
         let won = false;
         try {
-          // Phase 0 / D58: the status CAS and the INTENT of the compensation commit as one short transaction; the
-          // payment-service call is made after the lock is released (idempotent on the intent's key).
+          // CAS trạng thái và Ý ĐỊNH của khoản đền commit như một transaction ngắn; lời gọi payment-service được thực hiện sau khi nhả khoá (idempotent theo khoá của ý định).
           const decided = await withRunningContract(session.contractId, async (tx) => {
             const o = resolveSessionOutcome({ actor: "PT", event: "CANCEL" });
             const ok = await sessionRepository.transitionStatus(
@@ -522,7 +495,7 @@ export const availabilityService = {
           outcome = decided.o;
           won = decided.ok;
         } catch (e) {
-          // The contract has ended - or its ending is recorded and unconfirmed (D59): its sessions are the ending's to call off.
+          // Hợp đồng đã kết thúc, hoặc việc kết thúc đã ghi nhưng chưa xác nhận: các buổi của nó do việc kết thúc huỷ.
           const code = (e as { code?: string }).code;
           if (code === CONTRACT_ENDED || code === CONTRACT_ENDING) continue;
           throw e;
@@ -532,9 +505,7 @@ export const availabilityService = {
           ? await compensateNoShowMoney(session.contractId, session.id)
           : undefined;
         if (outcome.clientCompensation) {
-          // Money-flow plan 1.2/3.1: if this compensation was the contract's LAST remaining entitlement, the contract
-          // must be checked for natural completion here too (after the lock: completing takes it). Lazy import to avoid
-          // a circular dependency (contract.service.ts imports this module already).
+          // Nếu khoản đền này là quyền lợi CUỐI CÙNG còn lại của hợp đồng thì hợp đồng cũng phải được kiểm hoàn thành tự nhiên ở đây (sau khoá: việc hoàn thành lấy nó). Import lazy để tránh vòng phụ thuộc (contract.service.ts đã import module này).
           const { contractService } = await import("./contract.service");
           await contractService.checkAndCompleteContract(session.contractId);
         }
@@ -546,7 +517,7 @@ export const availabilityService = {
                   `Huấn luyện viên đã chặn lịch ngày ${dateStr}${reasonSuffix}.`,
                   readPtFaultMoney(moneyAnswer),
                 )
-              // Unreachable since the 20/11/2026 owner decision (a PT block always compensates); kept as a safe fallback.
+              // Không tới được kể từ quyết định ngày 20/11/2026 (PT chặn ngày luôn đền); giữ làm dự phòng an toàn.
               : `Huấn luyện viên đã chặn lịch ngày ${dateStr}${reasonSuffix}. Buổi tập của bạn không bị trừ — vui lòng đặt lại lịch mới.`,
             eventType: outcome.clientCompensation ? "SESSION_NO_SHOW_PT" : "SESSION_CANCELLED",
             entityType: "SESSION",
@@ -578,13 +549,12 @@ export const availabilityService = {
 
   // Remove a blocked date
   async removeException(id: string, ptUserId: string) {
-    // N-A-11: deleting an exception that does not exist (or is not this PT's) is a 404, not a silent success.
+    // Xoá một ngoại lệ không tồn tại (hoặc không phải của PT này) là 404, không phải thành công lặng lẽ.
     const removed = await availabilityRepository.removeException(id, ptUserId);
     if (!removed || removed.count === 0) throw err("Không tìm thấy ngày nghỉ", 404);
   },
 
-  // Get available time slots for a PT on a specific date
-  // Generates slots based on sessionDurationMinutes
+  // Lấy các slot trống của một PT trong một ngày cụ thể. Sinh slot theo sessionDurationMinutes
   async getAvailableSlots(ptUserId: string, dateStr: string, bookableOnly = false, viewerUserId?: string) {
     const date = new Date(dateStr);
     if (isNaN(date.getTime())) throw err("Invalid date", 400);
@@ -608,9 +578,7 @@ export const availabilityService = {
     );
     if (exceptions.length > 0) return [];
 
-    // 3. Get PT's availability for this day of week.
-    // Lazy-seed from PTApplication if no records exist yet (handles PTs approved before
-    // the PTAvailability system was in place, or those with abbreviated day names in PTApplication).
+    // 3. Lấy lịch rảnh của PT cho thứ trong tuần này. Seed lười từ PTApplication nếu chưa có dòng nào (xử lý PT được duyệt trước khi có hệ thống PTAvailability, hoặc có tên ngày viết tắt trong PTApplication).
     let availability = await availabilityRepository.findByPT(ptUserId);
     if (availability.length === 0) {
       await this.seedInitialAvailability(ptUserId);
@@ -649,7 +617,7 @@ export const availabilityService = {
       bookedStarts.add(`${h}:${m}`);
     }
 
-    // Client rule (same as bookSession): the viewer's own REQUESTED/CONFIRMED sessions with any PT block a slot too.
+    // Quy tắc phía client (giống bookSession): các buổi REQUESTED/CONFIRMED của chính người xem với PT bất kỳ cũng chặn một slot.
     const viewerSessions =
       bookableOnly && viewerUserId
         ? await sessionRepository.findClientBookingConflictsByDate(viewerUserId, dayStart, dayEnd)
@@ -667,22 +635,16 @@ export const availabilityService = {
     });
   },
 
-  // ─── Slot counting for purchase warnings and PT list display ─────────────
+  // ─── Đếm slot cho cảnh báo mua và hiển thị danh sách PT ─────────────
   //
-  // SLOT_LOOKAHEAD_DAYS: the look-ahead window used when estimating how many
-  // sessions a client can book in the near term. Chosen as 4 weeks — long enough
-  // to give a meaningful signal, short enough that PT schedules are reasonably stable.
-  // Exposed as a constant so tests can pin it without monkey-patching.
+  // SLOT_LOOKAHEAD_DAYS: cửa sổ nhìn trước dùng để ước lượng client đặt được bao nhiêu buổi trong thời gian gần. Chọn 4 tuần: đủ dài để cho tín hiệu có ý nghĩa, đủ ngắn để lịch PT còn khá ổn định.
+  // Xuất ra thành hằng số để test ghim được mà không phải monkey-patch.
   SLOT_LOOKAHEAD_DAYS: 28,
 
   /**
-   * Batch-count available slots for multiple PTs over a date window.
-   * Fetches PTAvailability, PTScheduleException, and Session data in 3 queries
-   * (not 3N), then calculates everything in memory.
+   * Đếm slot trống theo lô cho nhiều PT trong một cửa sổ ngày. Lấy PTAvailability, PTScheduleException và Session bằng 3 truy vấn (không phải 3N), rồi tính mọi thứ trong bộ nhớ.
    *
-   * No Redis cache. At current scale the 3-query batch is fast enough.
-   * If profiling shows otherwise, a short-lived cache can be added without
-   * changing the public interface. (see docs/pt-scheduling-and-discovery.md)
+   * Không có cache Redis. Ở quy mô hiện tại lô 3 truy vấn là đủ nhanh. Nếu profiling cho thấy khác thì có thể thêm cache ngắn hạn mà không đổi interface công khai (xem docs/pt-scheduling-and-discovery.md).
    */
   async countAvailableSlotsForPTs(
     ptUserIds: string[],
@@ -711,11 +673,8 @@ export const availabilityService = {
   },
 
   /**
-   * Same result as countAvailableSlotsForPTs, read with ONE SQL statement instead of three (PT discovery
-   * list/search: the statement count per request is a measured plan threshold, and every round trip
-   * queues on the Prisma pool under concurrency). The row filters are identical to the three finders it
-   * replaces (availabilityRepository.findByPTs / findExceptionsByPTsAndRange,
-   * findBookedAsPtOrClient); timestamps are UTC wall clock exactly as Prisma stores them.
+   * Cùng kết quả với countAvailableSlotsForPTs, nhưng đọc bằng MỘT câu SQL thay vì ba (danh sách / tìm kiếm PT: số câu lệnh mỗi request là một ngưỡng kế hoạch đã đo, và mỗi lần đi về đều xếp hàng trên pool Prisma khi đồng thời).
+   * Bộ lọc dòng giống ba hàm tìm kiếm mà nó thay (availabilityRepository.findByPTs / findExceptionsByPTsAndRange, findBookedAsPtOrClient); timestamp là giờ treo tường UTC đúng như Prisma lưu.
    */
   async countAvailableSlotsForPTsOneQuery(
     ptUserIds: string[],
@@ -798,12 +757,8 @@ export const availabilityService = {
   },
 
   /**
-   * The nearest date/time a client could actually book this PT — the fallback the
-   * low-availability warning offers instead of leaving the client to guess. Searches a wider
-   * window than the 28-day purchase-warning count (EARLIEST_SLOT_SEARCH_DAYS): a PT who is
-   * booked solid for the next four weeks may still have an opening five weeks out, and "no
-   * suggestion at all" is a worse answer than one slightly outside the usual lookahead.
-   * Returns null if genuinely nothing opens up within that window.
+   * Ngày/giờ gần nhất mà client thật sự đặt được PT này: phương án dự phòng mà cảnh báo ít lịch trống đưa ra thay vì để client tự đoán. Tìm trong cửa sổ rộng hơn phép đếm 28 ngày của cảnh báo mua (EARLIEST_SLOT_SEARCH_DAYS):
+   * PT kín lịch bốn tuần tới vẫn có thể có chỗ năm tuần sau, và "không gợi ý gì" tệ hơn một gợi ý hơi ngoài cửa sổ nhìn trước thông thường. Trả null nếu thật sự không có chỗ nào trong cửa sổ đó.
    */
   EARLIEST_SLOT_SEARCH_DAYS: 60,
 

@@ -1,13 +1,13 @@
 import type { ExerciseItem, FoodDetail, NutritionFacts } from "../types";
 
 /**
- * Merges two FoodDetail records using USDA-wins precedence:
- *   - USDA macros (calories, protein, carbs, fat) are ALWAYS kept from `primary`.
- *   - Supplementary fields (barcode, brand, imageUrl, ingredients) are taken
- *     from `secondary` only when the `primary` does not have them.
+ * Gộp hai bản ghi FoodDetail theo quy tắc USDA-thắng:
+ *   - Macro USDA (calo, protein, carb, fat) LUÔN giữ từ `primary`.
+ *   - Các trường bổ sung (mã vạch, thương hiệu, imageUrl, thành phần) chỉ lấy
+ *     từ `secondary` khi `primary` không có.
  *
- * This is the central enforcement point of business rule #3:
- *   "Non-USDA datasets must never override USDA macro totals when USDA data exists."
+ * Đây là điểm thực thi trung tâm của quy tắc nghiệp vụ #3:
+ *   "Dataset không phải USDA không bao giờ được ghi đè tổng macro của USDA khi đã có dữ liệu USDA."
  */
 export function mergeFoodDetails(
   primary: FoodDetail,

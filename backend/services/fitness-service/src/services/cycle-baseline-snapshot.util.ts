@@ -1,18 +1,15 @@
 /**
- * Pure snapshot-building logic for TrainingCycle.baselineMetrics /
- * targetMetrics — kept dependency-free and DB-free so it's directly
- * unit-testable with node:test (this repo's established convention; see
- * cycle-metrics.engine.test.ts for the same pattern in this service).
+ * Logic dựng snapshot thuần cho TrainingCycle.baselineMetrics / targetMetrics — giữ
+ * không phụ thuộc thư viện và không DB để unit test trực tiếp bằng node:test (quy ước đã có của repo
+ * này; xem cycle-metrics.engine.test.ts cho cùng mẫu trong service này).
  *
- * `baselineMetrics`/`targetMetrics` are pre-existing columns on
- * TrainingCycle (added in migration 20260721000000_adaptive_cycle_evaluation,
- * schema comment: "deterministic snapshot computed at cycle start") that
- * were never actually populated by any code path — this is that missing
- * wiring, not a new model. See docs/body-state-and-adaptive-planning.md for
- * how this differs from UserProfile.startingWeight (user-service): this is
- * the PER-CYCLE baseline (cycle 2's baseline is cycle 1's end weight, not
- * the user's all-time starting weight), captured once at the moment a
- * cycle actually activates and never rewritten afterward.
+ * `baselineMetrics`/`targetMetrics` là các cột có sẵn trên TrainingCycle (thêm ở migration
+ * 20260721000000_adaptive_cycle_evaluation, comment schema: "deterministic snapshot computed at cycle
+ * start") mà chưa đường code nào từng điền — đây là phần nối còn thiếu đó, không phải model mới. Xem
+ * docs/body-state-and-adaptive-planning.md về chỗ khác với UserProfile.startingWeight (user-service):
+ * đây là baseline THEO TỪNG CYCLE (baseline của cycle 2 là cân nặng cuối của cycle 1, không phải
+ * cân nặng xuất phát mọi thời đại của người dùng), được chụp một lần đúng lúc một cycle thật sự kích
+ * hoạt và không bao giờ ghi lại sau đó.
  */
 
 export interface InBodySnapshotInput {
@@ -45,12 +42,10 @@ export interface CycleTargetMetrics {
 }
 
 /**
- * Prefers a real InBody reading (on or before cycle start — same one
- * `startInbodyId` already points to) since it carries body-composition
- * detail, not just weight. Falls back to the profile's self-reported
- * currentWeight only when the user has no InBody history yet at all. If
- * neither exists, there is genuinely nothing to snapshot — returns null
- * rather than fabricating a value (do not invent baseline data).
+ * Ưu tiên một số đo InBody thật (tại hoặc trước lúc cycle bắt đầu — chính cái mà `startInbodyId` đã
+ * trỏ tới) vì nó mang chi tiết thành phần cơ thể, không chỉ cân nặng. Chỉ rơi về currentWeight tự khai của
+ * profile khi người dùng hoàn toàn chưa có lịch sử InBody. Nếu cả hai đều không có, thật sự không có gì để
+ * chụp — trả null thay vì bịa giá trị (không bịa dữ liệu baseline).
  */
 export function buildCycleBaselineMetrics(
   startInBody: InBodySnapshotInput | null,
@@ -73,11 +68,10 @@ export function buildCycleBaselineMetrics(
   return null;
 }
 
-/** Snapshots the goal's targetWeight AS OF cycle start, purely for
- * historical/audit display ("what was the goal when this cycle began") —
- * this is NOT the live goal (that's always read fresh from
- * UserProfile.targetWeight) and updating it later must never happen; a
- * cycle's targetMetrics is written once, at creation/activation. */
+/** Chụp targetWeight của mục tiêu TẠI THỜI ĐIỂM cycle bắt đầu, thuần để hiển thị
+ * lịch sử/audit ("mục tiêu lúc cycle này bắt đầu là gì") — đây KHÔNG phải mục tiêu sống (cái đó
+ * luôn được đọc mới từ UserProfile.targetWeight) và không bao giờ được cập nhật sau đó; targetMetrics
+ * của một cycle được ghi một lần, lúc tạo/kích hoạt. */
 export function buildCycleTargetMetrics(
   targetWeight: number | null | undefined,
 ): CycleTargetMetrics | null {

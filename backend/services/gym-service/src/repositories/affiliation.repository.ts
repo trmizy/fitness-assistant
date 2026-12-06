@@ -14,9 +14,9 @@ export const affiliationRepository = {
     return prisma.gymTrainerAffiliation.update({ where: { id }, data });
   },
 
-  // Public, unauthenticated (GET /gyms/:gymId/trainers) — an explicit select, not the whole
-  // row: `commissionRate` is the gym's negotiated cut and `invitedBy` an owner's user id.
-  // Neither is public information; a new column must be opted in here, not leak by default.
+  // Công khai, không xác thực (GET /gyms/:gymId/trainers) — select tường minh, không phải cả dòng: `commissionRate` là
+  // phần chiết khấu đã thương lượng của gym và `invitedBy` là user id của chủ gym. Cả hai đều không phải thông tin công
+  // khai; cột mới phải được bật tường minh ở đây, không lộ theo mặc định.
   async findPublicByGym(gymId: string) {
     return prisma.gymTrainerAffiliation.findMany({
       where: { gymId, status: 'ACTIVE', visibility: 'PUBLIC' },

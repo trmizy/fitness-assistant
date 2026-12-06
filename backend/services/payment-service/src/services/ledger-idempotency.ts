@@ -3,34 +3,23 @@ import { Prisma } from '../generated/prisma';
 import type { LedgerOps } from './wallet.service';
 
 /**
- * Runs `run` at most once for a given business key, inside the same DB transaction as the
- * wallet movements it guards (money-flow redesign plan item 1.1).
+ * Chạy `run` tối đa một lần cho một khoá nghiệp vụ, trong cùng DB transaction với các chuyển động ví mà nó bảo vệ.
  *
- * Every cross-service financial call in this system can legitimately be retried: the caller
- * (user-service, gym-service) may have crashed or timed out *after* payment-service committed
- * the money movement but *before* it recorded that success locally. Without a business-level
- * key, that retry re-executes the same movement a second time — the `transactionId` these
- * functions also take is only ever an FK anchor for WalletLedgerEntry rows and a label, never
- * a uniqueness check.
+ * Mọi lời gọi tài chính giữa các service trong hệ thống này đều có thể được retry hợp lệ: caller (user-service, gym-service) có thể đã crash hay timeout *sau khi* payment-service commit việc di chuyển tiền nhưng
+ * *trước khi* nó ghi nhận thành công ở phía mình. Không có khoá cấp nghiệp vụ, lần retry đó sẽ chạy lại cùng chuyển động lần thứ hai: `transactionId` mà các hàm này cũng nhận chỉ là mỏ neo FK cho các dòng
+ * WalletLedgerEntry và một nhãn, không bao giờ là kiểm tra tính duy nhất.
  *
- * The check-and-record happens inside the SAME `prisma.$transaction` as `run`'s wallet writes
- * (both share `ops.tx`), so a crash between "money moved" and "this row committed" is
- * impossible: either the whole transaction commits — money moved AND the key is claimed — or
- * it rolls back entirely and a retry starts clean. Two concurrent callers racing on the same
- * key that also touch the same wallets already serialize on the wallet FOR UPDATE locks
- * `withWallets` takes before this ever runs, so the loser simply finds the row the winner just
- * committed and replays it rather than racing on the key's unique index.
+ * Kiểm-tra-rồi-ghi diễn ra trong CÙNG `prisma.$transaction` với các lần ghi ví của `run` (cùng dùng `ops.tx`), nên crash giữa "tiền đã di chuyển" và "dòng này đã commit" là không thể: hoặc cả transaction commit
+ * (tiền đã di chuyển VÀ khoá đã bị chiếm) hoặc rollback hoàn toàn và retry bắt đầu sạch. Hai caller đồng thời đua nhau trên cùng khoá mà cũng chạm cùng các ví đã xếp hàng theo khoá ví FOR UPDATE mà `withWallets`
+ * lấy trước khi tới đây, nên bên thua chỉ đơn giản thấy dòng mà bên thắng vừa commit và phát lại nó thay vì đua trên unique index của khoá.
  *
- * FH-2b. A caller may also hand over a fingerprint of the IMMUTABLE fields of its request (kind,
- * transaction, price, session count, rates, parties, reason/outcome). It is stored with the key, and
- * a later call under the same key with a DIFFERENT fingerprint is refused (IdempotencyKeyConflictError,
- * 409 upstream) instead of silently replaying the first caller's result. Rows without a stored
- * fingerprint (written before the column existed, or by a caller that does not fingerprint) replay
- * as they always did — nothing is back-filled.
+ * Caller cũng có thể đưa một fingerprint của các field BẤT BIẾN của request (kind, giao dịch, giá, số buổi, tỷ lệ, các bên, lý do/kết quả). Nó được lưu cùng khoá, và một lời gọi sau dưới cùng khoá với fingerprint
+ * KHÁC bị từ chối (IdempotencyKeyConflictError, 409 phía trên) thay vì lặng lẽ phát lại kết quả của caller đầu. Các dòng không có fingerprint lưu (ghi trước khi có cột, hoặc bởi caller không lấy fingerprint) phát lại
+ * như xưa nay; không có gì được điền ngược.
  */
 
 
-/** Same business key, different immutable request fields. Mapped to 409 IDEMPOTENCY_KEY_CONFLICT. */
+/** Cùng khoá nghiệp vụ, field bất biến của request khác nhau. Map sang 409 IDEMPOTENCY_KEY_CONFLICT. */
 export class IdempotencyKeyConflictError extends Error {
   readonly code = 'IDEMPOTENCY_KEY_CONFLICT';
   constructor(public readonly key: string) {
@@ -38,13 +27,13 @@ export class IdempotencyKeyConflictError extends Error {
   }
 }
 
-/** LEDGER_FINGERPRINT_ENFORCE (default true). false: a mismatch is only logged and the old result replays. */
+/** LEDGER_FINGERPRINT_ENFORCE (mặc định true). false: lệch chỉ được ghi log và kết quả cũ vẫn phát lại. */
 export function ledgerFingerprintEnforced(): boolean {
   return (process.env.LEDGER_FINGERPRINT_ENFORCE ?? 'true').trim().toLowerCase() !== 'false';
 }
 
 export interface LedgerOpMeta {
-  /** computeFingerprint(...) of the immutable request fields. */
+  /** computeFingerprint(...) của các field bất biến của request. */
   fingerprint: string;
   transactionId: string;
   kind: string;

@@ -2,19 +2,21 @@ import { createRateLimiter, type RateLimitOptions } from "./rate-limit.middlewar
 import { positiveIntEnv } from "../utils/env-int";
 
 /**
- * The per-user budgets for every billable model route, defined once. A bucket's identity is its
- * `name` (the limiter key is `<name>:<userId>`), so two routes share a budget exactly when they
- * use the same limiter here — defining max/window per route file let the same bucket drift.
+ * Ngân sách theo người dùng cho mọi route gọi model tính phí, định nghĩa một chỗ. Danh tính của
+ * một bucket là `name` (key limiter là `<name>:<userId>`), nên hai route dùng chung ngân sách đúng khi
+ * dùng cùng một limiter ở đây; định nghĩa max/window riêng ở từng file route từng làm cùng bucket bị lệch.
  *
- * All three must be mounted after `requireAuth`: the key comes from `req.context.userId`, which is
- * either a verified JWT subject or an `x-user-id` accepted only because the caller proved
- * INTERNAL_SERVICE_SECRET. A request-body `userId` is never used for quota attribution.
+ * Cả ba phải mount sau `requireAuth`: key lấy từ `req.context.userId`, là subject của JWT đã xác minh
+ * hoặc `x-user-id` chỉ được nhận vì caller chứng minh INTERNAL_SERVICE_SECRET. `userId` trong body
+ * request không bao giờ được dùng để tính quota.
  */
 function intEnv(name: string, fallback: string): number {
   return positiveIntEnv(name, Number.parseInt(fallback, 10));
 }
 
-/** Lightweight chat: POST /ai/ask, /ai/ask/stream. */
+/**
+ * Chat nhẹ: POST /ai/ask, /ai/ask/stream (mặc định 20 request / 60 giây, chỉnh bằng env AI_ASK_RATE_LIMIT_*).
+ */
 export const askRateLimiter = createRateLimiter({
   name: "ai-ask",
   max: intEnv("AI_ASK_RATE_LIMIT_MAX", "20"),
@@ -22,10 +24,10 @@ export const askRateLimiter = createRateLimiter({
 });
 
 /**
- * Expensive generation: quick workouts, vision routes, AND every plan generate/adjust/explain
- * route and marketplace improvement suggestions. One shared bucket on purpose — otherwise
- * exhausting /ai/generate-workout and switching to /plans/workout/generate would be a second,
- * unmetered allowance.
+ * Sinh nội dung tốn phí: workout nhanh, các route vision, MỌI route generate/adjust/explain plan và gợi ý
+ * cải thiện cho marketplace (mặc định 10 / 60 giây, env AI_EXPENSIVE_RATE_LIMIT_*). Dùng chung một bucket
+ * có chủ đích: nếu không, hết quota /ai/generate-workout rồi chuyển sang /plans/workout/generate sẽ thành
+ * một hạn mức thứ hai không bị đo.
  */
 export const expensiveBudget: RateLimitOptions = {
   name: "ai-expensive",
@@ -35,11 +37,11 @@ export const expensiveBudget: RateLimitOptions = {
 export const expensiveRateLimiter = createRateLimiter(expensiveBudget);
 
 /**
- * Service-originated model calls made on behalf of a user (cycle analysis, roadmap/plan drafts,
- * progression explanation). Keyed by the originating user fitness-service reports in `x-user-id`,
- * so a user hammering a fitness-service endpoint that fans out to the model is bounded here too.
- * Deliberately more generous than "ai-expensive": these are advisory calls triggered by normal
- * app use, and fitness-service already degrades gracefully when ai-service refuses one.
+ * Các lời gọi model do service phát sinh thay mặt người dùng (phân tích cycle, nháp roadmap/plan, giải thích
+ * progression; mặc định 30 / 60 giây, env AI_INTERNAL_RATE_LIMIT_*). Key theo người dùng gốc mà fitness-service
+ * báo trong `x-user-id`, nên người dùng dồn dập vào endpoint fitness-service rồi lan sang model cũng bị chặn
+ * ở đây. Cố ý rộng hơn "ai-expensive": đây là lời gọi tư vấn kích hoạt bởi việc dùng app bình thường, và
+ * fitness-service đã tự xử lý êm khi ai-service từ chối.
  */
 export const internalAiRateLimiter = createRateLimiter({
   name: "ai-internal",

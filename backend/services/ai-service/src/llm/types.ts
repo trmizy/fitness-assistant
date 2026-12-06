@@ -17,14 +17,11 @@ export type RoutedIntentType =
   | "profile_completion_request"
   | "frequency_change_request"
   | "schedule_specific_day_request"
-  // Focused pre/post-workout nutrient-timing advice ("trước/sau tập nên ăn
-  // gì?") — distinct from meal_plan_request so the answer stays a direct,
-  // short answer to the timing question instead of a full-day/7-day meal
-  // plan. Real bug found via E2E persona testing
-  // (24-ai-nutrition-persona-b-c.spec.ts, Persona B): every "ăn gì"-shaped
-  // question used to fall into meal_plan_request's catch-all pattern,
-  // which always renders a full meal-plan template regardless of what was
-  // actually asked.
+  // Tư vấn dinh dưỡng tập trung cho TRƯỚC/SAU buổi tập ("trước/sau tập nên ăn
+  // gì?") - tách riêng khỏi meal_plan_request để câu trả lời vẫn là một đáp án trực tiếp,
+  // ngắn cho câu hỏi về thời điểm, thay vì một thực đơn cả ngày/7 ngày. Lỗi thật tìm ra qua test persona E2E
+  // (24-ai-nutrition-persona-b-c.spec.ts, Persona B): mọi câu kiểu "ăn gì" từng rơi vào pattern bắt-hết của meal_plan_request,
+  // vốn luôn render cả template thực đơn bất kể thực sự hỏi gì.
   | "nutrient_timing_request";
 
 export type RouteCategory =
@@ -66,17 +63,17 @@ export interface TrainingConstraints {
 
 export interface UserProfile {
   userId?: string;
-  /** The user's ACTIVE NutritionGoal (fitness-service) — the ONLY authoritative calorie/macro target. When present, chat answers
-   *  must state THESE numbers instead of re-deriving a second target from the profile (nutrition_calculator.ts). */
+  /** NutritionGoal ĐANG HOẠT ĐỘNG của người dùng (fitness-service) - mục tiêu calo/macro CÓ THẨM QUYỀN duy nhất. Khi có, câu trả lời chat
+   *  phải nêu CHÍNH các số này thay vì tự suy ra mục tiêu thứ hai từ profile (nutrition_calculator.ts). */
   nutritionGoal?: { calories: number; protein: number; carbs: number; fat: number };
   age?: number;
   gender?: "MALE" | "FEMALE" | "OTHER";
   heightCm?: number;
   currentWeightKg?: number;
   targetWeightKg?: number;
-  // Immutable "journey start" weight — see UserProfile.startingWeight
-  // (user-service). Never equal to currentWeightKg after the first
-  // measurement; absent for accounts predating this field.
+  // Cân nặng "điểm xuất phát hành trình" bất biến - xem UserProfile.startingWeight
+  // (user-service). Không bao giờ bằng currentWeightKg sau lần đo đầu tiên;
+  // không có ở các tài khoản có trước trường này.
   startingWeightKg?: number;
   goal?:
     | "WEIGHT_LOSS"
@@ -96,13 +93,12 @@ export interface UserProfile {
   region?: "BAC" | "TRUNG" | "NAM" | string;
   training: TrainingConstraints;
   inBody?: InBodyMetrics;
-  // Onboarding/Safety redesign — docs/ONBOARDING_PT_INTAKE_SAFETY_REDESIGN.md §3.6.
-  // FOLLOW_UP_SUGGESTED means the user flagged at least one pre-exercise safety concern
-  // (heart condition, chest pain, dizziness/fainting, bone/joint, doctor-prescribed
-  // medication) — never a hard block, but the response must suggest consulting a doctor
-  // before increasing training intensity. UNKNOWN (default) means never screened —
-  // pre-existing accounts, or the user skipped past the step — and must NOT be treated as
-  // "cleared".
+  // Thiết kế lại Onboarding/Safety - docs/ONBOARDING_PT_INTAKE_SAFETY_REDESIGN.md §3.6.
+  // FOLLOW_UP_SUGGESTED nghĩa là người dùng đã đánh dấu ít nhất một mối lo an toàn trước khi tập
+  // (bệnh tim, đau ngực, chóng mặt/ngất, xương khớp, thuốc bác sĩ kê) - không bao giờ chặn cứng, nhưng câu trả lời phải khuyên gặp bác sĩ
+  // trước khi tăng cường độ tập. UNKNOWN (mặc định) nghĩa là chưa từng được sàng lọc -
+  // tài khoản có từ trước, hoặc người dùng bỏ qua bước này - và KHÔNG được coi là
+  // "đã được xác nhận".
   safetyScreeningStatus?: "UNKNOWN" | "CLEARED" | "FOLLOW_UP_SUGGESTED";
   safetyScreeningFlags?: string[];
 }

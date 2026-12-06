@@ -3,7 +3,8 @@ import { gymService } from "../services/api";
 import { useApp } from "../context/AppContext";
 import { hasPartnerPermission, normalizePartnerRole, normalizePermissions, type PartnerPermission } from "../utils/gymStaffRole";
 
-/** Cùng query key với Sidebar / AppShell (["partner-onboarding-status"]) nên chỉ là đọc cache, không thêm request. */
+/** Cùng query key với Sidebar / AppShell (["partner-onboarding-status"]) nên chỉ là đọc cache, không thêm request.
+ *  Chỉ chạy khi role là gym_owner. `can()` chỉ để ẩn/hiện UI theo quyền; backend mới là nơi cưỡng chế quyền thật. */
 export function useStaffRole() {
   const { role: appRole } = useApp();
   const q = useQuery({
@@ -16,9 +17,9 @@ export function useStaffRole() {
   const rawPermissions = q.data?.permissions;
   return {
     role,
-    /** The server's permissions[] as sent (strings only); empty while loading / unknown / an old backend. */
+    /** permissions[] của server đúng như được gửi (chỉ chuỗi); rỗng khi đang tải / không rõ / backend cũ. */
     permissions: normalizePermissions(rawPermissions),
-    /** Item 5: fail-closed — false while the role/permissions are loading, unknown or missing (see hasPartnerPermission). */
+    /** Item 5: fail-closed — false khi role/permissions đang tải, không rõ hoặc thiếu (xem hasPartnerPermission). */
     can: (permission: PartnerPermission) => hasPartnerPermission(rawRole, rawPermissions, permission),
     isLoading: q.isLoading,
     isError: q.isError,

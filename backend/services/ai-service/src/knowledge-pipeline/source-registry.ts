@@ -8,6 +8,7 @@ type SourceSeed = {
   trustTier: number;
 };
 
+// Danh sách nguồn mặc định. trustTier 1 = nguồn tuyển chọn/chính thức (điểm tin cậy gốc 0.9), 2 = 0.7, 3 = 0.4 (xem computeTrustScore trong scoring.ts).
 export const DEFAULT_KNOWLEDGE_SOURCES: SourceSeed[] = [
   {
     id: "source-local-evidence",

@@ -1,7 +1,7 @@
 import axios from "axios";
 import { invokeHttpLambda, throwForLambdaHttpError } from "./lambda-http.client";
 
-// Read per call (not at module load): modules that import this client indirectly (withdrawal.service -> withdrawal-notification.service) can load before a caller/test sets the env.
+// Đọc mỗi lần gọi (không phải lúc load module): các module import client này gián tiếp (withdrawal.service -> withdrawal-notification.service) có thể load trước khi caller/test đặt env.
 const authServiceUrl = () => process.env.AUTH_SERVICE_URL || "http://localhost:3001";
 
 export async function verifyToken(token: string): Promise<any> {
@@ -29,8 +29,7 @@ export async function verifyToken(token: string): Promise<any> {
 }
 
 /**
- * E6 / F3: the account behind a user id, read from auth-service's INTERNAL route (service secret). 404 = no such account (thrown with response.status 404); any other failure is thrown as is - the
- * caller treats "cannot tell" as a refusal.
+ * Tài khoản đứng sau một user id, đọc từ route NỘI BỘ của auth-service (service secret). 404 = không có tài khoản đó (ném với response.status 404); mọi lỗi khác được ném nguyên; caller coi "không biết" là từ chối.
  */
 export async function getUserInternal(userId: string): Promise<{ id: string; role?: string; isActive?: boolean } | null> {
   const headers = { "x-service-secret": process.env.INTERNAL_SERVICE_SECRET || "dev_internal_service_secret_change_in_production" };
@@ -52,8 +51,7 @@ export async function getUserInternal(userId: string): Promise<{ id: string; rol
 }
 
 /**
- * Q9: the ACTIVE admin accounts (ids), from auth-service's INTERNAL route (service secret) - the only service that knows roles. Thrown on any failure; the
- * caller (withdrawal notification) is best-effort and logs it.
+ * Các tài khoản admin ĐANG HOẠT ĐỘNG (id), từ route NỘI BỘ của auth-service (service secret), service duy nhất biết vai trò. Ném lỗi với mọi sự cố; caller (thông báo rút tiền) là best-effort và ghi log.
  */
 export async function listActiveAdminIdsInternal(): Promise<string[]> {
   const headers = { "x-service-secret": process.env.INTERNAL_SERVICE_SECRET || "dev_internal_service_secret_change_in_production" };

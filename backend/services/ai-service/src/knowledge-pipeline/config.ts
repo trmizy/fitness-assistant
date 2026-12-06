@@ -1,9 +1,11 @@
 import { EMBEDDING_VECTOR_SIZE } from "../services/embedding-config";
 
+// Cấu hình pipeline kiến thức, đọc từ env. acceptThreshold/reviewThreshold là ngưỡng điểm tin cậy (xem scoring.ts);
+// semanticDuplicateThreshold là độ tương đồng cosine từ mức này trở lên thì coi là trùng ngữ nghĩa.
 export const KNOWLEDGE_PIPELINE = {
   collection: process.env.KNOWLEDGE_QDRANT_COLLECTION || "fitness_evidence",
-  // Resolved once in embedding-config.ts (KNOWLEDGE_VECTOR_SIZE, else 1024 for
-  // Bedrock Cohere / 768 for Ollama nomic-embed-text) — never re-parsed here.
+  // Được xác định một lần trong embedding-config.ts (KNOWLEDGE_VECTOR_SIZE, nếu không có thì
+  // 1024 cho Bedrock Cohere / 768 cho Ollama nomic-embed-text) - không parse lại ở đây.
   vectorSize: EMBEDDING_VECTOR_SIZE,
   acceptThreshold: Number.parseFloat(
     process.env.TRUST_THRESHOLD_ACCEPT || "0.6",

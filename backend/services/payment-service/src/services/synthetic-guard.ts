@@ -2,11 +2,8 @@ import type { Response } from 'express';
 import { z } from 'zod';
 
 /**
- * Seed-discovery Dot X — defense-in-depth internal guard for `payment-service`.
- * Trusted service callers (`user-service`, `gym-service`) forward `entityOrigin`
- * read from their authoritative DB rows; any `'SYNTHETIC'` payload is refused
- * with `409 SYNTHETIC_RECORD_NOT_TRANSACTABLE` before any ledger or gateway write.
- * Callers omitting `entityOrigin` keep legacy behaviour so isolated tests remain unchanged.
+ * Chốt nội bộ phòng thủ nhiều lớp cho `payment-service`. Các caller service đáng tin (`user-service`, `gym-service`) chuyển tiếp `entityOrigin` đọc từ các dòng DB có thẩm quyền của họ; mọi payload `'SYNTHETIC'` bị từ chối với
+ * `409 SYNTHETIC_RECORD_NOT_TRANSACTABLE` trước khi ghi sổ cái hay gọi cổng. Caller bỏ `entityOrigin` giữ hành vi cũ để test cô lập không đổi.
  */
 
 export const SYNTHETIC_RECORD_NOT_TRANSACTABLE = 'SYNTHETIC_RECORD_NOT_TRANSACTABLE';

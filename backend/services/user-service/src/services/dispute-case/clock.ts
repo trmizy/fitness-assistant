@@ -1,6 +1,6 @@
 /**
- * Injectable clock of the V2.1 process (deadlines, SLA, held-money review, appeal window, lease). Production reads the system time; a test pins or advances it, so no test sleeps for 48 hours.
- * Only these modules read it - the rest of the system keeps Date.now().
+ * Đồng hồ có thể tiêm của quy trình V2.1 (hạn chót, SLA, rà soát tiền đang giữ, cửa sổ kháng cáo, lease). Production đọc giờ hệ thống; test ghim hoặc tua nó, nên không test nào phải ngủ 48 giờ.
+ * Chỉ các module này đọc nó; phần còn lại của hệ thống vẫn dùng Date.now().
  */
 let override: (() => Date) | null = null;
 export const now = (): Date => (override ? override() : new Date());

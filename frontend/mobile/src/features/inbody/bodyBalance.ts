@@ -1,7 +1,7 @@
 import type { InBodyEntry } from "./inbodyMath";
 
 /**
- * 14B.7 (PG-C3) — "Cân bằng cơ thể", rebuilt against published reference ranges (Ngài 5/10) instead of
+ * 14B.7 (PG-C3) — "Cân bằng cơ thể", rebuilt against published reference ranges (chốt 5/10) instead of
  * web's radar, which divided each axis by an arbitrary constant (weight/100, muscle/50, fat/30, BMI/35,
  * BMR/2500) and so drew a shape with no meaning.
  *

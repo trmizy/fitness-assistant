@@ -7,6 +7,8 @@ type DashboardPayload = {
   scope?: unknown;
 };
 
+// Phạm vi dashboard được phép đăng ký: không gửi scope thì lấy theo role. "admin" chỉ ADMIN, "trainer" chỉ PT,
+// "client" thì không cho ADMIN; vi phạm thì trả null (bỏ qua). Scope khác được chấp nhận nguyên văn.
 function allowedDashboardScope(socket: Socket, requestedScope: unknown) {
   const user = getSocketUser(socket);
   const scope =

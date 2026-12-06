@@ -20,12 +20,10 @@ import {
   type EmbeddingInputType,
 } from "./embedding-config";
 
+// ollama (mặc định) | anthropic | bedrock | mock | giá trị khác -> API tương thích OpenAI /v1/chat/completions tại LLM_BASE_URL.
 /**
- * ollama (default) | anthropic | bedrock | mock | anything else →
- * OpenAI-compatible /v1/chat/completions at LLM_BASE_URL.
+ * R1: vì sao gọi model. SEMANTIC_ROUTING = xếp một lượt mà router xác định để UNKNOWN; RECOMMENDATION_NARRATION = diễn đạt một đề xuất xác định đã chọn; GENERAL_QA = trả lời câu hỏi chung; GENERATION = sinh có cấu trúc khác; OTHER = chưa phân loại.
  */
-/** R1: why a model call is made. SEMANTIC_ROUTING = placing a turn the deterministic router left UNKNOWN; RECOMMENDATION_NARRATION = wording an
- *  already-chosen deterministic recommendation; GENERAL_QA = answering a general question; GENERATION = other structured generation; OTHER = not yet classified. */
 export type LlmCallPurpose = "SEMANTIC_ROUTING" | "RECOMMENDATION_NARRATION" | "GENERAL_QA" | "GENERATION" | "OTHER";
 export interface LlmCallOpts {
   responseFormat?: "json" | "text";
@@ -34,13 +32,8 @@ export interface LlmCallOpts {
   numPredict?: number;
   purpose?: LlmCallPurpose;
   /**
-   * V2.3A.7: explicit system/user role split. When set, `prompt` is sent as
-   * the user turn as-is and `systemPrompt` becomes the system turn/block for
-   * every provider branch — bypassing `buildOllamaMessages()`'s brittle
-   * "Câu hỏi của user:" substring-sniffing entirely for this call. Callers
-   * that omit it keep the exact pre-existing string-sniffing behavior
-   * (backwards compatible by construction — see
-   * docs/ai-training/qwen4b-v2-3a7-production-semantic-contract-alignment-implementation.md).
+   * V2.3A.7: tách tường minh vai system/user. Khi đặt, `prompt` được gửi nguyên làm lượt user và `systemPrompt` thành lượt/khối system cho mọi nhánh provider, bỏ qua hoàn toàn việc đoán chuỗi con "Câu hỏi của user:" mong manh của buildOllamaMessages() cho lần gọi này. Nơi gọi bỏ qua nó giữ đúng hành vi đoán chuỗi cũ
+   * (tương thích ngược theo cấu trúc: xem docs/ai-training/qwen4b-v2-3a7-production-semantic-contract-alignment-implementation.md).
    */
   systemPrompt?: string;
 }
@@ -52,10 +45,7 @@ const DEFAULT_LLM_MODEL_BY_PROVIDER: Record<string, string> = {
   anthropic: "claude-sonnet-5",
 };
 /**
- * Model id actually sent to the provider. On Bedrock this is always
- * BEDROCK_CHAT_MODEL and LLM_MODEL is ignored, so an Ollama tag left in a
- * shared .env/compose file (e.g. "qwen3:4b-instruct-2507-q4_K_M") can never reach Bedrock as a
- * model id.
+ * Id model thực sự gửi cho provider. Trên Bedrock luôn là BEDROCK_CHAT_MODEL và LLM_MODEL bị bỏ qua, nên thẻ Ollama còn trong file .env/compose dùng chung (ví dụ "qwen3:4b-instruct-2507-q4_K_M") không bao giờ tới Bedrock làm model id.
  */
 export const LLM_MODEL =
   LLM_PROVIDER === "bedrock"
@@ -64,10 +54,7 @@ export const LLM_MODEL =
       DEFAULT_LLM_MODEL_BY_PROVIDER[LLM_PROVIDER] ||
       "qwen3:4b-instruct-2507-q4_K_M";
 
-// Embeddings are selected independently of chat by EMBEDDING_PROVIDER (see
-// embedding-config.ts): Bedrock Cohere Embed on AWS, Ollama /api/embeddings at
-// LLM_BASE_URL for local development. With LLM_PROVIDER=bedrock and
-// EMBEDDING_PROVIDER=bedrock nothing in this file contacts LLM_BASE_URL.
+// Embedding được chọn độc lập với chat bằng EMBEDDING_PROVIDER (xem embedding-config.ts): Bedrock Cohere Embed trên AWS, Ollama /api/embeddings tại LLM_BASE_URL khi dev local. Với LLM_PROVIDER=bedrock và EMBEDDING_PROVIDER=bedrock, không có gì trong file này liên hệ LLM_BASE_URL.
 let anthropicClient: Anthropic | undefined;
 function getAnthropicClient(): Anthropic {
   if (!anthropicClient) {
@@ -81,10 +68,7 @@ function buildAnthropicRequest(
   responseFormat?: "json" | "text",
   explicitSystemPrompt?: string,
 ): { system?: string; messages: Anthropic.MessageParam[] } {
-  // V2.3A.7: an explicit systemPrompt (LlmCallOpts.systemPrompt) always wins
-  // and skips buildOllamaMessages()'s string-sniffing — see its own doc
-  // comment. Prompts without one (every caller before this task) keep the
-  // exact prior behavior.
+  // V2.3A.7: systemPrompt tường minh (LlmCallOpts.systemPrompt) luôn thắng và bỏ qua việc đoán chuỗi của buildOllamaMessages(): xem doc của nó. Prompt không có (mọi nơi gọi trước task này) giữ đúng hành vi cũ.
   let system: string | undefined;
   let userContent: string;
   if (typeof explicitSystemPrompt === "string") {
@@ -112,8 +96,7 @@ export const EMBEDDING_MODEL =
   EMBEDDING_PROVIDER === "bedrock"
     ? BEDROCK_EMBEDDING_MODEL
     : process.env.EMBEDDING_MODEL || "nomic-embed-text";
-// Mock vectors follow the configured size, so tests exercise the same
-// dimension guard production does.
+// Vector giả theo kích thước đã cấu hình, để test chạy cùng guard kích thước như production.
 const MOCK_EMBEDDING_DIM = EMBEDDING_VECTOR_SIZE;
 const DEFAULT_EMBEDDING_TIMEOUT_MS = readPositiveIntEnv(
   "EMBEDDING_TIMEOUT_MS",
@@ -148,8 +131,7 @@ function sanitizeLlmError(err: unknown): Record<string, unknown> {
   }
 
   if (err instanceof Error) {
-    // AWS SDK (Bedrock) errors carry the HTTP status and request id in
-    // $metadata — needed to triage AccessDenied/Throttling, never secret.
+    // Lỗi AWS SDK (Bedrock) mang HTTP status và request id trong $metadata: cần để chẩn đoán AccessDenied/Throttling, không bao giờ là bí mật.
     const metadata = (
       err as { $metadata?: { httpStatusCode?: number; requestId?: string } }
     ).$metadata;
@@ -314,10 +296,7 @@ export const llmService = {
       }
 
       if (LLM_PROVIDER === "anthropic") {
-        // Deliberately does not make a live Anthropic request — this health
-        // check runs on a short interval (Docker healthcheck) and a real
-        // call would burn billed tokens continuously. Config presence is
-        // the practical signal here.
+        // Cố ý không gọi Anthropic thật: health check này chạy theo chu kỳ ngắn (Docker healthcheck) và lời gọi thật sẽ đốt token tính phí liên tục. Chỉ cần có cấu hình là tín hiệu thực tế.
         const hasKey = Boolean(process.env.ANTHROPIC_API_KEY);
         return {
           llmAvailable: hasKey,
@@ -331,10 +310,7 @@ export const llmService = {
       }
 
       if (LLM_PROVIDER === "bedrock") {
-        // Same reasoning as the anthropic branch: no live, billed request on
-        // a health-check interval. There is no key to look for either —
-        // credentials are the Lambda execution role — so a configured model
-        // and region is the practical signal.
+        // Cùng lý do với nhánh anthropic: không gọi live tính phí theo chu kỳ health-check. Cũng không có key để tìm: credential là role thực thi Lambda, nên có model và region đã cấu hình là tín hiệu thực tế.
         return {
           llmAvailable: Boolean(BEDROCK_CHAT_MODEL && BEDROCK_REGION),
           llmProvider: LLM_PROVIDER,
@@ -357,8 +333,7 @@ export const llmService = {
             modelNameMatches(name, LLM_MODEL),
           ),
         );
-        // Only require the Ollama embedding model when Ollama is actually the
-        // embedding provider (it can be Bedrock while chat stays on Ollama).
+        // Chỉ đòi model embedding của Ollama khi Ollama thật sự là provider embedding (nó có thể là Bedrock trong khi chat vẫn ở Ollama).
         const hasEmbeddingModel = EMBEDDING_PROVIDER !== "ollama" || models.some((item: any) =>
           [item?.name, item?.model].some((name) =>
             modelNameMatches(name, EMBEDDING_MODEL),
@@ -408,11 +383,7 @@ export const llmService = {
     opts?: {
       timeoutMs?: number;
       /**
-       * What the vector is for. Cohere Embed encodes stored documents and
-       * search queries differently, and retrieval quality depends on using
-       * the matching side: "search_document" for anything written to
-       * Qdrant, "search_query" for anything Qdrant is searched with. Ollama
-       * and mock ignore it. Defaults to "search_document".
+       * Vector dùng để làm gì. Cohere Embed mã hoá tài liệu lưu và câu truy vấn khác nhau, và chất lượng truy xuất phụ thuộc việc dùng đúng phía: "search_document" cho mọi thứ ghi vào Qdrant, "search_query" cho mọi thứ dùng để tìm trong Qdrant. Ollama và mock bỏ qua. Mặc định "search_document".
        */
       inputType?: EmbeddingInputType;
     },
@@ -463,7 +434,7 @@ export const llmService = {
         );
         return response.data.embedding as number[];
       } catch (err) {
-        // Newer Ollama builds use /api/embed instead of /api/embeddings.
+        // Bản Ollama mới dùng /api/embed thay cho /api/embeddings.
         const is404 = err instanceof AxiosError && err.response?.status === 404;
         if (!is404) throw err;
 
@@ -495,13 +466,11 @@ export const llmService = {
   },
 
   /**
-   * Calls the configured LLM provider.
-   * @throws {LlmError} when the provider is unreachable or returns an error.
-   *   Callers must NOT expose or store LlmError.message as user-facing conversation content.
+   * Gọi provider LLM đã cấu hình.
+   * @throws {LlmError} khi provider không tới được hoặc trả lỗi. Nơi gọi KHÔNG được lộ hay lưu LlmError.message làm nội dung hội thoại hiển thị cho người dùng.
    */
   /**
-   * R1 telemetry wrapper: one structured line per model call. Records the call PURPOSE, provider, model, timeout, latency and outcome.
-   * It never logs the prompt, the answer, or any user text. Behaviour is identical to callLLMCore.
+   * Wrapper telemetry R1: một dòng có cấu trúc cho mỗi lần gọi model. Ghi MỤC ĐÍCH lời gọi, provider, model, timeout, độ trễ và kết quả. Không bao giờ log prompt, câu trả lời hay text của người dùng. Hành vi giống hệt callLLMCore.
    */
   async callLLM(prompt: string, opts?: LlmCallOpts): Promise<LLMResponse> {
     const started = Date.now();
@@ -543,30 +512,18 @@ export const llmService = {
           opts?.responseFormat,
           opts?.systemPrompt,
         );
-        // Real bug found live this session: several callers (e.g.
-        // roadmap-draft.service.ts's callLlmJson with numPredict: 900) tuned
-        // their token budget for the small local Ollama model, where that's
-        // plenty. Passed straight through as Anthropic's own max_tokens, the
-        // SAME budget silently truncated Claude mid-generation — confirmed
-        // live as "No JSON object found in LLM response" (empty/cut-off
-        // answer despite a real completionTokens count). A caller's explicit
-        // numPredict is honored only as a FLOOR here, never a ceiling that
-        // can undercut what JSON/text generation realistically needs on this
-        // provider — Ollama callers are unaffected (this branch only runs
-        // when LLM_PROVIDER === "anthropic").
+        // Lỗi thật tìm thấy trực tiếp: một số nơi gọi (ví dụ callLlmJson với numPredict: 900 của roadmap-draft.service.ts) chỉnh ngân sách token cho model Ollama nhỏ cục bộ, nơi con số đó dư dả. Truyền thẳng làm max_tokens của Anthropic, cùng ngân sách đó lặng lẽ cắt cụt Claude giữa chừng sinh: đã xác nhận
+        // trực tiếp là "No JSON object found in LLM response" (câu trả lời rỗng/cụt dù completionTokens có thật). numPredict tường minh của nơi gọi chỉ được tôn trọng làm SÀN ở đây, không bao giờ là trần có thể thấp hơn nhu cầu thực của việc sinh JSON/text trên provider này: nơi gọi Ollama không bị ảnh hưởng (nhánh này chỉ chạy khi LLM_PROVIDER === "anthropic").
         const anthropicFloor = opts?.responseFormat === "json" ? 2048 : 1024;
         const response = await getAnthropicClient().messages.create({
           model: LLM_MODEL,
           max_tokens: Math.max(opts?.numPredict ?? 0, anthropicFloor),
-          // Sampling params (temperature/top_p) are not accepted on current
-          // Claude models — steer output via prompting instead.
+          // Tham số lấy mẫu (temperature/top_p) không được model Claude hiện tại chấp nhận: điều khiển đầu ra bằng prompt.
           system,
           messages,
         });
 
-        // The pinned SDK's type defs predate the "refusal" stop reason;
-        // cast to check it anyway so a safety decline surfaces as an error
-        // instead of returning empty/partial content silently.
+        // Định nghĩa kiểu của SDK đã ghim có trước lý do dừng "refusal"; ép kiểu để vẫn kiểm, để việc từ chối vì an toàn hiện thành lỗi thay vì lặng lẽ trả nội dung rỗng/dở.
         if ((response.stop_reason as string) === "refusal") {
           throw new LlmError(
             "Anthropic declined to answer this request (safety refusal).",
@@ -593,9 +550,7 @@ export const llmService = {
           opts?.systemPrompt,
         );
         const userContent = messages[0]?.content;
-        // Same token-budget rule as the anthropic branch above: a caller's
-        // numPredict is a floor, never a ceiling that cuts Bedrock/Nova off
-        // mid-JSON. Temperature is forwarded when callers provide it.
+        // Cùng quy tắc ngân sách token như nhánh anthropic ở trên: numPredict của nơi gọi là sàn, không bao giờ là trần cắt Bedrock/Nova giữa JSON. Temperature được chuyển tiếp khi nơi gọi cung cấp.
         const bedrockFloor = opts?.responseFormat === "json" ? 2048 : 1024;
         const result = await converseText({
           system,
@@ -613,8 +568,7 @@ export const llmService = {
       }
 
       if (LLM_PROVIDER === "ollama") {
-        // Use /api/chat (chat format) for better instruction following.
-        // The prompt is split into a system message (rules) and a user message (question + context).
+        // Dùng /api/chat (dạng chat) để làm theo chỉ dẫn tốt hơn. Prompt được tách thành tin nhắn system (luật) và tin nhắn user (câu hỏi + ngữ cảnh).
         const payload: any = {
           model: LLM_MODEL,
           // V2.3A.7: an explicit systemPrompt always wins over the brittle
@@ -638,15 +592,15 @@ export const llmService = {
           },
         };
 
-        // Include temperature option if provided (low temperature recommended for structured JSON)
+        // Thêm tuỳ chọn temperature nếu có (nên thấp cho JSON có cấu trúc)
         if (typeof opts?.temperature === "number") {
-          // Keep it in options; provider uses this for sampling.
+          // Giữ trong options; provider dùng cho việc lấy mẫu.
           payload.options.temperature = opts.temperature;
         }
 
-        // If caller explicitly requests JSON-mode/format for Ollama, set top-level `format`.
+        // Nếu nơi gọi yêu cầu tường minh chế độ JSON/format cho Ollama thì đặt `format` cấp trên cùng.
         if (opts?.responseFormat === "json") {
-          // Use top-level `format` as Ollama expects structured output there.
+          // Dùng `format` cấp trên cùng vì Ollama mong đợi đầu ra có cấu trúc ở đó.
           payload.format = "json";
         }
 
@@ -663,7 +617,7 @@ export const llmService = {
         };
       }
 
-      // OpenAI-compatible APIs (LM Studio, vllm, OpenAI, etc.)
+      // API tương thích OpenAI (LM Studio, vllm, OpenAI, ...)
       const response = await axios.post(
         `${LLM_BASE_URL}/v1/chat/completions`,
         { model: LLM_MODEL, messages: [{ role: "user", content: prompt }] },
@@ -692,9 +646,7 @@ export const llmService = {
           },
           "LLM call failed",
         );
-        // The "timed out" wording is load-bearing: ai.worker.ts's
-        // isRecoverablePlanLlmTimeout matches /timed out|timeout/ to recover
-        // with its deterministic catalog plan.
+        // Chữ "timed out" là then chốt: isRecoverablePlanLlmTimeout của ai.worker.ts khớp /timed out|timeout/ để khôi phục bằng plan catalog xác định.
         throw new LlmError(
           err instanceof BedrockTimeoutError
             ? `LLM provider timed out (Bedrock ${LLM_MODEL} in ${BEDROCK_REGION}). The model may be overloaded or the prompt is too large.`
@@ -731,12 +683,8 @@ export const llmService = {
   },
 
   /**
-   * Lower-level chat call for tool-calling round trips: sends an explicit
-   * `messages` array (instead of splitting a single prompt string) and
-   * optionally advertises `tools`. Returns the raw assistant message, which
-   * may carry `tool_calls` with empty `content` instead of a text answer.
-   * Ollama-only; not wired to the mock/OpenAI-compatible providers since
-   * tool-calling is opt-in and only exercised against the real model.
+   * Lời gọi chat mức thấp cho vòng tool-calling: gửi mảng `messages` tường minh (thay vì tách một chuỗi prompt) và tuỳ chọn quảng bá `tools`. Trả tin nhắn assistant thô, có thể mang `tool_calls` với `content` rỗng thay vì câu trả lời text.
+   * Chỉ Ollama; không nối vào provider mock/OpenAI-compatible vì tool-calling là tuỳ chọn và chỉ được dùng với model thật.
    */
   async callLLMChat(
     messages: ChatMessage[],
@@ -922,7 +870,7 @@ export const llmService = {
           if (Array.isArray(event?.message?.tool_calls))
             toolCalls = event.message.tool_calls;
         } catch {
-          // Ignore malformed trailing chunks.
+          // Bỏ qua các chunk cuối sai dạng.
         }
       }
 

@@ -4,19 +4,16 @@ import { logger } from '@gym-coach/shared';
 import { prisma } from '../repositories/prisma';
 
 /**
- * FH-2a. Read-only lookup of the ledger's idempotency records, mounted under `/internal/ledger-operations`
- * (behind the service-secret middleware of the internal router; the gateway does not proxy it).
+ * Tra cứu chỉ đọc các bản ghi idempotency của sổ cái, mount dưới `/internal/ledger-operations` (sau middleware service-secret của router nội bộ; gateway không proxy nó).
  *
- * It answers one question for a caller that lost a response or is reconciling: "did payment-service
- * already do the operation with this business key, and what was the result?". It never writes: every
- * read runs in a READ ONLY transaction, so the guarantee is the database's, not just this file's.
+ * Nó trả lời một câu cho caller bị mất response hoặc đang đối soát: "payment-service đã làm thao tác với khoá nghiệp vụ này chưa, và kết quả là gì?". Không bao giờ ghi: mọi lần đọc chạy trong transaction
+ * READ ONLY, nên bảo đảm đó là của database, không chỉ của file này.
  *
  *   GET  /internal/ledger-operations/:key                  200 {key, kind, transactionId, result, createdAt, fingerprinted, obligation?} | 404
  *   POST /internal/ledger-operations/lookup  {keys[<=100]} 200 {operations[], missing[]}
  *
- * `obligation` ({id, status, owed, paid, unpaid}) is present when the operation's stored result names an `obligationId`: the LIVE
- * status of the unpaid obligation (OPEN / RESOLVED / WAIVED), so a caller that shows the client how much was refunded can tell a
- * still-open shortfall from one an authorised person has since handled. List responses do not carry it.
+ * `obligation` ({id, status, owed, paid, unpaid}) có khi kết quả đã lưu của thao tác nêu một `obligationId`: trạng thái SỐNG của nghĩa vụ chưa trả (OPEN / RESOLVED / WAIVED), để caller hiển thị cho client số tiền đã hoàn
+ * phân biệt được phần thiếu còn mở với phần mà người có thẩm quyền đã xử lý. Response dạng danh sách không mang nó.
  *   GET  /internal/ledger-operations?prefix&since&cursor&limit<=200   200 {operations[], nextCursor}
  */
 const router = Router();
@@ -24,7 +21,7 @@ const router = Router();
 const MAX_LOOKUP_KEYS = 100;
 const MAX_PAGE = 200;
 
-/** Business-key prefix -> operation kind, for rows written before the `kind` column existed. */
+/** Tiền tố khoá nghiệp vụ -> loại thao tác, cho các dòng ghi trước khi có cột `kind`. */
 const KIND_BY_PREFIX: Record<string, string> = {
   SESSION_RELEASE: 'RELEASE_SESSION',
   PT_NO_SHOW: 'NO_SHOW',
@@ -52,7 +49,7 @@ type Row = {
   requestFingerprint: string | null;
 };
 
-/** R-13: `resolvedNote` / `resolvedAt` are READ-ONLY copies of contract_unpaid_obligations.resolved_note / resolved_at (the reason an obligation was waived / resolved another way). Null while unresolved. */
+/** `resolvedNote` / `resolvedAt` là bản sao CHỈ ĐỌC của contract_unpaid_obligations.resolved_note / resolved_at (lý do nghĩa vụ bị waive / giải quyết cách khác). Null khi chưa giải quyết. */
 type ObligationView = { id: string; status: string; owed: string; paid: string; unpaid: string; resolvedNote: string | null; resolvedAt: string | null };
 
 function present(r: Row, obligations?: Map<string, ObligationView>) {
@@ -72,7 +69,7 @@ function present(r: Row, obligations?: Map<string, ObligationView>) {
 
 type ReadTx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
-/** The live status of the obligations the given rows' results point at (one query, same READ ONLY transaction). */
+/** Trạng thái sống của các nghĩa vụ mà kết quả của các dòng được cho trỏ tới (một truy vấn, cùng transaction READ ONLY). */
 async function obligationsOf(tx: ReadTx, rows: Row[]): Promise<Map<string, ObligationView>> {
   const ids = [...new Set(rows.map((r) => (r.result as { obligationId?: unknown } | null)?.obligationId).filter((v): v is string => typeof v === 'string'))];
   if (ids.length === 0) return new Map();
@@ -82,7 +79,7 @@ async function obligationsOf(tx: ReadTx, rows: Row[]): Promise<Map<string, Oblig
   );
 }
 
-/** Runs `fn` in a READ ONLY transaction: any write attempted inside is rejected by Postgres. */
+/** Chạy `fn` trong transaction READ ONLY: mọi lần ghi thử bên trong bị Postgres từ chối. */
 async function readOnly<T>(fn: (tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0]) => Promise<T>): Promise<T> {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRawUnsafe('SET TRANSACTION READ ONLY');

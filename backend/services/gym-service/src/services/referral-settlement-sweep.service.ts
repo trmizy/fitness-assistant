@@ -4,12 +4,11 @@ import { paymentClient } from '../clients/payment.client';
 import { isSynthetic, originOf } from './synthetic-guard';
 
 /**
- * P0 cluster E4 — activateViaTransaction's referral-settlement step used to swallow a
- * payment-service failure with nothing to retry it, leaving the referring PT's commission
- * stuck in the gym's pending bucket forever with no visible trace of the problem. It now
- * marks the row FAILED (membership.service.ts) instead; this sweep is what actually retries
- * it. Mirrors session-settlement-sweep.service.ts (user-service): interval polling, an
- * overlap guard, one failure per row isolated so it cannot stop the rest of the batch.
+ * P0 cluster E4 — bước chốt giới thiệu của activateViaTransaction từng nuốt lỗi payment-service mà không có gì thử lại,
+ * khiến hoa hồng của PT giới thiệu kẹt mãi ở bucket pending của gym mà không có dấu vết nào của vấn đề. Nay nó đánh dấu
+ * dòng FAILED (membership.service.ts); sweep này mới là thứ thực sự thử lại. Phản chiếu
+ * session-settlement-sweep.service.ts (user-service): thăm dò theo chu kỳ, chặn chạy chồng, mỗi dòng lỗi được cô lập để
+ * không chặn phần còn lại của lô.
  */
 const INTERVAL_MS = Number(process.env.REFERRAL_SETTLEMENT_SWEEP_INTERVAL_MS ?? 10 * 60 * 1000);
 
@@ -40,9 +39,8 @@ export async function runReferralSettlementSweep(): Promise<{ scanned: number; s
     for (const referral of failed) {
       if (isSynthetic(referral.membershipContract)) continue;
       try {
-        // The membership must have actually activated (paymentTxnId set) for there to be
-        // anything to settle — a defensive check, not expected to ever fail in practice since
-        // markFailed is only ever called after activation succeeded.
+        // Membership phải thực sự đã kích hoạt (paymentTxnId được đặt) thì mới có gì để chốt — phép kiểm phòng thủ,
+        // không dự kiến lỗi trong thực tế vì markFailed chỉ được gọi sau khi kích hoạt thành công.
         if (!referral.membershipContract.paymentTxnId) {
           logger.warn(`[ReferralSettlementSweep] referral ${referral.id} has no paymentTxnId — skipping`);
           continue;

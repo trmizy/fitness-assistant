@@ -3,27 +3,25 @@ import { logger } from '@gym-coach/shared';
 import { GENERIC_FAILURE_MESSAGE } from '../utils/safe-error';
 
 /**
- * N13F-05 - the last-resort error middleware (mounted at the end of app.ts). Anything a route throws or rejects with
- * lands here (see utils/async-route-errors.ts) instead of crashing the process.
+ * Error middleware cuối cùng (mount ở cuối app.ts). Mọi thứ route ném hoặc reject đều rơi vào đây (xem utils/async-route-errors.ts) thay vì làm sập process.
  *
- *   Prisma "database is out of connections / unreachable" (P1001, P1017, P2024, P2037)
- *                                   -> 503 SERVICE_BUSY (fixed Vietnamese message, Retry-After: 5)
- *   a service-owned 4xx { status, code, message }  -> that status / code / message (the Vietnamese text the service chose)
- *   a request-parsing 4xx (bad JSON, too large)    -> that status, code REQUEST_ERROR
- *   anything else                                  -> 500 INTERNAL_ERROR with a fixed message
- * err.message is NEVER sent to the client; it is logged. Envelope: { success:false, error:{ code, message } } - the one
- * the admin / wallet routes already answer with.
+ *   Prisma "database hết kết nối / không với tới" (P1001, P1017, P2024, P2037)
+ *                                   -> 503 SERVICE_BUSY (thông điệp tiếng Việt cố định, Retry-After: 5)
+ *   lỗi 4xx do service sở hữu { status, code, message }  -> đúng status / code / message đó (văn bản tiếng Việt mà service chọn)
+ *   lỗi 4xx khi parse request (JSON hỏng, quá lớn)    -> status đó, code REQUEST_ERROR
+ *   mọi thứ khác                                  -> 500 INTERNAL_ERROR với thông điệp cố định
+ * err.message KHÔNG BAO GIỜ được gửi cho client; nó được ghi log. Phong bì: { success:false, error:{ code, message } }, cùng loại mà các route admin / ví đã trả.
  */
 export const SERVICE_BUSY_MESSAGE = 'Hệ thống đang quá tải, vui lòng thử lại sau ít giây.';
 export const REQUEST_ERROR_MESSAGE = 'Yêu cầu không hợp lệ.';
 
 const CONNECTION_CODES = new Set(['P1001', 'P1002', 'P1008', 'P1017', 'P2024', 'P2037']);
 
-/** True for a Prisma error that means "the database could not be reached / has no free connection right now". */
+/** True với lỗi Prisma nghĩa là "lúc này database không với tới được / không còn kết nối trống". */
 export function isPrismaConnectionError(err: unknown): boolean {
   const e = err as { code?: unknown; errorCode?: unknown; name?: unknown } | null;
   if (!e || typeof e !== 'object') return false;
-  // PrismaClientInitializationError = the client could not reach / start against the database (its errorCode is not always set, e.g. an unresolvable host).
+  // PrismaClientInitializationError = client không với tới / không khởi động được với database (errorCode không phải lúc nào cũng có, ví dụ host không phân giải được).
   if (e.name === 'PrismaClientInitializationError') return true;
   return (
     (typeof e.code === 'string' && CONNECTION_CODES.has(e.code)) ||

@@ -1,21 +1,19 @@
 import * as Haptics from "expo-haptics";
 
 /**
- * Every haptic the design system fires, named by INTENT rather than by strength — so the mapping
- * to a platform effect can be tuned in one place, and a screen never has to reason about
- * "medium vs heavy".
+ * Mọi rung phản hồi mà design system phát ra, đặt tên theo Ý ĐỊNH chứ không theo cường độ, để việc ánh xạ sang
+ * hiệu ứng của nền tảng chỉnh được ở một chỗ, và màn hình không phải cân nhắc "medium hay heavy".
  *
- * The web reference has no haptics at all (a browser cannot), so this is native-only polish the
- * migration plan asks for from Phase 3 onward rather than something ported.
+ * Bản web tham chiếu không có haptic (trình duyệt không làm được), nên đây là phần hoàn thiện chỉ có trên native mà
+ * kế hoạch migration yêu cầu từ Phase 3, không phải thứ port sang.
  *
- * All of these are fire-and-forget: a device with no haptic motor, or one where the user has
- * turned vibration off, rejects the promise, and a failed buzz must never break the interaction
- * that triggered it.
+ * Tất cả đều fire-and-forget: máy không có motor rung, hoặc người dùng đã tắt rung, sẽ reject promise, và
+ * một cú rung thất bại không được làm hỏng thao tác đã kích hoạt nó.
  */
 
 function fire(run: () => Promise<void>): void {
   void run().catch(() => {
-    // No motor, or haptics disabled by the user — nothing to do.
+    // Không có motor rung, hoặc người dùng đã tắt haptic: không cần làm gì.
   });
 }
 

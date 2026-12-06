@@ -1,14 +1,14 @@
 import { createHash } from "node:crypto";
 
 /**
- * Workout Plan Review & Approval — pure domain logic (no I/O).
+ * Workout Plan Review & Approval — logic miền thuần (không I/O).
  *
- * Identity model (see schema.prisma, PlanReviewRequest):
- *  - the logical plan id is the WorkoutProgram id and never changes across edits;
- *  - a decision binds to (subjectId, contentHash), where contentHash is the SHA-256 of the
- *    canonical prescription snapshot — NOT a counter someone could forget to bump;
- *  - approval is never copied forward: whether an approval is still in force is COMPUTED at
- *    read time by comparing the approved hash with the program's current hash.
+ * Mô hình định danh (xem schema.prisma, PlanReviewRequest):
+ *  - id logic của plan là id WorkoutProgram, không đổi qua các lần sửa;
+ *  - một quyết định gắn với (subjectId, contentHash), trong đó contentHash là SHA-256 của
+ *    snapshot đơn thuốc (prescription) chuẩn hóa — KHÔNG phải bộ đếm mà ai đó có thể quên tăng;
+ *  - phê duyệt không bao giờ được sao chép sang bản sau: việc một phê duyệt còn hiệu lực hay không được
+ *    TÍNH lúc đọc bằng cách so hash đã duyệt với hash hiện tại của program.
  */
 
 export const PLAN_REVIEW_STATUSES = [
@@ -34,7 +34,7 @@ interface Transition {
   from: readonly PlanReviewStatusValue[];
 }
 
-/** The ONLY legal transitions. Everything not listed is rejected (terminal states have no outgoing edge). */
+/** Các chuyển trạng thái HỢP LỆ DUY NHẤT. Mọi thứ không liệt kê đều bị từ chối (trạng thái cuối không có cạnh đi ra). */
 export const TRANSITIONS: Record<PlanReviewAction, Transition> = {
   START: { to: "IN_REVIEW", event: "STARTED", actors: ["PT"], from: ["PENDING_REVIEW"] },
   APPROVE: { to: "APPROVED", event: "APPROVED", actors: ["PT"], from: OPEN_STATUSES },
@@ -58,7 +58,7 @@ export function isOpenStatus(status: PlanReviewStatusValue): boolean {
   return OPEN_STATUSES.includes(status);
 }
 
-/** Returns the transition definition, or throws. Pure — the caller still has to apply it with a conditional write. */
+/** Trả định nghĩa chuyển trạng thái, hoặc throw. Hàm thuần — caller vẫn phải áp dụng bằng một lần ghi có điều kiện. */
 export function resolveTransition(
   from: PlanReviewStatusValue,
   action: PlanReviewAction,
@@ -74,9 +74,9 @@ export function resolveTransition(
   return t;
 }
 
-// ── Canonical snapshot + hash ───────────────────────────────────────────────
+// ── Snapshot chuẩn hóa + hash ───────────────────────────────────────────────
 
-/** Deterministic JSON: object keys sorted recursively, undefined dropped, so equal content ⇒ equal bytes. */
+/** JSON tất định: khóa object được sắp xếp đệ quy, bỏ undefined, nên nội dung bằng nhau ⇒ byte bằng nhau. */
 export function canonicalJson(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value ?? null);
   if (Array.isArray(value)) return `[${value.map((v) => canonicalJson(v)).join(",")}]`;
@@ -128,9 +128,9 @@ export interface ProgramSnapshotSource {
 }
 
 /**
- * The reviewable prescription ONLY. Deliberately excludes: row ids/timestamps (volatile, would break hash stability),
- * schedules, workout logs, and anything from the user's profile/InBody/health history — a PT reviewing a plan must not
- * receive body data through this channel (that stays behind the existing coach workspace consent path).
+ * CHỈ phần đơn thuốc có thể review. Cố ý loại: id/timestamp của dòng (hay đổi, làm hash không ổn định),
+ * lịch tập, log buổi tập, và mọi thứ từ profile/InBody/lịch sử sức khỏe của người dùng — PT review một plan không
+ * được nhận dữ liệu cơ thể qua kênh này (dữ liệu đó vẫn nằm sau đường đồng ý của coach workspace hiện có).
  */
 export function buildProgramSnapshot(program: ProgramSnapshotSource) {
   return {
@@ -173,7 +173,7 @@ export function buildProgramSnapshot(program: ProgramSnapshotSource) {
   };
 }
 
-// ── Effective approval (read-time) ──────────────────────────────────────────
+// ── Phê duyệt hiệu lực (tính lúc đọc) ──────────────────────────────────────
 
 export type EffectiveReviewState =
   | "APPROVED_CURRENT" //  approved AND the program still has exactly the approved content
@@ -183,16 +183,16 @@ export type EffectiveReviewState =
   | "REJECTED"
   | "NONE"; //             cancelled / superseded / access revoked — no active review outcome
 
-/** What the plan IS right now: monotonic program version + content hash. */
+/** Plan HIỆN LÀ gì: phiên bản program tăng đơn điệu + hash nội dung. */
 export interface CurrentFingerprint {
   hash: string;
   version: number;
 }
 
 /**
- * A review applies to the current plan ONLY if BOTH the monotonic version and the content hash match.
- * The hash alone is not enough: A -> B -> A yields the same hash as the approved plan but a newer version, and the plan went
- * through an unreviewed state in between — the earlier approval must not silently come back.
+ * Một review chỉ áp dụng cho plan hiện tại KHI CẢ phiên bản đơn điệu lẫn hash nội dung đều khớp.
+ * Chỉ hash thì chưa đủ: A -> B -> A cho cùng hash với plan đã duyệt nhưng phiên bản mới hơn, và plan đã
+ * đi qua một trạng thái chưa được review ở giữa — phê duyệt cũ không được lặng lẽ sống lại.
  */
 export function fingerprintMatches(request: { contentHash: string; subjectVersion: number }, current: CurrentFingerprint | null): boolean {
   return current !== null && current.version === request.subjectVersion && current.hash === request.contentHash;
@@ -218,8 +218,8 @@ export function computeEffectiveState(
 }
 
 /**
- * Backward compatibility with ai-service's legacy WorkoutPlan.ptReviewStatus. READ-ONLY mapping: this service never
- * writes ai-service rows (no cross-DB transaction exists), and the legacy /plans/pt-review API is left untouched.
+ * Tương thích ngược với WorkoutPlan.ptReviewStatus cũ của ai-service. Ánh xạ CHỈ ĐỌC: service này không bao giờ
+ * ghi dòng của ai-service (không có transaction xuyên DB), và API /plans/pt-review cũ được để nguyên.
  */
 export function toLegacyPtReviewStatus(
   status: PlanReviewStatusValue,

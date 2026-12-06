@@ -1,16 +1,11 @@
 /**
- * In-process fixed-window counter — local/Docker development only. A single
- * Express process has one Node.js event loop, so `consume()` mutates its Map
- * synchronously with no `await` in between reading and writing the counter;
- * that ordering (not any lock) is what makes it race-safe for concurrent
- * requests within one process. It shares nothing across processes, which is
- * exactly why Lambda uses the DynamoDB backend instead (see
- * dynamodb-rate-limiter.ts's doc comment).
+ * Bộ đếm cửa sổ cố định trong tiến trình, chỉ cho dev local/Docker. Một tiến trình Express có một event loop Node.js, nên `consume()` sửa
+ * Map đồng bộ, không có `await` giữa lúc đọc và ghi bộ đếm; thứ tự đó (không phải khoá nào) làm nó an toàn trước race với request đồng
+ * thời trong cùng một tiến trình. Nó không chia sẻ gì giữa các tiến trình, đó là lý do Lambda dùng backend DynamoDB (xem comment đầu
+ * dynamodb-rate-limiter.ts).
  *
- * "Local memory provider may remain simple" (per the rate-limit spec this
- * implements) — there is no I/O here to fail, so there is no infra-error /
- * fail-closed case to handle; the RateLimiter interface's `consume` simply
- * never rejects.
+ * "Provider local có thể đơn giản" (theo spec rate limit đang cài đặt): ở đây không có I/O nào để lỗi, nên không có trường hợp lỗi hạ tầng /
+ * fail closed; `consume` của interface RateLimiter chỉ đơn giản không bao giờ reject.
  */
 import type { RateLimiter, RateLimitParams, RateLimitResult } from "./types";
 
@@ -19,9 +14,8 @@ interface Bucket {
   windowStart: number;
 }
 
-// Bounds unbounded growth in a long-lived dev process across many distinct
-// keys/windows. Not a correctness mechanism — an evicted bucket simply starts
-// a fresh count next request, same as if TTL had already reclaimed it.
+// Chặn tăng trưởng không giới hạn trong tiến trình dev chạy lâu với nhiều key/cửa sổ khác nhau. Không phải cơ chế đảm bảo tính đúng:
+// bucket bị loại chỉ bắt đầu đếm lại ở request sau, như thể TTL đã thu hồi nó.
 const MAX_BUCKETS = 10_000;
 
 export class MemoryRateLimiter implements RateLimiter {
@@ -47,15 +41,14 @@ export class MemoryRateLimiter implements RateLimiter {
   }
 
   private evictExpired(nowSeconds: number): void {
-    // Every window used by this service is well under an hour, so any
-    // bucket whose window started over an hour ago is long past being
-    // incremented again — safe to drop regardless of its own window size.
+    // Mọi cửa sổ của service này đều ngắn hơn một giờ, nên bucket có cửa sổ bắt đầu hơn một giờ trước chắc chắn không còn được tăng nữa: xoá
+    // an toàn bất kể cỡ cửa sổ của nó.
     for (const [bucketKey, bucket] of this.buckets) {
       if (nowSeconds - bucket.windowStart > 3600) this.buckets.delete(bucketKey);
     }
   }
 
-  /** Test-only: drops all counters so suites don't leak state across cases. */
+  /** Chỉ để test: xoá hết bộ đếm để các suite không rò trạng thái giữa các case. */
   reset(): void {
     this.buckets.clear();
   }

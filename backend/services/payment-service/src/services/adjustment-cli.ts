@@ -1,15 +1,12 @@
 /**
- * FH-8 - command-line front end for adjustment-operations.service.ts and obligation-payment-lifecycle.service.ts
- * (entry point: scripts/fh8-adjust.ts).
+ * Giao diện dòng lệnh cho adjustment-operations.service.ts và obligation-payment-lifecycle.service.ts (điểm vào: scripts/fh8-adjust.ts).
  *
- * Safety rules enforced here, before any query runs:
- *  1. DRY-RUN IS THE DEFAULT. Nothing is written unless `--apply` is given.
- *  2. The target database name must end with `_test`. Any other database (dev, staging, production) is REFUSED unless
- *     `--i-have-owner-approval=<group>` is passed. Real data needs the owner's approval per group (A: negative
- *     sub-ledgers, B: stuck client money, C: partner debt, D: over-refund, F: SETTLED without counterpart); the flag does
- *     not grant approval, it records that the operator holds it. The approval reference is stored on every event.
- *  3. There is no HTTP route for these writes.
- *  4. An obligation is never marked paid from here without the approve -> evidence -> verify (four-eyes) lifecycle.
+ * Các luật an toàn được áp ở đây, trước khi chạy bất kỳ truy vấn nào:
+ *  1. MẶC ĐỊNH LÀ CHẠY THỬ. Không ghi gì trừ khi có `--apply`.
+ *  2. Tên database đích phải kết thúc bằng `_test`. Mọi database khác (dev, staging, production) bị TỪ CHỐI trừ khi truyền `--i-have-owner-approval=<group>`. Dữ liệu thật cần chủ dự án duyệt theo từng
+ *     nhóm (A: sổ phụ âm, B: tiền client bị kẹt, C: nợ đối tác, D: hoàn dư, F: SETTLED không có đối ứng); cờ không cấp quyền duyệt, nó ghi lại rằng người vận hành đang giữ quyền đó. Mã tham chiếu duyệt được lưu trên mọi sự kiện.
+ *  3. Không có route HTTP cho các lần ghi này.
+ *  4. Một nghĩa vụ không bao giờ được đánh dấu đã trả từ đây mà không qua vòng đời duyệt -> bằng chứng -> xác minh (bốn mắt).
  */
 import { adjustObligation, adjustReceivable, AdjustmentError, AdjustmentResult } from './adjustment-operations.service';
 import {
@@ -20,7 +17,7 @@ import {
   PAYMENT_SOURCES,
 } from './obligation-payment-lifecycle.service';
 
-/** Database name of a Postgres URL ("" when missing/unparsable). Same rule as the test-db guard: judge the NAME, not the whole URL. */
+/** Tên database của một URL Postgres ("" khi thiếu/không parse được). Cùng luật với chốt test-db: xét TÊN, không xét cả URL. */
 export function databaseNameOf(url: string | undefined): string {
   if (!url) return '';
   try {
@@ -47,7 +44,7 @@ export const OPERATIONS = [
 ] as const;
 export type Operation = (typeof OPERATIONS)[number];
 
-/** Operations that move an obligation through the verified manual-payment lifecycle. */
+/** Các thao tác đưa một nghĩa vụ qua vòng đời trả thủ công có xác minh. */
 const LIFECYCLE_OPS = new Set<Operation>([
   'obligation-approve-payment',
   'obligation-submit-evidence',
@@ -77,7 +74,7 @@ export interface CliOptions {
   evidenceHash: string | null;
   bankStatementId: string | null;
   recordedBy: string | null;
-  /** obligation-verify-payment: who verifies, and what they read on the real bank record. */
+  /** obligation-verify-payment: ai xác minh, và họ đọc gì trên bản ghi ngân hàng thật. */
   verifiedBy: string | null;
   observedAmount: string | null;
   observedTransferRef: string | null;
@@ -169,7 +166,7 @@ export function parseArgs(argv: string[]): CliOptions {
     expectedTransactionId: need('expected-transaction-id'),
     amount: op === 'receivable-waive' ? need('amount') : null,
     reason: need('reason'),
-    // the person acting: --approved-by, except where the step has its own role flag (recorded / verified / cancelled by)
+    // người thực hiện: --approved-by, trừ khi bước đó có cờ vai trò riêng (recorded / verified / cancelled by)
     approvedBy: submit || verify || cancel ? (opt('approved-by') ?? '') : need('approved-by'),
     approvalRef: need('approval-ref'),
     approvedAmount: approve ? need('approved-amount') : null,
@@ -188,7 +185,7 @@ export function parseArgs(argv: string[]): CliOptions {
   };
 }
 
-/** Throws unless the target database is a `_test` database or the operator passed the owner-approval flag. */
+/** Ném lỗi trừ khi database đích là database `_test` hoặc người vận hành truyền cờ chủ dự án đã duyệt. */
 export function assertDatabaseAllowed(databaseUrl: string | undefined, ownerApprovalGroup: string | null): void {
   if (!databaseUrl) throw new AdjustmentError('NO_DATABASE', 'DATABASE_URL is not set.');
   if (isTestDatabaseUrl(databaseUrl)) return;

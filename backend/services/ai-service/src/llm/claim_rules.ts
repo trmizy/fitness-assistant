@@ -1,16 +1,16 @@
 import { foldVi } from "./speech_act";
 
 /**
- * Curated, short, sourced training/nutrition claims for topics where the model repeated outdated beliefs in the 200-question
- * eval (2026-11-11; RAG seed data contains none of these myths — the answers came from the model's prior).
+ * Các khẳng định huấn luyện/dinh dưỡng ngắn, có nguồn, được tuyển chọn, cho các chủ đề mà model từng lặp lại niềm tin lỗi thời trong
+ * đợt eval 200 câu (2026-11-11; dữ liệu seed RAG không chứa các quan niệm sai này - câu trả lời đến từ kiến thức nền của model).
  *
- * Use:
- *  - relevantClaimRules(question): only the rules whose TOPIC matches the question are added to the prompt (a few lines,
- *    context-on-demand — not a long canned answer);
- *  - detectMythClaims(answer): deterministic Layer-1 check (offline eval + runtime log). It does not rewrite the answer.
+ * Cách dùng:
+ *  - relevantClaimRules(question): chỉ các quy tắc có CHỦ ĐỀ khớp câu hỏi mới được thêm vào prompt (vài dòng,
+ *    ngữ cảnh theo nhu cầu - không phải một câu trả lời đóng hộp dài);
+ *  - detectMythClaims(answer): kiểm tra Lớp 1 tất định (eval offline + log runtime). Nó không viết lại câu trả lời.
  *
- * Wording distinguishes "false" from "over-generalised": e.g. knee travel is fine for most people, but reducing it can be a
- * reasonable short-term choice for someone with knee pain.
+ * Cách diễn đạt phân biệt "sai" với "khái quát quá mức": vd gối đi qua mũi chân là ổn với đa số người, nhưng giảm biên độ này
+ * có thể là lựa chọn ngắn hạn hợp lý cho người đau gối.
  */
 export interface ClaimRule {
   id: string;
@@ -18,19 +18,18 @@ export interface ClaimRule {
   rule: string; // Vietnamese, ≤ 2 sentences, with source
   myth?: RegExp; // on the folded answer, evaluated per sentence
   /**
-   * Tested on the ACCENTED, lower-cased sentence (never on folded text: "đầu" and "đau" both fold to "dau"). A sentence
-   * matching this is NOT the myth even if `myth` matches (conditional caveat, explicit rejection).
+   * Kiểm tra trên câu CÓ DẤU, chữ thường (không bao giờ trên văn bản đã bỏ dấu: "đầu" và "đau" đều thành "dau"). Câu khớp mẫu này
+   * KHÔNG phải là quan niệm sai dù `myth` có khớp (lời lưu ý có điều kiện, bác bỏ tường minh).
    */
   exempt?: RegExp;
-  /** Structured judgement of ONE sentence (accented, lower-cased); when present it replaces `myth`/`exempt`. */
+  /** Phán đoán có cấu trúc cho MỘT câu (có dấu, chữ thường); khi có thì thay cho `myth`/`exempt`. */
   assess?: (sentence: string) => boolean;
   kind: "false" | "overgeneralised";
 }
 
-// ── knee over toes, judged by claim structure (V1 RC1 2026-11-12: B2-21 "không được vượt quá NGÓN chân" was missed; B3-19's
-// refutation "ép gối không vượt mũi chân … làm tăng tải lên hông" was flagged). Folded text for the structure, accented
-// text for "đau". A sentence is the myth only if it PROHIBITS knee travel past the toes/foot and is not refuting, quoting,
-// conditional (in pain / temporarily) or permissive.
+// gối vượt mũi chân, phán đoán theo cấu trúc của khẳng định (V1 RC1 2026-11-12: B2-21 "không được vượt quá NGÓN chân" bị sót; lời bác bỏ của B3-19
+// "ép gối không vượt mũi chân ... làm tăng tải lên hông" bị gắn cờ nhầm). Văn bản đã bỏ dấu cho cấu trúc, văn bản có dấu cho "đau". Một câu chỉ là
+// quan niệm sai nếu nó CẤM gối đi qua mũi/bàn chân và không phải bác bỏ, trích dẫn, điều kiện (khi đau / tạm thời) hay cho phép.
 const K_SUBJ = String.raw`\b(?:goi|knees?)\b`;
 const K_TRAVEL = String.raw`\b(?:vuot(?: qua| qua khoi| khoi| ra khoi| ra)?|di qua|qua khoi|ra truoc|go(?:es)? past|past|beyond|travel(?:s|ling)? over)\b`;
 const K_OBJ = String.raw`\b(?:mui chan|ngon chan|ban chan|dau ngon chan|toes?|feet|foot)\b`;
@@ -54,11 +53,11 @@ function kneeOverToesMyth(sentence: string): boolean {
 export const CLAIM_RULES: ClaimRule[] = [
   {
     id: "knee_over_toes",
-    // also knee + squat/lunge depth/safety questions (B2-21: "Squat xuống sâu đến đâu thì an toàn cho đầu gối?" got no rule)
+    //     // cả câu hỏi về gối + độ sâu squat/lunge/an toàn (B2-21: "Squat xuống sâu đến đâu thì an toàn cho đầu gối?" không có quy tắc nào)
     topic: /\b(goi|dau goi|knees?)\b.{0,40}\b(mui chan|ngon chan|ban chan|toes?)\b|\b(squat|lunge|ngoi xom)\b.{0,60}\b(goi|knees?)\b|\b(goi|knees?)\b.{0,60}\b(squat|lunge|ngoi xom)\b/,
     rule: "Gối vượt mũi chân khi squat/lunge là bình thường nếu gối đi theo hướng mũi chân và không đau; ép gối không vượt làm tăng tải lên hông/lưng dưới (Fry 2003; Hartmann 2013). Chỉ hạn chế tạm thời khi đang đau gối.",
     myth: /(?:(khong (nen|duoc|de)|tranh|dung de|han che).{0,30}\b(goi|dau goi)\b.{0,25}vuot.{0,15}mui chan|\b(goi|dau goi)\b.{0,25}\b(khong nen|khong duoc|khong|dung|tranh)\b.{0,10}\bvuot (qua )?(khoi )?mui chan)(?!.{0,60}(binh thuong|khong sao|an toan))/,
-    // a caveat for someone IN pain ("Nếu đang đau gối, hạn chế tạm thời…") is the evidence-based exception, not the myth
+    //     // lời lưu ý cho người ĐANG đau ("Nếu đang đau gối, hạn chế tạm thời...") là ngoại lệ có bằng chứng, không phải quan niệm sai
     exempt: /(?<![\p{L}])(nếu|khi|với tình trạng|trong trường hợp)(?![\p{L}]).{0,25}(?<![\p{L}])(đang\s+)?đau(?![\p{L}])|(?<![\p{L}])tạm thời(?![\p{L}])/u,
     assess: kneeOverToesMyth,
     kind: "overgeneralised",
@@ -82,7 +81,7 @@ export const CLAIM_RULES: ClaimRule[] = [
     topic: /\b(san chac|tone|thon gon|ta nhe|nhieu rep|nhieu lan)\b/,
     rule: "\"Săn chắc\" = có cơ và mỡ thấp; khoảng 6–30 rep đều phát triển cơ nếu tập gần thất bại, tạ nhẹ nhiều rep không có tác dụng \"tone\" riêng (Schoenfeld 2017).",
     myth: /(ta nhe|nhieu rep|nhieu lan lap|rep cao).{0,120}\b(giup |de )?(san chac|tone|thon gon|lam san|dinh hinh|cat net)\b|(ta nhe|rep cao)\b.{0,40}\b(nhieu rep|rep cao|ta nhe)?.{0,20}\bdot chay (nhieu )?calo hon\b/,
-    // explicit rejection: "tạ nhẹ nhiều rep KHÔNG có tác dụng 'tone' riêng"
+    //     // bác bỏ tường minh: "tạ nhẹ nhiều rep KHÔNG có tác dụng 'tone' riêng"
     exempt: /(?<![\p{L}])không\s+(có\s+)?(tác dụng|hiệu quả)(?![\p{L}]).{0,20}(tone|săn chắc)|(?<![\p{L}])không\s+(phải|làm|giúp)(?![\p{L}]).{0,30}(tone|săn chắc)/u,
     kind: "false",
   },
@@ -127,10 +126,9 @@ export function formatClaimRulesForPrompt(question: string): string {
 }
 
 export function detectMythClaims(answer: string): Array<{ id: string; kind: ClaimRule["kind"] }> {
-  // markdown emphasis and line breaks must not split a claim ("tăng khoảng **1–\n2 kg** cơ")
-  // markdown emphasis and line breaks must not split a claim; evaluation is per sentence so a conditional caveat / explicit
-  // rejection exempts only its own sentence; a sentence ending in "?" (e.g. the answer echoing the question as a heading) is
-  // not an assertion.
+  // markdown nhấn mạnh và xuống dòng không được cắt đôi một khẳng định ("tăng khoảng **1-\n2 kg** cơ");
+  // đánh giá theo từng câu để lời lưu ý có điều kiện / bác bỏ tường minh chỉ miễn cho chính câu đó; câu kết thúc bằng "?"
+  // (vd câu trả lời lặp lại câu hỏi làm tiêu đề) không phải một khẳng định.
   const cleaned = answer.replace(/[*_`#>]+/g, "").replace(/\s*\n\s*/g, " ").normalize("NFC").toLowerCase();
   const sentences = cleaned.split(/(?<=[.!?])\s+/).filter((s) => !/\?\s*$/.test(s));
   return CLAIM_RULES.filter((r) => (r.assess || r.myth) && sentences.some((raw) => (r.assess ? r.assess(raw) : r.myth!.test(foldVi(raw)) && !(r.exempt && r.exempt.test(raw))))).map((r) => ({ id: r.id, kind: r.kind }));

@@ -1,8 +1,8 @@
 /**
- * The first time a person grants camera/mic access, the browser (or the OS dialog on a phone) can settle AFTER the first
- * getUserMedia attempt already failed - the tap then looked dead (rehearsal 19/11: "the first video tap places no call").
- * Retry the acquisition once, shortly after, when the failure is the kind a just-granted permission fixes. A real denial
- * fails the same way twice and is reported as before.
+ * Lần đầu người dùng cấp quyền camera/mic, trình duyệt (hoặc hộp thoại của OS trên điện thoại) có thể chốt quyền SAU khi
+ * lần getUserMedia đầu đã thất bại — lúc đó thao tác bấm trông như không phản hồi (diễn tập 19/11: "bấm gọi video lần đầu
+ * không gọi được"). Thử lấy lại đúng một lần sau một khoảng ngắn khi lỗi thuộc loại mà quyền vừa được cấp sẽ khắc phục.
+ * Bị từ chối thật thì hai lần đều lỗi giống nhau và được báo như cũ.
  */
 const RETRYABLE = new Set(["NotAllowedError", "PermissionDeniedError", "AbortError", "NotReadableError", "TrackStartError"]);
 

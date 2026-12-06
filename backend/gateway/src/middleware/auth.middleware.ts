@@ -5,7 +5,7 @@ import { logger } from "@gym-coach/shared";
 const AUTH_SERVICE_URL =
   process.env.AUTH_SERVICE_URL || "http://localhost:3001";
 
-// Money-flow plan 5.1: GYM_STAFF removed — see auth-service schema.prisma's Role enum comment.
+// Đã bỏ role GYM_STAFF, xem comment ở enum Role trong schema.prisma của auth-service.
 type UserRole = "ADMIN" | "CUSTOMER" | "PT" | "GYM_OWNER";
 
 interface JwtPayload {
@@ -14,6 +14,9 @@ interface JwtPayload {
   role?: UserRole;
 }
 
+// Xác thực Bearer token bằng cách hỏi auth-service (POST /auth/verify, timeout 5s), không tự giải mã JWT ở gateway.
+// Thành công thì đặt x-user-id/email/role cho service phía sau; mọi lỗi (thiếu token, token sai/hết hạn,
+// auth-service không trả lời) đều trả 401, không cho request đi tiếp.
 export async function authMiddleware(
   req: Request,
   res: Response,
@@ -50,7 +53,7 @@ export async function authMiddleware(
       });
     }
 
-    // Forward user info to downstream services via headers
+    // Truyền danh tính sang service phía sau qua header (app.ts đã xoá bản client tự gửi trước đó)
     req.headers["x-user-id"] = payload.id;
     req.headers["x-user-email"] = payload.email || "";
     req.headers["x-user-role"] = payload.role || "CUSTOMER";
@@ -68,6 +71,7 @@ export async function authMiddleware(
   }
 }
 
+// Chặn theo role dựa trên x-user-role do authMiddleware đặt; phải gắn SAU authMiddleware. Sai role thì trả 403.
 export function requireRoles(...allowedRoles: UserRole[]) {
   return (req: Request, res: Response, next: NextFunction) => {
     const roleHeader = req.headers["x-user-role"];

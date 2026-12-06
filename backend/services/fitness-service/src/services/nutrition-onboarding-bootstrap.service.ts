@@ -14,13 +14,11 @@ import { createPersistentNotification } from "../clients/notification.client";
 import { nutritionBootstrapScreening } from "./nutrition-bootstrap-screening";
 import { resolveEffectiveGoal } from "./effective-goal.service";
 
-/** Indirection point for tests — same pattern as coach.service.ts's
- * coachDeps: a plain named-import binding can't be reassigned from a test
- * (ESM namespace properties are getter-only), so every cross-service call
- * in this file goes through this mutable object instead, letting
- * nutrition-onboarding-bootstrap.integration.test.ts stub a fake profile/
- * InBody/AI-queue response without a real user-service or ai-service
- * running. */
+/** Điểm chèn cho test — cùng mẫu với coachDeps của coach.service.ts: binding
+ * import có tên của ESM không gán lại được từ test (thuộc tính namespace chỉ có
+ * getter), nên mọi lời gọi cross-service trong file này đi qua object có thể sửa này,
+ * để nutrition-onboarding-bootstrap.integration.test.ts stub phản hồi profile/InBody/
+ * hàng đợi AI giả mà không cần user-service hay ai-service thật đang chạy. */
 export const nutritionBootstrapDeps = {
   fetchUserProfile,
   fetchLatestInBodyOnOrBefore,
@@ -31,33 +29,32 @@ export const nutritionBootstrapDeps = {
 /**
  * AI Nutrition Cycle Engine (Gymini) — spec §IV/§V/§VI/§XXXIII/§XLI.
  *
- * Triggered once, right after a user finishes onboarding (see
- * user-service's profileService.upsertProfile, which calls
- * POST /internal/onboarding/bootstrap-nutrition on the ONBOARDING
- * false→true transition). Turns "profile + optional InBody" straight into:
- *   1. An ACTIVE TrainingCycle (created here if the user has none yet, so
- *      Nutrition always has a cycle to attach to — spec §VI: nutrition must
- *      never be a standalone concept unlinked from a training cycle).
- *   2. An ACTIVE NutritionGoal (deterministic calorie/protein/carb/fat/water
- *      targets from nutrition-bootstrap.engine.ts), linked to that cycle.
- *   3. A RecommendationAudit row explaining WHY (spec §XXVII/§XXVIII),
- *      reusing the exact audit table the adaptive nutrition engine already
- *      writes to (engineVersion="nutrition-bootstrap-v1").
- *   4. A best-effort, fire-and-forget AI 7-day meal plan (ai-service's
- *      existing generator), auto-saved into a real NutritionProgram once it
- *      completes — never blocks this function, never fails onboarding if
- *      it fails (spec §LI fallback rule: the NutritionGoal from step 2
- *      alone already makes Nutrition fully usable).
+ * Chạy một lần, ngay sau khi người dùng hoàn thành onboarding (xem
+ * profileService.upsertProfile của user-service, gọi
+ * POST /internal/onboarding/bootstrap-nutrition ở bước chuyển ONBOARDING
+ * false→true). Biến "profile + InBody tùy chọn" thành ngay:
+ *   1. Một TrainingCycle ACTIVE (tạo ở đây nếu người dùng chưa có, để Dinh dưỡng
+ *      luôn có một cycle để gắn vào — spec §VI: dinh dưỡng không bao giờ là khái
+ *      niệm đứng riêng, không gắn với training cycle).
+ *   2. Một NutritionGoal ACTIVE (mục tiêu calo/protein/carb/chất béo/nước tất định
+ *      từ nutrition-bootstrap.engine.ts), gắn với cycle đó. NutritionGoal là nguồn chuẩn
+ *      của calo/macro; thực đơn về sau suy ra từ nó.
+ *   3. Một dòng RecommendationAudit giải thích VÌ SAO (spec §XXVII/§XXVIII), dùng
+ *      đúng bảng audit mà engine dinh dưỡng thích ứng đã ghi vào
+ *      (engineVersion="nutrition-bootstrap-v1").
+ *   4. Một thực đơn AI 7 ngày best-effort, fire-and-forget (bộ sinh sẵn có của
+ *      ai-service), tự lưu thành NutritionProgram thật khi xong — không bao giờ chặn
+ *      hàm này, không bao giờ làm onboarding lỗi nếu nó lỗi (quy tắc fallback spec §LI:
+ *      chỉ NutritionGoal ở bước 2 đã đủ làm Dinh dưỡng dùng được hoàn toàn).
  *
- * Idempotency (spec §XLIII/§XLIV): the "no active goal yet" check below is
- * a fast path, not the sole guarantee — the real safety comes from two
- * pre-existing DB-level partial unique indexes this function relies on
- * rather than re-implements: training_cycles_one_active_per_user (so a
- * race can create at most one ACTIVE cycle; the loser gets a 409 and reuses
- * the winner's cycle) and nutrition_goals_user_id_active_unique (so a race
- * can leave at most one ACTIVE goal; a loser's INSERT still lands as an
- * extra SUPERSEDED history row, never a second ACTIVE one). A page refresh
- * calling this twice therefore never produces two visible/active plans.
+ * Idempotency (spec §XLIII/§XLIV): check "chưa có goal active" bên dưới là đường
+ * nhanh, không phải bảo đảm duy nhất — an toàn thật đến từ hai unique index một phần
+ * ở tầng DB có sẵn mà hàm này dựa vào thay vì tự cài lại:
+ * training_cycles_one_active_per_user (race chỉ tạo được tối đa một cycle ACTIVE; bên
+ * thua nhận 409 và dùng lại cycle của bên thắng) và nutrition_goals_user_id_active_unique
+ * (race chỉ để lại tối đa một goal ACTIVE; INSERT của bên thua vẫn rơi vào thành một dòng
+ * lịch sử SUPERSEDED thừa, không bao giờ là ACTIVE thứ hai). Refresh trang gọi hai lần
+ * vì vậy không bao giờ tạo hai plan hiển thị/active.
  */
 
 export type NutritionBootstrapOutcome =
@@ -140,8 +137,8 @@ async function ensureActiveCycle(
     return { cycleId: cycle.id, created: true };
   } catch (err: any) {
     if (err?.status === 409) {
-      // Another concurrent bootstrap call won the race — reuse its cycle
-      // rather than erroring (spec §XLIV concurrency requirement).
+      // Một lần bootstrap đồng thời khác đã thắng race — dùng lại cycle của nó
+      // thay vì báo lỗi (yêu cầu đồng thời spec §XLIV).
       const active = await trainingCycleService.getActiveCycle(userId);
       return { cycleId: active.cycle.id, created: false };
     }
@@ -159,15 +156,14 @@ type AssembledBootstrapInput =
       latestInBody: Awaited<ReturnType<typeof fetchLatestInBodyOnOrBefore>>;
     };
 
-/** Shared by bootstrapNutritionForUser (persists) and
- * resolveNutritionTargetForUser (read-only) so both derive the SAME
- * NutritionBootstrapInput from the SAME profile/InBody sources — a
- * chat-generated plan must never disagree with what onboarding would have
- * computed for the same user. */
+/** Dùng chung bởi bootstrapNutritionForUser (có lưu) và
+ * resolveNutritionTargetForUser (chỉ đọc) để cả hai suy ra CÙNG
+ * NutritionBootstrapInput từ CÙNG nguồn profile/InBody — một plan sinh qua chat
+ * không bao giờ được lệch với những gì onboarding sẽ tính cho cùng người dùng. */
 async function assembleBootstrapInput(userId: string): Promise<AssembledBootstrapInput> {
   const profile = await nutritionBootstrapDeps.fetchUserProfile(userId);
   const screening = nutritionBootstrapScreening(profile);
-  // The ACTIVE roadmap phase decides the energy direction; the profile goal only applies when there is none.
+  // Phase ACTIVE của roadmap quyết định hướng năng lượng; mục tiêu profile chỉ áp dụng khi không có phase đó.
   const effectiveGoal = await resolveEffectiveGoal(userId, profile?.goal ?? null);
   const candidateInput: Partial<Record<keyof NutritionBootstrapInput, unknown>> = {
     weightKg: profile?.currentWeight ?? profile?.startingWeight ?? null,
@@ -190,21 +186,21 @@ async function assembleBootstrapInput(userId: string): Promise<AssembledBootstra
     activityLevel: candidateInput.activityLevel as NutritionBootstrapInput["activityLevel"],
     experienceLevel: (profile?.experienceLevel as NutritionBootstrapInput["experienceLevel"]) ?? null,
     measuredBmr: latestInBody?.bmr ?? null,
-    // Safety hardening (Phase 2, §I.4): a flagged user gets a maintenance-
-    // level target, never the full deficit/surplus, until a human reviews
-    // it — see nutrition-bootstrap.engine.ts's useMaintenanceOnly doc
-    // comment for why this is a real numeric change, not just a warning
-    // string attached to the same aggressive number.
-    // A goal that contradicts the target weight (nutrition-bootstrap-screening.ts) also starts at maintenance until the user
-    // picks the goal they mean — never a surplus for someone who wants to lose 9 kg.
+    // Safety hardening (Phase 2, §I.4): người dùng bị gắn cờ nhận mục tiêu mức
+    // duy trì, không bao giờ là toàn bộ thâm hụt/thặng dư, cho tới khi có người xem xét
+    // — xem doc của useMaintenanceOnly trong nutrition-bootstrap.engine.ts về lý do đây
+    // là một thay đổi số thật, không chỉ một chuỗi cảnh báo gắn vào cùng con số mạnh.
+    // Một mục tiêu mâu thuẫn với cân nặng mục tiêu (nutrition-bootstrap-screening.ts) cũng
+    // bắt đầu ở mức duy trì cho tới khi người dùng chọn mục tiêu họ muốn — không bao giờ
+    // là thặng dư cho người muốn giảm 9 kg.
     useMaintenanceOnly: screening.professionalReviewRequired || !!screening.goalTargetConflict,
   };
   return { ok: true, profile, screening, input, latestInBody };
 }
 
-/** How the COMPUTED target was reached — the engine's own numbers (ESTIMATED, never measured), so the goal modal can show
- * "BMR × activity factor = maintenance ± adjustment". Added 2026-11-08: a user saw 3543 kcal with no way to tell it came from
- * EXTREMELY_ACTIVE ×1.9, a factor meant for heavy manual labour / twice-daily training, not for a desk job + gym. */
+/** Cách đạt được mục tiêu ĐÃ TÍNH — chính các con số của engine (ƯỚC LƯỢNG, không bao giờ là đo), để modal mục tiêu hiện được
+ * "BMR × hệ số hoạt động = duy trì ± điều chỉnh". Thêm 2026-11-08: một người dùng thấy 3543 kcal mà không biết nó đến từ
+ * EXTREMELY_ACTIVE ×1.9, hệ số dành cho lao động chân tay nặng / tập hai buổi mỗi ngày, không phải cho người làm văn phòng + đi gym. */
 export interface NutritionTargetEstimate {
   bmr: number;
   bmrFormula: "inbody_measured" | "mifflin_st_jeor";
@@ -245,11 +241,10 @@ export async function computeRecommendedNutritionTargetForUser(
   };
 }
 
-/** READ-ONLY authoritative nutrition target — never writes. An existing
- * ACTIVE NutritionGoal always wins (it already embodies every cycle-
- * assessment adjustment since onboarding); only when none exists is the
- * initial deterministic prescription computed, via the exact input
- * assembly + computeInitialNutritionPrescription bootstrap itself uses. */
+/** Mục tiêu dinh dưỡng có thẩm quyền, CHỈ ĐỌC — không bao giờ ghi. NutritionGoal
+ * ACTIVE đang có luôn thắng (nó đã chứa mọi điều chỉnh từ cycle-assessment kể từ
+ * onboarding); chỉ khi không có mới tính đơn tất định ban đầu, qua đúng cách lắp đầu
+ * vào + computeInitialNutritionPrescription mà bootstrap dùng. */
 export async function resolveNutritionTargetForUser(userId: string): Promise<NutritionTargetResolution> {
   const existingGoal = await nutritionRepository.findGoalByUserId(userId);
   if (existingGoal) {
@@ -283,11 +278,11 @@ export async function bootstrapNutritionForUser(
 
   const { cycleId, created: cycleCreated } = await ensureActiveCycle(userId, input.goal);
 
-  // Atomic per-user get-or-create: concurrent first-time callers serialise on a
-  // user-scoped advisory lock inside the repository; exactly one inserts, the
-  // rest observe the winner's ACTIVE goal and converge on it (no 23505/P2010).
-  // Only the creator runs the non-idempotent side effects below (audit row,
-  // meal-plan queue job, notification).
+  // Get-or-create nguyên tử theo từng người dùng: các caller lần đầu đồng thời được
+  // tuần tự hóa trên một khóa advisory theo user bên trong repository; đúng một bên
+  // insert, các bên còn lại thấy goal ACTIVE của bên thắng và hội tụ về nó (không có
+  // 23505/P2010). Chỉ bên tạo mới chạy các tác dụng phụ không idempotent bên dưới (dòng
+  // audit, job hàng đợi thực đơn, thông báo).
   const { goal, created: goalCreated } = await nutritionRepository.createFirstActiveGoalIfAbsent(
     userId,
     {
@@ -298,11 +293,10 @@ export async function bootstrapNutritionForUser(
       waterMl: prescription.waterMl,
     },
     {
-      // The consultation sentence is already produced by
-      // reasonCodesToVietnamese via prescription.reasonCodes'
-      // MAINTENANCE_ONLY_PENDING_SAFETY_SCREENING_REVIEW code (set above,
-      // input.useMaintenanceOnly) — no separate suffix needed here, which
-      // would otherwise say it twice.
+      // Câu tư vấn đã được reasonCodesToVietnamese tạo ra từ mã
+      // MAINTENANCE_ONLY_PENDING_SAFETY_SCREENING_REVIEW của prescription.reasonCodes
+      // (đặt ở trên, input.useMaintenanceOnly) — không cần hậu tố riêng ở đây, vì sẽ
+      // nói hai lần.
       reason: reasonCodesToVietnamese(
         [...prescription.reasonCodes, ...(screening.minorAge ? ["MINOR_AGE_PAEDIATRIC_REVIEW"] : []), ...(screening.goalTargetConflict && !screening.professionalReviewRequired ? ["GOAL_TARGET_WEIGHT_CONFLICT"] : [])],
         input.goal,
@@ -340,14 +334,14 @@ export async function bootstrapNutritionForUser(
       },
     });
   } catch (err) {
-    // Audit-write failure must never block the (already-persisted) goal
-    // from being usable — same tolerance as every other RecommendationAudit
-    // write in this codebase (see coach.service.ts, training-cycle.service.ts).
+    // Ghi audit lỗi không bao giờ được chặn goal (đã lưu) khỏi dùng được — cùng
+    // mức chịu lỗi như mọi lần ghi RecommendationAudit khác trong codebase này (xem
+    // coach.service.ts, training-cycle.service.ts).
     logger.warn({ err: (err as Error).message, userId }, "[nutrition-bootstrap] audit write failed");
   }
 
-  // Best-effort async 7-day AI meal plan — never blocks/fails the response
-  // above; the deterministic NutritionGoal already makes Nutrition usable.
+  // Thực đơn AI 7 ngày best-effort, bất đồng bộ — không bao giờ chặn/làm lỗi phản hồi
+  // ở trên; NutritionGoal tất định đã làm Dinh dưỡng dùng được.
   let mealPlanQueued = false;
   try {
     const queued = await nutritionBootstrapDeps.queueInitialNutritionPlanSafe(userId, {

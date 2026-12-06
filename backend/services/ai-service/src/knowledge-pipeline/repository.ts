@@ -179,6 +179,7 @@ function mapReviewDocument(row: ReviewDocumentRow): ReviewDocumentForEmbedding {
   };
 }
 
+// Truy cập bảng knowledge_* bằng SQL thô (Prisma $queryRaw/$executeRaw). Tài liệu được nhận diện trùng theo content_hash.
 export const knowledgeRepository = {
   async ensureDefaultSources(): Promise<void> {
     for (const source of DEFAULT_KNOWLEDGE_SOURCES) {
@@ -231,6 +232,7 @@ export const knowledgeRepository = {
     `;
   },
 
+  // Chèn tài liệu nếu chưa có content_hash này. Đã có và không force -> trả id cũ, inserted=false (bỏ qua). Đã có và force -> reset về CRAWLED, xoá chunk cũ để xử lý lại.
   async insertDocumentIfNew(
     doc: RawKnowledgeDocument,
     force: boolean,
@@ -426,6 +428,7 @@ export const knowledgeRepository = {
     return rows[0] ? mapReviewDocument(rows[0]) : null;
   },
 
+  // Duyệt tay: đánh dấu mục review APPROVED và đưa tài liệu về SCORED (sẵn sàng để embed), xoá lý do loại.
   async approveReviewItem(
     reviewId: string,
     reviewedBy: string | null,
@@ -448,6 +451,7 @@ export const knowledgeRepository = {
     `;
   },
 
+  // Từ chối tay: mục review REJECTED và tài liệu REJECTED, lý do mặc định "rejected_by_reviewer".
   async rejectReviewItem(
     reviewId: string,
     reviewedBy: string | null,

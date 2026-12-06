@@ -1,9 +1,9 @@
 /**
- * Phase 4.7R6A.1 — annotation PROVENANCE gate for the independent routing corpus.
+ * Phase 4.7R6A.1 - cổng NGUỒN GỐC gán nhãn cho corpus định tuyến độc lập.
  *
- * Provenance controls authority. A label file is only usable as independent human annotation when a machine-readable,
- * declared provenance manifest accompanies it and every condition below holds. Dishonesty is not detected automatically:
- * the gate relies on declared provenance (experiment provenance, not legal language). Pure functions; no I/O.
+ * Nguồn gốc quyết định thẩm quyền. Một file nhãn chỉ dùng được như gán nhãn người độc lập khi đi kèm một manifest nguồn gốc
+ * khai báo đọc được bằng máy và mọi điều kiện bên dưới đúng. Gian dối không được phát hiện tự động:
+ * cổng dựa vào nguồn gốc được khai báo (nguồn gốc thí nghiệm, không phải ngôn ngữ pháp lý). Hàm thuần; không I/O.
  */
 import crypto from "node:crypto";
 import { forbiddenColumns, validateRow, SAFETY_LABELS, PROGRAMMING_LABELS, type AnnotationRow } from "./routing-data-tools";
@@ -44,7 +44,7 @@ export interface Check { ok: boolean; code?: ProvenanceErrorCode; errors: string
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
 export const sha256Hex = sha;
 
-/** order-insensitive hash of the blind batch (id + exact text) */
+/** hash không phụ thuộc thứ tự của lô blind (id + văn bản chính xác) */
 export function canonicalBatchHash(rows: Array<{ id: string; text: string }>): string {
   return sha(rows.map((r) => `${r.id}\t${r.text}`).sort().join("\n"));
 }
@@ -81,7 +81,7 @@ export function validateHumanProvenance(p: unknown, exp: ProvenanceExpectation):
   return { ok: true, errors: [] };
 }
 
-/** the frozen-guideline record must match the actual guideline file */
+/** bản ghi guideline đã đóng băng phải khớp với file guideline thực tế */
 export function verifyGuidelineFreeze(freeze: { version: string; sha256: string }, guidelineFileBytes: Buffer | string): Check {
   const h = crypto.createHash("sha256").update(guidelineFileBytes).digest("hex");
   return h === freeze.sha256 ? { ok: true, errors: [] } : { ok: false, code: "ANNOTATION_GUIDELINE_VERSION_MISMATCH", errors: [`guideline file hash ${h.slice(0, 12)} != freeze ${freeze.sha256.slice(0, 12)}`] };
@@ -89,7 +89,7 @@ export function verifyGuidelineFreeze(freeze: { version: string; sha256: string 
 
 export interface BatchRow { id: string; text: string }
 
-/** A01 / A02 (and the blind batch) must carry exactly the same ids and texts; order may differ */
+/** A01 / A02 (và lô blind) phải mang đúng cùng id và văn bản; thứ tự có thể khác */
 export function checkSameBatch(batch: BatchRow[], a: BatchRow[], b: BatchRow[]): Check {
   const errors: string[] = [];
   const idx = (rows: BatchRow[], name: string) => {

@@ -6,15 +6,14 @@ import { getSocketServer } from "./index";
 import { broadcastChatMessage } from "./handlers/chat.handlers";
 
 /**
- * A chat message sent over REST (`POST /chat/conversations/:id/messages`) used to land silently:
- * chat-service only announced it on its OWN Socket.IO server, while web and mobile listen for chat
- * on the gateway's. The mobile app falls back to REST whenever its socket is down, so the
- * recipient only saw those messages after a refresh (found on a real phone, 6/10). The gateway
- * proxies that request anyway, so it relays the saved message to the conversation room itself.
+ * Tin nhắn gửi qua REST (`POST /chat/conversations/:id/messages`) trước đây không ai hay biết: chat-service chỉ
+ * báo trên Socket.IO CỦA NÓ, trong khi web và mobile lắng nghe chat ở Socket.IO của gateway. App mobile dùng REST
+ * mỗi khi socket rớt, nên người nhận chỉ thấy các tin đó sau khi tải lại (phát hiện trên điện thoại thật).
+ * Gateway vốn đã proxy request đó nên tự chuyển tin đã lưu tới room của cuộc trò chuyện.
  */
 const SEND_PATH = /^\/chat\/conversations\/([^/?#]+)\/messages\/?(?:[?#].*)?$/;
 
-/** The message to broadcast for a proxied response, or null when this response is not a sent message. */
+/** Tin nhắn cần phát cho một response được proxy, hoặc null nếu response này không phải tin nhắn vừa gửi. */
 export function chatMessageFromRestResponse(
   method: string | undefined,
   originalUrl: string | undefined,
@@ -29,7 +28,7 @@ export function chatMessageFromRestResponse(
   const data = body as Record<string, unknown> | null;
   if (!data || typeof data.id !== "string" || typeof data.content !== "string") return null;
   const conversationId = decodeURIComponent(match[1]);
-  // A response for another conversation than the one in the URL is not ours to announce.
+  // Response thuộc cuộc trò chuyện khác với cuộc trong URL thì không phát.
   if (typeof data.conversationId === "string" && data.conversationId !== conversationId) return null;
 
   return {
@@ -42,6 +41,7 @@ export function chatMessageFromRestResponse(
   };
 }
 
+// Giải nén body theo content-encoding của response từ chat-service (gzip / deflate / br)
 function decode(buffer: Buffer, encoding: string | undefined): string {
   switch ((encoding || "").toLowerCase()) {
     case "gzip":
@@ -56,8 +56,8 @@ function decode(buffer: Buffer, encoding: string | undefined): string {
 }
 
 /**
- * onProxyRes hook for the /chat REST proxy. Only listens to the response stream — the proxy still
- * pipes it to the client untouched.
+ * Hook onProxyRes của proxy REST /chat. Chỉ nghe luồng response, proxy vẫn chuyển nó cho client nguyên vẹn.
+ * Chỉ xử lý POST gửi tin có mã 2xx; lỗi khi đọc/parse chỉ ghi warning và bỏ qua, không ảnh hưởng response của người gửi.
  */
 export function relayRestChatMessage(proxyRes: IncomingMessage, req: IncomingMessage & { originalUrl?: string }) {
   const originalUrl = req.originalUrl ?? req.url;

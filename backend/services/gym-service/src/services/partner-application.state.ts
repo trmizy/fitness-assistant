@@ -100,11 +100,11 @@ export interface ApproveInput {
   draftBranchCount: number;
   /** Số chi nhánh đã không còn là DRAFT của ứng viên — hồ sơ tự đăng ký không được có. */
   nonDraftBranchCount: number;
-  /** Listing Management B3 (B12): `gym_partners.application_flow_version` - 2 = application sent by a new client (amenities required). */
+  /** Listing Management B3 (B12): `gym_partners.application_flow_version` — 2 = hồ sơ do client mới nộp (bắt buộc tiện ích). */
   applicationFlowVersion?: number | null;
-  /** ACTIVE catalogue amenities attached to the application's DRAFT branch. */
+  /** Tiện ích ACTIVE của catalogue gắn với chi nhánh DRAFT của hồ sơ. */
   amenityCount?: number;
-  /** Custom-amenity proposals still PENDING for the application's DRAFT branch. */
+  /** Đề xuất tiện ích tự đặt còn PENDING của chi nhánh DRAFT của hồ sơ. */
   pendingAmenityProposalCount?: number;
 }
 
@@ -155,9 +155,9 @@ export function computeApproveBlockers(input: ApproveInput): Blocker[] {
   if (input.nonDraftBranchCount > 0) {
     blockers.push({ code: 'UNEXPECTED_BRANCH', message: 'Ứng viên đã có chi nhánh ngoài hồ sơ ứng tuyển' });
   }
-  // Listing Management B3 (B12). A flow-2 application needs >= 1 amenity on its branch. Rejecting the last custom proposal can
-  // leave 0 - the admin's way out is "Yêu cầu sửa" with category AMENITIES, so there is no dead end. An application from an old
-  // client (flow version not 2) is approved without amenities (it is labelled legacyNoAmenities).
+  // Listing Management B3 (B12). Hồ sơ flow-2 cần >= 1 tiện ích ở chi nhánh. Từ chối đề xuất tự đặt cuối cùng có thể để
+  // lại 0 — lối ra của admin là "Yêu cầu sửa" với nhóm AMENITIES nên không có ngõ cụt. Hồ sơ từ client cũ (flow version
+  // khác 2) được duyệt không cần tiện ích (gắn nhãn legacyNoAmenities).
   if ((input.pendingAmenityProposalCount ?? 0) > 0) {
     blockers.push({
       code: 'CUSTOM_AMENITY_PENDING',
@@ -195,9 +195,9 @@ export interface CompletenessInput {
     longitude?: number | null;
   } | null;
   photoCount: number;
-  /** Listing Management B3: amenities chosen for the DRAFT branch (ACTIVE catalogue rows + the owner's PENDING proposals). */
+  /** Listing Management B3: tiện ích đã chọn cho chi nhánh DRAFT (dòng catalogue ACTIVE + đề xuất PENDING của chủ gym). */
   amenityCount?: number;
-  /** true -> having no amenity counts as "missing" (new client, a flow-2 application, or the compat flag is off). */
+  /** true -> không có tiện ích nào được tính là "thiếu" (client mới, hồ sơ flow-2, hoặc cờ compat đã tắt). */
   requireAmenities?: boolean;
   legalName?: string | null;
   /** Email liên hệ ban đầu — `legalName` bằng đúng nó nghĩa là ứng viên chưa nhập tên pháp lý. */
@@ -244,7 +244,7 @@ export function computeMissing(input: CompletenessInput): MissingItem[] {
     }
   }
 
-  // The Amenities step (7) sits between Location and Photos: the section key AMENITIES lets web / mobile resume at that step.
+  // Bước Tiện ích (7) nằm giữa Vị trí và Ảnh: khóa section AMENITIES để web / mobile mở lại đúng bước đó.
   if (input.requireAmenities && b && (input.amenityCount ?? 0) < 1) {
     add('AMENITIES', 'Chưa chọn tiện ích nào cho chi nhánh');
   }

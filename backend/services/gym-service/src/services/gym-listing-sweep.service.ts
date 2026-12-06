@@ -1,24 +1,17 @@
 /**
- * Housekeeping for branch listing photos (plan §1 B5 item 5, §12.2, §12.13 items 5 and 11). One tick does three things,
- * each bounded to a batch so a backlog drains over several ticks (same shape as user-service's pt-listing-sweep.service):
+ * Dọn dẹp ảnh tin đăng chi nhánh (plan §1 B5 mục 5, §12.2, §12.13 mục 5 và 11). Mỗi nhịp làm ba việc, mỗi việc giới hạn
+ * theo lô để phần tồn đọng được xả dần qua nhiều nhịp (cùng dạng với pt-listing-sweep.service của user-service):
  *
- *  1. Upload intents nobody finished. A never-claimed intent whose presign expired more than an hour ago, or one that was
- *     CLAIMED (confirmed_at set) 5+ minutes ago but produced no photo (the process confirming it died), has its objects
- *     deleted and its row removed. (`partner_upload_intents` has no status column - see gym-listing-upload.service.ts.)
- *  2. Orphaned STAGED photos -> DISCARDED + file deleted, only when ALL hold:
- *       (a) no OPEN revision (DRAFT/PENDING) lists the photo, and the branch is not one that has never been public
- *           (DRAFT / PENDING_REVIEW / REJECTED branches own their STAGED photos: the first approval publishes them),
- *       (b) no revision CLOSED within the last 30 days lists it (that is how long a closed revision can still be
- *           copied into a new draft),
- *       (c) the photo was created more than 7 days ago.
- *     Each photo is handled in its own transaction with `FOR UPDATE SKIP LOCKED` (a draft being copied holds the row
- *     FOR SHARE and is simply skipped), and the conditions are re-checked inside that transaction.
- *     PUBLISHED photos are never touched.
- *  3. RETIRED photos older than 90 days: the file is deleted and the row moves to DISCARDED (history is kept; the
- *     status says "the file is gone", which is exactly what DISCARDED means).
+ *  1. Intent upload không ai hoàn tất. Intent chưa từng được claim mà presign đã hết hạn hơn một giờ, hoặc đã được CLAIM (confirmed_at có giá trị) từ 5+ phút trước nhưng không sinh ra ảnh (tiến trình xác nhận đã chết), thì xóa các đối tượng và xóa dòng. (`partner_upload_intents` không có cột status — xem gym-listing-upload.service.ts.)
+ *  2. Ảnh STAGED mồ côi -> DISCARDED + xóa tệp, chỉ khi TẤT CẢ đều đúng:
+ *       (a) không revision MỞ (DRAFT/PENDING) nào liệt kê ảnh, và chi nhánh không phải loại chưa từng công khai (chi nhánh DRAFT / PENDING_REVIEW / REJECTED sở hữu ảnh STAGED của chúng: lần duyệt đầu sẽ xuất bản chúng),
+ *       (b) không revision ĐÓNG trong 30 ngày gần đây nào liệt kê nó (đó là khoảng thời gian một revision đã đóng còn được sao thành bản nháp mới),
+ *       (c) ảnh được tạo hơn 7 ngày trước.
+ *     Mỗi ảnh xử lý trong transaction riêng với `FOR UPDATE SKIP LOCKED` (bản nháp đang được sao giữ dòng FOR SHARE và đơn giản bị bỏ qua), và các điều kiện được kiểm lại trong transaction đó. Ảnh PUBLISHED không bao giờ bị đụng.
+ *  3. Ảnh RETIRED cũ hơn 90 ngày: xóa tệp và dòng chuyển sang DISCARDED (giữ lịch sử; status nói "tệp đã mất", đúng nghĩa của DISCARDED).
  *
- * Object deletion happens BEFORE the row changes inside the transaction: if the delete fails, the transaction rolls
- * back and the next tick tries again. Deleting a key that is already gone is not an error.
+ * Việc xóa đối tượng diễn ra TRƯỚC khi dòng đổi trong transaction: nếu xóa lỗi, transaction rollback và nhịp sau thử
+ * lại. Xóa một khóa không còn tồn tại không phải lỗi.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -52,17 +45,17 @@ async function deleteStored(s3Key: string | null, fileName: string): Promise<voi
     await listingPhotoStorage().deleteObject(s3Key);
     return;
   }
-  // A legacy disk photo: best effort, the row is the source of truth.
+  // Ảnh đĩa legacy: cố gắng hết sức, dòng dữ liệu mới là nguồn sự thật.
   try {
     fs.unlinkSync(path.join(process.cwd(), 'uploads/gym-photos', path.basename(fileName)));
   } catch {
-    /* already gone */
+    /* đã mất rồi */
   }
 }
 
 /**
- * `opts.gymIds` restricts the sweep to those branches. Production never passes it; the tests do, so a sweep over a shared
- * test database cannot touch rows another test file is working with.
+ * `opts.gymIds` giới hạn sweep trong các chi nhánh đó. Production không bao giờ truyền; test thì có, để sweep trên
+ * database test dùng chung không đụng được dòng của file test khác.
  */
 export async function runGymListingSweep(now: Date = new Date(), opts: { gymIds?: string[] } = {}): Promise<GymListingSweepResult> {
   if (running) {
@@ -80,7 +73,7 @@ export async function runGymListingSweep(now: Date = new Date(), opts: { gymIds?
     const gymScope = opts.gymIds ? { gymId: { in: opts.gymIds } } : {};
     const photoScope = opts.gymIds ? Prisma.sql`AND p.gym_id IN (${Prisma.join(opts.gymIds.length ? opts.gymIds : [''])})` : Prisma.empty;
 
-    // 1a. never-claimed intents that expired long ago
+    // 1a. intent chưa từng được claim và đã hết hạn từ lâu
     const expiredBefore = new Date(now.getTime() - INTENT_GRACE_MS);
     const abandoned = await prisma.partnerUploadIntent.findMany({
       where: { kind: 'PHOTO', confirmedAt: null, expiresAt: { lt: expiredBefore }, objectKey: listingKeys, ...gymScope },
@@ -98,7 +91,8 @@ export async function runGymListingSweep(now: Date = new Date(), opts: { gymIds?
       }
     }
 
-    // 1b. claimed a while ago: either a photo exists (done - keep the row for a while) or the claim never finished
+    // 1b. đã claim từ một lúc trước: hoặc đã có ảnh (xong — giữ dòng thêm một thời gian) hoặc lần claim không bao giờ
+    // hoàn tất
     const claimedBefore = new Date(now.getTime() - CLAIMED_STUCK_MS);
     const claimed = await prisma.partnerUploadIntent.findMany({
       where: { kind: 'PHOTO', confirmedAt: { lt: claimedBefore }, objectKey: listingKeys, ...gymScope },
@@ -115,7 +109,7 @@ export async function runGymListingSweep(now: Date = new Date(), opts: { gymIds?
           }
           continue;
         }
-        // no photo came out of this claim (crash, rejected image, or the same file already existed): remove both objects
+        // lần claim này không sinh ra ảnh (crash, ảnh bị từ chối, hoặc tệp đó đã tồn tại): xóa cả hai đối tượng
         await listingPhotoStorage().deleteObject(intent.objectKey);
         await listingPhotoStorage().deleteObject(finalKey);
         result.intentsCleaned += (await prisma.partnerUploadIntent.deleteMany({ where: { id: intent.id } })).count;
@@ -125,7 +119,7 @@ export async function runGymListingSweep(now: Date = new Date(), opts: { gymIds?
       }
     }
 
-    // 2. orphaned STAGED photos
+    // 2. ảnh STAGED mồ côi
     const candidates = await prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
       SELECT p.id FROM gym_photos p JOIN gyms g ON g.id = p.gym_id
        WHERE p.status = 'STAGED' AND p.created_at < ${new Date(now.getTime() - ORPHAN_AGE_DAYS * DAY)}
@@ -156,7 +150,7 @@ export async function runGymListingSweep(now: Date = new Date(), opts: { gymIds?
       }
     }
 
-    // 3. long-retired photos
+    // 3. ảnh đã RETIRED lâu
     const retired = await prisma.gymPhoto.findMany({
       where: { status: 'RETIRED', retiredAt: { lt: new Date(now.getTime() - RETIRED_KEEP_DAYS * DAY) }, ...(opts.gymIds ? { gymId: { in: opts.gymIds } } : {}) },
       orderBy: { retiredAt: 'asc' },
@@ -189,7 +183,7 @@ export async function runGymListingSweep(now: Date = new Date(), opts: { gymIds?
   }
 }
 
-/** Starts the periodic sweep; returns the function that stops it (graceful shutdown). */
+/** Khởi động sweep định kỳ; trả về hàm dừng nó (tắt máy nhẹ nhàng). */
 export function startGymListingSweepJob(): () => void {
   logger.info(`Gym listing sweep started (interval: ${Math.round(INTERVAL_MS / 60000)} min)`);
   const timer = setInterval(() => {

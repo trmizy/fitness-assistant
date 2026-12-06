@@ -1,3 +1,4 @@
+// Chọn kiểu split, trọng tâm và các mẫu vận động cần tránh (theo chấn thương) cho kế hoạch tập tất định từ số buổi/tuần, mục tiêu, trình độ.
 import type { InputIntent, UserProfile, WorkoutRecommendation } from "./types";
 
 function chooseSplit(daysPerWeek: number, goal: string, level: string): string {

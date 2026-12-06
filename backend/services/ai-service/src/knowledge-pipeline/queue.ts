@@ -26,6 +26,7 @@ let knowledgeQueueInstance: Queue<
   KnowledgePipelineJobName
 > | null = null;
 
+// Hàng đợi BullMQ cho pipeline kiến thức; một queue dùng chung cho cả bốn loại job (local-evidence, pubmed, rss, web).
 export function getKnowledgePipelineQueue(): Queue<
   KnowledgePipelineJobData,
   unknown,
@@ -77,6 +78,8 @@ export async function enqueueWebRefresh(options: WebPipelineOptions = {}) {
   });
 }
 
+// Đăng ký job lặp theo cron (mặc định chạy mỗi ngày: local 02:00, PubMed 02:30, RSS 03:00, web 03:30; chỉnh bằng KNOWLEDGE_*_CRON).
+// jobId cố định theo từng loại để đăng ký lại không tạo job trùng.
 export async function scheduleKnowledgeRefreshes(): Promise<
   Array<{ name: KnowledgePipelineJobName; jobId: string | undefined }>
 > {

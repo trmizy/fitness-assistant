@@ -1,10 +1,10 @@
 /**
- * Read-only probes for the AWS DEV RAG window (M9.6-T7). Pure logic with an INJECTED store / embedder, so it is tested offline and run inside the temporary runner Lambda in AWS.
- *   probeStatus  — for every document of a prepared corpus: is its stable id PRESENT? plus the document count and the mapping of each index. Used to check counts after an ingest, to
- *                  find out what a timed-out bulk actually wrote BEFORE any retry (no blind retry), and to prove a second ingest created no duplicate.
- *   probeSearch  — real semantic retrieval: a NEW question is embedded as a `search_query` (the way V1 does) and searched in each index; returns ids, similarity, source metadata and a short
- *                  snippet, plus wall-clock timings (so a cold collection shows up as a slow first request). Nothing is written.
- * Results carry ids, counts, timings, metadata and a 160-character snippet of project dataset text — no vectors, no secrets.
+ * Các probe chỉ-đọc cho cửa sổ RAG AWS DEV (M9.6-T7). Logic thuần với store / embedder được TIÊM vào, nên test offline được và chạy trong Lambda runner tạm trên AWS.
+ *   probeStatus  - với mọi document của một corpus đã chuẩn bị: id ổn định của nó có CÓ MẶT không? cộng số document và mapping của từng index. Dùng để kiểm số đếm sau một lần ingest, để
+ *                  biết một bulk bị timeout thực sự đã ghi gì TRƯỚC khi thử lại (không thử lại mù quáng), và để chứng minh lần ingest thứ hai không tạo bản trùng.
+ *   probeSearch  - truy hồi ngữ nghĩa thật: một câu hỏi MỚI được embed như `search_query` (cách V1 làm) và tìm trong từng index; trả id, độ tương đồng, metadata nguồn và một
+ *                  đoạn trích ngắn, cùng thời gian thực (để collection nguội lộ ra như request đầu chậm). Không ghi gì.
+ * Kết quả mang id, số đếm, thời gian, metadata và đoạn trích 160 ký tự của text dataset dự án - không vector, không bí mật.
  */
 import type { IngestDoc } from "./rag-ingest-core";
 

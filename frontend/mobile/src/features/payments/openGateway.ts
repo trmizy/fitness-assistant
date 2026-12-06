@@ -6,19 +6,19 @@ import { clearPendingCheckout, rememberPendingCheckout } from "./pendingCheckout
 import { rememberPaymentReturn } from "./paymentReturnStore";
 
 /**
- * Phase 14.1 — opens a gateway's checkout page (web: services/paymentGateway.ts).
+ * Phase 14.1: mở trang thanh toán của cổng (web: services/paymentGateway.ts).
  *
- * The page goes into a system browser tab (Custom Tab on Android) with the app alive underneath,
- * never into the app itself. The tab ends one of two ways, and both land on the same screen:
- *   - the gateway redirects to `fitnessassistant://client/payments/result?txnId=…` (payment-service
- *     picks that for a checkout started with MOBILE_CHECKOUT), which closes the tab; or
- *   - the payer closes the tab themselves — paid, cancelled or just backed out, we don't guess.
- * The result screen then asks `POST /me/payments/:id/sync`; nothing the tab or the link says is
- * treated as proof of payment.
+ * Trang được mở trong tab trình duyệt hệ thống (Custom Tab trên Android) trong khi app vẫn sống bên dưới,
+ * không mở trong chính app. Tab kết thúc theo một trong hai cách và cả hai đều đưa tới cùng một màn:
+ *   - cổng redirect về `fitnessassistant://client/payments/result?txnId=…` (payment-service chọn link này cho
+ *     checkout bắt đầu bằng MOBILE_CHECKOUT), việc này đóng tab; hoặc
+ *   - người trả tiền tự đóng tab: đã trả, đã huỷ hay chỉ thoát ra thì ta không đoán.
+ * Màn kết quả sau đó gọi `POST /me/payments/:id/sync`; không có gì từ tab hay link được coi là bằng chứng
+ * đã thanh toán.
  *
- * If the app is killed while the tab is open, this promise is gone with it. The transaction id is
- * therefore written down first (pendingCheckout.ts) and the next start resumes onto the result
- * screen — whether or not the gateway's deep link survived the cold start.
+ * Nếu app bị kill khi tab đang mở, promise này mất theo. Vì vậy mã giao dịch được ghi xuống trước
+ * (pendingCheckout.ts) và lần khởi động kế tiếp đưa người dùng tới màn kết quả, dù deep link của cổng
+ * có sống sót qua cold start hay không.
  */
 let open = false;
 
@@ -30,20 +30,20 @@ export async function openPaymentGateway({
 }: {
   url: string;
   transactionId: string | null;
-  /** Who started the checkout — the resume record is only ever shown back to them. */
+  /** Ai bắt đầu checkout; bản ghi để tiếp tục chỉ được hiện lại cho đúng người này. */
   userId: string | null | undefined;
-  /** In-app path the result screen offers a way back to (e.g. the PT request step). Sanitised when stored and when read. */
+  /** Đường dẫn trong app mà màn kết quả cho phép quay lại (vd bước yêu cầu PT). Được làm sạch cả khi lưu lẫn khi đọc. */
   returnTo?: string | null;
 }): Promise<void> {
-  // One tab at a time: a second tap while the first is still opening would start a second
-  // checkout page for the same transaction.
+  // Mỗi lần chỉ một tab: bấm lần hai khi tab đầu còn đang mở sẽ mở thêm trang thanh toán thứ hai
+  // cho cùng một giao dịch.
   if (open) return;
   open = true;
   try {
     if (transactionId && userId) await rememberPendingCheckout(transactionId, userId);
     if (returnTo) await rememberPaymentReturn(transactionId, userId, returnTo);
     const result = await WebBrowser.openAuthSessionAsync(url, PAYMENT_RETURN_PREFIX);
-    // Back in the same app process: the tab's own outcome is enough to land on the result screen.
+    // Đã quay lại trong cùng process của app: kết quả của chính tab là đủ để vào màn kết quả.
     await clearPendingCheckout();
     const fromLink = result.type === "success" ? txnIdFromReturnUrl(result.url) : null;
     const hint = result.type === "success" ? returnHintFromUrl(result.url) : null;

@@ -7,14 +7,16 @@ function err(message: string, status: number, code: string) {
 }
 
 /**
- * N13E-03 / N13E-04 (14/11/2026): a gym owner may only invite / propose to a REAL, ACTIVE trainer. Before this, "not-a-uuid", an unknown id and even a CUSTOMER's id
- * were accepted and left dangling PENDING rows that the owner pages then 404 on.
- *   400 INVALID_PT_USER_ID   not a UUID
- *   404 PT_NOT_FOUND         no such account
- *   422 NOT_A_PT             the account exists but is not a trainer (a PT role is only granted when the PT application is approved)
- *   422 PT_NOT_ACTIVE        the trainer account is disabled
- *   503 PT_CHECK_UNAVAILABLE auth-service could not be asked (fail closed: never invite on a guess)
- * Reads the account's role from auth-service (the owner of `role`): the same source the `requireRoles('PT')` gate of every PT route is built on.
+ * N13E-03 / N13E-04 (14/11/2026): chủ gym chỉ được mời / đề xuất với một huấn luyện viên THẬT, ĐANG HOẠT ĐỘNG. Trước
+ * đây "not-a-uuid", id không biết và cả id của một KHÁCH HÀNG đều được nhận và để lại các dòng PENDING mồ côi mà trang
+ * của chủ gym rồi trả 404.
+ *   400 INVALID_PT_USER_ID   không phải UUID
+ *   404 PT_NOT_FOUND         không có tài khoản như vậy
+ *   422 NOT_A_PT             tài khoản có tồn tại nhưng không phải huấn luyện viên (vai trò PT chỉ được cấp khi hồ sơ PT được duyệt)
+ *   422 PT_NOT_ACTIVE        tài khoản huấn luyện viên bị vô hiệu
+ *   503 PT_CHECK_UNAVAILABLE không hỏi được auth-service (fail closed: không bao giờ mời theo phỏng đoán)
+ * Đọc vai trò của tài khoản từ auth-service (nơi sở hữu `role`): cùng nguồn mà cổng `requireRoles('PT')` của mọi route
+ * PT dựa vào.
  */
 export async function assertInvitablePt(ptUserId: unknown): Promise<string> {
   if (typeof ptUserId !== 'string' || !UUID_RE.test(ptUserId.trim())) {

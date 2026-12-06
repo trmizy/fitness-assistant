@@ -4,17 +4,15 @@ import { prisma } from '../repositories/prisma';
 import { partnerGuard } from './partner-guard.service';
 
 /**
- * Listing Management, Phase B1 — the ONE public-visibility rule for branches, and the ONE public branch DTO.
+ * Listing Management, Phase B1 — MỘT quy tắc hiển thị công khai của chi nhánh, và MỘT DTO chi nhánh công khai.
  *
- * A branch is publicly visible when ALL hold:
- *   1. status = APPROVED (admin moderation) and operationalStatus = OPEN (the owner's own switch) - a temporarily or
- *      permanently closed branch stays hidden, exactly as before this phase;
- *   2. its owner is not hidden from public discovery (partnerGuard.hiddenFromPublicOwnerUserIds: SUSPENDED /
- *      TERMINATED partners).
+ * Chi nhánh hiển thị công khai khi TẤT CẢ đều đúng:
+ *   1. status = APPROVED (admin duyệt) và operationalStatus = OPEN (công tắc của chính chủ gym) — chi nhánh đóng tạm hay vĩnh viễn vẫn bị ẩn, đúng như trước giai đoạn này;
+ *   2. chủ của nó không bị ẩn khỏi khám phá công khai (partnerGuard.hiddenFromPublicOwnerUserIds: partner SUSPENDED / TERMINATED).
  *
- * Every public read goes through `gymPublicWhere()`: GET /gyms, GET /gyms/:id, GET /gyms/:gymId/plans|trainers|reviews,
- * GET /pt/:ptUserId/gyms, GET /media/gym-photos/:photoId and GET /uploads/gym-photos/:file. A branch that is not
- * visible answers 404 on all of them - an id lookup cannot get around the list filter.
+ * Mọi lần đọc công khai đều qua `gymPublicWhere()`: GET /gyms, GET /gyms/:id, GET /gyms/:gymId/plans|trainers|reviews,
+ * GET /pt/:ptUserId/gyms, GET /media/gym-photos/:photoId và GET /uploads/gym-photos/:file. Chi nhánh không hiển thị thì
+ * tất cả đều trả 404 — tra theo id không né được bộ lọc của danh sách.
  */
 export async function gymPublicWhere(): Promise<Prisma.GymWhereInput> {
   const hiddenOwnerIds = await partnerGuard.hiddenFromPublicOwnerUserIds();
@@ -26,12 +24,12 @@ export async function gymPublicWhere(): Promise<Prisma.GymWhereInput> {
 }
 
 /**
- * B43 - the visibility rule of the DETAIL page (GET /gyms/:id) only: like gymPublicWhere() but a TEMPORARILY_CLOSED branch
- * stays reachable by its direct link, so a member or visitor sees "tạm đóng cửa" (with the reason and the expected reopen
- * date when known) instead of "not found". Permanently closed, unapproved and hidden-partner branches stay 404. The LIST
- * (GET /gyms) and every sub-resource (trainers, reviews, photos) keep the strict rule above; GET /gyms/:id/plans of a temporarily
- * closed branch answers 200 with NO plans + the closed state (C2-03, findTemporarilyClosedDetailGym), and buying a plan or
- * checking in stays blocked while the branch is closed.
+ * B43 — quy tắc hiển thị CHỈ của trang CHI TIẾT (GET /gyms/:id): như gymPublicWhere() nhưng chi nhánh
+ * TEMPORARILY_CLOSED vẫn vào được bằng link trực tiếp, để hội viên hay khách thấy "tạm đóng cửa" (kèm lý do và ngày dự
+ * kiến mở lại nếu có) thay vì "không tìm thấy". Đóng vĩnh viễn, chưa duyệt và chi nhánh của partner bị ẩn vẫn là 404.
+ * DANH SÁCH (GET /gyms) và mọi tài nguyên con (trainers, reviews, photos) giữ quy tắc chặt ở trên; GET /gyms/:id/plans
+ * của chi nhánh đóng tạm trả 200 KHÔNG có gói + trạng thái đóng (C2-03, findTemporarilyClosedDetailGym), và mua gói hay
+ * check-in vẫn bị chặn khi chi nhánh còn đóng.
  */
 export async function gymDetailWhere(): Promise<Prisma.GymWhereInput> {
   const where = await gymPublicWhere();
@@ -45,9 +43,9 @@ export async function isGymPubliclyVisible(gymId: string): Promise<boolean> {
 }
 
 /**
- * N15C-06: may the PHOTOS of this branch be served to anyone? Same set as the detail page (gymDetailWhere): a publicly visible
- * branch, or an APPROVED one that is only TEMPORARILY_CLOSED - it is still a real gym, and its direct-link page (reason + reopen
- * date) would otherwise show broken images. Unapproved, suspended-by-admin-and-hidden and permanently closed branches stay hidden.
+ * N15C-06: ẢNH của chi nhánh này có được phục vụ cho bất kỳ ai không? Cùng tập với trang chi tiết (gymDetailWhere): chi
+ * nhánh hiển thị công khai, hoặc chi nhánh APPROVED chỉ đóng TẠM THỜI — nó vẫn là gym thật, và trang link trực tiếp (lý
+ * do + ngày mở lại) nếu không sẽ hiện ảnh hỏng. Chưa duyệt, bị admin khóa-và-ẩn và đóng vĩnh viễn thì vẫn ẩn.
  */
 export async function isGymPhotoVisible(gymId: string): Promise<boolean> {
   const where = await gymDetailWhere();
@@ -56,8 +54,8 @@ export async function isGymPhotoVisible(gymId: string): Promise<boolean> {
 }
 
 /**
- * C2-03: the closed-state of a branch whose DETAIL page is reachable (gymDetailWhere) but which is not strictly public - i.e. a
- * TEMPORARILY_CLOSED one. null when the branch is OPEN (use the normal path) or not reachable at all (404).
+ * C2-03: trạng thái đóng của chi nhánh mà trang CHI TIẾT vào được (gymDetailWhere) nhưng không công khai chặt — tức chi
+ * nhánh TEMPORARILY_CLOSED. null khi chi nhánh OPEN (dùng đường thường) hoặc không vào được (404).
  */
 export async function findTemporarilyClosedDetailGym(gymId: string) {
   const where = await gymDetailWhere();
@@ -68,27 +66,29 @@ export async function findTemporarilyClosedDetailGym(gymId: string) {
   return row && row.operationalStatus === 'TEMPORARILY_CLOSED' ? row : null;
 }
 
-/** 404 JSON for a public route whose branch is not visible (or does not exist) - the two are indistinguishable on purpose. */
+/** JSON 404 cho route công khai mà chi nhánh không hiển thị (hoặc không tồn tại) — hai trường hợp cố ý không phân biệt được. */
 export function sendGymNotFound(res: Response): void {
   res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Không tìm thấy phòng gym' } });
 }
 
-/** Public-route guard: answers 404 and returns false when the branch in `:gymId` is not publicly visible. */
+/** Guard cho route công khai: trả 404 và false khi chi nhánh trong `:gymId` không hiển thị công khai. */
 export async function requirePubliclyVisibleGym(req: Request, res: Response, param = 'gymId'): Promise<boolean> {
   if (await isGymPubliclyVisible(req.params[param])) return true;
   sendGymNotFound(res);
   return false;
 }
 
-// ── Published (client-visible) source rows ─────────────────────────────────────────────────
+// ── Dòng nguồn đã xuất bản (client thấy được) ──
 
-/** Stable URL of a PUBLISHED branch photo. The media route redirects / streams on every request, so this URL never
- * expires for a viewer (an <img> or expo-image can cache it) while the bytes behind it stay behind the visibility check. */
+/**
+ * URL ổn định của một ảnh chi nhánh ĐÃ XUẤT BẢN. Route media redirect / stream ở mỗi request, nên URL này không bao giờ
+ * hết hạn với người xem (<img> hay expo-image cache được) trong khi byte phía sau vẫn nằm sau phép kiểm hiển thị.
+ */
 export function gymPhotoMediaUrl(photoId: string): string {
   return `/media/gym-photos/${photoId}`;
 }
 
-/** Reader order of a gallery: cover first, then (sort_order, created_at, id). */
+/** Thứ tự đọc của thư viện ảnh: bìa trước, rồi (sort_order, created_at, id). */
 const PUBLISHED_PHOTO_ORDER: Prisma.GymPhotoOrderByWithRelationInput[] = [
   { isCover: 'desc' },
   { sortOrder: 'asc' },
@@ -105,7 +105,7 @@ const publishedAmenities = {
 const LIST_INCLUDE = {
   brand: true,
   amenities: publishedAmenities,
-  // The list only needs the cover: first of the reader order, PUBLISHED only.
+  // Danh sách chỉ cần ảnh bìa: ảnh đầu tiên theo thứ tự đọc, chỉ PUBLISHED.
   photos: { where: { status: 'PUBLISHED' as const }, orderBy: PUBLISHED_PHOTO_ORDER, take: 1 },
 } satisfies Prisma.GymInclude;
 
@@ -117,17 +117,17 @@ const DETAIL_INCLUDE = {
 
 declare const publishedBrand: unique symbol;
 /**
- * A branch row read through the PUBLIC repository below: filtered by `gymPublicWhere()`, with only ACTIVE amenities and
- * only PUBLISHED photos. `toPublicGymDto` accepts nothing else, so a revision, a draft or a STAGED photo cannot reach a
- * public response by accident - there is simply no way to hand them to the mapper.
+ * Một dòng chi nhánh đọc qua repository CÔNG KHAI bên dưới: lọc bởi `gymPublicWhere()`, chỉ có tiện ích ACTIVE và chỉ
+ * ảnh PUBLISHED. `toPublicGymDto` không nhận gì khác, nên revision, bản nháp hay ảnh STAGED không thể lọt vào response
+ * công khai do nhầm — đơn giản là không có cách đưa chúng cho mapper.
  */
 export type PublishedGymSource = Prisma.GymGetPayload<{ include: typeof DETAIL_INCLUDE }> & { readonly [publishedBrand]: true };
 export type PublishedGymListSource = Prisma.GymGetPayload<{ include: typeof LIST_INCLUDE }> & { readonly [publishedBrand]: true };
 
 export const gymPublicRepository = {
   /**
-   * Newest first, exactly like the previous `findApproved` (id desc only breaks createdAt ties, so a page boundary is
-   * stable). `page` is applied in the DB (take/skip); without it the whole list is returned, as before.
+   * Mới nhất trước, y như `findApproved` trước đó (id desc chỉ phá hòa createdAt, nên ranh giới trang ổn định). `page`
+   * được áp ở DB (take/skip); không có thì trả cả danh sách, như trước.
    */
   async findPublishedList(page?: { limit: number; offset: number }): Promise<PublishedGymListSource[]> {
     const where = await gymPublicWhere();
@@ -140,14 +140,14 @@ export const gymPublicRepository = {
     return rows as PublishedGymListSource[];
   },
 
-  /** The detail page's lookup: an OPEN or TEMPORARILY_CLOSED branch (B43), see gymDetailWhere(). */
+  /** Tra cứu cho trang chi tiết: chi nhánh OPEN hoặc TEMPORARILY_CLOSED (B43), xem gymDetailWhere(). */
   async findPublishedById(id: string): Promise<PublishedGymSource | null> {
     const where = await gymDetailWhere();
     const row = await prisma.gym.findFirst({ where: { AND: [{ id }, where] }, include: DETAIL_INCLUDE });
     return row as PublishedGymSource | null;
   },
 
-  /** Ordered page hydration for POST /gyms/search: preserves caller's SQL-ordered id array. */
+  /** Nạp dữ liệu theo thứ tự cho POST /gyms/search: giữ nguyên thứ tự mảng id mà SQL của caller đã sắp. */
   async findPublishedByIds(ids: string[]): Promise<PublishedGymListSource[]> {
     if (ids.length === 0) return [];
     const where = await gymPublicWhere();
@@ -159,7 +159,7 @@ export const gymPublicRepository = {
     return ids.map((id) => byId.get(id)).filter((r): r is NonNullable<typeof r> => Boolean(r)) as PublishedGymListSource[];
   },
 
-  /** Every publicly visible branch of one brand (for the brand's branch map). */
+  /** Mọi chi nhánh hiển thị công khai của một brand (cho bản đồ chi nhánh của brand). */
   async findPublishedBranchesOfBrand(brandId: string) {
     const where = await gymPublicWhere();
     return prisma.gym.findMany({
@@ -198,18 +198,18 @@ export interface PublicGymPhotoDto {
   url: string;
 }
 
-/** The presentation of ONE amenity - shared by the public DTO and the owner/admin preview, so a preview LOOKS like the real listing. */
+/** Cách trình bày MỘT tiện ích — dùng chung cho DTO công khai và bản xem trước của chủ gym/admin, để bản xem trước TRÔNG giống tin đăng thật. */
 export function toPublicAmenityDto(a: { slug: string; name: string; category: string; iconKey: string }): PublicAmenityDto {
   return { slug: a.slug, name: a.name, category: a.category, iconKey: a.iconKey };
 }
 
 /**
- * Allowlist of what a client may see about a branch. Everything not listed here is NOT public - in particular the
- * moderation overlay (pendingName / pendingAddress / pendingNameNote / pendingAddressNote / changesRequested*), owner
- * and audit columns (ownerId, closedBy, wizardStep, closedAt, reopenedAt), the listing/compat bookkeeping columns, and
- * any brand column beyond the ones below (pendingName, logoKey, ownerId, ...).
+ * Allowlist những gì client được thấy về một chi nhánh. Thứ không liệt kê ở đây thì KHÔNG công khai — đặc biệt lớp kiểm
+ * duyệt (pendingName / pendingAddress / pendingNameNote / pendingAddressNote / changesRequested*), các cột chủ và audit
+ * (ownerId, closedBy, wizardStep, closedAt, reopenedAt), các cột kế toán tin đăng/compat, và mọi cột brand ngoài những
+ * cột bên dưới (pendingName, logoKey, ownerId, ...).
  *
- * `facilities` is kept ONLY as a mirror for apps installed before the amenity catalogue; new clients read `amenities`.
+ * `facilities` chỉ được giữ làm bản phản chiếu cho app cài trước khi có danh mục tiện ích; client mới đọc `amenities`.
  */
 export function toPublicGymDto(
   g: PublishedGymSource | PublishedGymListSource,
@@ -220,7 +220,7 @@ export function toPublicGymDto(
   return {
     id: g.id,
     brandId: g.brandId,
-    // The moderation-approved name/address replace the owner's raw working values on every public surface.
+    // Tên/địa chỉ đã được kiểm duyệt thay cho giá trị làm việc thô của chủ gym ở mọi bề mặt công khai.
     name: g.approvedName ?? g.name,
     approvedName: g.approvedName,
     address: g.approvedAddress ?? g.address,
@@ -259,7 +259,7 @@ export function toPublicGymDto(
   };
 }
 
-/** The detail view's gallery: PUBLISHED photos only (the source type guarantees it), stable URLs, reader order. */
+/** Thư viện ảnh của trang chi tiết: chỉ ảnh PUBLISHED (kiểu nguồn đảm bảo), URL ổn định, thứ tự đọc. */
 export function toPublicGymPhotos(g: PublishedGymSource): PublicGymPhotoDto[] {
   return g.photos.map((p) => ({ id: p.id, category: p.category, isCover: p.isCover, url: gymPhotoMediaUrl(p.id) }));
 }
@@ -274,10 +274,10 @@ export interface PublicOperatingHoursDto {
 const WEEK_ORDER: PublicOperatingHoursDto['day'][] = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
 
 /**
- * The opening hours the owner entered in the wizard, shaped for the PUBLIC detail (no ids, no timestamps).
- * A branch that never saved any row (legacy / seeded) answers [] — "no hours known", NOT seven closed days — so
- * the client hides the section instead of claiming the gym is shut all week. Any day missing from a partial set is
- * filled as CLOSED; the result is always Monday..Sunday.
+ * Giờ mở cửa chủ gym nhập trong wizard, định dạng cho trang chi tiết CÔNG KHAI (không id, không timestamp). Chi nhánh
+ * chưa từng lưu dòng nào (cũ / seed) trả [] — "chưa biết giờ", KHÔNG phải bảy ngày đóng cửa — để client ẩn mục này thay
+ * vì khẳng định gym đóng cả tuần. Ngày nào thiếu trong một bộ không đủ được điền là CLOSED; kết quả luôn từ Thứ Hai đến
+ * Chủ Nhật.
  */
 export function toPublicOperatingHours(
   rows: { day: string; type: string; openMinute: number | null; closeMinute: number | null }[],

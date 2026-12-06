@@ -1,3 +1,6 @@
+// Decision Engine tất định cho một TrainingCycle: từ metrics của cycle ra quyết định CycleAssessment
+// (KEEP/PROGRESS/ADJUST/DELOAD/REBUILD, hoặc INSUFFICIENT_DATA khi thiếu dữ liệu). Hàm thuần, không I/O, không LLM;
+// LLM (ai-service) chỉ giải thích kết quả, không đổi quyết định. Mọi ngưỡng lấy từ cycleThresholds (cycle-thresholds.config.ts).
 import { cycleThresholds } from "../config/cycle-thresholds.config";
 import type { CycleMetricsResult } from "./cycle-metrics.engine";
 import type { CycleFeedbackSummaryResult } from "./cycle-feedback-aggregator";
@@ -20,22 +23,22 @@ export interface DecisionEngineResult {
   conflictingSignals: string[];
   safetyFlags: SafetyFlag[];
   recommendedActionScope: ActionScope;
-  /** Phase 5 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — true only when
-   * feedbackSignals were present, passed the data-quality gate, and at
-   * least one feedback rule actually changed the decision/scope/reasonCodes
-   * from what the metrics-only engine would have produced. */
+  /** Phase 5 của docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — true chỉ khi
+     * feedbackSignals có mặt, qua cổng chất lượng dữ liệu, và ít nhất một luật
+     * feedback thật sự làm đổi decision/scope/reasonCodes so với kết quả của engine
+     * chỉ dùng metrics. */
   feedbackInfluenceApplied: boolean;
-  /** Advisory summary of how much feedback moved the needle, for
-   * RecommendationAudit — "none" whenever feedbackInfluenceApplied is
-   * false. Never "rebuild_consideration" as an actual decision (feedback
-   * alone never triggers REBUILD — see applyFeedbackInfluence). */
+  /** Tóm tắt mang tính tham khảo về mức feedback làm đổi quyết định, cho
+     * RecommendationAudit — luôn là "none" khi feedbackInfluenceApplied là false.
+     * Không bao giờ là quyết định "rebuild_consideration" thật (chỉ feedback thì
+     * không kích hoạt REBUILD — xem applyFeedbackInfluence). */
   decisionInfluenceFromFeedback: DecisionInfluence;
 }
 
-/** Minimal, decoupled view of ai-service's AnalyzeFeedbackOutput — this
- * engine file has no HTTP/DB dependency and must stay that way, so only the
- * fields the rules below actually read are declared here rather than
- * importing ai.client.ts's full result type. */
+/** Góc nhìn tối giản, tách rời của AnalyzeFeedbackOutput bên ai-service — file
+ * engine này không có phụ thuộc HTTP/DB và phải giữ như vậy, nên chỉ khai báo
+ * các field mà các luật bên dưới thật sự đọc thay vì import kiểu kết quả đầy đủ
+ * của ai.client.ts. */
 export interface AiFeedbackAnalysisSignal {
   complaintValidity: "supported_by_data" | "partially_supported" | "not_supported" | "insufficient_data";
   recommendedDecisionInfluence: DecisionInfluence;
@@ -44,12 +47,11 @@ export interface AiFeedbackAnalysisSignal {
 }
 
 export interface FeedbackSignalsInput {
-  /** Deterministic, rule-computed summary (cycle-feedback-aggregator.ts) —
-   * the primary source of truth for feedback-driven rules below. */
+  /** Bản tóm tắt tất định tính bằng luật (cycle-feedback-aggregator.ts) — nguồn
+     * chuẩn chính cho các luật theo feedback bên dưới. */
   cycleFeedbackSummary: CycleFeedbackSummaryResult;
-  /** Optional — when absent, rules fall back to the rule-based
-   * majority-fraction thresholds alone instead of the AI's complaintValidity
-   * gate (still conservative, just without the AI's cross-check). */
+  /** Tùy chọn — khi vắng, các luật chỉ dùng ngưỡng tỉ lệ đa số theo luật thay vì
+     * cổng complaintValidity của AI (vẫn thận trọng, chỉ thiếu bước đối chiếu của AI). */
   aiFeedbackAnalysis?: AiFeedbackAnalysisSignal;
 }
 
@@ -59,32 +61,32 @@ export interface DecisionEngineInput {
   cycleDurationDays: number;
   completedSessions: number;
   metrics: CycleMetricsResult;
-  /** Most-recent-first prior cycle decisions for this user's cycle lineage —
-   * used only for the REBUILD "two consecutive cycles missed the goal" rule. */
+  /** Quyết định của các cycle trước (mới nhất trước) trong dòng cycle của người
+     * dùng — chỉ dùng cho luật REBUILD "hai cycle liên tiếp không đạt mục tiêu". */
   priorCycleDecisions?: CycleDecision[];
-  /** Set by the caller when the user's stated goal/equipment/training-days
-   * changed since the prior cycle — a REBUILD trigger the engine itself
-   * cannot infer from metrics alone. */
+  /** Caller đặt khi mục tiêu/thiết bị/ngày tập đã khai báo của người dùng đổi so
+     * với cycle trước — một điều kiện kích hoạt REBUILD mà engine không tự suy ra
+     * được từ metrics. */
   goalOrContextChangedSincePriorCycle?: boolean;
-  /** User's training level, from UserProfile.experienceLevel. UNKNOWN/absent
-   * is treated exactly like BEGINNER throughout this engine — never
-   * silently upgraded to INTERMEDIATE (see docs/USER_LEVEL_PERSONALIZATION_PLAN.md §0). */
+  /** Trình độ tập, từ UserProfile.experienceLevel. UNKNOWN/vắng được coi y hệt
+     * BEGINNER xuyên suốt engine — không bao giờ tự nâng thành INTERMEDIATE (xem
+     * docs/USER_LEVEL_PERSONALIZATION_PLAN.md §0). */
   experienceLevel?: ExperienceLevel;
-  /** UserProfile.competesInSport — "professional/competitive" is modeled as
-   * ADVANCED + this flag, not a 5th experienceLevel value (ACSM's
-   * progression model only distinguishes 3 levels; see plan doc §0). Only
-   * has an effect when experienceLevel is ADVANCED. */
+  /** UserProfile.competesInSport — "chuyên nghiệp/thi đấu" được mô hình hóa là
+     * ADVANCED + cờ này, không phải giá trị experienceLevel thứ 5 (mô hình tiến
+     * triển của ACSM chỉ phân biệt 3 trình độ; xem plan doc §0). Chỉ có tác dụng
+     * khi experienceLevel là ADVANCED. */
   competesInSport?: boolean;
-  /** Phase 5 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — optional and
-   * fully backward compatible: omitting this field produces byte-identical
-   * output to before this field existed (see applyFeedbackInfluence). */
+  /** Phase 5 của docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — tùy chọn và tương
+     * thích ngược hoàn toàn: bỏ field này thì output y hệt trước khi có nó (xem
+     * applyFeedbackInfluence). */
   feedbackSignals?: FeedbackSignalsInput;
 }
 
-/** Pain/injury safety flags — deterministic, evaluated independently of and
- * BEFORE the decision logic below, so a high-pain signal always suppresses
- * load-increase recommendations regardless of how strong other signals
- * look. Not a diagnosis — flags + defers to a professional, per spec §10. */
+/** Cờ an toàn về đau/chấn thương — tất định, đánh giá độc lập và TRƯỚC logic
+ * quyết định bên dưới, nên tín hiệu đau cao luôn chặn các đề xuất tăng tải bất
+ * kể các tín hiệu khác mạnh đến đâu. Không phải chẩn đoán — chỉ gắn cờ và chuyển
+ * sang chuyên gia, theo spec §10. */
 function evaluateSafetyFlags(metrics: CycleMetricsResult): SafetyFlag[] {
   const t = cycleThresholds.assessment;
   const flags: SafetyFlag[] = [];
@@ -103,9 +105,9 @@ function evaluateSafetyFlags(metrics: CycleMetricsResult): SafetyFlag[] {
     });
   }
 
-  // Sudden performance drop + abnormal physical state together (not either
-  // alone) — the spec explicitly says a single InBody change must not
-  // trigger a medical-style warning by itself.
+  // Hiệu suất tụt mạnh KẾT HỢP trạng thái cơ thể bất thường (không phải một mình
+  // bên nào) — spec nói rõ một thay đổi InBody đơn lẻ không được tự kích hoạt cảnh
+  // báo kiểu y khoa. Tụt mạnh = điểm goal/strength < 0.2; mệt mỏi cao = fatigueScore >= 0.75.
   const sharpDecline =
     (metrics.goalProgressScore != null && metrics.goalProgressScore < 0.2) ||
     (metrics.strengthProgressScore != null && metrics.strengthProgressScore < 0.2);
@@ -125,8 +127,8 @@ interface Gate {
   reasonCode: string;
 }
 
-/** INSUFFICIENT_DATA gates — checked first; any one firing short-circuits
- * the rest of the decision logic. Each condition mirrors spec §5 verbatim. */
+/** Các cổng INSUFFICIENT_DATA — kiểm tra đầu tiên; cổng nào kích hoạt cũng làm
+ * dừng phần logic quyết định còn lại. Mỗi điều kiện khớp nguyên văn spec §5. */
 function evaluateInsufficientDataGates(input: DecisionEngineInput, isProfessional: boolean): Gate[] {
   const t = cycleThresholds.assessment;
   const { metrics } = input;
@@ -142,10 +144,10 @@ function evaluateInsufficientDataGates(input: DecisionEngineInput, isProfessiona
       fires: metrics.inBodyQuality.outlierFlags.length > 0 && metrics.inBodyQuality.comparableRecordCount === 0,
       reasonCode: "TOO_MANY_DATA_ERRORS_OR_OUTLIERS",
     },
-    // Professional/competing athletes pay a higher real-world cost for a
-    // wrong quantitative call — require a stronger data-quality bar than a
-    // recreational ADVANCED lifter before letting any confident decision
-    // through (docs/USER_LEVEL_PERSONALIZATION_PLAN.md §D).
+    // Vận động viên chuyên nghiệp/thi đấu trả giá thật cao hơn cho một nhận định
+    // định lượng sai — đòi chuẩn chất lượng dữ liệu cao hơn người tập ADVANCED
+    // giải trí trước khi cho bất kỳ quyết định tự tin nào đi qua
+    // (docs/USER_LEVEL_PERSONALIZATION_PLAN.md §D).
     {
       fires: isProfessional && metrics.dataQualityScore < t.professionalMinimumDataQualityScore,
       reasonCode: "PROFESSIONAL_REQUIRES_HIGHER_DATA_QUALITY",
@@ -153,9 +155,10 @@ function evaluateInsufficientDataGates(input: DecisionEngineInput, isProfessiona
   ];
 }
 
-/** Weighted composite progress score, -1..1. Deliberately combines several
- * independent signals (per spec §5 "không dùng một rule đơn lẻ") rather than
- * branching on any single metric. */
+/** Điểm tiến bộ tổng hợp có trọng số, trong khoảng -1..1. Cố ý kết hợp nhiều tín
+ * hiệu độc lập (theo spec §5 "không dùng một rule đơn lẻ") thay vì rẽ nhánh theo một
+ * metric duy nhất. Trọng số: goal 2, strength 1.5, consistency 1, volume trend 0.75,
+ * volume slope 0.75, PR mới 0.5, dinh dưỡng 1; tín hiệu thiếu dữ liệu bị bỏ qua. */
 function computeProgressScore(metrics: CycleMetricsResult): {
   score: number;
   conflictingSignals: string[];
@@ -169,20 +172,19 @@ function computeProgressScore(metrics: CycleMetricsResult): {
       value: metrics.volumeTrendPercent == null ? null : Math.max(0, Math.min(1, 0.5 + metrics.volumeTrendPercent / 40)),
       weight: 0.75,
     },
-    // Regression-based volume slope across every week of data (resists a
-    // single noisy final week, unlike the naive first-vs-last volumeTrend
-    // above) — a distinct, additional signal, not a replacement, since the
-    // two occasionally disagreeing is itself meaningful audit information
-    // (surfaced via conflictingSignals below).
+    // Độ dốc volume theo hồi quy trên mọi tuần có dữ liệu (không bị một tuần cuối
+    // nhiễu kéo lệch như volumeTrend ngây thơ đầu-so-cuối ở trên) — một tín hiệu
+    // riêng, bổ sung chứ không thay thế, vì việc hai cái đôi khi lệch nhau tự nó
+    // là thông tin audit có ích (hiện ra qua conflictingSignals bên dưới).
     {
       name: "volumeProgressionSlope",
       value: metrics.volumeProgressionSlope == null ? null : Math.max(0, Math.min(1, 0.5 + metrics.volumeProgressionSlope / 40)),
       weight: 0.75,
     },
     { name: "newPRs", value: metrics.newPRs.length > 0 ? 1 : 0.5, weight: 0.5 },
-    // Nutrition consistency — already 0..1 scaled by computeNutritionConsistencyScore.
-    // A user missing their nutrition target consistently is real signal for
-    // why progress may be stalling, independent of training-side metrics.
+    // Nhất quán dinh dưỡng — đã được computeNutritionConsistencyScore quy về 0..1.
+    // Người dùng liên tục không đạt mục tiêu dinh dưỡng là tín hiệu thật cho lý do
+    // tiến bộ có thể đang chững, độc lập với các metric phía tập luyện.
     { name: "nutritionConsistencyScore", value: metrics.nutritionConsistencyScore, weight: 1 },
   ];
 
@@ -197,9 +199,9 @@ function computeProgressScore(metrics: CycleMetricsResult): {
   }
   const score = weightedSum / totalWeight;
 
-  // Conflicting signals: any two weighted signals pulling in opposite
-  // directions by a wide margin (one strongly positive, one strongly
-  // negative) — surfaced for audit even though they still get averaged in.
+  // Tín hiệu mâu thuẫn: hai tín hiệu có trọng số kéo ngược chiều nhau một khoảng
+  // lớn (một cái rất dương >= 0.7, một cái rất âm <= 0.3) — được nêu ra để audit
+  // dù vẫn được tính vào trung bình.
   const conflictingSignals: string[] = [];
   const positive = withData.filter((s) => s.value >= 0.7);
   const negative = withData.filter((s) => s.value <= 0.3);
@@ -212,22 +214,24 @@ function computeProgressScore(metrics: CycleMetricsResult): {
   return { score, conflictingSignals };
 }
 
+// Hai cycle liên tiếp gần nhất đều thuộc nhóm "không đạt" (ADJUST hoặc DELOAD) — điều kiện của luật REBUILD.
 function hasTwoConsecutiveMissedCycles(priorDecisions: CycleDecision[] | undefined): boolean {
   if (!priorDecisions || priorDecisions.length < 2) return false;
   const missed: CycleDecision[] = ["ADJUST", "DELOAD"];
   return missed.includes(priorDecisions[0]) && missed.includes(priorDecisions[1]);
 }
 
-/** The original metrics-only decision logic (unchanged since before Phase
- * 5) — returns everything except the two feedback-audit fields, which
- * evaluateCycle's wrapper below always adds via applyFeedbackInfluence. */
+/** Logic quyết định gốc chỉ dùng metrics (không đổi từ trước Phase 5) — trả
+ * mọi thứ trừ hai field audit về feedback, mà wrapper evaluateCycle bên dưới luôn
+ * bổ sung qua applyFeedbackInfluence. Thứ tự ưu tiên: INSUFFICIENT_DATA -> DELOAD
+ * -> REBUILD -> PROGRESS -> KEEP -> ADJUST (mặc định). */
 function computeBaseDecision(
   input: DecisionEngineInput,
 ): Omit<DecisionEngineResult, "feedbackInfluenceApplied" | "decisionInfluenceFromFeedback"> {
   const { metrics } = input;
   const t = cycleThresholds.assessment;
-  // UNKNOWN/absent reads as BEGINNER for safety purposes throughout this
-  // engine — never silently upgraded to INTERMEDIATE (plan doc §0).
+  // UNKNOWN/vắng được đọc là BEGINNER về mặt an toàn xuyên suốt engine — không
+  // bao giờ tự nâng thành INTERMEDIATE (plan doc §0).
   const experienceLevel = input.experienceLevel ?? "UNKNOWN";
   const isBeginner = experienceLevel === "BEGINNER" || experienceLevel === "UNKNOWN";
   const isAdvancedOrPro = experienceLevel === "ADVANCED";
@@ -272,12 +276,13 @@ function computeBaseDecision(
   const { score, conflictingSignals } = computeProgressScore(metrics);
   const reasonCodes: string[] = [];
 
-  // DELOAD takes priority over pure performance-based decisions — recovery
-  // signals override an otherwise-good score, per spec §5. Thresholds are
-  // level-aware (plan doc §C/§D): beginners rarely accumulate enough real
-  // fatigue to need a deload in a first block, so require a stronger signal
-  // before it fires for them; advanced/professional lifters train closer to
-  // their real capacity, so the engine should react earlier for this group.
+  // DELOAD ưu tiên hơn các quyết định thuần theo hiệu suất — tín hiệu hồi phục
+  // ghi đè một điểm số vốn tốt, theo spec §5. Ngưỡng theo trình độ (plan doc
+  // §C/§D): người mới hiếm khi tích lũy đủ mệt mỏi thật để cần deload ở khối đầu,
+  // nên đòi tín hiệu mạnh hơn mới kích hoạt; người nâng cao/chuyên nghiệp tập gần
+  // với khả năng thật nên engine phản ứng sớm hơn. DELOAD khi (mệt mỏi cao hoặc
+  // hồi phục kém hoặc có cờ an toàn nghiêm trọng) VÀ điểm tổng hợp < -0.15 VÀ
+  // adherence đủ (để chắc là tụt thật chứ không chỉ bỏ buổi).
   const fatigueThreshold = isBeginner
     ? t.highFatigueScoreBeginner
     : isAdvancedOrPro
@@ -304,14 +309,13 @@ function computeBaseDecision(
     };
   }
 
-  // REBUILD — two consecutive missed cycles despite decent data, or an
-  // explicit context change the engine can't infer from metrics alone.
-  // Never fires for a BEGINNER/UNKNOWN user: this decision is inherently a
-  // "your last two cycles' worth of history says this" call, and a user
-  // this new to training has not accumulated the cycle history the rule is
-  // reasoning about (plan doc §A: "REBUILD (chưa có 'chu kỳ trước' để so
-  // sánh)") — an explicit goal/context change still routes to ADJUST/KEEP
-  // below instead, which is a safe, milder outcome for this group.
+  // REBUILD — hai cycle liên tiếp không đạt (kèm điểm < 0.1) dù dữ liệu khá, hoặc
+  // một thay đổi bối cảnh tường minh mà engine không suy ra được từ metrics.
+  // Không bao giờ kích hoạt với người dùng BEGINNER/UNKNOWN: quyết định này vốn là
+  // nhận định dựa trên lịch sử hai cycle gần nhất, mà người mới như vậy chưa tích
+  // lũy đủ lịch sử cycle (plan doc §A: "REBUILD (chưa có 'chu kỳ trước' để so
+  // sánh)") — thay đổi mục tiêu/bối cảnh tường minh vẫn đi vào ADJUST/KEEP bên
+  // dưới, kết cục nhẹ và an toàn hơn cho nhóm này.
   if (
     !isBeginner &&
     ((hasTwoConsecutiveMissedCycles(input.priorCycleDecisions) && score < 0.1) ||
@@ -333,11 +337,11 @@ function computeBaseDecision(
     };
   }
 
-  // PROGRESS — strong composite score AND room to push (RPE not already
-  // pinned high/rising, which would mean the user has no headroom left).
-  // Professional/competing athletes require a stronger score before the
-  // engine calls them "ready to push more" — a wrong progression call costs
-  // more mid competition-prep than for a recreational lifter (plan doc §D).
+  // PROGRESS — điểm tổng hợp mạnh VÀ còn dư địa để đẩy (RPE chưa kịch/đang tăng,
+  // nếu không nghĩa là người dùng hết dư địa) và adherence đủ. Vận động viên
+  // chuyên nghiệp/thi đấu đòi điểm cao hơn mới được gọi là "sẵn sàng đẩy thêm" —
+  // một nhận định tiến tăng sai tốn kém hơn giữa giai đoạn chuẩn bị thi đấu so với
+  // người tập giải trí (plan doc §D).
   const rpeHasHeadroom = metrics.rpeTrend !== "increasing";
   const progressScoreThreshold = isProfessional ? t.progressScoreThresholdProfessional : t.progressScoreThresholdDefault;
   if (score >= progressScoreThreshold && rpeHasHeadroom && metrics.adherenceRate >= cycleThresholds.assessment.minimumAdherenceRate) {
@@ -354,7 +358,7 @@ function computeBaseDecision(
     };
   }
 
-  // KEEP — steady positive-to-neutral progress, nothing indicates a change is needed.
+  // KEEP — tiến bộ đều từ dương đến trung tính (điểm >= 0.05), không có gì cho thấy cần đổi.
   if (score >= 0.05) {
     reasonCodes.push("STEADY_PROGRESS_NO_PLATEAU_SIGNAL");
     return {
@@ -368,11 +372,10 @@ function computeBaseDecision(
     };
   }
 
-  // ADJUST — plateau-ish composite score with good adherence and data:
-  // the default "something isn't working, tweak it" bucket. This is where
-  // a genuinely ambiguous/near-zero score with real conflicting signals
-  // also lands — ADJUST (not KEEP or a coin-flip toward PROGRESS/DELOAD)
-  // is the conservative default when signals disagree.
+  // ADJUST — điểm tổng hợp kiểu chững lại nhưng adherence và dữ liệu tốt: nhóm
+  // mặc định "có gì đó chưa hiệu quả, chỉnh nhẹ". Trường hợp điểm mơ hồ gần 0 kèm
+  // tín hiệu mâu thuẫn thật cũng rơi vào đây — ADJUST (không phải KEEP hay đoán
+  // mò sang PROGRESS/DELOAD) là mặc định thận trọng khi các tín hiệu bất đồng.
   reasonCodes.push(
     conflictingSignals.length > 0 ? "CONFLICTING_SIGNALS_DEFAULT_TO_ADJUST" : "PLATEAU_GOOD_ADHERENCE_MINOR_CHANGE_NEEDED",
   );
@@ -387,6 +390,7 @@ function computeBaseDecision(
   };
 }
 
+// Thứ bậc mức độ nghiêm trọng của quyết định, để feedback chỉ có thể LEO THANG (không hạ) một quyết định.
 const DECISION_SEVERITY: Record<CycleDecision, number> = {
   INSUFFICIENT_DATA: -1, // not on the escalation ladder at all — feedback never pulls a cycle out of this
   KEEP: 0,
@@ -396,6 +400,7 @@ const DECISION_SEVERITY: Record<CycleDecision, number> = {
   REBUILD: 4,
 };
 
+// Phạm vi hành động tương ứng với một quyết định (DELOAD -> deload, REBUILD -> full_rebuild, PROGRESS/ADJUST -> minor_adjustment, còn lại none).
 function scopeForDecision(decision: CycleDecision): ActionScope {
   switch (decision) {
     case "DELOAD":
@@ -410,18 +415,17 @@ function scopeForDecision(decision: CycleDecision): ActionScope {
   }
 }
 
-/** Phase 5 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — session feedback
- * is a SIGNAL the Decision Engine weighs alongside metrics, never a
- * standalone decision. Every rule below only ESCALATES caution (moves
- * toward ADJUST/DELOAD) or nudges a genuinely plateau-ish/room-to-grow case
- * toward PROGRESS — it never invents a REBUILD (that stays exclusively the
- * metrics-side two-consecutive-cycles/goal-change rule) and never overrides
- * a safety-critical DELOAD/REBUILD the base engine already produced.
+/** Phase 5 của docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — feedback buổi tập
+ * là một TÍN HIỆU mà Decision Engine cân nhắc cùng metrics, không bao giờ là một
+ * quyết định độc lập. Mọi luật bên dưới chỉ LEO THANG mức thận trọng (hướng về
+ * ADJUST/DELOAD) hoặc đẩy nhẹ một trường hợp kiểu chững lại/còn dư địa về phía
+ * PROGRESS — không bao giờ tự sinh REBUILD (REBUILD vẫn chỉ thuộc luật hai
+ * cycle liên tiếp/đổi mục tiêu phía metrics) và không ghi đè một DELOAD/REBUILD
+ * vì an toàn mà engine gốc đã ra.
  *
- * Fully backward compatible: when input.feedbackSignals is undefined, this
- * returns `base` completely unchanged (feedbackInfluenceApplied=false,
- * decisionInfluenceFromFeedback="none") — byte-identical to the engine's
- * behavior before this function existed. */
+ * Tương thích ngược hoàn toàn: khi input.feedbackSignals là undefined, hàm trả
+ * `base` nguyên vẹn (feedbackInfluenceApplied=false, decisionInfluenceFromFeedback
+ * ="none") — y hệt hành vi của engine trước khi hàm này tồn tại. */
 function applyFeedbackInfluence(
   base: Omit<DecisionEngineResult, "feedbackInfluenceApplied" | "decisionInfluenceFromFeedback">,
   input: DecisionEngineInput,
@@ -433,9 +437,8 @@ function applyFeedbackInfluence(
   const fb = signals.cycleFeedbackSummary;
   const ai = signals.aiFeedbackAnalysis;
 
-  // Never let feedback pull a fundamentally-insufficient-data cycle into a
-  // confident call, and never second-guess a metrics-only decision that
-  // itself already had no real signal to work with.
+  // Không để feedback kéo một cycle thiếu dữ liệu cơ bản vào một nhận định tự tin,
+  // và không bác bỏ một quyết định chỉ-dùng-metrics vốn đã không có tín hiệu thật để dựa vào.
   if (base.decision === "INSUFFICIENT_DATA") return unchanged;
 
   const experienceLevel = input.experienceLevel ?? "UNKNOWN";
@@ -445,14 +448,14 @@ function applyFeedbackInfluence(
   const ft = cycleThresholds.feedback;
   const at = cycleThresholds.assessment;
 
-  // "Missing feedback => no strong change" — below this data-quality bar,
-  // feedback (rule-based or AI) is not trusted enough to move anything.
-  // Professionals require a stronger bar, mirroring the metrics-side gate.
+  // "Thiếu feedback => không đổi mạnh" — dưới ngưỡng chất lượng dữ liệu này,
+  // feedback (theo luật hoặc AI) không đủ tin cậy để làm đổi gì. Chuyên nghiệp đòi
+  // ngưỡng cao hơn, khớp cổng phía metrics.
   const requiredDataQuality = isProfessional ? ft.professionalMinimumDataQualityScore : ft.minimumDataQualityScore;
   if (fb.dataQualityScore < requiredDataQuality) {
     if (fb.feedbackSubmittedCount > 0) {
-      // Some feedback exists but isn't trustworthy enough yet — worth a
-      // reason code for audit transparency, but still no decision change.
+      // Có feedback nhưng chưa đủ tin cậy — đáng ghi một mã lý do để audit minh bạch,
+      // nhưng vẫn không đổi quyết định.
       return {
         ...base,
         reasonCodes: [...base.reasonCodes, "FEEDBACK_DATA_QUALITY_TOO_LOW_NO_INFLUENCE"],
@@ -463,12 +466,11 @@ function applyFeedbackInfluence(
     return unchanged;
   }
 
-  // An AI complaintValidity of not_supported/insufficient_data means the
-  // complaint contradicts or isn't confirmed by real data — per spec, a
-  // user's complaint is never automatically treated as correct. When no AI
-  // analysis was provided at all, fall back to trusting the rule-based
-  // majority-fraction thresholds alone (still a real pattern bar, just
-  // without the AI's cross-check against computedMetrics).
+  // complaintValidity của AI là not_supported/insufficient_data nghĩa là lời phàn
+  // nàn mâu thuẫn hoặc không được dữ liệu thật xác nhận — theo spec, lời phàn nàn
+  // của người dùng không bao giờ tự động được coi là đúng. Khi không có phân tích AI
+  // nào, quay về chỉ tin các ngưỡng tỉ lệ đa số theo luật (vẫn là chuẩn xu hướng
+  // thật, chỉ thiếu bước đối chiếu của AI với computedMetrics).
   const complaintSupported =
     !ai || ai.complaintValidity === "supported_by_data" || ai.complaintValidity === "partially_supported";
 
@@ -500,16 +502,16 @@ function applyFeedbackInfluence(
       decision = next;
     }
     reasonCodes.push(code);
-    // Keep the strongest influence seen across every rule that fired, not
-    // just the last one — a later softer rule (e.g. boredom) must not
-    // overwrite an earlier stronger one (e.g. praise-but-high-pain).
+    // Giữ mức ảnh hưởng mạnh nhất đã thấy qua mọi luật kích hoạt, không chỉ luật
+    // cuối — một luật nhẹ hơn đến sau (vd boredom) không được ghi đè luật mạnh hơn
+    // đến trước (vd khen nhưng đau cao).
     const rank: Record<DecisionInfluence, number> = { none: 0, minor_adjust: 1, adjust: 2, deload: 3, rebuild_consideration: 4 };
     if (rank[newInfluence] > rank[influence]) influence = newInfluence;
   }
 
-  // Rule 1 (highest priority, safety) — a cycle read as positive overall
-  // but with a real pain signal must never be left at KEEP/PROGRESS just
-  // because the general sentiment was good.
+  // Luật 1 (ưu tiên cao nhất, an toàn) — cycle đọc là tích cực tổng thể nhưng có
+  // tín hiệu đau thật thì không bao giờ được để ở KEEP/PROGRESS chỉ vì cảm xúc
+  // chung là tốt. Đau nặng (>= ngưỡng + 2) => DELOAD, còn lại ADJUST.
   if (praiseButHighPain) {
     safetyFlags.push({
       code: "FEEDBACK_POSITIVE_SENTIMENT_BUT_HIGH_PAIN",
@@ -520,9 +522,9 @@ function applyFeedbackInfluence(
     escalateTo(severePain ? "DELOAD" : "ADJUST", "FEEDBACK_PRAISE_BUT_HIGH_PAIN_SAFETY_OVERRIDE", severePain ? "deload" : "adjust");
   }
 
-  // Rule 2 (safety) — "chê nặng" (too_hard) confirmed by a majority of
-  // feedback AND corroborated by rising pain and/or a rising RPE trend
-  // (not just the subjective complaint alone).
+  // Luật 2 (an toàn) — "chê nặng" (too_hard) được đa số feedback xác nhận VÀ có
+  // đau tăng và/hoặc xu hướng RPE tăng chứng thực (không chỉ lời phàn nàn chủ quan).
+  // Cả đau lẫn RPE cùng tăng => DELOAD, một trong hai => ADJUST.
   if (tooHardComplaint && complaintSupported && (risingPain || highRpe)) {
     const bothSignals = risingPain && highRpe;
     escalateTo(
@@ -532,19 +534,18 @@ function applyFeedbackInfluence(
     );
   }
 
-  // Rule 3 (moderate) — equipment mismatch is an exercise-selection problem,
-  // not a load/volume one; nudge toward ADJUST for substitution rather than
-  // leaving the plan as-is, but never escalate past what safety already set.
+  // Luật 3 (vừa) — thiết bị không khớp là vấn đề chọn bài tập, không phải tải/volume;
+  // đẩy về ADJUST để thay bài thay vì để nguyên kế hoạch, nhưng không bao giờ leo
+  // thang vượt mức mà luật an toàn đã đặt.
   if (equipmentComplaint && complaintSupported) {
     escalateTo("ADJUST", "FEEDBACK_EQUIPMENT_MISMATCH_NEEDS_SUBSTITUTION", "minor_adjust");
   }
 
-  // Rule 4 (progression) — "chê dễ" (too_easy) confirmed by a majority,
-  // with real headroom (adherence high, RPE not rising, volume stable) —
-  // only from a KEEP/ADJUST base (never downgrades an already-stronger
-  // PROGRESS/DELOAD/REBUILD call), and only if no safety rule above fired
-  // for this cycle already. Professionals require the AI's strictest
-  // validity tier; beginners require extra adherence margin.
+  // Luật 4 (tiến tăng) — "chê dễ" (too_easy) được đa số xác nhận, cùng dư địa thật
+  // (adherence cao, RPE không tăng, volume ổn định) — chỉ từ nền KEEP/ADJUST
+  // (không bao giờ hạ một quyết định PROGRESS/DELOAD/REBUILD đã mạnh hơn), và chỉ
+  // khi chưa có luật an toàn nào ở trên kích hoạt trong cycle này. Chuyên nghiệp
+  // đòi mức hợp lệ nghiêm nhất của AI; người mới đòi thêm biên adherence.
   const safetyRuleFired = praiseButHighPain || (tooHardComplaint && complaintSupported && (risingPain || highRpe));
   const requiredAdherence = at.minimumAdherenceRate + (isBeginner ? ft.beginnerProgressExtraAdherence : 0);
   const professionalGateOk = !isProfessional || ai?.complaintValidity === "supported_by_data";
@@ -561,10 +562,9 @@ function applyFeedbackInfluence(
     escalateTo("PROGRESS", "FEEDBACK_TOO_EASY_WITH_GOOD_ADHERENCE_LOW_RPE_STABLE_VOLUME", "minor_adjust");
   }
 
-  // Rule 5 (softest, lowest priority) — boredom with otherwise-good
-  // progress doesn't change the decision, just nudges the action scope
-  // toward "at least suggest exercise variation" if nothing else already
-  // called for a bigger change.
+  // Luật 5 (nhẹ nhất, ưu tiên thấp nhất) — chán nản trong khi tiến bộ vẫn tốt
+  // không đổi quyết định, chỉ đẩy phạm vi hành động về "ít nhất gợi ý đổi bài tập"
+  // nếu chưa có gì khác đòi thay đổi lớn hơn.
   if (boredom && (decision === "KEEP" || decision === "PROGRESS") && influence === "none") {
     reasonCodes.push("FEEDBACK_BOREDOM_SUGGESTS_EXERCISE_VARIATION");
     influence = "minor_adjust";
@@ -589,6 +589,7 @@ function applyFeedbackInfluence(
   };
 }
 
+// Điểm vào của engine: tính quyết định gốc từ metrics rồi áp ảnh hưởng của feedback (nếu có).
 export function evaluateCycle(input: DecisionEngineInput): DecisionEngineResult {
   const base = computeBaseDecision(input);
   return applyFeedbackInfluence(base, input);

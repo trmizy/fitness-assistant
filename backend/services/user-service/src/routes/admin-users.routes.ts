@@ -8,21 +8,19 @@ import { gymClient } from "../clients/gym.client";
 import { listAdminUsers } from "../services/admin-users-list.service";
 
 /**
- * Admin user management on AWS. The web admin UI calls GET /admin/users and
- * PATCH /admin/users/:id/{role,enable,disable}; locally those are aggregation routes inside
- * backend/gateway, which does not exist on AWS (API Gateway routes /admin/* straight to this
- * Lambda), so the page answered 404 ("Failed to load users"). Same response shapes as the gateway
- * (backend/gateway/src/routes/proxy.routes.ts), data from auth-service (users) and the local
- * contract repository (counts). Every mutation is forwarded with the admin's own Authorization
- * header, so auth-service still enforces its own rules (CANNOT_DISABLE_SELF, LAST_ADMIN, ...).
+ * Quản lý user cho admin trên AWS. UI admin web gọi GET /admin/users và PATCH /admin/users/:id/{role,enable,disable}; ở local đó là các route tổng hợp
+ * trong backend/gateway, mà gateway không tồn tại trên AWS (API Gateway chuyển /admin/* thẳng vào Lambda này) nên trang từng trả 404
+ * ("Failed to load users"). Cùng dạng response với gateway (backend/gateway/src/routes/proxy.routes.ts), dữ liệu lấy từ auth-service (user) và
+ * repository hợp đồng cục bộ (số đếm). Mọi thao tác ghi được chuyển tiếp kèm chính header Authorization của admin, nên auth-service vẫn tự
+ * ép luật của nó (CANNOT_DISABLE_SELF, LAST_ADMIN, ...).
  */
 const router = Router();
 const adminOnly = [authMiddleware, roleMiddleware(["ADMIN"])];
 
 /**
- * FIX5-ADMIN-PERF port: the answer is ALWAYS one page; filtering (role, status, search, partnerRole, id, ids) and the slicing happen in
- * auth-service's database, and only that page is enriched. See services/admin-users-list.service.ts. The caller's own Authorization
- * header goes to auth-service and gym-service, which re-check the admin role themselves.
+ * Bản chuyển từ gateway: kết quả LUÔN là một trang; việc lọc (role, status, search, partnerRole, id, ids) và cắt trang xảy ra trong DB của auth-service,
+ * chỉ trang đó mới được bổ sung thông tin. Xem services/admin-users-list.service.ts. Header Authorization của chính người gọi được gửi sang
+ * auth-service và gym-service, hai nơi này tự kiểm lại vai trò admin.
  */
 router.get("/users", ...adminOnly, async (req: AuthRequest, res: Response) => {
   try {

@@ -26,8 +26,7 @@ const tokensOf = (s: string) => normalizeAgentText(s).split(/[^a-z0-9]+/).filter
 const GENERIC_TARGET = /^(?:mot\s+)?(?:bai\s+)?(?:khac|tuong tu|phu hop|de hon|nhe hon)\b|^bai khac\b/;
 
 /**
- * Resolves "đổi X thành Y" against the plan being adjusted (X) and the real catalog (Y). Returns "none" when the text is not a
- * named swap; an honest error when X is not in the plan, is ambiguous, or Y does not exist — never a guess.
+ * Resolve "đổi X thành Y" theo plan đang chỉnh (X) và catalog thật (Y). Trả "none" khi câu không phải yêu cầu đổi có đích danh; trả lỗi rõ ràng khi X không có trong plan, mơ hồ, hoặc Y không tồn tại: không bao giờ đoán.
  */
 export async function resolveExerciseSwap(
   adjustments: string,
@@ -58,12 +57,9 @@ export async function resolveExerciseSwap(
 }
 
 /**
- * P1 fix (2026-11-11, adjust eval): a nutrition plan generated without an explicit calorie target used the processor's
- * hard-coded 2200 kcal instead of the user's NutritionGoal — the web form's calorie field is optional and empty by default,
- * and "Điều chỉnh" never sent a target at all, so a 52-year-old with a 1253 kcal goal got a 2200 kcal "weight-loss" menu.
- * NutritionGoal is the authoritative prescription: when the caller gives no calorie target, the ACTIVE goal's
- * calories + macros are used (read-only). Explicit numbers the user typed are kept. `fallback` (the original plan's own
- * target, for an adjustment) is used only when there is no active goal.
+ * Sửa P1 (2026-11-11, eval adjust): nutrition plan sinh ra không kèm mục tiêu calo tường minh từng dùng 2200 kcal cứng của processor thay vì NutritionGoal của người dùng: ô calo của form web là tuỳ chọn và để trống mặc định, và
+ * "Điều chỉnh" không bao giờ gửi mục tiêu, nên người 52 tuổi có mục tiêu 1253 kcal nhận thực đơn "giảm cân" 2200 kcal. NutritionGoal là đơn thuốc có thẩm quyền: khi người gọi không đưa mục tiêu calo thì dùng calo + macro của goal
+ * ACTIVE (chỉ đọc). Số người dùng tự gõ được giữ. `fallback` (mục tiêu của chính plan gốc, khi điều chỉnh) chỉ dùng khi không có goal đang hoạt động.
  */
 export async function resolveNutritionTargets(
   userId: string,
@@ -123,9 +119,8 @@ async function ensureLlmAvailable(res: Response): Promise<boolean> {
 }
 
 /**
- * `_metadata.aiWarnings` mixes plain sentences with structured internal records (validation results, repairs, name mappings).
- * Only the sentences are meant for the user: the explanation box used to show the records as "type: coach_plan_validation | errors: []
- * | warnings: [...]". The page translates the structured validation warnings itself (frontend planWarnings.ts).
+ * `_metadata.aiWarnings` trộn câu thường với các bản ghi nội bộ có cấu trúc (kết quả validate, sửa, ánh xạ tên). Chỉ các câu mới dành cho người dùng: hộp giải thích từng hiện các bản ghi dưới dạng
+ * "type: coach_plan_validation | errors: [] | warnings: [...]". Trang tự dịch các cảnh báo validate có cấu trúc (frontend planWarnings.ts).
  */
 function extractPlanWarnings(planContent: PlanContent): string[] {
   const metadata = (planContent as PlanContent & { _metadata?: unknown })
@@ -140,9 +135,8 @@ function extractPlanWarnings(planContent: PlanContent): string[] {
 }
 
 /**
- * Optional `Idempotency-Key` request header -> stable operation identity. The key only ever names a logical
- * request WITHIN the verified caller's own namespace (the operation row is unique per actor+key); it grants
- * no authorization and is never used for quota ownership. A malformed key is ignored (treated as no key).
+ * Header `Idempotency-Key` (tuỳ chọn) -> danh tính thao tác ổn định. Key chỉ đặt tên cho một request logic TRONG không gian tên của chính người gọi đã xác minh (dòng operation là duy nhất theo actor+key); nó không cấp quyền gì
+ * và không bao giờ dùng để tính quota. Key sai dạng bị bỏ qua (coi như không có key).
  */
 function idempotencyKeyFrom(req: Request, scope: string): string | undefined {
   const raw = req.header("idempotency-key");
@@ -152,8 +146,7 @@ function idempotencyKeyFrom(req: Request, scope: string): string | undefined {
 
 
 /**
- * "Đổi bài thứ N của buổi <nhóm cơ>" -> the exact exercise to replace, taken from the plan itself. Null when the text is not that kind of
- * request. An unknown day, several matching days or a missing Nth exercise returns an error with a question, so nothing is changed by guesswork.
+ * "Đổi bài thứ N của buổi <nhóm cơ>" -> đúng bài cần thay, lấy từ chính plan. Null khi câu không phải loại yêu cầu đó. Ngày không rõ, nhiều ngày khớp hoặc thiếu bài thứ N thì trả lỗi kèm câu hỏi, nên không có gì bị đổi bằng cách đoán.
  */
 function resolveOrdinalReplacement(
   text: string,
@@ -210,7 +203,7 @@ export const planController = {
       let ptUserId: string | null = null;
       let clientName: string | null = null;
 
-      // Verify contractId via user-service (fail-closed: contractId sent but invalid → 400)
+      // Kiểm contractId qua user-service (fail closed: gửi contractId mà không hợp lệ -> 400)
       if (contractId) {
         const verifyRes = await requestService({
           service: "user",
@@ -229,7 +222,7 @@ export const planController = {
         }
       }
 
-      // Fetch clientName from auth-service (fail-safe — empty name is fine)
+      // Lấy clientName từ auth-service (fail-safe: tên rỗng cũng không sao)
       try {
         const authRes = await requestService({
           service: "auth",
@@ -244,7 +237,7 @@ export const planController = {
           u?.email ||
           null;
       } catch {
-        // fail-safe: clientName stays null
+        // fail-safe: clientName giữ null
       }
 
       const result = await conversationService.queuePlanGeneration({
@@ -260,7 +253,7 @@ export const planController = {
         clientName,
       });
       aiPlanGenerationsTotal.inc({ status: "queued" });
-      // 202 Accepted: the plan is queued, not yet complete.
+      // 202 Accepted: plan đã được xếp hàng, chưa xong.
       res.status(202).json(formatSuccessResponse(result));
     } catch (err) {
       aiPlanGenerationsTotal.inc({ status: "failure" });
@@ -279,7 +272,7 @@ export const planController = {
     try {
       if (!(await ensureLlmAvailable(res))) return;
 
-      // The user's active NutritionGoal fills the target only when they typed none; any number they did type wins (body last).
+      // NutritionGoal ACTIVE của người dùng chỉ điền mục tiêu khi họ không gõ gì; số họ đã gõ luôn thắng (body đặt sau).
       const { source: targetSource, ...goalTargets } = await resolveNutritionTargets(userId, req.headers.authorization, req.body ?? {});
       logger.info({ userId, targetSource }, "Nutrition plan target resolved");
       const result = await conversationService.queueNutritionPlanGeneration({
@@ -289,7 +282,7 @@ export const planController = {
         idempotencyKey: idempotencyKeyFrom(req, "nutrition"),
       });
       aiPlanGenerationsTotal.inc({ status: "queued" });
-      // 202 Accepted: the plan is queued, not yet complete.
+      // 202 Accepted: plan đã được xếp hàng, chưa xong.
       res.status(202).json(formatSuccessResponse(result));
     } catch (err) {
       aiPlanGenerationsTotal.inc({ status: "failure" });
@@ -298,9 +291,7 @@ export const planController = {
   },
 
   /**
-   * GET /plans/current
-   * Returns the user's most recent COMPLETED plans (up to 10), including plans pending PT review.
-   * Each plan has a computed `displayStatus` and `approvedBy` field for the client UI.
+   * GET /plans/current: tối đa 10 plan COMPLETED gần nhất của người dùng, kể cả plan đang chờ PT review. Mỗi plan có `displayStatus` tính sẵn và trường `approvedBy` cho UI client.
    */
   async getCurrentPlans(
     req: Request,
@@ -352,8 +343,7 @@ export const planController = {
   },
 
   /**
-   * GET /plans/nutrition/current
-   * Returns the user's most recent nutrition plans (up to 10).
+   * GET /plans/nutrition/current: tối đa 10 nutrition plan gần nhất của người dùng.
    */
   async getCurrentNutritionPlans(
     req: Request,
@@ -375,8 +365,7 @@ export const planController = {
   },
 
   /**
-   * GET /plans/:planId
-   * Returns a single plan (any status) owned by the authenticated user.
+   * GET /plans/:planId: một plan (mọi trạng thái) thuộc về người dùng đã xác thực.
    */
   async getPlanById(
     req: Request,
@@ -415,9 +404,7 @@ export const planController = {
   },
 
   /**
-   * GET /plans/job/:jobId
-   * Poll job status. Returns the associated plan record when available.
-   * Use this after POST /plans/workout/generate to know when the plan is ready.
+   * GET /plans/job/:jobId: hỏi trạng thái job, trả kèm bản ghi plan nếu có. Dùng sau POST /plans/workout/generate để biết khi nào plan sẵn sàng.
    */
   async getJobStatus(
     req: Request,
@@ -428,8 +415,7 @@ export const planController = {
     const { jobId } = req.params;
 
     try {
-      // Canonical path: the public job reference is an OPERATION id (workout AND nutrition). Pre-operation jobs fall through
-      // to the legacy Plan.jobId / BullMQ lookup below, whose behaviour is unchanged (workout plans only).
+      // Đường chuẩn: tham chiếu job công khai là id của OPERATION (cả workout VÀ nutrition). Job có trước khi có operation rơi xuống tra cứu Plan.jobId / BullMQ cũ bên dưới, hành vi không đổi (chỉ workout plan).
       const canonical = await describeOperationJob(userId, jobId);
       if (canonical.kind === "FORBIDDEN") {
         res.status(403).json(formatErrorResponse("FORBIDDEN", "You do not have access to this job"));
@@ -440,7 +426,7 @@ export const planController = {
         return;
       }
 
-      // Check DB first — the plan record is created before the job is queued.
+      // Kiểm DB trước: bản ghi plan được tạo trước khi job được xếp hàng.
       const dbPlan = await conversationRepository.findPlanByJobId(jobId);
       if (dbPlan && dbPlan.userId !== userId) {
         res
@@ -454,18 +440,12 @@ export const planController = {
         return;
       }
 
-      // Enrich with live BullMQ state when available.
+      // Bổ sung trạng thái BullMQ trực tiếp khi có.
       //
-      // BUG (found live on AWS DEV, 2026-09-30 — the exact cause of the frontend's queued-plan
-      // status appearing stuck at "Đang tạo kế hoạch AI..." forever): this call was unconditional,
-      // but `aiQueue` (workers/ai.queue.ts) lazily opens a real ioredis connection to REDIS_HOST
-      // (default "localhost") on first property access. In the AWS deployment (QUEUE_PROVIDER=sqs)
-      // there is no Redis reachable from this Lambda, so EVERY call to this endpoint — the exact
-      // one the frontend polls repeatedly while a plan is generating — hung/timed out instead of
-      // ever returning the plan's real status, which the DB (dbPlan.status/failReason, populated
-      // by worker-lambda.ts/ai.worker.ts regardless of queue backend) already had correctly. Same
-      // bug class as BUG-A1 (/admin/ai/overview, /admin/ai/queue), same fix: never touch
-      // BullMQ/Redis at all when QUEUE_PROVIDER=sqs — the DB alone is authoritative there.
+      // LỖI (tìm thấy trên AWS DEV, 2026-09-30, đúng nguyên nhân khiến trạng thái plan đang xếp hàng của frontend dường như kẹt mãi ở "Đang tạo kế hoạch AI..."): lời gọi này từng vô điều kiện, nhưng `aiQueue`
+      // (workers/ai.queue.ts) mở kết nối ioredis thật tới REDIS_HOST (mặc định "localhost") ở lần truy cập thuộc tính đầu tiên. Trên triển khai AWS (QUEUE_PROVIDER=sqs) Lambda này không có Redis nào để tới, nên MỌI lời gọi
+      // endpoint này (đúng cái frontend poll liên tục khi plan đang sinh) treo/timeout thay vì trả trạng thái thật của plan, vốn DB (dbPlan.status/failReason, do worker-lambda.ts/ai.worker.ts ghi bất kể backend hàng đợi)
+      // đã có đúng. Cùng loại lỗi với BUG-A1 (/admin/ai/overview, /admin/ai/queue), cùng cách sửa: khi QUEUE_PROVIDER=sqs không bao giờ đụng BullMQ/Redis, chỉ DB là có thẩm quyền.
       let bullJob: Awaited<ReturnType<typeof aiQueue.getJob>> | null = null;
       let bullState: string | null = null;
       if (process.env.QUEUE_PROVIDER !== "sqs") {
@@ -517,8 +497,7 @@ export const planController = {
   },
 
   /**
-   * POST /plans/explain
-   * Generate a natural-language explanation of a COMPLETED plan.
+   * POST /plans/explain: sinh lời giải thích tự nhiên cho một plan COMPLETED.
    */
   async explainPlan(
     req: Request,
@@ -527,7 +506,7 @@ export const planController = {
   ): Promise<void> {
     const { userId } = req.context;
     const { planId } = req.body as ExplainPlanRequest;
-    // Accept optional language hint from query: ?lang=vi | en
+    // Nhận gợi ý ngôn ngữ tuỳ chọn từ query: ?lang=vi | en
     const lang = (req.query["lang"] as string) === "en" ? "en" : "vi";
 
     try {
@@ -587,7 +566,7 @@ export const planController = {
         res.json(formatSuccessResponse<ExplainPlanResponse>({ planId, explanation, source: "llm", warnings }));
         return;
       } catch (err) {
-        // The explanation must be written by the AI for THIS plan. No canned text: say so and let the user retry.
+        // Lời giải thích phải do AI viết cho đúng plan NÀY. Không dùng văn bản soạn sẵn: nói rõ và để người dùng thử lại.
         const reason = err instanceof ExplainUnavailableError ? err.reason : "LLM_ERROR";
         logger.warn({ err, planId, userId, reason }, "Explain plan: AI did not produce an explanation");
         res.status(503).json(formatErrorResponse("LLM_GENERATION_FAILED", EXPLAIN_UNAVAILABLE_MESSAGE_VI));
@@ -604,9 +583,7 @@ export const planController = {
   },
 
   /**
-   * GET /plans/pt/pending-review
-   * Returns all COMPLETED plans assigned to this PT that are pending review.
-   * Requires role=PT.
+   * GET /plans/pt/pending-review: mọi plan COMPLETED được giao cho PT này đang chờ review. Cần role=PT (ép ở route bằng requireRole).
    */
   async getPTPendingReviews(
     req: Request,
@@ -632,9 +609,7 @@ export const planController = {
   },
 
   /**
-   * POST /plans/:planId/pt-review
-   * PT approves or rejects a plan. Action: 'APPROVE' | 'REJECT'. Note: max 1000 chars.
-   * Requires role=PT and ownership of the plan.
+   * POST /plans/:planId/pt-review: PT duyệt hoặc từ chối một plan. Action: 'APPROVE' | 'REJECT'. Ghi chú tối đa 1000 ký tự. Cần role=PT và quyền sở hữu plan.
    */
   async submitPTReview(
     req: Request,
@@ -676,7 +651,7 @@ export const planController = {
         return;
       }
 
-      // Fetch PT name from auth-service (fail-safe)
+      // Lấy tên PT từ auth-service (fail-safe)
       let ptName: string | null = null;
       try {
         const authRes = await requestService({
@@ -689,7 +664,7 @@ export const planController = {
         const u = authRes.data?.user ?? authRes.data;
         ptName = [u?.firstName, u?.lastName].filter(Boolean).join(" ") || null;
       } catch {
-        // fail-safe: ptName stays null
+        // fail-safe: ptName giữ null
       }
 
       const newStatus = action === "APPROVE" ? "PT_APPROVED" : "PT_REJECTED";
@@ -710,9 +685,7 @@ export const planController = {
   },
 
   /**
-   * POST /plans/adjust
-   * Queue a new version of a plan with the given adjustments.
-   * Returns immediately with a new planId and jobId to poll.
+   * POST /plans/adjust: xếp hàng một phiên bản mới của plan theo các chỉnh sửa đã cho. Trả ngay planId và jobId mới để poll.
    */
   async adjustPlan(
     req: Request,
@@ -744,9 +717,8 @@ export const planController = {
           );
         return;
       }
-      // A RETRY of a request the server already accepted is answered from its operation FIRST — before the checks below, which all look at the
-      // CURRENT plan (already changed by the first request) or at the LLM's health: a swap whose "X" is gone, an LLM blip or a moved version must
-      // not turn a request that succeeded into an error.
+      // Một lần THỬ LẠI của request mà server đã nhận được trả lời từ operation của nó TRƯỚC, trước các kiểm tra bên dưới, vốn đều nhìn plan HIỆN TẠI (đã bị request đầu thay đổi) hoặc sức khoẻ của LLM: một yêu cầu đổi mà "X" đã
+      // biến mất, một cú giật của LLM hay một version đã chuyển không được biến một request đã thành công thành lỗi.
       const idempotencyKey = idempotencyKeyFrom(req, `adjust:${planId}`);
       const replay = await conversationService.findAdjustmentReplay({
         userId, planId, currentVersion: plan.version, idempotencyKey, adjustments, expectedVersion, daysPerWeek, exercisesPerDay,
@@ -818,8 +790,7 @@ export const planController = {
   },
 
   /**
-   * POST /plans/:planId/revert
-   * Undo an adjustment: the adjusted plan is archived and the plan it replaced is restored (ownership checked on both).
+   * POST /plans/:planId/revert: hoàn tác một lần chỉnh: plan đã chỉnh bị lưu trữ và plan mà nó thay thế được khôi phục (kiểm quyền sở hữu cả hai).
    */
   async revertPlanAdjustment(
     req: Request,
@@ -838,12 +809,12 @@ export const planController = {
         res.status(409).json(formatErrorResponse("VALIDATION_ERROR", "Không thể quay lại khi kế hoạch đang được xử lý"));
         return;
       }
-      // An adjustment still running for this plan would commit against the version this undo is about to move (it could only fail, after a paid model call).
+      // Một lần chỉnh vẫn đang chạy cho plan này sẽ commit lên đúng version mà lần hoàn tác này sắp dời đi (nó chỉ có thể thất bại, sau một lần gọi model tính phí).
       if (await findActiveRevisionOperation(planId)) {
         res.status(409).json(formatErrorResponse("REVISION_IN_PROGRESS", "Kế hoạch này đang được AI điều chỉnh. Hãy đợi bản điều chỉnh hoàn tất rồi quay lại."));
         return;
       }
-      // Revisions are in place now: undo restores the previous CONTENT into this same plan (version still moves forward).
+      // Các lần revision nay diễn ra tại chỗ: hoàn tác khôi phục NỘI DUNG trước vào cùng plan này (version vẫn tăng tiến).
       const inPlace = await conversationRepository.revertPlanRevisionInPlace(planId, userId);
       if (inPlace.kind === "plan_published") {
         res.status(409).json(formatErrorResponse("VALIDATION_ERROR", "Kế hoạch này đang được đăng trên chợ nên không thể quay lại phiên bản trước tại chỗ."));
@@ -858,7 +829,7 @@ export const planController = {
         res.status(409).json(formatErrorResponse("VERSION_CONFLICT", "Kế hoạch vừa được cập nhật, hãy tải lại."));
         return;
       }
-      // Plans adjusted before in-place revisions existed (replace-by-new-row model) keep their legacy undo.
+      // Plan được chỉnh trước khi có revision tại chỗ (mô hình thay-bằng-dòng-mới) giữ cách hoàn tác cũ.
       const result = await conversationRepository.revertToPreviousVersion(planId, userId);
       if (result.kind === "not_found") {
         res.status(404).json(formatErrorResponse("PLAN_NOT_FOUND", `Plan ${planId} not found`));
@@ -877,8 +848,7 @@ export const planController = {
   },
 
   /**
-   * DELETE /plans/:planId
-   * Soft-archive a plan without deleting workout history.
+   * DELETE /plans/:planId: lưu trữ mềm một plan, không xoá lịch sử tập.
    */
   async archivePlan(
     req: Request,
@@ -946,8 +916,7 @@ export const planController = {
   },
 
   /**
-   * POST /plans/:planId/save-to-workout-log
-   * Save a completed AI plan into the authenticated user's workout schedule.
+   * POST /plans/:planId/save-to-workout-log: lưu một plan AI đã hoàn tất vào lịch tập của người dùng đã xác thực.
    */
   async savePlanToWorkoutLog(
     req: Request,
@@ -1043,10 +1012,8 @@ export const planController = {
         timeoutMs: 20000,
         headers: {
           "x-user-id": userId,
-          // Role comes from req.context (verified JWT, or a caller that proved
-          // INTERNAL_SERVICE_SECRET) — never straight off the client's own
-          // x-user-role header, which would forward an unverified claim
-          // downstream. See auth.middleware.ts's trust model.
+          // Role lấy từ req.context (JWT đã xác minh, hoặc caller đã chứng minh INTERNAL_SERVICE_SECRET), không bao giờ thẳng từ header x-user-role của client: nếu không sẽ chuyển tiếp một khẳng định chưa xác minh xuống service sau.
+          // Xem mô hình tin cậy trong auth.middleware.ts.
           "x-user-role": req.context.role,
           ...(internalSecret ? { "x-internal-token": internalSecret } : {}),
         },
@@ -1072,7 +1039,7 @@ export const planController = {
             cancelledScheduleCount: fitnessPayload.cancelledScheduleCount,
             skippedDuplicateCount: fitnessPayload.skippedDuplicateCount ?? 0,
             alreadyExists: Boolean(fitnessPayload.alreadyExists),
-            // In-place revision visibility for clients: did saving this (revised) plan change the program being trained?
+            // Hiển thị cho client khi revision tại chỗ: việc lưu plan (đã sửa) này có làm đổi chương trình đang tập không?
             ...(fitnessPayload.contentSynced !== undefined ? { contentSynced: Boolean(fitnessPayload.contentSynced), previousAiPlanVersion: fitnessPayload.previousAiPlanVersion ?? null, programVersion: fitnessPayload.programVersion ?? null } : {}),
             ...(fitnessPayload.daysChange ? { daysChange: fitnessPayload.daysChange } : {}),
             selectedWeekdays: fitnessPayload.selectedWeekdays,
@@ -1085,7 +1052,7 @@ export const planController = {
       const upstream = upstreamHttpError(err);
       if (upstream) {
         const { status, data } = upstream;
-        // A conflict that needs the CLIENT to decide (e.g. dropping days that still have future sessions) keeps its machine-readable code + details.
+        // Xung đột cần CLIENT quyết định (ví dụ bỏ các ngày còn buổi tập tương lai) giữ nguyên mã đọc được bằng máy + chi tiết.
         if (typeof data?.code === "string" && data?.error) {
           res.status(status).json({ success: false, error: { code: data.code, message: String(data.error), ...(data.details ? { details: data.details } : {}) } });
           return;
@@ -1114,8 +1081,7 @@ export const planController = {
   },
 
   /**
-   * POST /plans/nutrition/:planId/explain
-   * Generate a natural-language explanation for a completed nutrition plan.
+   * POST /plans/nutrition/:planId/explain: sinh lời giải thích tự nhiên cho một nutrition plan đã hoàn tất.
    */
   async explainNutritionPlan(
     req: Request,
@@ -1186,7 +1152,7 @@ export const planController = {
         res.json(formatSuccessResponse({ planId, explanation, source: "llm" as const }));
         return;
       } catch (err) {
-        // AI only — never a canned paragraph passed off as the explanation (see services/plan-explanation.ts).
+        // Chỉ AI: không bao giờ một đoạn soạn sẵn mạo danh lời giải thích (xem services/plan-explanation.ts).
         const reason = err instanceof ExplainUnavailableError ? err.reason : "LLM_ERROR";
         logger.warn({ err, planId, userId, reason }, "Explain nutrition plan: AI did not produce an explanation");
         res.status(503).json(formatErrorResponse("LLM_GENERATION_FAILED", EXPLAIN_UNAVAILABLE_MESSAGE_VI));
@@ -1199,8 +1165,7 @@ export const planController = {
   },
 
   /**
-   * POST /plans/nutrition/:planId/adjust
-   * Queue an adjusted version of a nutrition plan.
+   * POST /plans/nutrition/:planId/adjust: xếp hàng một phiên bản đã chỉnh của nutrition plan.
    */
   async adjustNutritionPlan(
     req: Request,
@@ -1270,9 +1235,8 @@ export const planController = {
         return;
       }
 
-      // A food exclusion in the adjustment text ("tôi dị ứng với bò") must be ENFORCED, not only forwarded as a prompt note the
-      // model may ignore (user test 2026-11-08: the adjusted plan still had beef). The previous plan's exclusions carry over;
-      // a restriction that cannot be enforced is refused honestly instead of pretending (same policy as the chat workflow).
+      // Loại trừ thực phẩm trong chữ chỉnh sửa ("tôi dị ứng với bò") phải được ÉP, không chỉ chuyển tiếp như ghi chú prompt mà model có thể bỏ qua (người dùng test 2026-11-08: plan đã chỉnh vẫn có thịt bò). Các loại trừ của
+      // plan trước được mang sang; một hạn chế không ép được thì bị từ chối trung thực thay vì giả vờ (cùng chính sách với workflow chat).
       const constraints = extractNutritionConstraints(adjustments);
       if (constraints.unsupported.length > 0) {
         res.status(422).json(formatErrorResponse("VALIDATION_ERROR", unsupportedRestrictionMessage(constraints.unsupported)));
@@ -1283,7 +1247,7 @@ export const planController = {
 
       if (!(await ensureLlmAvailable(res))) return;
 
-      // An adjustment keeps the plan on the user's CURRENT NutritionGoal; the original plan's own target is only the fallback.
+      // Chỉnh sửa giữ plan theo NutritionGoal HIỆN TẠI của người dùng; mục tiêu của chính plan gốc chỉ là dự phòng.
       const prior = (plan.plan ?? {}) as any;
       const { source: targetSource, ...goalTargets } = await resolveNutritionTargets(userId, req.headers.authorization, {}, {
         dailyCaloriesTarget: Number(prior.dailyCaloriesTarget) || undefined,
@@ -1316,8 +1280,7 @@ export const planController = {
   },
 
   /**
-   * DELETE /plans/nutrition/:planId
-   * Soft-archive a nutrition plan.
+   * DELETE /plans/nutrition/:planId: lưu trữ mềm một nutrition plan.
    */
   async archiveNutritionPlan(
     req: Request,
@@ -1386,8 +1349,7 @@ export const planController = {
   },
 
   /**
-   * POST /plans/:planId/save-to-nutrition
-   * Save a completed AI plan into the authenticated user's nutrition schedule.
+   * POST /plans/:planId/save-to-nutrition: lưu một plan AI đã hoàn tất vào lịch dinh dưỡng của người dùng đã xác thực.
    */
   async saveNutritionPlan(
     req: Request,
@@ -1501,8 +1463,7 @@ export const planController = {
         timeoutMs: 20000,
         headers: {
           "x-user-id": userId,
-          // Verified role, not the raw client header — see the identical note
-          // on savePlanToWorkoutLog above.
+          // Role đã xác minh, không phải header thô của client: xem ghi chú giống hệt ở savePlanToWorkoutLog phía trên.
           "x-user-role": req.context.role,
           ...(internalSecret ? { "x-internal-token": internalSecret } : {}),
         },

@@ -1,23 +1,22 @@
 /**
- * Listing Management, Phase B1 — the amenity catalogue's code-side constants.
+ * Listing Management, Phase B1 — các hằng số phía code của danh mục tiện ích.
  *
- * `SYSTEM_AMENITY_SEEDS` is the ONE description of the 18 SYSTEM rows the migration
- * `*_amenity_catalog_listing_revisions` inserts (one per `GymFacility` enum value, slug = the enum label
- * verbatim). The migration SQL is hand-written, so `amenity-facility-contract.test.ts` is what keeps this file,
- * the Prisma enum, the migration's seed rows and the web/mobile FACILITY_LABEL tables from drifting apart.
+ * `SYSTEM_AMENITY_SEEDS` là MỘT mô tả của 18 dòng SYSTEM mà migration `*_amenity_catalog_listing_revisions` chèn (mỗi
+ * giá trị enum `GymFacility` một dòng, slug = nhãn enum nguyên văn). SQL migration viết tay, nên
+ * `amenity-facility-contract.test.ts` là thứ giữ file này, enum Prisma, các dòng seed của migration và các bảng
+ * FACILITY_LABEL của web/mobile không lệch nhau.
  *
- * ⚠ `category`, `iconKey` and `sortOrder` of these seeds are a PROVISIONAL choice (the plan fixes the four
- * categories and says "icon from an allowlist of ~30 keys" but does not assign either to the 18 rows) — see the
- * Phase B1 report, "QUESTIONS FOR NGÀI".
+ * ⚠ `category`, `iconKey` và `sortOrder` của các seed này là lựa chọn TẠM (plan cố định bốn nhóm và nói "icon từ
+ * allowlist ~30 khóa" nhưng không gán cho 18 dòng) — xem báo cáo Phase B1, mục "QUESTIONS FOR NGÀI".
  */
 
 export const AMENITY_CATEGORIES = ['FACILITY', 'TRAINING_ZONE', 'SERVICE', 'RECOVERY'] as const;
 export type AmenityCategoryValue = (typeof AMENITY_CATEGORIES)[number];
 
 export interface SystemAmenitySeed {
-  /** Exactly the `GymFacility` enum label. */
+  /** Đúng nhãn enum `GymFacility`. */
   slug: string;
-  /** Vietnamese display name — same text as FACILITY_LABEL on web and mobile. */
+  /** Tên hiển thị tiếng Việt — cùng văn bản với FACILITY_LABEL trên web và mobile. */
   name: string;
   category: AmenityCategoryValue;
   iconKey: string;
@@ -45,13 +44,13 @@ export const SYSTEM_AMENITY_SEEDS: readonly SystemAmenitySeed[] = [
   { slug: 'VENDING_MACHINE', name: 'Máy bán hàng tự động', category: 'SERVICE', iconKey: 'cup-soda', sortOrder: 180 },
 ] as const;
 
-/** One slug per `GymFacility` enum value — the contract test compares this with the Prisma enum. */
+/** Mỗi giá trị enum `GymFacility` một slug — test hợp đồng so sánh nó với enum Prisma. */
 export const SYSTEM_AMENITY_SLUGS: readonly string[] = SYSTEM_AMENITY_SEEDS.map((s) => s.slug);
 
 /**
- * The icon allowlist (AMENITY_ICON_KEYS, 30 keys) an admin may pick from for a catalogue amenity; web and mobile map each key
- * to their own icon set. The first 18 are the keys the SYSTEM rows use; the 12 after them are general-purpose additions
- * (Ngài, Phase B2 follow-up). Every key is a lucide icon name (checked against lucide-react-native 1.47, the set mobile ships).
+ * Allowlist icon (AMENITY_ICON_KEYS, 30 khóa) mà admin được chọn cho một tiện ích trong danh mục; web và mobile ánh xạ
+ * mỗi khóa sang bộ icon riêng. 18 khóa đầu là các khóa mà dòng SYSTEM dùng; 12 khóa sau là bổ sung dùng chung (Phase B2
+ * follow-up). Mỗi khóa là một tên icon lucide (đã kiểm với lucide-react-native 1.47, bộ mà mobile phát hành).
  */
 export const AMENITY_ICON_KEYS: readonly string[] = [
   ...SYSTEM_AMENITY_SEEDS.map((s) => s.iconKey),
@@ -70,9 +69,9 @@ export const AMENITY_ICON_KEYS: readonly string[] = [
 ];
 
 /**
- * Canonical form of an amenity name for the unique `name_normalized` column: Unicode-decomposed, accents stripped
- * (đ → d), lower-cased, whitespace collapsed. "Phòng boxing" and "phong BOXING" normalise to the same string.
- * The migration's seed rows carry values produced by this function (the contract test re-derives them).
+ * Dạng chuẩn của tên tiện ích cho cột unique `name_normalized`: tách Unicode, bỏ dấu (đ → d), chữ thường, gộp khoảng
+ * trắng. "Phòng boxing" và "phong BOXING" chuẩn hóa ra cùng một chuỗi. Các dòng seed của migration mang giá trị do hàm
+ * này sinh ra (test hợp đồng suy ra lại chúng).
  */
 export function normalizeAmenityName(name: string): string {
   return name

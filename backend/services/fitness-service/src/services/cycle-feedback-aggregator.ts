@@ -1,11 +1,10 @@
 import { prisma } from "../repositories/prisma";
 
-/** Phase 3 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — CycleFeedbackAggregator.
- * Deterministic, rule-based rollup of every CycleSessionFeedback row in a
- * cycle. NO AI/LLM involvement anywhere in this file — "code tính, AI chỉ
- * diễn giải" applies to feedback the same way it already applies to
- * CycleMetricsEngine. Phase 4's AI analysis reads this output; never
- * recomputes it.
+/** Phase 3 của docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — CycleFeedbackAggregator.
+ * Tổng hợp tất định, theo luật, mọi dòng CycleSessionFeedback của một cycle.
+ * KHÔNG có AI/LLM nào trong file này — "code tính, AI chỉ diễn giải" áp cho
+ * feedback giống như đã áp cho CycleMetricsEngine. Phân tích AI của Phase 4 đọc
+ * output này; không bao giờ tính lại nó.
  */
 
 export type SessionSentiment = "positive" | "negative" | "neutral" | "mixed" | "insufficient_feedback";
@@ -61,7 +60,7 @@ function mean(values: number[]): number | null {
   return Math.round((values.reduce((s, v) => s + v, 0) / values.length) * 100) / 100;
 }
 
-/** Per-session rule-based classification — the exact rules from
+/** Phân loại theo luật cho từng buổi — đúng các luật trong
  * docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md Phase 3. */
 function classifySessionSentiment(f: {
   sessionRating: number | null;
@@ -89,10 +88,9 @@ function classifySessionSentiment(f: {
   return "neutral";
 }
 
-// Minimal shapes the pure function actually reads — decoupled from the
-// full generated Prisma types so this can be unit-tested with hand-built
-// fixtures (same pattern as cycle-decision.engine.ts's CycleMetricsResult),
-// without a real DB.
+// Các hình dạng tối thiểu mà hàm thuần thật sự đọc — tách khỏi các kiểu Prisma
+// đã generate đầy đủ để có thể unit test với fixture dựng tay (cùng mẫu với
+// CycleMetricsResult của cycle-decision.engine.ts), không cần DB thật.
 export interface FeedbackScheduleInput {
   id: string;
   status: string;
@@ -115,9 +113,9 @@ export interface SessionFeedbackRowInput {
   exerciseFeedback: ExerciseFeedbackInput[];
 }
 
-/** Pure function — no DB access, no AI. All aggregation/sentiment-
- * classification rules from docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md
- * Phase 3 live here so they're directly unit-testable with fixtures. */
+/** Hàm thuần — không truy cập DB, không AI. Mọi luật tổng hợp/phân loại cảm xúc
+ * từ docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md Phase 3 nằm ở đây để unit test
+ * trực tiếp được bằng fixture. */
 export function aggregateCycleFeedback(
   cycleId: string,
   schedules: FeedbackScheduleInput[],
@@ -151,7 +149,7 @@ export function aggregateCycleFeedback(
     const fatigueValues = realFeedback.map((f) => f.fatigueAfterSession).filter((v): v is number => v != null);
     const painValues = realFeedback.map((f) => f.painScore).filter((v): v is number => v != null);
 
-    // Per-exercise issue aggregation
+    // Tổng hợp vấn đề theo từng bài tập
     const issueCounts = new Map<string, number>();
     const likedExerciseCounts = new Map<string, number>();
     const dislikedExerciseCounts = new Map<string, number>();
@@ -181,7 +179,7 @@ export function aggregateCycleFeedback(
     const sessionsMarkedTooEasy = realFeedback.filter((f) => f.difficulty === "too_easy").length;
     const sessionsUserWouldNotRepeat = realFeedback.filter((f) => f.wouldRepeatSession === "no").length;
 
-    // Sentiment
+    // Cảm xúc
     let positiveFeedbackCount = 0;
     let negativeFeedbackCount = 0;
     let neutralFeedbackCount = 0;
@@ -213,7 +211,7 @@ export function aggregateCycleFeedback(
     const sizeConfidence = Math.min(1, feedbackSubmittedCount / MIN_SUBMISSIONS_FOR_FULL_CONFIDENCE);
     const dataQualityScore = Math.round(feedbackCompletionRate * sizeConfidence * 100) / 100;
 
-    // Flags
+    // Các cờ
     const safetyFlags: string[] = [];
     if (painValues.some((p) => p >= 7)) safetyFlags.push("HIGH_PAIN_REPORTED");
     if (painExerciseIds.size > 0) safetyFlags.push("EXERCISE_SPECIFIC_PAIN_REPORTS");
@@ -285,10 +283,9 @@ export function aggregateCycleFeedback(
 }
 
 export const cycleFeedbackAggregator = {
-  /** Thin I/O wrapper: reads WorkoutSchedule + CycleSessionFeedback (+
-   * ExerciseSessionFeedback) for a cycle, delegates the actual computation
-   * to the pure aggregateCycleFeedback() above. Does not persist —
-   * computeAndPersist below does. */
+  /** Lớp I/O mỏng: đọc WorkoutSchedule + CycleSessionFeedback (+
+     * ExerciseSessionFeedback) của một cycle, giao việc tính thật cho hàm thuần
+     * aggregateCycleFeedback() ở trên. Không lưu — computeAndPersist bên dưới mới lưu. */
   async compute(cycleId: string): Promise<CycleFeedbackSummaryResult> {
     const [schedules, feedbackRows] = await Promise.all([
       prisma.workoutSchedule.findMany({ where: { trainingCycleId: cycleId }, select: { id: true, status: true } }),
@@ -300,7 +297,7 @@ export const cycleFeedbackAggregator = {
     return aggregateCycleFeedback(cycleId, schedules, feedbackRows);
   },
 
-  /** Computes + upserts the CycleFeedbackSummary row (latest-wins). */
+  /** Tính + upsert dòng CycleFeedbackSummary (bản mới nhất thắng). */
   async computeAndPersist(cycleId: string) {
     const result = await this.compute(cycleId);
     return prisma.cycleFeedbackSummary.upsert({

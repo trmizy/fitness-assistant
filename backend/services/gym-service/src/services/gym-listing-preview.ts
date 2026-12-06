@@ -1,14 +1,13 @@
 /**
- * The PREVIEW mapper of a branch-listing revision (plan §1 B14, §12.13 item 3).
+ * Hàm map BẢN XEM TRƯỚC của một revision tin đăng chi nhánh (plan §1 B14, §12.13 mục 3).
  *
- * Deliberately a different function from `toPublicGymDto`, with a different input type (an open revision, not a
- * `PublishedGymSource`): the public DTO can never be handed a draft, and this one is imported ONLY by the owner and
- * admin controllers (the architecture test greps that no public route file imports it).
+ * Cố ý là hàm khác với `toPublicGymDto`, với kiểu đầu vào khác (một revision đang mở, không phải `PublishedGymSource`):
+ * DTO công khai không bao giờ nhận được một bản nháp, và hàm này CHỈ được import bởi controller của chủ gym và admin
+ * (test kiến trúc grep để chắc không route công khai nào import nó).
  *
- * Presentation helpers are shared with the public DTO (`toPublicAmenityDto`), so a preview LOOKS like the real listing.
- * What differs: `isPreview: true`, `revisionStatus`, `systemAdjustments`, amenity proposals shown as "pending", and photo
- * URLs that may be short-lived presigned links (STAGED photos) with an `expiresAt` - a plain <img> cannot send an
- * Authorization header.
+ * Các hàm trình bày dùng chung với DTO công khai (`toPublicAmenityDto`), nên bản xem trước TRÔNG giống tin đăng thật.
+ * Khác ở: `isPreview: true`, `revisionStatus`, `systemAdjustments`, đề xuất tiện ích hiện là "đang chờ", và URL ảnh có
+ * thể là link presigned ngắn hạn (ảnh STAGED) kèm `expiresAt` — thẻ <img> thường không gửi được header Authorization.
  */
 import { toPublicAmenityDto, type PublicAmenityDto } from './gym-public';
 import type { GymListingPayload } from './gym-listing.schemas';
@@ -21,7 +20,7 @@ export interface ListingPreviewDto {
   revisionStatus: string;
   revisionSource: string;
   systemAdjustments: unknown;
-  /** Earliest moment a presigned photo URL in this response stops working (null when there is none). */
+  /** Thời điểm sớm nhất một URL ảnh presigned trong response này ngừng dùng được (null khi không có). */
   photoUrlsExpireAt: string | null;
   gymId: string;
   name: string;
@@ -29,7 +28,7 @@ export interface ListingPreviewDto {
   city: string | null;
   description: string | null;
   amenities: Array<PublicAmenityDto & { id: string; disabled: boolean }>;
-  /** Proposals still waiting for an admin: shown as pending chips, never as real amenities. */
+  /** Đề xuất còn chờ admin: hiện như chip "đang chờ", không bao giờ như tiện ích thật. */
   pendingAmenities: Array<{ proposalId: string; name: string; suggestedCategory: string; kind: string }>;
   photos: Array<{ id: string; url: string | null; expiresAt: string | null; isCover: boolean; sortOrder: number; status: string }>;
   coverPhotoUrl: string | null;

@@ -1,7 +1,7 @@
 /**
- * Image-picker failures → one Vietnamese sentence. expo-image-picker re-encodes the chosen file (quality < 1) and rejects
- * with its own English text ("Failed to read a file 'file:///…'") when Android cannot decode it; that text must never reach
- * the user. Our own pickFile.ts errors are already Vietnamese ("Ảnh quá lớn…", "Cần quyền truy cập ảnh.") and are kept.
+ * Lỗi của image picker -> một câu tiếng Việt. expo-image-picker mã hoá lại tệp đã chọn (quality < 1) và reject với
+ * câu tiếng Anh của riêng nó ("Failed to read a file 'file:///…'") khi Android không giải mã được; câu đó không
+ * được tới tay người dùng. Lỗi do pickFile.ts tự ném vốn đã là tiếng Việt ("Ảnh quá lớn…", "Cần quyền truy cập ảnh.") và được giữ nguyên.
  */
 export const PICK_FAILED_MESSAGE = "Không đọc được ảnh này. Hãy chọn ảnh khác (JPEG, PNG hoặc WebP).";
 

@@ -70,7 +70,7 @@ import {
  * - Totals come from `dailyTask.actualProgress` when a program is running (the server's own figure)
  *   and from summing today's logs otherwise — the same precedence web uses.
  *
- * Route: under the Tập luyện tab, per doc 08 §4.2 and Ngài's 2026-09-13 decision that nutrition is
+ * Route: under the Tập luyện tab, per doc 08 §4.2 and the 2026-09-13 product decision that nutrition is
  * sub-navigation of a larger tab rather than a tab of its own.
  *
  * 14B.3 — a meal type the running plan covers today shows the plan meal (server items, which already

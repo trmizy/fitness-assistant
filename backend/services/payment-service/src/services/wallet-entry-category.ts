@@ -1,18 +1,15 @@
 /**
- * What a wallet-history row IS, as a stable machine code the apps turn into plain words.
+ * Một dòng lịch sử ví LÀ cái gì, dưới dạng mã máy ổn định để các app đổi thành lời thường.
  *
- * The ledger stores only a free-form English `description` ("PERSONALIZED_SERVICE_PURCHASE <uuid> — refund
- * (contract could not be activated)"); the rows carry no structured kind. Rather than make every client re-parse
- * that text (and leak ids and enum names when it fails), the wallet history response adds this derived, additive
- * `category`. It is READ-ONLY presentation data: nothing in the ledger, the idempotency keys or the withdrawal
- * rules reads it, and the descriptions those rules match on ("refund", "compensation") are untouched.
+ * Sổ cái chỉ lưu một `description` tiếng Anh tự do ("PERSONALIZED_SERVICE_PURCHASE <uuid> — refund (contract could not be activated)"); các dòng không mang loại có cấu trúc. Thay vì bắt mọi client tự parse lại văn bản đó
+ * (và lộ id cùng tên enum khi parse lỗi), response lịch sử ví thêm `category` được suy ra, bổ sung. Đó là dữ liệu trình bày CHỈ ĐỌC: không gì trong sổ cái, khoá idempotency hay luật rút tiền đọc nó, và các mô tả mà
+ * các luật đó khớp theo ("refund", "compensation") không bị đụng.
  *
- * Anything not recognised is OTHER_CREDIT / OTHER_DEBIT so an unknown row is still labelled by direction, never
- * by its raw text.
+ * Thứ không nhận ra được là OTHER_CREDIT / OTHER_DEBIT để dòng lạ vẫn được gắn nhãn theo chiều tiền, không bao giờ theo văn bản thô của nó.
  */
 
 export type WalletEntryCategory =
-  // money the client gets back
+  // tiền client nhận lại
   | 'REFUND_UNACTIVATED_PERSONALIZED_SERVICE'
   | 'REFUND_UNACTIVATED_MEMBERSHIP'
   | 'REFUND_UNACTIVATED_PT_CONTRACT'
@@ -28,11 +25,11 @@ export type WalletEntryCategory =
   | 'COMPENSATION_PT_LATE_ARRIVAL'
   | 'COMPENSATION_PT_FAULT'
   | 'TOPUP'
-  // withdrawals
+  // rút tiền
   | 'WITHDRAWAL_LOCKED'
   | 'WITHDRAWAL_RESTORED'
   | 'WITHDRAWAL_PAID'
-  // partner (PT) earnings
+  // thu nhập đối tác (PT)
   | 'EARNING_HELD'
   | 'EARNING_RELEASED'
   | 'EARNING_MOVED_TO_AVAILABLE'
@@ -55,7 +52,7 @@ export interface ClassifiableEntry {
   entryType: 'DEBIT' | 'CREDIT';
 }
 
-/** The owning transaction's purpose, used only when the description's own label does not name the product. */
+/** Purpose của giao dịch sở hữu, chỉ dùng khi nhãn trong mô tả không nêu tên sản phẩm. */
 export interface ClassifiableTransaction {
   purpose?: string | null;
   relatedEntityType?: string | null;
@@ -84,16 +81,15 @@ export function classifyWalletEntry(
 
   if (d === 'Wallet top-up') return 'TOPUP';
 
-  // Withdrawals: "Withdrawal <id> approved — locked for payout" / "rejected — restored from lock" / "paid — ref X"
-  // (the platform-side "paid out" leg is not on a client/PT wallet).
+  // Rút tiền: "Withdrawal <id> approved — locked for payout" / "rejected — restored from lock" / "paid — ref X" (chân "đã chi" phía nền tảng không nằm trên ví client/PT).
   if (/^Withdrawal \S+ approved — locked for payout/.test(d)) return 'WITHDRAWAL_LOCKED';
   if (/^Withdrawal \S+ rejected — restored from lock/.test(d)) return 'WITHDRAWAL_RESTORED';
   if (/^Withdrawal \S+ paid\b/.test(d)) return 'WITHDRAWAL_PAID';
 
-  // FIX3-PAY: a gym's open GYM_DEBT repaid automatically from its new income (both legs carry the fragment; gym-debt-recovery.ts).
+  // Nợ GYM_DEBT đang mở của gym được tự động trả từ thu nhập mới (cả hai chân đều mang mảnh này; gym-debt-recovery.ts).
   if (d.includes('— gym debt recovered from income')) return 'GYM_DEBT_RECOVERED';
 
-  // N15A-08: the supplementary refund of a won gym-complaint appeal (membership-appeal-supplement.service.ts): the member's credit and the gym's share debit
+  // Khoản hoàn bổ sung của kháng cáo khiếu nại gym đã thắng (membership-appeal-supplement.service.ts): khoản ghi có của hội viên và khoản ghi nợ phần của gym
   if (d.includes(' appeal supplement')) {
     if (credit && /appeal supplement - refund$/.test(d)) return 'REFUND_MEMBERSHIP_APPEAL_SUPPLEMENT';
     if (!credit && /appeal supplement - gym share$/.test(d)) return 'APPEAL_SUPPLEMENT_GYM_SHARE';
@@ -101,7 +97,7 @@ export function classifyWalletEntry(
 
   const product = productOf(d, txn);
 
-  // --- what the client receives ---
+  // --- tiền client nhận ---
   if (credit) {
     if (d.includes('— refund (contract could not be activated)')) {
       if (product === 'PERSONALIZED_SERVICE') return 'REFUND_UNACTIVATED_PERSONALIZED_SERVICE';
@@ -113,7 +109,7 @@ export function classifyWalletEntry(
     if (d.includes('— compensation for a missed session')) return 'COMPENSATION_PT_NO_SHOW';
     if (d.includes("— compensation for the PT's late arrival")) return 'COMPENSATION_PT_LATE_ARRIVAL';
     if (/— compensation for .*\(from the PT's held-back earnings\)$/.test(d)) return 'COMPENSATION_PT_FAULT';
-    // Contract termination ("— refund (CLIENT_CANCELLED)") and the plain "— refund" of memberships / orders.
+    // Chấm dứt hợp đồng ("— refund (CLIENT_CANCELLED)") và "— refund" thường của membership / đơn.
     if (/— refund( \(|$)/.test(d)) {
       if (product === 'PT_CONTRACT') return 'REFUND_PT_CONTRACT';
       if (product === 'MEMBERSHIP') return 'REFUND_MEMBERSHIP';
@@ -122,7 +118,7 @@ export function classifyWalletEntry(
     }
   }
 
-  // --- partner earnings and their movements ---
+  // --- thu nhập đối tác và các chuyển động của nó ---
   if (d.includes('— PT no-show charge')) return 'PT_CHARGE_NO_SHOW';
   if (d.includes('— PT late-arrival charge')) return 'PT_CHARGE_LATE_ARRIVAL';
   if (d.includes('— referral commission')) return 'REFERRAL_COMMISSION';

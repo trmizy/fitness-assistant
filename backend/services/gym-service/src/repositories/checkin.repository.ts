@@ -12,13 +12,13 @@ export const checkinRepository = {
   },
 
   /**
-   * Check-ins of one branch per LOCAL calendar day (Asia/Ho_Chi_Minh) inside [start, end), counted in SQL - no row is
-   * ever loaded, so the number is exact however many visits a branch has (the list endpoint is capped at 50 rows).
+   * Check-in của một chi nhánh theo từng ngày lịch ĐỊA PHƯƠNG (Asia/Ho_Chi_Minh) trong [start, end), đếm bằng SQL —
+   * không nạp dòng nào, nên con số chính xác dù chi nhánh có bao nhiêu lượt (endpoint danh sách bị giới hạn 50 dòng).
    *
-   * `created_at` is a `timestamp(3)` WITHOUT time zone holding UTC wall-clock (that is how Prisma writes a Date), so the
-   * day is `(created_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Ho_Chi_Minh'` - the first cast declares the stored value
-   * UTC, the second moves it to the VN wall clock. The bounds are sent as ISO text cast to `timestamp` (the zone suffix
-   * is ignored by that cast), so the comparison never depends on the DB session's TimeZone setting.
+   * `created_at` là `timestamp(3)` KHÔNG múi giờ giữ giờ treo tường UTC (cách Prisma ghi một Date), nên ngày là
+   * `(created_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Ho_Chi_Minh'` — phép đầu khai báo giá trị lưu là UTC, phép sau
+   * chuyển nó sang giờ treo tường VN. Biên được gửi dưới dạng text ISO ép sang `timestamp` (hậu tố múi giờ bị phép ép
+   * bỏ qua), nên phép so sánh không bao giờ phụ thuộc cài đặt TimeZone của session DB.
    */
   async countPerLocalDay(gymId: string, start: Date, end: Date): Promise<Map<string, number>> {
     const rows = await prisma.$queryRaw<{ day: string; count: number }[]>(Prisma.sql`

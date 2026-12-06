@@ -1,11 +1,9 @@
 /**
- * Phase 4 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — orchestrates the
- * deterministic CycleFeedbackSummary (cycle-feedback-aggregator.ts) into an
- * AI interpretation call (ai-service POST /ai/analyze-feedback), then
- * persists the result as an audit row. Advisory-only: nothing here decides
- * anything — Phase 5 wires `recommendedDecisionInfluence` into the Decision
- * Engine as one signal among several, and the engine's own decision (not
- * this analysis) is always final.
+ * Phase 4 của docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — điều phối CycleFeedbackSummary tất định
+ * (cycle-feedback-aggregator.ts) vào một lời gọi diễn giải AI (ai-service POST /ai/analyze-feedback), rồi
+ * lưu kết quả thành một dòng audit. Chỉ mang tính tư vấn: không gì ở đây quyết định bất cứ điều gì — Phase 5
+ * nối `recommendedDecisionInfluence` vào Decision Engine như một tín hiệu trong nhiều tín hiệu, và quyết định
+ * của chính engine (không phải phân tích này) luôn là cuối cùng.
  */
 import { prisma } from "../repositories/prisma";
 import { logger } from "@gym-coach/shared";
@@ -14,11 +12,10 @@ import { analyzeFeedbackSafe, type AnalyzeFeedbackResult } from "../clients/ai.c
 import { cycleFeedbackAggregator } from "./cycle-feedback-aggregator";
 
 export const feedbackAnalysisService = {
-  /** Ownership-checked (via the cycle lookup below), computes/refreshes the
-   * rule-based cycle feedback summary, calls the AI interpretation, and
-   * persists an audit row regardless of whether the LLM call succeeded
-   * (the fallback path still produces a genuinely useful, conservative
-   * result — see feedback-analysis.service.ts in ai-service). */
+  /** Đã kiểm tra quyền sở hữu (qua lần tra cứu cycle bên dưới), tính/làm mới tóm tắt
+     * feedback theo luật của cycle, gọi diễn giải AI, và lưu một dòng audit bất kể lời gọi LLM có
+     * thành công không (đường dự phòng vẫn cho kết quả thật sự hữu ích, thận trọng — xem
+     * feedback-analysis.service.ts bên ai-service). */
   async analyzeCycleFeedback(cycleId: string, userId: string): Promise<AnalyzeFeedbackResult & { auditId: string }> {
     const cycle = await prisma.trainingCycle.findFirst({ where: { id: cycleId, userId } });
     if (!cycle) throw { status: 404, message: "Training cycle not found" };
@@ -33,9 +30,8 @@ export const feedbackAnalysisService = {
       | "UNKNOWN";
     const competesInSport = profile?.competesInSport === true;
 
-    // Latest completed assessment, if any — gives the AI real
-    // computedMetrics/decision context to cross-check complaints against,
-    // without forcing a fresh Decision Engine run just for this call.
+    // Assessment hoàn thành mới nhất, nếu có — cho AI ngữ cảnh computedMetrics/quyết định
+    // thật để đối chiếu các lời phàn nàn, mà không buộc chạy Decision Engine mới chỉ cho lời gọi này.
     const latestAssessment = await prisma.cycleAssessment.findFirst({
       where: { cycleId, status: "COMPLETED" },
       orderBy: { assessmentVersion: "desc" },
@@ -56,11 +52,10 @@ export const feedbackAnalysisService = {
         : undefined,
     });
 
-    // ai-service unreachable/errored entirely (not "LLM returned bad JSON,
-    // used its own internal fallback" — that case still returns a result
-    // here with usedFallback=true). This outer null case still needs a
-    // safe, conservative result rather than throwing, matching the rest of
-    // this codebase's "never let an AI outage break a real user flow" rule.
+    // ai-service không tới được/lỗi hoàn toàn (không phải "LLM trả JSON hỏng, dùng dự
+    // phòng nội bộ của nó" — trường hợp đó vẫn trả kết quả ở đây với usedFallback=true). Trường hợp
+    // null ngoài cùng này vẫn cần một kết quả an toàn, thận trọng thay vì throw, khớp quy tắc
+    // "không bao giờ để sự cố AI làm hỏng một luồng người dùng thật" của codebase này.
     const result: AnalyzeFeedbackResult =
       aiResult ?? {
         feedbackInterpretation:
@@ -102,8 +97,8 @@ export const feedbackAnalysisService = {
     return { ...result, auditId: audit.id };
   },
 
-  /** Most recent analysis for a cycle, if one has ever been run — does NOT
-   * trigger a new AI call (that's analyzeCycleFeedback above, explicit). */
+  /** Phân tích gần nhất của một cycle, nếu từng chạy — KHÔNG kích hoạt một lời gọi AI mới (đó là
+     * analyzeCycleFeedback ở trên, tường minh). */
   async getLatestFeedbackAnalysis(cycleId: string, userId: string) {
     const cycle = await prisma.trainingCycle.findFirst({ where: { id: cycleId, userId } });
     if (!cycle) throw { status: 404, message: "Training cycle not found" };

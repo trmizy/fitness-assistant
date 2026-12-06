@@ -1,20 +1,12 @@
 /**
- * Invokes another service's HTTP Lambda directly (AWS SDK Invoke) by handing
- * it a synthetic API Gateway HTTP API **payload format 2.0** event — the same
- * shape API Gateway itself would deliver, so the target service's Express app
- * routes it identically whether the call arrived from the internet or from a
- * sibling Lambda.
+ * Invoke trực tiếp Lambda HTTP của service khác (AWS SDK Invoke) bằng cách đưa cho nó một event API Gateway HTTP API **payload format 2.0** giả lập
+ * (cùng dạng chính API Gateway sẽ giao), để app Express của service đích định tuyến y hệt dù lời gọi đến từ internet hay từ Lambda anh em.
  *
- * Mirrors payment-service's clients/lambda-http.client.ts 1:1 (same event
- * shape, same error contract) — this is deliberately a sibling copy rather
- * than a shared package: backend/shared has no AWS SDK dependency today, and
- * adding one there would pull the SDK into every service's bundle, including
- * the ones that never invoke a Lambda.
+ * Tương ứng 1:1 clients/lambda-http.client.ts của payment-service (cùng dạng event, cùng hợp đồng lỗi); cố ý là bản sao song song thay vì package dùng chung:
+ * backend/shared hiện không phụ thuộc AWS SDK, và thêm vào đó sẽ kéo SDK vào bundle của mọi service, kể cả những service không bao giờ invoke Lambda.
  *
- * Error contract: `throwForLambdaHttpError` throws an axios-shaped error
- * (`err.status`, `err.response.status`, `err.response.data`) so existing
- * catch blocks written against axios keep working unchanged when a call site
- * switches from HTTP to Lambda invoke.
+ * Hợp đồng lỗi: `throwForLambdaHttpError` ném lỗi dạng axios (`err.status`, `err.response.status`, `err.response.data`) để các khối catch viết cho
+ * axios chạy nguyên khi một chỗ gọi chuyển từ HTTP sang Lambda invoke.
  */
 import {
   InvocationType,
@@ -65,6 +57,7 @@ export async function invokeHttpLambda(params: {
     isBase64Encoded: false,
   };
 
+  // Gọi đồng bộ (RequestResponse). Body của response được parse JSON nếu là chuỗi; statusCode lấy từ payload (mặc định StatusCode của invoke, hoặc 500).
   const response = await getLambdaClient().send(
     new InvokeCommand({
       FunctionName: params.functionName,
@@ -83,6 +76,7 @@ export async function invokeHttpLambda(params: {
   return { statusCode, body };
 }
 
+// Status ngoài 2xx thì ném lỗi dạng axios, message lấy từ body.error.message / body.error nếu có.
 export function throwForLambdaHttpError(result: {
   statusCode: number;
   body: any;

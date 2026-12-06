@@ -2,26 +2,25 @@ import { findExerciseMentions, findGenericExerciseMentions, type CatalogExercise
 import type { TurnFacts } from "./turn_facts";
 
 /**
- * Deterministic post-LLM check of the exercises an answer recommends against what the user said (TurnFacts):
- *  - equipment: an exercise whose catalog equipment the user does not have ("ở nhà, không có tạ" → no Goblet Squat / machine);
- *  - difficulty: an `advanced` catalog exercise for someone who never trained or just started (B1-12: Nordic Ham Curl for a
- *    52-year-old who had never exercised).
+ * Kiểm tra tất định sau LLM các bài tập mà câu trả lời gợi ý so với những gì người dùng đã nói (TurnFacts):
+ *  - dụng cụ: bài tập có dụng cụ theo danh mục mà người dùng không có ("ở nhà, không có tạ" -> không Goblet Squat / máy);
+ *  - độ khó: bài tập `advanced` trong danh mục cho người chưa từng tập hoặc mới bắt đầu (B1-12: Nordic Ham Curl cho người
+ *    52 tuổi chưa từng tập).
  *
- * Design (P1-03 review, 2026-11-12):
- *  1. Every exercise is judged by ITS OWN catalog row (equipment is an "any of" list: doable if it lists bodyweight or any
- *     item the user has). There is no name-based exemption. Rows whose catalog label is known to be questionable are handled by
- *     CATALOG_EQUIPMENT_OVERRIDES — keyed by catalogId, each with a reason — so the data fix can later replace the override.
- *  2. Exercises are identified through the catalog resolver (canonical names, unambiguous aliases, generic names whose
- *     variants ALL violate) — never by free-text guessing. A name that is not in the catalog is invisible to this guard
- *     (limitation; the V2 path is structured recommendations → exercise-substitution on Exercise.id, which needs the
- *     fitness-service and is not reachable in the chat path).
- *  3. Missing / unusable metadata (empty equipment, unknown equipment token, missing difficulty, a generic name qualified by a
- *     non-catalog variant word) is reported as `unverified`: never removed, never silently treated as OK, counted in the result.
- *  4. Exercises mentioned as things to AVOID / alternatives not to do ("không nên", "tránh", "thay vì X", "avoid", "if you
- *     have …") are neither violations nor removed.
- *  5. The repair is non-destructive: only a pure list item / table row whose every exercise violates is removed (with its
- *     indented sub-bullets); a line that also recommends a doable exercise is kept; if removal would leave no recommended
- *     exercise or drop more than half of the answer, nothing is removed and only the warning note is appended.
+ * Thiết kế (review P1-03, 2026-11-12):
+ *  1. Mỗi bài tập được phán theo CHÍNH dòng danh mục của nó (dụng cụ là danh sách "bất kỳ": làm được nếu liệt kê bodyweight hoặc bất kỳ
+ *     thứ người dùng có). Không có ngoại lệ theo tên. Dòng có nhãn danh mục đáng ngờ được xử lý bằng
+ *     CATALOG_EQUIPMENT_OVERRIDES - khoá theo catalogId, kèm lý do - để sau này sửa dữ liệu thì thay được override.
+ *  2. Bài tập được nhận diện qua bộ phân giải danh mục (tên chuẩn, alias không mơ hồ, tên chung mà MỌI biến thể đều vi phạm) -
+ *     không bao giờ đoán từ văn bản tự do. Tên không có trong danh mục thì guard này không thấy (hạn chế; đường V2 là khuyến nghị
+ *     có cấu trúc -> thay thế bài tập theo Exercise.id, cần fitness-service và không với tới được trong đường chat).
+ *  3. Metadata thiếu / không dùng được (dụng cụ rỗng, token dụng cụ lạ, thiếu độ khó, tên chung kèm từ biến thể ngoài danh mục) được báo là
+ *     `unverified`: không bao giờ bị xoá, không bao giờ âm thầm coi là ổn, được đếm trong kết quả.
+ *  4. Bài tập được nhắc như thứ cần TRÁNH / phương án không nên làm ("không nên", "tránh", "thay vì X", "avoid", "if you
+ *     have ...") không phải vi phạm và không bị xoá.
+ *  5. Việc sửa không phá huỷ: chỉ mục danh sách / dòng bảng thuần mà MỌI bài tập đều vi phạm mới bị xoá (cùng các gạch đầu dòng con thụt lề); dòng
+ *     còn gợi ý một bài làm được thì giữ; nếu xoá sẽ không còn bài tập nào được gợi ý hoặc bỏ hơn nửa câu trả lời thì không xoá gì và
+ *     chỉ nối ghi chú cảnh báo.
  */
 
 const ALWAYS_OK = new Set(["bodyweight", "foam_roller"]);
@@ -36,7 +35,7 @@ export type ExerciseAssessment =
   | { status: "violation"; reason: ExerciseViolation["reason"]; detail: string }
   | { status: "unverified"; reason: ExerciseUnverified["reason"]; detail: string };
 
-/** How prose / generic names are resolved to catalog rows. Injectable so tests can use hand-built rows; defaults to the catalog. */
+/** Cách văn xuôi / tên chung được phân giải ra dòng danh mục. Tiêm được để test dùng dòng dựng tay; mặc định là danh mục thật. */
 export interface ExerciseResolver {
   exact(text: string): CatalogExercise[];
   generic(text: string): Array<{ term: string; index: number; variants: CatalogExercise[] }>;
@@ -44,11 +43,11 @@ export interface ExerciseResolver {
 const DEFAULT_RESOLVER: ExerciseResolver = { exact: findExerciseMentions, generic: findGenericExerciseMentions };
 
 /**
- * Catalog rows whose equipment label is known to be questionable (data quality, MR1 2026-11-12). Keyed by catalogId and bound
- * to the row's English name (an id that now points at another exercise gets no exemption). `alsoDoableWith` is ADDED to the
- * row's own "any of" list. Keep this table small — the real fix is the catalog CSV; once a row is corrected, delete its entry.
- * NOT overridden although it looks mislabelled: EX00079 Walking Lunge (`dumbbell`, while Forward/Reverse Lunge are
- * `bodyweight`) — the review requires the catalog row to decide; fix the CSV if it should be bodyweight-capable.
+ * Các dòng danh mục có nhãn dụng cụ đáng ngờ (chất lượng dữ liệu, MR1 2026-11-12). Khoá theo catalogId và gắn với
+ * tên tiếng Anh của dòng (id nay trỏ sang bài khác thì không được miễn). `alsoDoableWith` được THÊM vào danh sách "bất kỳ" của
+ * chính dòng đó. Giữ bảng này nhỏ - cách sửa thật là file CSV danh mục; khi một dòng đã sửa thì xoá mục của nó.
+ * KHÔNG override dù trông gán nhãn sai: EX00079 Walking Lunge (`dumbbell`, trong khi Forward/Reverse Lunge là
+ * `bodyweight`) - review yêu cầu để dòng danh mục quyết định; sửa CSV nếu nó nên làm được bằng bodyweight.
  */
 export const CATALOG_EQUIPMENT_OVERRIDES: Record<string, { nameEn: string; alsoDoableWith: string[]; reason: string }> = {
   EX00099: { nameEn: "Standing Calf Raise", alsoDoableWith: ["bodyweight"], reason: "Catalog lists `machine` only; a single/double-leg calf raise from a stair edge is the standard no-equipment variant." },
@@ -61,12 +60,12 @@ function effectiveEquipment(ex: CatalogExercise): string[] {
   return o && o.nameEn === ex.nameEn ? [...ex.equipment, ...o.alsoDoableWith] : ex.equipment;
 }
 
-/** A fact constrains the answer unless it was explicitly NEGATED or is UNKNOWN (absent status = ASSERTED; HYPOTHETICAL applies). */
+/** Một dữ kiện ràng buộc câu trả lời trừ khi nó bị PHỦ ĐỊNH tường minh hoặc là UNKNOWN (không có status = ASSERTED; HYPOTHETICAL vẫn áp dụng). */
 function active<T extends { status?: string }>(f: T | undefined): T | undefined {
   return f && f.status !== "NEGATED" && f.status !== "UNKNOWN" ? f : undefined;
 }
 
-/** Judges ONE catalog row against the stated constraints. */
+/** Phán MỘT dòng danh mục so với các ràng buộc đã nêu. */
 export function assessExercise(ex: CatalogExercise, facts: TurnFacts): ExerciseAssessment {
   const fact = active(facts.equipment as { value: string[]; status?: string; scope?: string; excluded?: string[] } | undefined);
   const eq = fact?.value;

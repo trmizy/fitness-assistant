@@ -8,16 +8,16 @@ import { detectContentType } from '../services/partner-upload.rules';
 
 /**
  * GYM_MANAGEMENT master spec, Phase 5 — "Ảnh minh chứng không bao giờ hiển thị công khai."
- * Mirrors user-service's PT-application upload pattern (local-disk multer, disabled on
- * Lambda — see runtime.util.ts) but with NO public express.static mount: every read goes
- * through `serve` below, which checks the requester actually has a legitimate reason to see
- * this exact file, unlike profile photos (public by nature) or PT-application documents
- * (served via a separate signed-preview mechanism this feature doesn't need — a complaint's
- * photos are only ever looked at by two people: the reporter and admin staff).
+ * Theo mẫu upload PT-application của user-service (multer ghi đĩa cục bộ, tắt trên Lambda — xem runtime.util.ts) nhưng
+ * KHÔNG có
+ * mount express.static công khai: mọi lượt đọc đều đi qua `serve` bên dưới, nơi kiểm người yêu cầu có lý do chính đáng
+ * để xem đúng tệp
+ * này. Ảnh khiếu nại chỉ có hai nhóm người xem (người báo cáo và admin) nên không cần cơ chế preview ký riêng như giấy
+ * tờ PT-application.
  *
- * Token format: `<uploaderUserId>-<timestamp>-<random><ext>` — the uploader prefix is what
- * makes the ownership check in `serve` possible without a database round-trip for the
- * reporter's own case; admin's case does need one (see `serve`'s doc comment).
+ * Dạng token: `<uploaderUserId>-<timestamp>-<random><ext>` — tiền tố userId của người tải giúp `serve` kiểm quyền sở
+ * hữu mà không phải
+ * truy vấn DB cho ảnh của chính người báo cáo; trường hợp admin thì cần một truy vấn (xem doc của `serve`).
  */
 const UPLOAD_DIR = 'uploads/complaint-photos/';
 
@@ -45,8 +45,10 @@ const upload = isLambdaRuntime()
     });
 
 /**
- * N13E-09 (14/11/2026): the multer filter above only trusts the file NAME and the declared mimetype, so HTML bytes named x.jpg were stored. The real first bytes decide
- * (same sniffing as the partner uploads: partner-upload.rules.ts detectContentType): they must be a JPEG, PNG or WEBP, and agree with the extension.
+ * N13E-09 (14/11/2026): bộ lọc multer ở trên chỉ tin TÊN tệp và mimetype khai báo, nên byte HTML đặt tên x.jpg từng
+ * được lưu. Nay các byte đầu thật quyết định
+ * (cùng cách nhận dạng như upload của partner: detectContentType trong partner-upload.rules.ts): phải là JPEG, PNG hoặc
+ * WEBP và khớp với đuôi tệp.
  */
 function realImageMatchesExtension(filePath: string, originalName: string): boolean {
   let head = Buffer.alloc(0);
@@ -94,7 +96,7 @@ export const complaintPhotoController = {
       try {
         fs.unlinkSync(req.file.path);
       } catch {
-        /* the unreferenced file is harmless: nothing points at it */
+        /* tệp không được tham chiếu thì vô hại: không có gì trỏ tới nó */
       }
       res.status(400).json({ success: false, error: { code: 'INVALID_IMAGE_CONTENT', message: 'Tệp không phải ảnh JPG, PNG hoặc WEBP hợp lệ' } });
       return;
@@ -103,12 +105,11 @@ export const complaintPhotoController = {
   },
 
   /**
-   * Two ways to be allowed to see a given token: (1) it's your OWN upload (the filename's
-   * userId prefix matches yours — works even before the complaint is submitted, since the
-   * uploader legitimately owns what they just uploaded), or (2) you're ADMIN and the token
-   * is actually attached to a submitted complaint (blocks an admin from browsing arbitrary
-   * not-yet-submitted uploads by guessing tokens — defense in depth on top of the token
-   * itself already being unguessable).
+   * Hai cách được phép xem một token: (1) đó là upload của CHÍNH bạn (tiền tố userId trong tên tệp khớp userId của bạn
+   * — dùng được cả trước khi nộp khiếu nại,
+   * vì người tải hợp lệ sở hữu thứ họ vừa tải), hoặc (2) bạn là ADMIN và token đã được đính vào một khiếu nại đã nộp
+   * (chặn admin lục các upload chưa nộp
+   * bằng cách đoán token — phòng thủ nhiều lớp, bên cạnh việc token vốn khó đoán).
    */
   async serve(req: Request, res: Response) {
     const token = req.params.token;

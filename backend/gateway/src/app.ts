@@ -10,16 +10,15 @@ import { emailLinkOrigin, isAllowedOrigin } from "./utils/corsOrigins";
 import { storageProxies } from "./routes/storage.proxy";
 import { validateInternalSecret } from "./utils/internal-secret";
 
+// Cấu hình Express của API gateway: gắn header danh tính, rate limit, rồi chuyển request sang các service phía sau.
 const app = express();
 
-// Security review 2026-09-03 (C5) — without this, express-rate-limit's default keyGenerator
-// (req.ip) resolves to whatever TCP peer dialed us directly: cloudflared in dev, the "web"
-// nginx container in prod (see docker-compose.prod.yml) — never the real client. Every real
-// user then collapses onto that one proxy IP, so the flat global budget (100 req/min) is
-// exhausted by aggregate traffic instead of per-caller, DoS-ing everyone at once. `1` trusts
-// exactly one hop of X-Forwarded-For (the immediate proxy in front of us), matching the
-// single-hop topology both deployments actually use — not `true` (trust every hop, spoofable
-// by the client itself supplying its own X-Forwarded-For).
+// Phải có dòng này để req.ip là IP thật của client. Nếu không, keyGenerator mặc định của
+// express-rate-limit lấy IP của peer TCP nối thẳng vào gateway (cloudflared ở dev, nginx "web"
+// ở prod), nên mọi user dồn vào một IP proxy và hạn mức chung 100 req/phút bị dùng hết bởi
+// tổng lưu lượng, làm nghẽn tất cả cùng lúc. Giá trị `1` = chỉ tin đúng một hop X-Forwarded-For
+// (proxy ngay trước gateway), khớp topology một hop của cả hai môi trường. Không dùng `true`
+// vì khi đó client tự gửi X-Forwarded-For giả được.
 app.set("trust proxy", 1);
 
 // Tệp riêng tư (MinIO, CHỈ môi trường dev) đi qua cùng cửa với API — xem routes/storage.proxy.ts. Đặt
@@ -42,20 +41,17 @@ app.use(
       }
     },
     credentials: true,
-    // C1-10: paged admin lists report their totals in these headers; browsers can only read them if exposed.
-    // Idempotent-Replay: the dispute-case / late-open routes mark a replayed idempotent answer with it; the UI reads it.
+    // Các danh sách admin có phân trang trả tổng số qua các header này; trình duyệt chỉ đọc được nếu expose.
+    // Idempotent-Replay: route dispute-case / late-open gắn header này khi trả lại kết quả của request idempotent đã xử lý, UI đọc nó.
     exposedHeaders: ["X-Total-Count", "X-Page", "X-Limit", "Idempotent-Replay"],
   }),
 );
-// Identity headers are gateway-authority ONLY. Strip any client-supplied x-user-*/x-gateway-secret
-// on every incoming request so a caller can never inject their own identity/role — authMiddleware
-// sets x-user-* from the verified JWT. We also stamp a shared x-gateway-secret so downstream
-// services can prove a request actually came through the gateway (defense in depth even if an
-// internal port is exposed). Closing the internal ports entirely remains a deployment requirement.
-// Security review 2026-09-03 (M6) — validateInternalSecret already existed (tested in
-// gateway.secret.test.ts) but was never actually called anywhere, so this fell back to the
-// public, in-source-control default in production too if the env var was ever unset. Calling
-// it here makes that fail loudly at boot instead of silently trusting a known string.
+// Header danh tính chỉ do gateway đặt. Mọi x-user-* / x-gateway-secret client gửi lên đều bị xoá
+// ở mỗi request để không ai tự khai danh tính/role; authMiddleware mới là nơi đặt x-user-* từ JWT
+// đã xác thực. Gateway cũng đóng dấu x-gateway-secret để service phía sau biết request đã đi qua
+// gateway (thêm một lớp phòng thủ phòng khi lộ port nội bộ; đóng hẳn port nội bộ vẫn là yêu cầu khi triển khai).
+// validateInternalSecret phải được gọi ở đây: trước đây hàm có nhưng không ai gọi, nên nếu quên đặt
+// biến môi trường thì production vẫn dùng secret mặc định nằm trong source. Gọi lúc khởi động để lỗi to ngay.
 validateInternalSecret(process.env.INTERNAL_SERVICE_SECRET, process.env.NODE_ENV);
 const GATEWAY_SECRET =
   process.env.INTERNAL_SERVICE_SECRET || "dev_internal_service_secret_change_in_production";
@@ -65,52 +61,40 @@ app.use((req: Request, _res: Response, next: NextFunction) => {
   delete req.headers["x-user-role"];
   delete req.headers["x-gateway-secret"];
   req.headers["x-gateway-secret"] = GATEWAY_SECRET;
-  // Client IP for downstream audit trails (user-service: PT terms acceptance, audit_logs). Computed HERE with this gateway's own
-  // `trust proxy` setting (req.ip = the entry the one trusted front proxy saw, else the socket peer), never copied from the client:
-  // any client-supplied x-client-ip is dropped first, and X-Forwarded-For (which http-proxy forwards unchanged) is no longer the only source.
+  // IP client cho audit trail ở service phía sau (user-service: chấp nhận điều khoản PT, audit_logs). Tính ở đây theo
+  // `trust proxy` của gateway (req.ip = địa chỉ proxy tin cậy nhìn thấy, không có thì là peer socket), không lấy từ client:
+  // x-client-ip do client gửi bị xoá trước, và X-Forwarded-For (http-proxy chuyển tiếp nguyên vẹn) không còn là nguồn duy nhất.
   delete req.headers["x-client-ip"];
   if (req.ip) req.headers["x-client-ip"] = req.ip;
   next();
 });
 
-// Whatever host:port the caller actually dialed to reach US, right now — the LAN IP on the
-// same WiFi, `10.0.2.2` from inside an emulator, or a Cloudflare quick-tunnel's ever-changing
-// `https://xxxx.trycloudflare.com` (see Khoi-dong-Tunnel.bat). A payment gateway's own
-// return-URL has to be reachable by whichever browser the payer ends up completing checkout
-// in, and that browser only ever knows to come back through the SAME door it went out —
-// hardcoding one value in `.env` (what this used to do) works for exactly one of those at a
-// time. Read directly from the header rather than the now-trust-proxy-aware `req.protocol`
-// (C5 added `app.set('trust proxy', 1)` above, for the rate limiter's `req.ip` — it also makes
-// `req.protocol` forwarding-aware, but this predates that and there's no reason to churn a
-// working block to use it) — cloudflared terminates TLS and forwards plain HTTP internally,
-// so the real scheme only ever comes from X-Forwarded-Proto either way.
-// Consumed by ai-service/gym-service/user-service's own `detectPlatform`-adjacent checkout
-// controllers, same forwarding pattern as x-gateway-secret above.
+// x-public-base-url = host:port mà người gọi thực sự dùng để vào gateway lúc này: IP LAN cùng WiFi,
+// `10.0.2.2` từ emulator, hoặc URL quick-tunnel Cloudflare đổi liên tục (`https://xxxx.trycloudflare.com`).
+// URL quay về của cổng thanh toán phải mở được trên trình duyệt người trả tiền, và trình duyệt đó
+// chỉ quay lại đúng cổng đã đi ra. Hardcode một giá trị trong `.env` (cách cũ) chỉ đúng cho một
+// trường hợp. Scheme đọc thẳng từ header thay vì `req.protocol`; cloudflared tắt TLS rồi chuyển
+// HTTP thường vào trong nên scheme thật chỉ có ở X-Forwarded-Proto.
+// Được các controller checkout của ai-service/gym-service/user-service dùng, cùng kiểu chuyển tiếp như x-gateway-secret ở trên.
 app.use((req: Request, _res: Response, next: NextFunction) => {
   const forwardedProto = req.headers["x-forwarded-proto"];
   const proto = (Array.isArray(forwardedProto) ? forwardedProto[0] : forwardedProto)?.split(",")[0]?.trim() || req.protocol;
-  // BUG FIX (2026-09-06): req.get("host") alone reflects whatever Host header the request
-  // arrived here WITH — correct only when the client reached this gateway directly. Every
-  // proxy hop in front of it (the Vite dev-server's own /api proxy locally, an ALB/CloudFront
-  // in front of it in a real deployment) rewrites Host to ITS OWN upstream target before
-  // forwarding, so req.get("host") silently returns that internal address instead of the
-  // one the payer's actual browser is on. Reproduced directly: a real ZaloPay payment through
-  // the local web dev server redirected back to the literal Docker-internal
-  // "api-gateway:3000", which no browser can ever resolve — money moved, contract stuck
-  // PENDING_PAYMENT forever, discovered live during a demo. x-forwarded-proto (above) already
-  // gets this right by checking the forwarded header first; host never did. Same fix, same
-  // pattern — matched on the frontend side by an explicit X-Forwarded-Host set in
-  // vite.config.ts's proxy `configure` hooks, since node-http-proxy's own `xfwd` option (also
-  // in that file) forwards -for/-port/-proto but never -host.
+  // Chỉ dùng req.get("host") là sai khi có proxy ở giữa (proxy /api của Vite dev, ALB/CloudFront khi
+  // triển khai): các proxy này ghi đè Host thành địa chỉ upstream nội bộ, nên sẽ ra địa chỉ nội bộ
+  // thay vì địa chỉ trình duyệt người trả tiền đang dùng. Lỗi đã gặp thật: thanh toán ZaloPay qua
+  // web dev server bị redirect về "api-gateway:3000" (địa chỉ Docker nội bộ, trình duyệt không mở
+  // được), tiền đã trừ nhưng hợp đồng kẹt PENDING_PAYMENT. Vì vậy ưu tiên X-Forwarded-Host như đã
+  // làm với x-forwarded-proto. Phía frontend, vite.config.ts đặt X-Forwarded-Host tường minh
+  // trong proxy `configure`, vì `xfwd` của node-http-proxy chuyển -for/-port/-proto nhưng không chuyển -host.
   const forwardedHost = req.headers["x-forwarded-host"];
   const host = (Array.isArray(forwardedHost) ? forwardedHost[0] : forwardedHost)?.split(",")[0]?.trim() || req.get("host");
-  delete req.headers["x-public-base-url"]; // never trust a client-supplied value, same rule as x-user-*
+  delete req.headers["x-public-base-url"]; // không tin giá trị client gửi, cùng nguyên tắc với x-user-*
   if (host) req.headers["x-public-base-url"] = `${proto}://${host}`;
 
-  // Emailed links (password reset, partner invites) must NOT be built from x-public-base-url above:
-  // its host comes from X-Forwarded-Host, which any caller can forge. They use this instead — the
-  // browser's Origin, set only when it passes the CORS trust policy (utils/corsOrigins.ts), with
-  // any client-sent copy stripped first. Absent for native app requests (no Origin).
+  // Link gửi trong email (đặt lại mật khẩu, lời mời đối tác) KHÔNG được dựng từ x-public-base-url ở trên
+  // vì host của nó lấy từ X-Forwarded-Host mà ai cũng giả được. Thay vào đó dùng Origin của trình duyệt,
+  // chỉ được đặt khi Origin qua chính sách tin cậy CORS (utils/corsOrigins.ts); bản client tự gửi bị xoá trước.
+  // Request từ app native không có Origin nên header này vắng mặt.
   delete req.headers["x-trusted-web-origin"];
   // Host GỐC (không phải X-Forwarded-Host) — chỉ dùng cho dự phòng IP LAN của app Android.
   const trustedOrigin = emailLinkOrigin(req.get("origin") || undefined, req.headers.host);
@@ -118,11 +102,12 @@ app.use((req: Request, _res: Response, next: NextFunction) => {
   next();
 });
 
+// Hai bucket riêng: API thường (mặc định 100 req/phút) và đọc ảnh công khai (mặc định 1000 req/phút), xem rateLimit.middleware.ts.
 app.use(rateLimiter);
 app.use(mediaRateLimiter);
 app.use(metricsMiddleware());
 
-// Request logging
+// Ghi log request (path đã lọc phần nhạy cảm bằng sanitizeUrlForLog)
 app.use((req: Request, _res: Response, next: NextFunction) => {
   logger.info({
     method: req.method,
@@ -147,11 +132,12 @@ app.get("/metrics", async (_req, res) => {
   res.end(await register.metrics());
 });
 
+// Khi tài khoản bị khoá thì ngắt các socket đang mở của user đó
 app.use(disconnectSocketsOfLockedUser);
 app.use("/", translateRoutes);
 app.use("/", proxyRoutes);
 
-// 404 handler
+// Không route nào khớp
 app.use((_req, res) => {
   res.status(404).json({
     success: false,
@@ -159,7 +145,7 @@ app.use((_req, res) => {
   });
 });
 
-// Global error handler
+// Xử lý lỗi chung; production che message thật để không lộ chi tiết nội bộ
 app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
   logger.error({ error: err.message, stack: err.stack, path: sanitizeUrlForLog(req.path) });
   res.status(err.statusCode || 500).json({

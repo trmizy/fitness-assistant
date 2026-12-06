@@ -5,15 +5,14 @@ import { useFocusEffect } from "expo-router";
 import { toDateInputValue } from "../utils/date";
 
 /**
- * "Now", re-read every time the screen comes back into view, the app returns to the foreground,
- * or midnight passes.
+ * "Bây giờ", được đọc lại mỗi khi màn hình hiện lại, app quay về foreground, hoặc qua nửa đêm.
  *
- * A tab screen stays mounted for as long as the app's process lives — often days. Reading the
- * date once at mount (`useMemo(() => new Date(), [])`) left Trang chủ showing yesterday's
- * calories under "hôm nay" after midnight until the app was killed (real phone, 8/10).
+ * Màn của một tab giữ mount suốt vòng đời process của app, thường nhiều ngày. Đọc ngày một lần lúc mount
+ * (`useMemo(() => new Date(), [])`) khiến Trang chủ hiện lượng calo của hôm qua dưới nhãn "hôm nay" sau nửa
+ * đêm cho tới khi app bị tắt (máy thật, 8/10).
  *
- * `dayKey` (local YYYY-MM-DD) only changes when the calendar day does, so it is the thing to key
- * memos and queries on; `now` is for what depends on the hour (a greeting).
+ * `dayKey` (YYYY-MM-DD theo giờ máy) chỉ đổi khi sang ngày mới, nên dùng nó làm key cho memo và query;
+ * `now` dùng cho thứ phụ thuộc giờ (lời chào).
  */
 export function useCalendarDay(): { now: Date; dayKey: string } {
   const [now, setNow] = useState(() => new Date());
@@ -27,9 +26,9 @@ export function useCalendarDay(): { now: Date; dayKey: string } {
     return () => sub.remove();
   }, [sync]);
 
-  // Neither of those fires for someone who is simply looking at the screen when the clock passes
-  // 00:00 (real phone, 9/10: the calories stayed on yesterday until the tab was left and
-  // reopened), so the day also rolls over on its own, one second into the next one.
+  // Hai cơ chế trên đều không chạy với người chỉ đang nhìn màn hình đúng lúc đồng hồ qua 00:00 (máy thật,
+  // 9/10: calo vẫn là của hôm qua cho tới khi rời tab rồi mở lại), nên ngày cũng tự chuyển, một giây
+  // sau khi sang ngày mới.
   const dayKey = toDateInputValue(now);
   useEffect(() => {
     const today = new Date();

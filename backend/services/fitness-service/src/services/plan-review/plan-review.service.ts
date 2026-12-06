@@ -24,14 +24,14 @@ import {
 } from "./plan-review.types";
 
 /**
- * Workout Plan Review & Approval — client submits their CURRENT WorkoutProgram to a PT; the PT approves / requests changes /
- * rejects. Fitness-service owns the program, so the review lives here: one DB, one transaction per state change — no cross-DB
- * transaction is assumed anywhere (ai-service's WorkoutPlan is provenance only, never written).
+ * Workout Plan Review & Approval — client gửi WorkoutProgram HIỆN TẠI cho một PT; PT duyệt / yêu cầu sửa /
+ * từ chối. Fitness-service sở hữu program nên review nằm ở đây: một DB, một transaction cho mỗi lần đổi trạng thái —
+ * không nơi nào giả định có transaction xuyên DB (WorkoutPlan của ai-service chỉ là nguồn gốc, không bao giờ bị ghi).
  *
- * Security stance: the caller's identity is ONLY ever taken from the verified session (never from the body); the PT↔client
- * relationship is re-derived from user-service's authoritative ACTIVE contracts on every submit / view / decide and FAILS
- * CLOSED (an unreadable roster is a 503, never "allowed" and never "revoked"); a request that is not yours is a 404, not a 403
- * (no IDOR enumeration); health/body data is never part of the snapshot.
+ * Lập trường bảo mật: danh tính người gọi CHỈ lấy từ session đã xác thực (không bao giờ từ body); quan hệ PT↔client
+ * được suy lại từ hợp đồng ACTIVE chuẩn của user-service ở mỗi lần submit / xem / quyết định và FAIL CLOSED
+ * (roster không đọc được là 503, không bao giờ là "cho phép" hay "đã thu hồi"); request không phải của bạn trả 404, không phải 403
+ * (không cho dò IDOR); dữ liệu sức khỏe/cơ thể không bao giờ nằm trong snapshot.
  */
 
 export interface PlanReviewError {
@@ -45,26 +45,26 @@ function fail(status: number, code: string, message: string): never {
 
 export interface PlanReviewDeps {
   repo: PlanReviewRepository;
-  /** The client's current ACTIVE program, or null. */
+  /** Program ACTIVE hiện tại của client, hoặc null. */
   loadCurrentProgram(clientUserId: string): Promise<ProgramSnapshotSource | null>;
-  /** STRICT: authoritative ACTIVE client ids of this PT. MUST throw on any failure (never return [] for an outage). */
+  /** STRICT: danh sách id client ACTIVE chuẩn của PT. PHẢI throw khi bất kỳ lỗi nào (không bao giờ trả [] cho một sự cố). */
   fetchActiveClientIds(ptUserId: string): Promise<string[]>;
   /**
-   * At-least-once delivery: MUST throw on failure (the event then stays pending and is retried) and MUST be idempotent on
-   * `dedupeKey` (a retry / crash between delivery and marking must not notify twice). null => no channel wired (events stay pending).
-   */
+     * Giao hàng at-least-once: PHẢI throw khi lỗi (sự kiện khi đó còn pending và được thử lại) và PHẢI idempotent theo
+     * `dedupeKey` (retry / crash giữa lúc giao và lúc đánh dấu không được thông báo hai lần). null => chưa nối kênh nào (sự kiện còn pending).
+     */
   notify: ((n: PlanReviewNotification) => Promise<void>) | null;
   now(): Date;
 }
 
-/** Generic by construction: fixed sentences only — never plan contents, notes, or any body/health data. */
+/** Mang tính chung theo thiết kế: chỉ câu cố định — không bao giờ nội dung plan, ghi chú hay dữ liệu cơ thể/sức khỏe. */
 export interface PlanReviewNotification {
   userId: string;
   text: string;
-  /** REQUESTED => addressed to the PT; DECIDED => addressed to the client. */
+  /** REQUESTED => gửi tới PT; DECIDED => gửi tới client. */
   kind: "REQUESTED" | "DECIDED";
   requestId: string;
-  /** Stable per outbox event: user-service stores one notification per key. */
+  /** Ổn định theo từng sự kiện outbox: user-service lưu một thông báo cho mỗi key. */
   dedupeKey: string;
   link: string;
 }
@@ -95,7 +95,7 @@ export function createPlanReviewService(deps: PlanReviewDeps) {
     }
   }
 
-  /** Runs a state change as SYSTEM, ignoring a lost race (someone else already moved it, which is fine). */
+  /** Chạy một thay đổi trạng thái dưới danh nghĩa SYSTEM, bỏ qua việc thua race (người khác đã chuyển nó rồi, không sao). */
   async function systemTransition(req: PlanReviewRecord, action: PlanReviewAction, note: string | null, notifyUserId: string | null) {
     const t = resolveTransition(req.status, action, "SYSTEM");
     return deps.repo.transition({
@@ -116,7 +116,7 @@ export function createPlanReviewService(deps: PlanReviewDeps) {
     });
   }
 
-  /** PT-side access: 404 for someone else's request; revalidated ACTIVE contract; revokes an open request if the contract ended. */
+  /** Truy cập phía PT: 404 với request của người khác; kiểm lại hợp đồng ACTIVE; thu hồi request đang mở nếu hợp đồng đã kết thúc. */
   async function authorizePt(requestId: string, actor: Actor): Promise<PlanReviewRecord> {
     const req = await deps.repo.findById(requestId);
     if (!req || req.ptUserId !== actor.id) fail(404, "NOT_FOUND", "Không tìm thấy yêu cầu duyệt kế hoạch");
@@ -137,14 +137,14 @@ export function createPlanReviewService(deps: PlanReviewDeps) {
     return { hash: hashSnapshot(buildProgramSnapshot(program)), version: program.version };
   }
 
-  /** The plan as it is NOW (monotonic version + content hash), or null when `subjectId` is no longer the client's current plan. */
+  /** Plan như HIỆN TẠI (phiên bản đơn điệu + hash nội dung), hoặc null khi `subjectId` không còn là plan hiện tại của client. */
   async function currentFor(clientUserId: string, subjectId: string): Promise<CurrentFingerprint | null> {
     const program = await deps.loadCurrentProgram(clientUserId);
     if (!program || program.id !== subjectId) return null;
     return fingerprintOf(program);
   }
 
-  /** For a request that was JUST read/written (so by definition it is what it is): used where no live comparison is wanted. */
+  /** Cho request VỪA được đọc/ghi (nên theo định nghĩa nó là như nó đang là): dùng ở nơi không cần so sánh trực tiếp. */
   const selfFingerprint = (req: PlanReviewRecord): CurrentFingerprint => ({ hash: req.contentHash, version: req.subjectVersion });
 
   function toView(req: PlanReviewRecord, current: CurrentFingerprint | null, opts: { includeSnapshot: boolean }) {
@@ -154,7 +154,7 @@ export function createPlanReviewService(deps: PlanReviewDeps) {
       ...rest,
       ...(opts.includeSnapshot ? { snapshot } : {}),
       effectiveState: effective,
-      // F: "revision mismatch warning" — the plan changed after this request was submitted (version OR content).
+      // F: "cảnh báo lệch phiên bản" — plan đã đổi sau khi request được gửi (phiên bản HOẶC nội dung).
       isOutdated: !fingerprintMatches(req, current),
       legacyPtReviewStatus: toLegacyPtReviewStatus(req.status),
     };
@@ -170,7 +170,7 @@ export function createPlanReviewService(deps: PlanReviewDeps) {
     const req = await authorizePt(id, actor);
     const note = cleanNote(input.note, action !== "APPROVE");
 
-    // Idempotent replay: the same PT repeating the same decision (retry / double click) is not an error.
+    // Phát lại idempotent: cùng PT lặp lại cùng quyết định (retry / bấm đúp) không phải lỗi.
     if (req.status === TRANSITIONS[action].to) {
       return { request: toView(req, await currentFor(req.clientUserId, req.subjectId), { includeSnapshot: true }), replayed: true };
     }
@@ -182,9 +182,9 @@ export function createPlanReviewService(deps: PlanReviewDeps) {
       fail(409, "CONCURRENT_MODIFICATION", "Yêu cầu vừa được cập nhật, hãy tải lại");
     }
 
-    // The client may have edited the plan after submitting: a decision on content that is no longer the plan must not stand.
-    // Fast pre-check (nice error + clean supersede). It is NOT the guarantee — the repository re-checks the version under a row
-    // lock in the same transaction as the status change (subjectGuard below), which closes the check-then-act window.
+    // Client có thể đã sửa plan sau khi gửi: một quyết định trên nội dung không còn là plan thì không được tồn tại.
+    // Kiểm tra nhanh trước (báo lỗi dễ hiểu + supersede gọn). Đây KHÔNG phải bảo đảm — repository kiểm lại phiên bản dưới khóa dòng
+    // trong cùng transaction với việc đổi trạng thái (subjectGuard bên dưới), đóng cửa sổ check-rồi-làm.
     const current = await currentFor(req.clientUserId, req.subjectId);
     const supersedeAsOutdated = async (): Promise<never> => {
       await systemTransition(req, "SUPERSEDE", "Kế hoạch đã thay đổi sau khi gửi", req.ptUserId);
@@ -214,7 +214,7 @@ export function createPlanReviewService(deps: PlanReviewDeps) {
         },
       });
     } catch (err) {
-      // The plan moved between the pre-check and the commit: the atomic guard refused the decision and wrote nothing.
+      // Plan đã đổi giữa lúc kiểm tra trước và lúc commit: guard nguyên tử từ chối quyết định và không ghi gì.
       if (err instanceof PlanReviewSubjectChanged) return supersedeAsOutdated();
       throw err;
     }
@@ -227,7 +227,7 @@ export function createPlanReviewService(deps: PlanReviewDeps) {
   }
 
   function resolveTransitionOrFail(from: PlanReviewStatusValue, action: PlanReviewAction, role: PlanReviewActorRole, req: PlanReviewRecord) {
-    // Replays of an already-applied decision are handled by the caller; a terminal (or otherwise illegal) state is a 409.
+    // Việc phát lại một quyết định đã áp dụng do caller xử lý; trạng thái cuối (hoặc bất hợp lệ khác) là 409.
     try {
       return resolveTransition(from, action, role);
     } catch {
@@ -236,7 +236,7 @@ export function createPlanReviewService(deps: PlanReviewDeps) {
   }
 
   return {
-    /** Client submits their CURRENT program to a PT with whom they hold an ACTIVE contract. */
+    /** Client gửi program HIỆN TẠI cho một PT mà họ có hợp đồng ACTIVE. */
     async submit(
       actor: Actor,
       input: { ptUserId: string; programId?: string; expectedVersion?: number; expectedContentHash?: string; idempotencyKey?: string; clientNote?: string | null },
@@ -300,10 +300,10 @@ export function createPlanReviewService(deps: PlanReviewDeps) {
           if (open.ptUserId !== input.ptUserId) {
             fail(409, "OPEN_REQUEST_WITH_OTHER_PT", "Bạn đang có yêu cầu chờ duyệt với PT khác. Hãy huỷ yêu cầu đó trước.");
           }
-          // Replay only if it is the SAME plan state (version AND content). A -> B -> A has the same hash but a newer version:
-          // that is a new submission (the older request is superseded below), never a silent reuse of the old one.
+          // Chỉ phát lại nếu là CÙNG trạng thái plan (phiên bản VÀ nội dung). A -> B -> A có cùng hash nhưng phiên bản mới hơn:
+          // đó là một lần gửi mới (request cũ bị supersede bên dưới), không bao giờ lặng lẽ tái dùng cái cũ.
           if (fingerprintMatches(open, fp)) return { request: toView(open, fp, { includeSnapshot: true }), replayed: true };
-          // Same PT, edited plan: the older request is superseded in the same transaction as the new one is created.
+          // Cùng PT, plan đã sửa: request cũ bị supersede trong cùng transaction với việc tạo request mới.
           const created = await deps.repo.createSubmission({
             data,
             submittedEvent,
@@ -332,7 +332,7 @@ export function createPlanReviewService(deps: PlanReviewDeps) {
         return await attempt();
       } catch (err) {
         if (err instanceof PlanReviewUniqueViolation) {
-          // Lost a race with a concurrent submit (double click / two devices). Re-read; the winner decides what is correct.
+          // Thua race với một lần submit đồng thời (bấm đúp / hai thiết bị). Đọc lại; bên thắng quyết định cái nào đúng.
           if (err.target === "IDEMPOTENCY_KEY" && input.idempotencyKey) {
             const prior = await deps.repo.findByIdempotencyKey(actor.id, input.idempotencyKey);
             if (prior && prior.ptUserId === input.ptUserId) return { request: toView(prior, selfFingerprint(prior), { includeSnapshot: true }), replayed: true };
@@ -347,7 +347,7 @@ export function createPlanReviewService(deps: PlanReviewDeps) {
       }
     },
 
-    /** Client: my requests (newest first). No snapshot in lists. */
+    /** Client: các request của tôi (mới nhất trước). Danh sách không kèm snapshot. */
     async listMine(actor: Actor, opts: { subjectId?: string } = {}) {
       const rows = await deps.repo.listByClient(actor.id, opts);
       const program = await deps.loadCurrentProgram(actor.id);
@@ -355,7 +355,7 @@ export function createPlanReviewService(deps: PlanReviewDeps) {
       return rows.map((r) => toView(r, program && program.id === r.subjectId ? fp : null, { includeSnapshot: false }));
     },
 
-    /** PT inbox. Rows from clients whose contract is no longer ACTIVE are hidden (and their open requests revoked). */
+    /** Hộp thư PT. Dòng từ client có hợp đồng không còn ACTIVE bị ẩn (và request đang mở của họ bị thu hồi). */
     async listInbox(actor: Actor, opts: { statuses?: readonly PlanReviewStatusValue[] } = {}) {
       if (actor.role !== "PT") fail(403, "ROLE_NOT_ALLOWED", "Chỉ PT mới có hộp thư duyệt kế hoạch");
       const clients = new Set(await roster(actor.id));
@@ -373,7 +373,7 @@ export function createPlanReviewService(deps: PlanReviewDeps) {
       return toView(req, await currentFor(req.clientUserId, req.subjectId), { includeSnapshot: true });
     },
 
-    /** PT opens a PENDING request → IN_REVIEW. Idempotent when already IN_REVIEW. */
+    /** PT mở một request PENDING → IN_REVIEW. Idempotent khi đã IN_REVIEW. */
     async start(actor: Actor, id: string) {
       if (actor.role !== "PT") fail(403, "ROLE_NOT_ALLOWED", "Chỉ PT mới được mở yêu cầu duyệt");
       const req = await authorizePt(id, actor);
@@ -401,7 +401,7 @@ export function createPlanReviewService(deps: PlanReviewDeps) {
     reject: (actor: Actor, id: string, input: { note?: string | null; expectedRevision?: number; expectedContentHash?: string }) =>
       applyDecision(actor, id, "REJECT", input),
 
-    /** Client cancels their own pending request. Idempotent when already CANCELLED. */
+    /** Client hủy request đang chờ của chính mình. Idempotent khi đã CANCELLED. */
     async cancel(actor: Actor, id: string) {
       const req = authorizeClient(await deps.repo.findById(id), actor);
       if (req.status === "CANCELLED") return { request: toView(req, null, { includeSnapshot: false }), replayed: true };
@@ -424,7 +424,7 @@ export function createPlanReviewService(deps: PlanReviewDeps) {
       return { request: toView(updated, null, { includeSnapshot: false }), replayed: false };
     },
 
-    /** Audit trail. Same access rules as get(): a PT whose contract ended gets 403 and no data. */
+    /** Audit trail. Cùng quy tắc truy cập với get(): PT có hợp đồng đã kết thúc nhận 403 và không có dữ liệu. */
     async events(actor: Actor, id: string) {
       if (actor.role === "PT") await authorizePt(id, actor);
       else authorizeClient(await deps.repo.findById(id), actor);
@@ -432,7 +432,7 @@ export function createPlanReviewService(deps: PlanReviewDeps) {
       return events.map(({ notifyUserId: _n, ...e }) => e);
     },
 
-    /** Counts for badges. Client: own requests + current-plan review state. PT: open inbox size (verified clients only). */
+    /** Số đếm cho badge. Client: request của mình + trạng thái review của plan hiện tại. PT: số request mở trong hộp thư (chỉ client đã xác minh). */
     async summary(actor: Actor) {
       if (actor.role === "PT") {
         const clients = new Set(await roster(actor.id));
@@ -459,7 +459,7 @@ export function createPlanReviewService(deps: PlanReviewDeps) {
       };
     },
 
-    /** Outbox sweeper: at-least-once, idempotent per event (notifiedAt). A no-op until a delivery channel is wired. */
+    /** Outbox sweeper: at-least-once, idempotent theo từng sự kiện (notifiedAt). Không làm gì cho tới khi nối kênh giao. */
     async dispatchPendingNotifications(limit = 50) {
       if (!deps.notify) return { delivered: 0, skipped: 0, wired: false as const };
       const pending = await deps.repo.pendingNotifications(limit);
@@ -467,7 +467,7 @@ export function createPlanReviewService(deps: PlanReviewDeps) {
       for (const ev of pending) {
         if (!ev.notifyUserId) continue;
         try {
-          // Generic text only: never plan contents, notes or body data in a notification.
+          // Chỉ văn bản chung: không bao giờ nội dung plan, ghi chú hay dữ liệu cơ thể trong một thông báo.
           const toPt = PT_BOUND_EVENTS.has(ev.type);
           await deps.notify({
             userId: ev.notifyUserId,
@@ -488,7 +488,7 @@ export function createPlanReviewService(deps: PlanReviewDeps) {
   };
 }
 
-/** Events whose recipient is the PT (new/cancelled/superseded work); every other event is addressed to the client. */
+/** Các sự kiện có người nhận là PT (việc mới/bị hủy/bị supersede); mọi sự kiện khác gửi cho client. */
 const PT_BOUND_EVENTS = new Set(["SUBMITTED", "CANCELLED", "SUPERSEDED"]);
 
 function notificationText(type: string): string {

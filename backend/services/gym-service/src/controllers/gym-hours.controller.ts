@@ -7,8 +7,10 @@ function fail(res: Response, e: any) {
   res.status(e.status || 500).json({ success: false, error: { message: e.message || 'Đã có lỗi xảy ra' } });
 }
 
-/** GYM_BRANCH_FORM_SPEC.md, Phase 2 — Step 3 "Opening Hours". §74: free edit whether the
- * branch is still a draft or already approved — one pair of routes serves both. */
+/**
+ * GYM_BRANCH_FORM_SPEC.md, Phase 2 — Bước 3 "Giờ mở cửa". §74: sửa tự do dù chi nhánh còn là bản nháp hay đã duyệt —
+ * một cặp route phục vụ cả hai.
+ */
 export const gymHoursController = {
   async get(req: Request, res: Response) {
     try {
@@ -36,8 +38,10 @@ export const gymHoursController = {
     }
   },
 
-  /** GYM_BRANCH_FORM_SPEC.md, Phase 6 — admin review workspace. No ownership check — an
-   * admin reviews any gym; getHours itself never depended on one. */
+  /**
+   * GYM_BRANCH_FORM_SPEC.md, Phase 6 — workspace duyệt của admin. Không kiểm quyền sở hữu — admin duyệt mọi gym; bản
+   * thân getHours chưa bao giờ phụ thuộc vào nó.
+   */
   async getForAdmin(req: Request, res: Response) {
     try {
       const hours = await gymHoursService.getHours(req.params.id);

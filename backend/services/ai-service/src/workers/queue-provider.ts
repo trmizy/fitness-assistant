@@ -1,19 +1,13 @@
 /**
- * Enqueues an "ai-tasks" job (workout-plan / nutrition-plan generation) onto
- * whichever backend this deployment actually runs:
+ * Đưa job "ai-tasks" (sinh workout plan / nutrition plan) vào hàng đợi của backend mà deployment đang chạy:
  *
- *   - Default (container/local, docker-compose.dev.yml, docker-compose.prod.yml's
- *     single-EC2 MVP): BullMQ over Redis, unchanged from before this file
- *     existed — `aiQueue` already required REDIS_HOST/REDIS_PORT to be
- *     reachable, and still does.
- *   - QUEUE_PROVIDER=sqs (AWS Lambda deployment — see the AWS deployment
- *     audit, section 7): publishes to the SQS queue named by
- *     AI_TASKS_QUEUE_URL instead. worker-lambda.ts is the consumer side —
- *     see its own header comment for the message shape this produces.
+ *   - Mặc định (container/local, docker-compose.dev.yml, EC2 đơn của docker-compose.prod.yml): BullMQ trên Redis, giữ
+ *     nguyên như trước khi có file này; `aiQueue` vẫn cần REDIS_HOST/REDIS_PORT truy cập được.
+ *   - QUEUE_PROVIDER=sqs (triển khai AWS Lambda, xem audit triển khai AWS mục 7): gửi vào SQS có URL ở
+ *     AI_TASKS_QUEUE_URL. worker-lambda.ts là phía consumer; xem comment đầu file đó về dạng message.
  *
- * This is an additive, backward-compatible seam: nothing changes for any
- * existing deployment unless QUEUE_PROVIDER=sqs is explicitly set, which no
- * current docker-compose/.env file sets.
+ * Đây là điểm nối thêm vào, tương thích ngược: không deployment nào hiện có thay đổi trừ khi đặt tường minh
+ * QUEUE_PROVIDER=sqs (hiện chưa file docker-compose/.env nào đặt).
  */
 import {
   SQSClient,
@@ -25,31 +19,30 @@ import { aiQueue } from "./ai.queue";
 export type AiTaskName = "generate-plan" | "generate-nutrition-plan";
 
 export interface EnqueuedAiTask {
-  /** BullMQ job id, or the SQS MessageId when QUEUE_PROVIDER=sqs. */
+  /** id job BullMQ, hoặc MessageId của SQS khi QUEUE_PROVIDER=sqs. */
   id: string;
 }
 
 let sqsClient: SQSClient | undefined;
 function getSqsClient(): SQSClient {
   if (!sqsClient) {
-    // Region/credentials come from the Lambda execution environment — no
-    // explicit config needed, matching every other AWS-SDK-v3 client used
-    // this way in Lambda.
+    // Region/credentials lấy từ môi trường thực thi của Lambda, không cần cấu hình tường minh, giống mọi client AWS SDK v3 khác
+    // dùng theo cách này trong Lambda.
     sqsClient = new SQSClient({});
   }
   return sqsClient;
 }
 
-// Test seam, same pattern as `bedrockRuntimeDeps.send` in services/bedrock.client.ts — tests
-// replace these with a recorder/stub instead of hitting real SQS or mocking the SDK module.
+// Điểm chèn cho test, cùng kiểu với `bedrockRuntimeDeps.send` trong services/bedrock.client.ts: test thay bằng recorder/stub
+// thay vì gọi SQS thật hay mock module SDK.
 export const sqsDeps = {
   sendMessage: (command: SendMessageCommand) => getSqsClient().send(command),
   getQueueAttributes: (command: GetQueueAttributesCommand) =>
     getSqsClient().send(command),
 };
 
-// Test seam for the BullMQ stats path — lets tests exercise success/failure/timeout without
-// ever touching the real `aiQueue` (which lazily opens a Redis connection on first use).
+// Điểm chèn cho đường lấy số liệu BullMQ: test chạy được các nhánh thành công/lỗi/timeout mà không đụng `aiQueue` thật
+// (nó mở kết nối Redis lười ở lần dùng đầu).
 export const bullmqStatsDeps = {
   getStats: async (): Promise<AiQueueStats> => {
     const [waiting, active, completed, failed, delayed] = await Promise.all([
@@ -63,12 +56,12 @@ export const bullmqStatsDeps = {
   },
 };
 
-/** Seam for the BullMQ publish (tests assert the exact options without a Redis connection). */
+/** Điểm chèn cho việc publish BullMQ (test kiểm tra đúng các option mà không cần kết nối Redis). */
 export const bullmqPublishDeps = {
   add: async (name: string, data: Record<string, unknown>, opts?: { jobId?: string }) => {
-    // BullMQ ignores add() for an id that still exists. A republish of an execution whose previous job is only RETAINED (failed or
-    // completed, kept by the queue's retention) must replace it, otherwise recovery silently does nothing. A waiting/active/delayed
-    // job is left alone (that is the duplicate we want to absorb); the durable worker claim dedupes the rest.
+    // BullMQ bỏ qua add() với id còn tồn tại. Publish lại một execution mà job trước chỉ còn được GIỮ LẠI (failed hoặc completed,
+    // do chính sách retention của queue) thì phải thay thế job đó, nếu không việc khôi phục lặng lẽ không làm gì. Job đang
+    // waiting/active/delayed được để nguyên (đó chính là bản trùng cần hấp thụ); phần còn lại do worker claim bền vững chống trùng.
     if (opts?.jobId) {
       const existing = await aiQueue.getJob(opts.jobId);
       if (existing) {
@@ -80,6 +73,7 @@ export const bullmqPublishDeps = {
   },
 };
 
+// Hàm enqueue chung: chọn SQS hoặc BullMQ theo QUEUE_PROVIDER. Với SQS mà thiếu AI_TASKS_QUEUE_URL thì ném lỗi, không âm thầm bỏ job.
 export async function enqueueAiTask(
   name: AiTaskName,
   data: Record<string, unknown>,
@@ -92,10 +86,8 @@ export async function enqueueAiTask(
         "QUEUE_PROVIDER=sqs but AI_TASKS_QUEUE_URL is not set — cannot enqueue ai-tasks job",
       );
     }
-    // Message shape mirrors exactly what BullMQ's `aiQueue.add(name, data)`
-    // already carried (job.name + job.data) — worker-lambda.ts and
-    // processAiTaskJob/processNutritionPlanJob read `.name`/`.data`
-    // identically regardless of which queue backend produced the job.
+    // Dạng message giống hệt cái `aiQueue.add(name, data)` của BullMQ vốn mang (job.name + job.data): worker-lambda.ts và
+    // processAiTaskJob/processNutritionPlanJob đọc `.name`/`.data` như nhau bất kể backend nào tạo job.
     const result = await sqsDeps.sendMessage(
       new SendMessageCommand({
         QueueUrl: queueUrl,
@@ -108,8 +100,8 @@ export async function enqueueAiTask(
     return { id: result.MessageId };
   }
 
-  // opts.jobId makes the BullMQ add idempotent per execution (same id => no duplicate job). SQS has no equivalent here;
-  // duplicate SQS messages are absorbed by the durable worker claim instead.
+  // opts.jobId làm cho add của BullMQ idempotent theo execution (cùng id => không có job trùng). SQS không có tương đương ở đây;
+  // message SQS trùng được hấp thụ bởi worker claim bền vững.
   const job = await bullmqPublishDeps.add(name, data, opts.jobId ? { jobId: opts.jobId } : undefined);
   return { id: job.id! };
 }
@@ -147,17 +139,14 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
 }
 
 /**
- * Admin dashboard queue counts (GET /admin/ai/overview, /admin/ai/queue).
+ * Số liệu hàng đợi cho dashboard admin (GET /admin/ai/overview, /admin/ai/queue).
  *
- * BUG (found live on AWS DEV, 2026-09-30): the old call site read these 5 counts directly off
- * `aiQueue` (BullMQ) unconditionally, even when QUEUE_PROVIDER=sqs. `aiQueue` lazily connects to
- * Redis (REDIS_HOST default "localhost") on first property access — there is no Redis reachable
- * from the AI HTTP Lambda in the AWS deployment, and ioredis's default retry strategy does not
- * reject quickly, so the connection attempt ran past the Lambda's 30s timeout on every call
- * instead of failing into the existing `.catch(() => null)`. Both endpoints returned 503 to the
- * client every time. Fix: never touch `aiQueue`/BullMQ at all when QUEUE_PROVIDER=sqs — read SQS's
- * own `GetQueueAttributes` instead — and bound whichever path runs with a hard 2s timeout so a
- * slow/unreachable stats source degrades to `null` counts instead of hanging the whole request.
+ * Lỗi từng gặp trên AWS DEV (2026-09-30): chỗ gọi cũ đọc 5 số đếm thẳng từ `aiQueue` (BullMQ) vô điều kiện, kể cả khi
+ * QUEUE_PROVIDER=sqs. `aiQueue` kết nối Redis lười (REDIS_HOST mặc định "localhost") ở lần truy cập thuộc tính đầu tiên;
+ * Lambda HTTP của AI trên AWS không có Redis nào để tới, và chiến lược retry mặc định của ioredis không từ chối nhanh, nên lần
+ * kết nối chạy quá timeout 30 s của Lambda thay vì rơi vào `.catch(() => null)` có sẵn. Cả hai endpoint luôn trả 503. Cách sửa:
+ * khi QUEUE_PROVIDER=sqs thì không bao giờ đụng `aiQueue`/BullMQ, đọc `GetQueueAttributes` của SQS, và giới hạn cả hai đường
+ * bằng timeout cứng 2 s để nguồn số liệu chậm/không tới được chỉ cho ra số đếm `null` chứ không treo cả request.
  */
 export async function getAiQueueStats(): Promise<AiQueueStats> {
   if (process.env.QUEUE_PROVIDER === "sqs") {
@@ -182,9 +171,8 @@ export async function getAiQueueStats(): Promise<AiQueueStats> {
           waiting: num(attrs.ApproximateNumberOfMessages),
           active: num(attrs.ApproximateNumberOfMessagesNotVisible),
           delayed: num(attrs.ApproximateNumberOfMessagesDelayed),
-          // SQS has no equivalent of BullMQ's completed/failed counts (a message is deleted on
-          // success and moved to the DLQ after maxReceiveCount, not counted in place) — report
-          // as explicitly unavailable rather than inventing a number.
+          // SQS không có tương đương completed/failed của BullMQ (message bị xoá khi thành công và chuyển sang DLQ sau maxReceiveCount,
+          // không đếm tại chỗ): báo là không có thay vì bịa ra một con số.
           completed: null,
           failed: null,
         };

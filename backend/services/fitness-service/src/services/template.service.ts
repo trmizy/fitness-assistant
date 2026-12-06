@@ -2,21 +2,18 @@
  * Roadmap P2.6 "Workout template sharing/import"
  * (docs/features/WORKOUT_TEMPLATE_SHARING_IMPACT_ANALYSIS.md).
  *
- * Reuses existing, already-proven infrastructure rather than inventing
- * parallel versions: `workoutService.createManualProgram` for the
- * actual program-creation write path (import), and
- * `isActivePtClientRelationship` for authorization (share) — the exact
- * same primitive `coach.service.ts` already uses, re-checked fresh per
- * call, never cached.
+ * Dùng lại hạ tầng đã được chứng minh thay vì bịa phiên bản song song:
+ * `workoutService.createManualProgram` cho đường ghi tạo program thật (import), và
+ * `isActivePtClientRelationship` cho phân quyền (chia sẻ) — đúng primitive mà
+ * `coach.service.ts` đã dùng, kiểm lại mới ở mỗi lần gọi, không bao giờ cache.
  */
 import { prisma } from "../repositories/prisma";
 import { workoutService } from "./workout.service";
 import { isActivePtClientRelationship } from "../clients/user.client";
 import type { CreateManualProgramDto } from "../models/fitness.models";
 
-/** Indirection point for tests — same pattern coach.service.ts's
- * coachDeps already uses (a plain named-import binding can't be
- * reassigned from a test; this mutable object can). */
+/** Điểm chèn cho test — cùng mẫu với coachDeps của coach.service.ts (binding
+ * import có tên không gán lại được từ test; object có thể sửa này thì được). */
 export const templateServiceDeps = {
   isActivePtClientRelationship,
 };
@@ -28,9 +25,9 @@ export type TemplateDaySnapshot = {
   exercises: Array<{ exerciseId: string; order?: number; sets: number; reps: number; restSeconds: number }>;
 };
 
-/** Either direction of the PT<->client relationship counts — a PT can
- * share a template to their client, and a client can share one of their
- * own programs back to their PT, using the SAME real, active Contract. */
+/** Cả hai chiều của quan hệ PT<->client đều tính — PT chia sẻ template cho client
+ * của mình, và client chia sẻ một program của mình lại cho PT, dùng CÙNG một Contract
+ * thật, đang active. */
 async function hasSharingRelationship(userA: string, userB: string): Promise<boolean> {
   const [aIsPtOfB, bIsPtOfA] = await Promise.all([
     templateServiceDeps.isActivePtClientRelationship(userA, userB),
@@ -40,9 +37,9 @@ async function hasSharingRelationship(userA: string, userB: string): Promise<boo
 }
 
 export const templateService = {
-  /** Snapshots an EXISTING program's structure (ownership-checked) into a
-   * new, detached template. Deliberately strips `notes` and exercise-group
-   * structure — see the impact analysis's privacy audit / scope decisions. */
+  /** Chụp cấu trúc một program CÓ SẴN (đã kiểm quyền sở hữu) thành một template mới,
+     * tách rời. Cố ý bỏ `notes` và cấu trúc nhóm bài tập — xem privacy audit / quyết định
+     * scope của impact analysis. */
   async createTemplateFromProgram(
     userId: string,
     input: { programId: string; name?: string; description?: string },
@@ -106,11 +103,10 @@ export const templateService = {
     });
   },
 
-  /** Imports a template into the CALLER's own account as a real new
-   * WorkoutProgram (+ generated WorkoutSchedule rows), via the exact same
-   * createManualProgram path createAndAssignPlan already relies on. The
-   * caller must be either the template's creator (self-import) or someone
-   * it was explicitly shared with. */
+  /** Import một template vào tài khoản của CHÍNH người gọi thành một WorkoutProgram
+     * mới thật (+ các dòng WorkoutSchedule sinh ra), qua đúng đường createManualProgram mà
+     * createAndAssignPlan đã dựa vào. Người gọi phải là người tạo template (tự import) hoặc
+     * người được chia sẻ tường minh. */
   async importTemplate(
     userId: string,
     templateId: string,

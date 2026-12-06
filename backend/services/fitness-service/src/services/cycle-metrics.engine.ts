@@ -1,3 +1,5 @@
+// Engine tính metrics của một TrainingCycle (adherence, volume, e1RM, thành phần cơ thể, mệt mỏi/hồi phục, chất lượng dữ liệu).
+// Là đầu vào đo được của Decision Engine (cycle-decision.engine.ts); điểm 0-1 ở đây là tín hiệu mô tả, chưa phải quyết định.
 import { prisma } from "../repositories/prisma";
 import { cycleThresholds } from "../config/cycle-thresholds.config";
 import type { InBodyEntrySnapshot } from "../clients/user.client";
@@ -40,18 +42,17 @@ export interface FatigueRecoveryMetrics {
 export interface CycleMetricsResult {
   adherenceRate: number; // 0-1 (AdherenceMetric.percent / 100) — 0 when hasScheduledSessions is false; callers must check hasScheduledSessions before displaying this as a percentage
   completionRate: number; // alias of adherenceRate today — kept as a distinct field per spec, may diverge later (e.g. counting partial completions)
-  /** false when there were zero scheduled sessions in the window at all —
-   * distinguishes "genuinely 0% adherence" from "no data to judge yet".
-   * The frontend must render "Chưa có dữ liệu"/similar instead of "0%"
-   * when this is false (see TrainingCyclePage.tsx's CycleProgressSection). */
+  /** false khi cửa sổ hoàn toàn không có buổi tập nào được lên lịch —
+     * phân biệt "adherence 0% thật" với "chưa có dữ liệu để đánh giá". Frontend
+     * phải hiển thị "Chưa có dữ liệu"/tương tự thay vì "0%" khi giá trị này là
+     * false (xem CycleProgressSection trong TrainingCyclePage.tsx). */
   hasScheduledSessions: boolean;
   workoutsPerWeek: number;
   weeklyVolumeByMuscleGroup: VolumeWeek[];
   volumeTrendPercent: number | null;
-  /** % change in total volume per week, from a least-squares regression
-   * across EVERY week of data (not just first-vs-last like volumeTrendPercent)
-   * — a single anomalous first/last week can't dominate this signal. Null
-   * with <2 weeks of volume data. */
+  /** % thay đổi volume mỗi tuần, từ hồi quy bình phương tối thiểu trên MỌI tuần
+     * có dữ liệu (không chỉ đầu-so-cuối như volumeTrendPercent) — một tuần đầu/cuối
+     * bất thường không thể chi phối tín hiệu này. Null khi có dưới 2 tuần dữ liệu volume. */
   volumeProgressionSlope: number | null;
   exerciseProgression: ExerciseProgression[];
   estimated1RmTrend: E1rmTrendPoint[];
@@ -73,24 +74,23 @@ export interface CycleMetricsResult {
   dataQualityScore: number; // 0-1, folds in InBody quality confidence
   newPRs: string[];
   inBodyQuality: InBodyQualityResult;
-  /** Absolute count of scheduled-but-not-completed sessions in the window
-   * (adherence.total - adherence.completed) — the Decision Engine previously
-   * only saw a ratio (adherenceRate), which can't distinguish "80% of 10
-   * sessions" from "80% of 100 sessions". Null carries the same 0/0
-   * semantics as AdherenceMetric.percent (see computeAdherence's doc
-   * comment) — 0 scheduled sessions is "no data", not "0 missed". */
+  /** Số tuyệt đối buổi đã lên lịch nhưng chưa hoàn thành trong cửa sổ
+     * (adherence.total - adherence.completed) — trước đây Decision Engine chỉ thấy
+     * một tỉ lệ (adherenceRate), không phân biệt được "80% của 10 buổi" với "80%
+     * của 100 buổi". Null mang cùng nghĩa 0/0 như AdherenceMetric.percent (xem doc
+     * của computeAdherence) — 0 buổi lên lịch là "không có dữ liệu", không phải "0 buổi bỏ lỡ". */
   missedSessionCount: number | null;
-  /** 0-1, or null if no nutrition logging exists at all in the window —
-   * never fabricated as 0. Combines (days logged ÷ days in window) with
-   * closeness of average logged calories to NutritionGoal.calories. */
+  /** 0-1, hoặc null nếu cả cửa sổ không có log dinh dưỡng nào — không bao giờ
+     * bịa thành 0. Kết hợp (số ngày có log ÷ số ngày của cửa sổ) với mức gần của calo
+     * trung bình đã log so với NutritionGoal.calories. */
   nutritionConsistencyScore: number | null;
 }
 
-/** First-week vs last-week estimated-1RM change per exercise, from the
- * existing per-exercise weekly-top e1RM trend. Priority/primary lifts (from
- * TrainingCycle.configuration.priorityExercises, case-insensitive match) are
- * flagged so callers can weight them instead of averaging every exercise
- * equally — an isolation accessory shouldn't count the same as a squat PR. */
+/** Thay đổi e1RM ước tính tuần đầu so với tuần cuối của từng bài tập, từ xu
+ * hướng e1RM đỉnh theo tuần của từng bài sẵn có. Các bài ưu tiên/chính (từ
+ * TrainingCycle.configuration.priorityExercises, so khớp không phân biệt hoa
+ * thường) được gắn cờ để caller có thể đặt trọng số thay vì lấy trung bình mọi bài
+ * như nhau — một bài phụ cô lập không nên tính ngang một PR squat. */
 export function computeExerciseProgression(
   e1rmTrend: E1rmTrendPoint[],
   priorityExercises: string[] = [],
@@ -113,10 +113,10 @@ export function computeExerciseProgression(
     });
 }
 
-/** Weighted average of exercise e1RM progression, 0-1 (0 = -20% or worse
- * across the board, 1 = +20% or better; clamped/scaled linearly between).
- * Priority exercises (if configured) get 2x weight — otherwise every
- * exercise with enough data counts equally, deliberately not just the top-1. */
+/** Trung bình có trọng số của tiến triển e1RM các bài tập, trong 0-1 (0 = -20%
+ * trở xuống ở mọi bài, 1 = +20% trở lên; kẹp/co giãn tuyến tính ở giữa). Bài ưu
+ * tiên (nếu có cấu hình) nhân đôi trọng số — nếu không thì mọi bài đủ dữ liệu tính
+ * như nhau, cố ý không chỉ lấy top-1. */
 export function computeStrengthProgressScore(progression: ExerciseProgression[]): number | null {
   const withData = progression.filter((p) => p.changePct != null);
   if (withData.length === 0) return null;
@@ -125,7 +125,7 @@ export function computeStrengthProgressScore(progression: ExerciseProgression[])
   let totalWeight = 0;
   for (const p of withData) {
     const weight = p.isPriority ? 2 : 1;
-    // Scale: -20% -> 0, 0% -> 0.5, +20% -> 1, clamped.
+    // Thang: -20% -> 0, 0% -> 0.5, +20% -> 1, có kẹp.
     const scaled = Math.max(0, Math.min(1, 0.5 + p.changePct! / 40));
     weightedSum += scaled * weight;
     totalWeight += weight;
@@ -133,10 +133,10 @@ export function computeStrengthProgressScore(progression: ExerciseProgression[])
   return Math.round((weightedSum / totalWeight) * 100) / 100;
 }
 
-/** Coefficient-of-variation-based consistency score across weekly training
- * volume: low relative variance (steady weekly output) scores near 1, high
- * variance (boom/bust weeks) scores near 0. Not a judgment on which pattern
- * is "correct" — just a descriptive signal fed into the Decision Engine. */
+/** Điểm nhất quán dựa trên hệ số biến thiên (CV) của volume tập theo tuần:
+ * phương sai tương đối thấp (đầu ra đều mỗi tuần) cho điểm gần 1, phương sai cao
+ * (tuần tăng vọt/tuần sụp) gần 0. Không phán xét kiểu nào là "đúng" — chỉ là tín
+ * hiệu mô tả đưa vào Decision Engine. */
 export function computePerformanceConsistencyScore(volumeByWeek: VolumeWeek[]): number | null {
   const values = volumeByWeek.map((w) => w.totalVolumeKg).filter((v) => v > 0);
   if (values.length < 2) return null;
@@ -144,26 +144,24 @@ export function computePerformanceConsistencyScore(volumeByWeek: VolumeWeek[]): 
   if (mean === 0) return null;
   const variance = values.reduce((s, v) => s + (v - mean) ** 2, 0) / values.length;
   const cv = Math.sqrt(variance) / mean;
-  // cv=0 -> score 1, cv>=1 -> score 0, linear in between.
+  // cv=0 -> điểm 1, cv>=1 -> điểm 0, tuyến tính ở giữa.
   return Math.round(Math.max(0, Math.min(1, 1 - cv)) * 100) / 100;
 }
 
-/** Continuous 0-1 version of the existing classifyBodyComposition up/flat/down
- * signal — how far the composition change moved toward (1) or away from (0)
- * the stated goal, centered at 0.5 for "no meaningful change". */
+/** Phiên bản liên tục 0-1 của tín hiệu lên/phẳng/xuống classifyBodyComposition
+ * sẵn có — thay đổi thành phần cơ thể đã tiến về phía (1) hay xa khỏi (0) mục tiêu
+ * đã nêu, lấy 0.5 làm tâm cho "không thay đổi đáng kể". */
 export function computeGoalProgressScore(
   goal: string | null,
   deltaSMM: number | null,
   deltaPBF: number | null,
-  // Performance-goal athletes (powerlifting/strength sport, not
-  // bodybuilding) may show flat/negative body-composition change during a
-  // successful cycle — strength/skill IS the progress, not muscle/fat delta.
-  // Previously this function returned null unconditionally for
-  // ATHLETIC_PERFORMANCE, meaning the Decision Engine had literally no
-  // goalProgressScore signal for this goal at all (see
-  // docs/USER_LEVEL_PERSONALIZATION_PLAN.md, nhóm D). Optional and
-  // backward-compatible: omitting it reproduces the exact prior behavior
-  // for MUSCLE_GAIN/WEIGHT_LOSS/other goals.
+  // Vận động viên mục tiêu hiệu suất (powerlifting/môn sức mạnh, không phải thể
+  // hình) có thể phẳng/âm về thành phần cơ thể trong một cycle thành công — sức
+  // mạnh/kỹ năng LÀ tiến bộ, không phải thay đổi cơ/mỡ. Trước đây hàm này trả null vô
+  // điều kiện với ATHLETIC_PERFORMANCE, nghĩa là Decision Engine hoàn toàn không có
+  // tín hiệu goalProgressScore cho mục tiêu này (xem
+  // docs/USER_LEVEL_PERSONALIZATION_PLAN.md, nhóm D). Tùy chọn và tương thích ngược:
+  // bỏ qua thì tái hiện đúng hành vi cũ với MUSCLE_GAIN/WEIGHT_LOSS/mục tiêu khác.
   strengthProgressScore?: number | null,
 ): number | null {
   const c = cycleThresholds.classification;
@@ -176,9 +174,9 @@ export function computeGoalProgressScore(
     return Math.round(Math.max(0, Math.min(1, 0.5 - deltaPBF / (2 * Math.abs(c.pbfProgressingMaxPct)))) * 100) / 100;
   }
   if (goal === "ATHLETIC_PERFORMANCE") {
-    // computeStrengthProgressScore is already 0-1 (0.5 = no change), the
-    // same scale this function returns on every other branch — reuse it
-    // directly rather than re-deriving a parallel formula.
+    // computeStrengthProgressScore đã ở thang 0-1 (0.5 = không đổi), cùng thang mà
+    // hàm này trả ở mọi nhánh khác — dùng lại trực tiếp thay vì suy ra một công
+    // thức song song.
     return strengthProgressScore ?? null;
   }
   return null; // MAINTENANCE/unset — no single composition-based goal signal
@@ -188,7 +186,7 @@ function linearTrend(points: Array<{ dayOffset: number; value: number }>): Field
   if (points.length === 0) return null;
   if (points.length === 1) return { direction: "flat", changePerWeek: null, dataPoints: 1 };
 
-  // Simple least-squares slope (value per day), then scale to per-week.
+  // Độ dốc bình phương tối thiểu đơn giản (giá trị mỗi ngày), rồi quy ra mỗi tuần.
   const n = points.length;
   const sumX = points.reduce((s, p) => s + p.dayOffset, 0);
   const sumY = points.reduce((s, p) => s + p.value, 0);
@@ -203,11 +201,11 @@ function linearTrend(points: Array<{ dayOffset: number; value: number }>): Field
   return { direction, changePerWeek, dataPoints: n };
 }
 
-/** Body-weight/skeletal-muscle/body-fat trends from all comparable
- * (non-outlier) InBody points for the cycle — uses a real trend line across
- * 3+ points when available, falls back to a 2-point delta, and returns null
- * (not a guess) below that. Always operates on InBodyDataQualityEvaluator's
- * comparablePoints, never raw/outlier-included entries. */
+/** Xu hướng cân nặng/khối cơ xương/% mỡ từ mọi điểm InBody so sánh được (không
+ * ngoại lai) của cycle — dùng đường xu hướng thật khi có từ 3 điểm trở lên, rơi
+ * về delta 2 điểm, và trả null (không đoán) nếu ít hơn. Luôn làm việc trên
+ * comparablePoints của InBodyDataQualityEvaluator, không bao giờ trên bản ghi thô
+ * có lẫn ngoại lai. */
 export function computeBodyCompositionTrends(comparablePoints: InBodyTrendPoint[]): {
   bodyWeightTrend: FieldTrend | null;
   skeletalMuscleTrend: FieldTrend | null;
@@ -232,11 +230,11 @@ export function computeBodyCompositionTrends(comparablePoints: InBodyTrendPoint[
   };
 }
 
-/** % change in weekly volume per week, from a least-squares regression across
- * every week with data — unlike volumeChangePct (training-cycle-metrics.service.ts),
- * which only compares the first and last week, a single noisy week can't
- * dominate this signal. Null with <2 weeks of data or a zero/negative
- * baseline (can't express a % change against it). */
+/** % thay đổi volume theo tuần mỗi tuần, từ hồi quy bình phương tối thiểu trên
+ * mọi tuần có dữ liệu — khác volumeChangePct (training-cycle-metrics.service.ts)
+ * chỉ so tuần đầu và tuần cuối, một tuần nhiễu không thể chi phối tín hiệu này.
+ * Null khi có dưới 2 tuần dữ liệu hoặc mốc gốc bằng 0/âm (không biểu diễn được % thay
+ * đổi so với nó). */
 export function computeVolumeProgressionSlope(weeks: VolumeWeek[]): number | null {
   if (weeks.length < 2) return null;
   const trend = linearTrend(weeks.map((w) => ({ dayOffset: w.week * 7, value: w.totalVolumeKg })));
@@ -246,13 +244,12 @@ export function computeVolumeProgressionSlope(weeks: VolumeWeek[]): number | nul
   return Math.round((trend.changePerWeek / baseline) * 1000) / 10;
 }
 
-/** 0-1 nutrition consistency: (days with any logged meal ÷ days in window)
- * combined with how close average logged calories sit to NutritionGoal.calories.
- * Returns null (never 0) when nothing was logged at all in the window — no
- * nutrition data is "unknown", not "zero consistency". Kept as a plain async
- * DB read (not folded into computeCycleMetrics's Promise.all) so callers that
- * don't need it (e.g. legacy /complete, which doesn't touch nutrition today)
- * aren't forced to pay the query. */
+/** Điểm nhất quán dinh dưỡng 0-1: (số ngày có log bất kỳ bữa nào ÷ số ngày của
+ * cửa sổ) kết hợp với mức gần của calo trung bình đã log so với NutritionGoal.calories.
+ * Trả null (không bao giờ 0) khi cả cửa sổ không log gì — không có dữ liệu dinh
+ * dưỡng là "chưa biết", không phải "nhất quán bằng 0". Giữ là một lần đọc DB async
+ * thường (không gộp vào Promise.all của computeCycleMetrics) để caller không cần nó
+ * (vd /complete cũ, hiện không đụng dinh dưỡng) không phải trả chi phí truy vấn. */
 export async function computeNutritionConsistencyScore(params: {
   userId: string;
   startDate: Date;
@@ -285,7 +282,7 @@ export async function computeNutritionConsistencyScore(params: {
   const daysLoggedRatio = Math.min(1, loggedDays.length / totalDaysInWindow);
   const avgCalories = loggedDays.reduce((s, d) => s + d.calories, 0) / loggedDays.length;
   const targetCalories = nutritionGoal?.calories ?? null;
-  // No target set at all — can't judge closeness, don't penalize for it.
+  // Chưa đặt mục tiêu nào — không đánh giá được độ gần, và không phạt vì điều đó.
   const closeness =
     targetCalories && targetCalories > 0
       ? Math.max(0, 1 - Math.abs(avgCalories - targetCalories) / targetCalories)
@@ -301,10 +298,10 @@ interface SessionFeedbackRow {
   date: string; // WorkoutSchedule.date, joined in
 }
 
-/** Fatigue/recovery/pain metrics from per-session subjective feedback
- * (CycleSessionFeedback — a brand-new data source, so early cycles will
- * often have none; falls back to the existing set-level RPE trend when no
- * session feedback exists, rather than returning nothing). */
+/** Metrics mệt mỏi/hồi phục/đau từ feedback chủ quan của từng buổi
+ * (CycleSessionFeedback — nguồn dữ liệu mới tinh nên các cycle đầu thường chưa có;
+ * rơi về xu hướng RPE mức set sẵn có khi chưa có feedback buổi, thay vì trả về
+ * rỗng). */
 export function computeFatigueRecoveryMetrics(
   sessionFeedback: SessionFeedbackRow[],
   fallbackRpeTrend: RpeTrend,
@@ -336,7 +333,7 @@ export function computeFatigueRecoveryMetrics(
       ? Math.round((painValues.reduce((s, v) => s + v.value, 0) / painValues.length) * 10) / 10
       : null;
 
-  // fatigueScore: rising RPE trend + rising pain trend => more fatigued (0-1).
+  // fatigueScore: xu hướng RPE tăng + xu hướng đau tăng => mệt mỏi hơn (0-1).
   let fatigueScore: number | null = null;
   if (hasSessionRpe || fallbackRpeTrend.weeklyAvg.length > 0) {
     const rpeComponent =
@@ -361,9 +358,9 @@ export function computeFatigueRecoveryMetrics(
   };
 }
 
-/** Fraction of expected data actually present, across workout logging,
- * InBody measurements, and session feedback — feeds dataQualityScore
- * alongside InBodyDataQualityEvaluator's confidenceMultiplier. */
+/** Tỉ lệ dữ liệu kỳ vọng thực sự có mặt, qua log tập, đo InBody và feedback
+ * buổi tập — cấp cho dataQualityScore cùng confidenceMultiplier của
+ * InBodyDataQualityEvaluator. */
 export function computeDataCompletenessScore(params: {
   adherence: AdherenceMetric;
   inBodyRecordCount: number;
@@ -380,8 +377,8 @@ export function computeDataCompletenessScore(params: {
     params.completedSessionCount > 0
       ? Math.min(1, params.sessionFeedbackCount / params.completedSessionCount)
       : 0;
-  // Workout logging matters most (it's the core signal), InBody second,
-  // subjective feedback last (most optional per spec).
+  // Log tập quan trọng nhất (tín hiệu cốt lõi), InBody thứ hai, feedback chủ quan
+  // sau cùng (tùy chọn nhất theo spec).
   const score = workoutLoggingCompleteness * 0.5 + inbodyCompleteness * 0.35 + feedbackCompleteness * 0.15;
   return Math.round(score * 100) / 100;
 }
@@ -454,12 +451,11 @@ export async function computeCycleMetrics(params: {
   const dataQualityScore =
     Math.round(dataCompletenessScore * inBodyQuality.confidenceMultiplier * 100) / 100;
 
-  // adherence.percent is null when there were zero scheduled sessions —
-  // treated as 0 here (not skipped) so the Decision Engine's own
-  // TOO_FEW_COMPLETED_SESSIONS / CYCLE_TOO_SHORT gates (which look at
-  // completedSessions/cycleDurationDays directly, not adherenceRate) are
-  // what correctly route a 0/0 cycle to INSUFFICIENT_DATA — this field is
-  // just not left as NaN.
+  // adherence.percent là null khi không có buổi nào được lên lịch — ở đây coi là
+  // 0 (không bỏ qua) để các cổng TOO_FEW_COMPLETED_SESSIONS / CYCLE_TOO_SHORT của chính
+  // Decision Engine (nhìn thẳng completedSessions/cycleDurationDays, không nhìn
+  // adherenceRate) mới là thứ đưa đúng một cycle 0/0 về INSUFFICIENT_DATA — field này chỉ
+  // đơn giản là không để thành NaN.
   const adherenceRateValue = adherence.percent == null ? 0 : Math.round((adherence.percent / 100) * 100) / 100;
   const strengthProgressScoreValue = computeStrengthProgressScore(exerciseProgression);
 
@@ -477,9 +473,9 @@ export async function computeCycleMetrics(params: {
     performanceConsistencyScore: computePerformanceConsistencyScore(workoutMetrics.volumeByWeek),
     averageSessionRpe: fatigueRecovery.averageSessionRpe,
     rpeTrend: fatigueRecovery.rpeTrend,
-    // No RIR source at the CycleSessionFeedback (session-level) layer, only
-    // the set-level WorkoutSet.rir — averaged across whatever weeks logged
-    // it, same shape as averageSessionRpe's set-level fallback.
+    // Không có nguồn RIR ở tầng CycleSessionFeedback (mức buổi), chỉ có
+    // WorkoutSet.rir mức set — lấy trung bình trên các tuần có log, cùng dạng với
+    // phương án dự phòng mức set của averageSessionRpe.
     averageRir:
       workoutMetrics.rirTrend.weeklyAvg.length > 0
         ? Math.round(

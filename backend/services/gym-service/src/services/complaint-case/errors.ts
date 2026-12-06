@@ -1,4 +1,4 @@
-/** A deliberate, coded refusal: HTTP `status`, stable machine `code`, Vietnamese `message` (the controller spreads code into the body). */
+/** Một lời từ chối có chủ đích, có mã: `status` HTTP, `code` máy ổn định, `message` tiếng Việt (controller rải code vào body). */
 export type CaseError = Error & { status: number; code: string; details?: unknown };
 
 export function caseError(status: number, code: string, message: string, details?: unknown): CaseError {

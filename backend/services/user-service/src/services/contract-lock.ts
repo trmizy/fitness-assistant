@@ -5,39 +5,35 @@ import { contractRepository } from "../repositories/contract.repository";
 import { sessionSettlementRepository } from "../repositories/session-settlement.repository";
 
 /**
- * A per-contract mutex (transaction-scoped advisory lock, same key function bookSession already takes AFTER the
- * PT lock: PT first, contract second - never the other way round).
+ * Mutex theo từng hợp đồng (advisory lock trong transaction, cùng hàm sinh khoá mà bookSession đã lấy SAU khoá PT:
+ * PT trước, hợp đồng sau, không bao giờ ngược lại).
  *
- * Two things must be ONE ordered fact on a contract:
- *   (a) "the contract ended": the money call and the guarded status write of settleContractTermination, and
- *   (b) "a session's money step happened": the claim that flips a session to delivered / counts it on the contract,
- *       a late cancel's charge, a PT no-show's compensation, a room-close sweep's compensation, a settlement retry.
- * Whoever takes the lock first wins; the other sees the result. That is what lets the ending's snapshot of
- * {used / compensated sessions, already released, awaiting / disputed sessions} be taken either wholly before or
- * wholly after any such step - and what lets a session that is decided AFTER the contract ended be recognised as
- * one whose value payment-service HELD at the ending (F2).
+ * Hai việc phải là MỘT sự kiện có thứ tự trên một hợp đồng:
+ *   (a) "hợp đồng đã kết thúc": lệnh tiền và việc ghi trạng thái có điều kiện của settleContractTermination, và
+ *   (b) "một bước tiền của buổi tập đã xảy ra": việc claim đổi buổi sang đã giao / tính vào hợp đồng, khoản tính phí khi huỷ muộn,
+ *       tiền đền khi PT vắng mặt, tiền đền của sweep đóng phòng, một lần thử lại tất toán.
+ * Ai lấy khoá trước thì thắng; bên kia thấy kết quả. Nhờ vậy ảnh chụp của việc kết thúc về
+ * {số buổi đã dùng / đã đền, đã giải ngân, buổi đang chờ / đang tranh chấp} được chụp hoàn toàn trước hoặc hoàn toàn sau mọi bước như vậy, và
+ * một buổi được quyết định SAU khi hợp đồng kết thúc nhận biết được là buổi mà payment-service đã GIỮ giá trị của nó lúc kết thúc.
  *
- * The lock is only a mutex: nothing is written through its own connection (`fn` uses the shared client or the
- * `tx` it is handed), so a failure inside `fn` rolls back nothing but the lock.
+ * Khoá chỉ là mutex: không ghi gì qua connection của riêng nó (`fn` dùng client chung hoặc `tx` được đưa vào), nên lỗi trong `fn`
+ * chỉ rollback mỗi cái khoá.
  *
- * ── Resource rules (F4 / D56 lock-across-network assessment) ──────────────────────────────────────────────────────
- *  1. LOCK ORDER. PT lock (hashtext(ptUserId)) first, contract lock second, never the reverse. `fn` must not take a
- *     PT lock and must not call withContractLock again (a nested call would need a SECOND pool connection while this
- *     one waits on itself: a self-deadlock until the transaction times out). Steps that end or complete a contract
- *     (checkAndCompleteContract, which locks) therefore run AFTER the lock is released.
- *  2. WAITERS HOLD NO DATABASE CONNECTION. The lock transaction is a pool connection. A request that waits for a lock
- *     another request holds used to hold its own connection while it waited, so N concurrent requests on one contract
- *     could take N connections - and the holder, which needs one more connection for its own work, would starve.
- *     Callers of the same contract in this process now queue in memory first (FIFO); only the head opens a
- *     transaction. A process-wide cap on lock holders (default: about half the pool) keeps connections free for the
- *     holders' own work, so concurrent endings of DIFFERENT contracts cannot exhaust the pool either.
- *  3. A lock held by ANOTHER process (several replicas) is waited for at most LOCK_WAIT_MS (`lock_timeout`, 55P03);
- *     the caller gets 503 CONTRACT_LOCK_BUSY instead of a connection parked for minutes. The wait is bounded so it
- *     cannot eat the transaction's `timeout`: if the transaction timed out while `fn` was still running, the advisory
- *     lock would be released under it and the mutual exclusion would silently end.
- *  4. HOW LONG `fn` may take. The longest thing inside is a payment-service call; payment.client.ts bounds every one
- *     (10-20 s, no retries). The ending's attempt is bounded by SETTLEMENT_DRAIN_LIMIT x 15 s + 20 s + a few
- *     queries, far under TX_TIMEOUT_MS (contract-lock-bounds.test.ts pins the arithmetic).
+ * ── Quy tắc về tài nguyên (đánh giá việc giữ khoá qua lời gọi mạng) ───────────────────────────────────────────────
+ *  1. THỨ TỰ KHOÁ. Khoá PT (hashtext(ptUserId)) trước, khoá hợp đồng sau, không bao giờ ngược lại. `fn` không được lấy khoá PT và không
+ *     được gọi lại withContractLock (gọi lồng cần connection THỨ HAI của pool trong khi connection này đang chờ chính nó: tự deadlock tới
+ *     khi transaction hết hạn). Các bước kết thúc/hoàn thành hợp đồng (checkAndCompleteContract, có lấy khoá) vì vậy chạy SAU khi nhả khoá.
+ *  2. NGƯỜI CHỜ KHÔNG GIỮ CONNECTION DB. Transaction khoá là một connection của pool. Trước đây request chờ khoá do request khác giữ cũng giữ
+ *     connection của mình trong lúc chờ, nên N request đồng thời trên một hợp đồng chiếm N connection, và bên đang giữ khoá, cần thêm
+ *     một connection cho việc của nó, bị đói. Giờ các lời gọi cùng hợp đồng trong tiến trình này xếp hàng trong bộ nhớ (FIFO), chỉ đầu hàng
+ *     mới mở transaction. Giới hạn toàn tiến trình số bên giữ khoá (mặc định khoảng nửa pool) chừa connection cho việc của họ,
+ *     nên việc kết thúc đồng thời các hợp đồng KHÁC NHAU cũng không làm cạn pool.
+ *  3. Khoá do tiến trình KHÁC giữ (nhiều replica) chỉ được chờ tối đa LOCK_WAIT_MS (`lock_timeout`, 55P03); bên gọi nhận 503 CONTRACT_LOCK_BUSY
+ *     thay vì một connection bị treo hàng phút. Thời gian chờ bị chặn để không ăn vào `timeout` của transaction: nếu transaction hết hạn
+ *     trong khi `fn` còn chạy, advisory lock sẽ bị nhả ngay dưới chân nó và loại trừ lẫn nhau lặng lẽ biến mất.
+ *  4. `fn` được phép chạy bao lâu. Việc lâu nhất bên trong là một lời gọi payment-service; payment.client.ts giới hạn mọi lời gọi
+ *     (10-20 giây, không retry). Lượt thử của việc kết thúc bị chặn bởi SETTLEMENT_DRAIN_LIMIT x 15 giây + 20 giây + vài truy vấn, thấp
+ *     hơn nhiều so với TX_TIMEOUT_MS (contract-lock-bounds.test.ts cố định phép tính này).
  */
 export const LOCK_WAIT_MS = 30_000;
 export const TX_MAX_WAIT_MS = 15_000;
@@ -49,11 +45,10 @@ export const SESSION_STATE_NOT_ALLOWED = "SESSION_STATE_NOT_ALLOWED";
 export const CONTRACT_LOCK_BUSY = "CONTRACT_LOCK_BUSY";
 export const SESSION_SETTLEMENT_PENDING = "SESSION_SETTLEMENT_PENDING";
 /**
- * D59 - the contract's ending was ACCEPTED (recorded durably) but payment-service has not confirmed the money yet. Every
- * action that creates or changes a money obligation on it (book, report done, confirm / auto-confirm, no-show and late
- * flows, release, compensation, date block, room-close, admin ruling) is REFUSED with this code - never queued. Reads
- * keep working. The ending itself carries on (the caller's retry, or the settlement sweep, completes it with the SAME
- * recorded reason - nothing is recomputed) and the refusal ends when it is confirmed.
+ * Việc kết thúc hợp đồng đã được CHẤP NHẬN (ghi bền) nhưng payment-service chưa xác nhận tiền. Mọi hành động tạo hoặc đổi nghĩa vụ tiền trên
+ * hợp đồng (đặt lịch, báo xong, xác nhận / tự xác nhận, luồng no-show và đến muộn, giải ngân, đền bù, chặn ngày, đóng phòng, phán quyết admin)
+ * đều bị TỪ CHỐI bằng mã này, không xếp hàng. Các thao tác đọc vẫn chạy. Việc kết thúc vẫn tiếp tục (lần gọi lại của bên gọi, hoặc sweep tất toán,
+ * hoàn tất nó với CÙNG lý do đã ghi, không tính lại gì) và việc từ chối chấm dứt khi nó được xác nhận.
  */
 export const CONTRACT_ENDING = "CONTRACT_ENDING";
 /** The ending's recorded intent and payment-service's answer disagree (another reason / held count): needs a human. */

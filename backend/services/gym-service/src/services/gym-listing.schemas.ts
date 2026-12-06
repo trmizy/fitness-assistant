@@ -1,32 +1,32 @@
 /**
- * Branch listing management (Listing Management B2) - the shapes a listing revision is made of.
+ * Quản lý tin đăng chi nhánh (Listing Management B2) — các dạng mà một revision tin đăng được tạo thành.
  *
- * A revision's `payload` is the COMPLETE desired state of the editable part of a branch's public listing:
+ * `payload` của một revision là TRẠNG THÁI MONG MUỐN ĐẦY ĐỦ của phần sửa được trong tin đăng công khai của chi nhánh:
  *
  *   { description, amenityIds, proposalIds, photoIds, coverPhotoId }
  *
- * It is a full replacement, not a patch: the apply transaction compares it with what is published and writes the
- * difference. Every schema is `.strict()` - an unknown key is a 400, never silently dropped or stored (plan §3).
- * Same structure as user-service's pt-listing.schemas.ts (the committed reference implementation).
+ * Nó là thay thế toàn bộ, không phải patch: transaction apply so nó với thứ đã xuất bản và ghi phần khác biệt. Mọi
+ * schema đều `.strict()` — khóa lạ là 400, không bao giờ bị lặng lẽ bỏ hay lưu (plan §3). Cùng cấu trúc với
+ * pt-listing.schemas.ts của user-service (bản tham chiếu đã commit).
  */
 import { z } from 'zod';
 import { AMENITY_CATEGORIES } from './amenity-catalog';
 
-// ── limits ─────────────────────────────────────────────────────────────────────────────────────
-/** Public photos per branch (Ngài's decision, 20 per branch). */
+// ── giới hạn ──
+/** Ảnh công khai mỗi chi nhánh (quyết định của chủ dự án: 20 ảnh mỗi chi nhánh). */
 export const MAX_GYM_PHOTOS = 20;
-/** Photos that may sit in STAGED at once per branch (plan B5 item 6; Ngài's decision: 40). */
+/** Số ảnh được ở trạng thái STAGED cùng lúc cho mỗi chi nhánh (plan B5 mục 6; quyết định của chủ dự án: 40). */
 export const MAX_STAGED_PHOTOS = 40;
-/** A closed revision may be copied into a new draft only this long after it closed (plan §12.13 item 5). */
+/** Một revision đã đóng chỉ được sao thành bản nháp mới trong chừng này thời gian sau khi đóng (plan §12.13 mục 5). */
 export const COPY_FROM_CLOSED_DAYS = 30;
-/** The description limit that already exists on the branch (gym.schemas.ts `gymDescription`). */
+/** Giới hạn mô tả đã có sẵn trên chi nhánh (`gymDescription` trong gym.schemas.ts). */
 export const MAX_DESCRIPTION_LENGTH = 300;
 export const MAX_AMENITIES_PER_GYM = 60;
 export const MAX_PROPOSALS_PER_REVISION = 10;
-/** A reason an admin gives for a direct edit (Ngài's decision: >= 10 characters, stored). */
+/** Lý do admin đưa ra cho một lần sửa trực tiếp (quyết định của chủ dự án: >= 10 ký tự, được lưu). */
 export const MIN_ADMIN_REASON_LENGTH = 10;
 
-// ── errors ─────────────────────────────────────────────────────────────────────────────────────
+// ── lỗi ──
 export class ListingError extends Error {
   constructor(
     public readonly status: number,
@@ -39,7 +39,7 @@ export class ListingError extends Error {
   }
 }
 
-// ── payload schema ─────────────────────────────────────────────────────────────────────────────
+// ── schema payload ──
 const descriptionField = z
   .string()
   .trim()
@@ -53,7 +53,7 @@ const uuidList = (max: number) =>
     .max(max)
     .transform((arr) => [...new Set(arr)]);
 
-/** Catalogue ids are free text, not UUIDs: the 18 SYSTEM rows are 'amenity-sys-<slug>' (migration seed). */
+/** Id danh mục là văn bản tự do, không phải UUID: 18 dòng SYSTEM là 'amenity-sys-<slug>' (seed của migration). */
 const catalogId = z.string().trim().min(1).max(100);
 const catalogIdList = (max: number) => z.array(catalogId).max(max).transform((arr) => [...new Set(arr)]);
 
@@ -62,7 +62,7 @@ export const gymListingPayloadSchema = z
     description: descriptionField,
     amenityIds: catalogIdList(MAX_AMENITIES_PER_GYM),
     proposalIds: uuidList(MAX_PROPOSALS_PER_REVISION),
-    // The cap (20) is a 422 PHOTO_LIMIT from validateRefs, not a 400 here; this ceiling only bounds the request size.
+    // Trần (20) là 422 PHOTO_LIMIT từ validateRefs, không phải 400 ở đây; giới hạn này chỉ chặn kích thước request.
     photoIds: z.array(z.string().uuid()).max(100),
     coverPhotoId: z.string().uuid().nullable(),
   })
@@ -91,13 +91,13 @@ export const presignBodySchema = z.object({ contentType: z.enum(['image/jpeg', '
 export const reorderPhotosBodySchema = z.object({ photoIds: z.array(z.string().uuid()).min(1).max(100) }).strict();
 export const confirmBodySchema = z.object({ uploadId: z.string().uuid() }).strict();
 
-// ── admin: revisions ───────────────────────────────────────────────────────────────────────────
+// ── admin: revision ──
 export const adminApproveBodySchema = z
   .object({
     note: z.string().trim().max(1000).optional(),
-    /** "Duyệt bản sửa, bỏ tiện ích bị từ chối" (B12): also drops a proposal in the payload that was REJECTED / CANCELLED. */
+    /** "Duyệt bản sửa, bỏ tiện ích bị từ chối" (B12): cũng bỏ đề xuất trong payload đã bị REJECTED / CANCELLED. */
     dropRejectedAmenities: z.boolean().optional(),
-    /** "Duyệt và bỏ tiện ích đã tắt" (§12.3): drops catalogue amenities that were DISABLED since the revision was submitted. */
+    /** "Duyệt và bỏ tiện ích đã tắt" (§12.3): bỏ các tiện ích danh mục đã bị DISABLED từ khi revision được nộp. */
     dropDisabledAmenities: z.boolean().optional(),
   })
   .strict();
@@ -120,7 +120,7 @@ export const adminDirectEditBodySchema = z
 
 export const adminRetireBodySchema = z.object({ reason: adminReason, purge: z.boolean().optional() }).strict();
 
-// ── amenities ──────────────────────────────────────────────────────────────────────────────────
+// ── tiện ích ──
 const amenityCategory = z.enum(AMENITY_CATEGORIES);
 
 export const proposalNameField = z.string().trim().min(2, 'Tên tiện ích tối thiểu 2 ký tự').max(40, 'Tên tiện ích tối đa 40 ký tự');
@@ -169,12 +169,12 @@ const proposalIdList = z.array(z.string().uuid()).min(1).max(200);
 export const adminProposalApproveBodySchema = z
   .object({
     proposalIds: proposalIdList,
-    /** Defaults: the owners' suggested category / the first proposal's name. */
+    /** Mặc định: nhóm do chủ gym gợi ý / tên của đề xuất đầu tiên. */
     category: amenityCategory.optional(),
     iconKey: z.string().trim().min(1).max(40).optional(),
     sortOrder: z.number().int().min(0).max(100000).optional(),
     name: proposalNameField.optional(),
-    /** The explicit "bật lại X và gộp" answer to 409 AMENITY_EXISTS_DISABLED. Never implied. */
+    /** Câu trả lời tường minh "bật lại X và gộp" cho 409 AMENITY_EXISTS_DISABLED. Không bao giờ ngầm hiểu. */
     reenableAndMerge: z.boolean().optional(),
   })
   .strict();
@@ -191,8 +191,8 @@ export const adminProposalMergeBodySchema = z
   })
   .strict();
 
-// ── helpers ────────────────────────────────────────────────────────────────────────────────────
-/** Parses with a schema; a failure is a 400 VALIDATION_FAILED with the first Vietnamese-readable issue. */
+// ── hàm hỗ trợ ──
+// Parse bằng schema; thất bại là 400 VALIDATION_FAILED với vấn đề đầu tiên đọc được bằng tiếng Việt.
 export function parseOrThrow<T extends z.ZodTypeAny>(schema: T, input: unknown): z.infer<T> {
   const result = schema.safeParse(input ?? {});
   if (!result.success) {

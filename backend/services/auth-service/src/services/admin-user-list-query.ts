@@ -1,9 +1,9 @@
 /**
- * FIX5-ADMIN-PERF — query handling of `GET /auth/users` (admin). Pure, so it is testable without HTTP.
+ * Xử lý query của `GET /auth/users` (admin). Hàm thuần nên test được không cần HTTP.
  *
- * Backward compatible by construction: with no parameter at all the endpoint answers exactly as before
- * (every non-admin account). Any parameter that IS sent is validated — a bad value is a 400, never
- * silently ignored. `page` / `limit` switch the answer to one page and add `total`.
+ * Tương thích ngược: không có tham số nào thì endpoint trả đúng như trước (mọi tài khoản không phải admin).
+ * Tham số nào được gửi thì đều được kiểm tra: giá trị sai trả 400, không bỏ qua lặng lẽ. `page` / `limit` đổi kết quả
+ * thành một trang và thêm `total`.
  */
 
 export const LISTABLE_ROLES = ["CUSTOMER", "PT", "GYM_OWNER"] as const;
@@ -15,16 +15,16 @@ export const USER_LIST_DEFAULT_LIMIT = 20;
 export type UserListQuery = {
   role?: ListableRole;
   isActive?: boolean;
-  /** Lower-case, diacritics-free form of the search text (what the repository compares against). */
+  /** Dạng chữ thường, không dấu của từ khoá tìm kiếm (thứ mà repository dùng để so sánh). */
   searchKey?: string;
   id?: string;
-  /** Look up these accounts (1..200 ids), e.g. the names behind a withdrawal list. */
+  /** Tra các tài khoản này (1..200 id), vd lấy tên phía sau một danh sách rút tiền. */
   ids?: string[];
   paging?: { page: number; limit: number };
 };
 export type UserListQueryError = { status: 400; code: string; message: string };
 
-/** Lower-case + strip Vietnamese diacritics so "nguyen" finds "Nguyễn". Mirrors the gateway's foldAdminSearch. */
+/** Chuyển chữ thường + bỏ dấu tiếng Việt để "nguyen" tìm ra "Nguyễn". Giống foldAdminSearch của gateway. */
 export function foldSearch(value: string): string {
   return value
     .normalize("NFD")
@@ -38,6 +38,8 @@ function one(raw: unknown): string | undefined | null {
   return typeof raw === "string" ? raw : null; // null = repeated / non-string
 }
 
+// Trả UserListQuery đã chuẩn hoá hoặc lỗi 400. Giới hạn: từ khoá tối đa 100 ký tự, id tối đa 64 ký tự, ids tối đa 200 phần tử,
+// limit tối đa 200 (mặc định 20). Có page hoặc limit thì mới phân trang.
 export function parseUserListQuery(query: Record<string, unknown>): UserListQuery | UserListQueryError {
   const bad = (code: string, message: string): UserListQueryError => ({ status: 400, code, message });
   const out: UserListQuery = {};

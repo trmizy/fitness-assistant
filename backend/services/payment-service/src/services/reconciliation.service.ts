@@ -13,9 +13,8 @@ const MAX_RETRIES = 10;
 const NON_TOPUP_STALE_MINUTES = 10;
 const TOPUP_STALE_MINUTES = Number(process.env.TOPUP_STALE_MINUTES ?? '60');
 
-// Cụm C2/C3: personalized-service purchase now goes through the generic checkout+webhook
-// pipeline, same as PT_CONTRACT/GYM_MEMBERSHIP — needs a way to tell ai-service to activate
-// the order once payment is confirmed, which payment-service never previously called at all.
+// Mua Personalized Service giờ đi qua đường checkout + webhook chung, như PT_CONTRACT/GYM_MEMBERSHIP, nên cần cách báo ai-service kích hoạt đơn khi thanh
+// toán đã xác nhận (trước đây payment-service chưa từng gọi sang đó).
 const INTERNAL_SERVICE_SECRET =
   process.env.INTERNAL_SERVICE_SECRET || 'dev_internal_service_secret_change_in_production';
 
@@ -36,8 +35,8 @@ export async function runReconciliation(): Promise<void> {
 }
 
 /**
- * G-06: a pass of the job leaves a wallet-invariant run (trigger JOB) only when the status or the drift differs from the latest
- * run, or when the latest JOB run is older than 60 minutes. A history failure (e.g. the table is not migrated yet) never breaks the job.
+ * Một lượt của job chỉ để lại một lần chạy kiểm tra bất biến ví (trigger JOB) khi status hoặc drift khác lần chạy gần nhất, hoặc khi lần chạy JOB gần nhất đã hơn 60 phút.
+ * Lỗi lịch sử (ví dụ bảng chưa được migrate) không bao giờ làm hỏng job.
  */
 async function recordBalanceRun(): Promise<void> {
   try {
@@ -48,10 +47,8 @@ async function recordBalanceRun(): Promise<void> {
 }
 
 /**
- * Actively confirms every PROCESSING purchase at its own gateway before the stale sweep can
- * mark it FAILED. Must run before sweepStaleProcessing: without this, ZaloPay
- * purchases (no reachable IPN on this deployment) always time out at NON_TOPUP_STALE_MINUTES
- * even when the gateway genuinely captured the money — see webhook.service.pollAndSettle.
+ * Chủ động xác nhận mọi giao dịch mua đang PROCESSING tại chính cổng của nó trước khi sweep quá hạn kịp đánh dấu FAILED. Phải chạy trước sweepStaleProcessing: nếu
+ * không, giao dịch ZaloPay (deployment này không có IPN truy cập được) luôn hết hạn ở NON_TOPUP_STALE_MINUTES kể cả khi cổng đã thu tiền thật; xem webhook.service.pollAndSettle.
  */
 async function pollGatewayConfirmations(): Promise<void> {
   try {
@@ -72,9 +69,8 @@ async function pollGatewayConfirmations(): Promise<void> {
 }
 
 /**
- * Topup credit + PAID flip happen atomically in wallet.service.creditWalletAndMarkPaid,
- * so a webhook event left unprocessed here means only the bookkeeping flag wasn't set —
- * the money already moved. This just catches up the flag, it never re-credits.
+ * Việc cộng ví nạp tiền và chuyển PAID xảy ra nguyên tử trong wallet.service.creditWalletAndMarkPaid, nên webhook event còn chưa xử lý ở đây chỉ nghĩa là cờ sổ sách
+ * chưa được đặt, tiền đã di chuyển rồi. Hàm này chỉ bắt kịp cờ đó, không bao giờ cộng lại.
  */
 async function reconcileTopupWebhookBookkeeping(): Promise<void> {
   try {
@@ -91,7 +87,7 @@ async function reconcileTopupWebhookBookkeeping(): Promise<void> {
   }
 }
 
-/** GYM_MEMBERSHIP / PT_CONTRACT wallet-transfers that are PAID but not yet activated downstream. */
+/** Các giao dịch chuyển ví GYM_MEMBERSHIP / PT_CONTRACT đã PAID nhưng chưa được kích hoạt ở service phía sau. */
 async function reconcilePendingActivations(): Promise<void> {
   try {
     const pending = await transactionRepository.findPendingActivation(MAX_RETRIES);
@@ -112,18 +108,15 @@ async function reconcilePendingActivations(): Promise<void> {
 }
 
 /**
- * user-service's DEFINITE answer that the contract cannot be activated by this payment: it was
- * cancelled / rejected / expired / completed while the client was at the bank, or it is already
- * active under a different payment. HTTP 409 with error.code CONTRACT_NOT_ACTIVATABLE (see
- * contract.service.ts activateAfterPayment). Distinct from every other failure on purpose: a
- * timeout, a 5xx, a 404 or any other 4xx means "we do not know" and is retried as before; only
- * this means "no, and never" and is turned into a refund.
+ * Câu trả lời DỨT KHOÁT của user-service rằng hợp đồng không thể kích hoạt bởi khoản thanh toán này: nó đã bị huỷ / từ chối / hết hạn / hoàn tất trong lúc client ở trang
+ * ngân hàng, hoặc đã active bằng khoản thanh toán khác. HTTP 409 với error.code CONTRACT_NOT_ACTIVATABLE (xem activateAfterPayment trong contract.service.ts). Cố ý tách
+ * khỏi mọi lỗi khác: timeout, 5xx, 404 hay 4xx khác nghĩa là "không biết" và được retry như trước; chỉ câu này nghĩa là "không, và không bao giờ" và bị biến thành hoàn tiền.
  */
 export class ContractNotActivatableError extends Error {
   constructor(
     public readonly currentStatus: string | null,
     message: string,
-    /** The machine code the owning service answered with; recorded on the refund marker. */
+    /** Mã máy đọc được mà service sở hữu đã trả lời; ghi vào dấu hoàn tiền. */
     public readonly reason: string = CONTRACT_NOT_ACTIVATABLE,
   ) {
     super(message);
@@ -134,17 +127,15 @@ export class ContractNotActivatableError extends Error {
 export const CONTRACT_NOT_ACTIVATABLE = 'CONTRACT_NOT_ACTIVATABLE';
 
 /**
- * FH-5 / R2: the same "definite no" for the other two purchases that are paid at the gateway before the
- * owning service is told — a personalized-service order (ai-service) or a gym membership (gym-service)
- * the client cancelled while at the bank's page. HTTP 409 with error.code NOT_ACTIVATABLE. Like the
- * PT-contract answer it is the ONLY thing that turns into a refund: a timeout, a 5xx, a 404 or a 409
- * with any other code still means "we do not know" and is retried by the sweep.
+ * Cùng một "không dứt khoát" cho hai loại mua còn lại được trả ở cổng trước khi service sở hữu được báo: đơn personalized-service (ai-service) hoặc membership gym
+ * (gym-service) mà client đã huỷ trong lúc ở trang ngân hàng. HTTP 409 với error.code NOT_ACTIVATABLE. Giống câu trả lời của hợp đồng PT, đây là thứ DUY NHẤT biến thành
+ * hoàn tiền: timeout, 5xx, 404 hay 409 với mã khác vẫn nghĩa là "không biết" và sweep sẽ retry.
  */
 export const NOT_ACTIVATABLE = 'NOT_ACTIVATABLE';
 
-/** Maps the owning service's 409 {error:{code}} answer to the typed error; rethrows anything else untouched. */
+/** Map câu trả lời 409 {error:{code}} của service sở hữu sang lỗi có kiểu; mọi thứ khác ném lại nguyên vẹn. */
 function rethrowAsNotActivatable(e: unknown, code: string, what: string): never {
-  // axios and the Lambda client both expose the HTTP answer as err.response.{status,data}.
+  // axios và Lambda client đều đưa câu trả lời HTTP ở err.response.{status,data}.
   const response = (e as { response?: { status?: number; data?: any } }).response;
   if (response?.status === 409 && response.data?.error?.code === code) {
     throw new ContractNotActivatableError(
@@ -157,14 +148,11 @@ function rethrowAsNotActivatable(e: unknown, code: string, what: string): never 
 }
 
 /**
- * Tell the owning service its purchase is paid for. Exported so the webhook path calls the
- * same endpoints the retry sweep does — two copies of this routing would eventually disagree
- * about which service owns which entity type.
+ * Báo cho service sở hữu rằng khoản mua đã được trả. Export để đường webhook gọi đúng các endpoint mà sweep retry gọi: hai bản của việc định tuyến này sớm muộn sẽ
+ * bất đồng về service nào sở hữu loại entity nào.
  *
- * Resolves for an activation (or an idempotent replay of one); throws ContractNotActivatableError
- * for the "definite no" of any of the three owning services (PT contract, gym membership,
- * personalized-service order); throws whatever the transport threw for everything else.
- * Callers must go through activateOrRefund, which handles that error.
+ * Resolve khi kích hoạt xong (hoặc phát lại idempotent của nó); ném ContractNotActivatableError cho "không dứt khoát" của một trong ba service sở hữu (hợp đồng PT,
+ * membership gym, đơn personalized-service); ném nguyên lỗi transport cho mọi trường hợp khác. Caller phải đi qua activateOrRefund, nơi xử lý lỗi đó.
  */
 export async function callActivateEndpoint(txn: PaymentTransaction): Promise<void> {
   const body = { transactionId: txn.id };
@@ -194,30 +182,23 @@ export async function callActivateEndpoint(txn: PaymentTransaction): Promise<voi
 }
 
 /**
- * The one place that finishes a PAID purchase: activate it, or — when the owning service (user-service
- * for a PT contract, gym-service for a membership, ai-service for a personalized order) answers that it
- * can no longer be activated by this payment — give the client the money back.
+ * Nơi duy nhất hoàn tất một khoản mua đã PAID: kích hoạt nó, hoặc, khi service sở hữu (user-service cho hợp đồng PT, gym-service cho membership, ai-service cho đơn
+ * personalized) trả lời rằng nó không còn kích hoạt được bằng khoản này, hoàn tiền lại cho client.
  *
- * Used by every caller that used to do `callActivateEndpoint` + `markActivated` itself (the
- * webhook/poll settlement, the reconcile sweep, the admin "retry activation" route), so they all
- * treat the new answer identically.
+ * Dùng bởi mọi caller từng tự gọi `callActivateEndpoint` + `markActivated` (settle qua webhook/poll, sweep đối soát, route admin "retry activation"), để cả ba
+ * xử lý câu trả lời mới giống hệt nhau.
  *
- *  · 'ACTIVATED' — user-service activated it (or confirmed an earlier identical activation);
- *    marked ACTIVATED.
- *  · 'REFUNDED'  — not activatable; the full amount of THIS transaction went back to the
- *    client's wallet and the transaction carries the refund marker (refundUnactivatedContractPayment).
- *    NOT marked ACTIVATED.
- *  · throws      — activation outcome unknown (transport/5xx) or the refund itself failed. The
- *    transaction is untouched (activationStatus stays PENDING) and the reconcile sweep retries:
- *    the activate call is idempotent and the refund is atomic + keyed per transaction, so a retry
- *    can neither double-activate nor double-refund.
+ *  · 'ACTIVATED' - đã kích hoạt (hoặc xác nhận một lần kích hoạt giống hệt trước đó); đánh dấu ACTIVATED.
+ *  · 'REFUNDED'  - không kích hoạt được; toàn bộ số tiền của giao dịch NÀY đã về ví client và giao dịch mang dấu hoàn tiền (refundUnactivatedContractPayment).
+ *    KHÔNG đánh dấu ACTIVATED.
+ *  · ném lỗi    - không biết kết quả kích hoạt (transport/5xx) hoặc chính việc hoàn tiền lỗi. Giao dịch giữ nguyên (activationStatus vẫn PENDING) và sweep đối soát
+ *    retry: lời gọi kích hoạt idempotent và việc hoàn tiền nguyên tử, gắn khoá theo từng giao dịch, nên retry không thể kích hoạt hai lần hay hoàn hai lần.
  */
 export async function activateOrRefund(txn: PaymentTransaction): Promise<'ACTIVATED' | 'REFUNDED'> {
-  // Already refunded (an admin re-driving a closed row, a late duplicate): never ask user-service
-  // and never activate afterwards — the client has the money, the contract must not also run.
+  // Đã hoàn tiền (admin chạy lại dòng đã đóng, callback trùng muộn): không bao giờ hỏi user-service và không bao giờ kích hoạt sau đó: client đã có tiền,
+  // hợp đồng không được chạy thêm.
   if ((txn.metadata as Record<string, unknown> | null)?.unactivatedRefund) {
-    // The refund is already committed; a duplicate callback / admin re-drive is also the retry point for a notice that
-    // could not be sent the first time (a no-op once it was sent - it is claimed per transaction).
+    // Việc hoàn tiền đã commit; callback trùng / admin chạy lại cũng là điểm retry cho thông báo lần đầu gửi không được (không làm gì nếu đã gửi, vì nó được claim theo giao dịch).
     await notifyClientOfAutoRefund(txn.id);
     return 'REFUNDED';
   }
@@ -241,7 +222,7 @@ export async function activateOrRefund(txn: PaymentTransaction): Promise<'ACTIVA
       reason: e.reason,
       contractStatus: e.currentStatus,
     });
-    // FH-5: the refund has committed. Tell the client, best-effort and outside the money transaction (never throws).
+    // Đã commit hoàn tiền. Báo client, best-effort và ngoài transaction tiền (không bao giờ ném lỗi).
     await notifyClientOfAutoRefund(txn.id);
     return 'REFUNDED';
   }
@@ -250,9 +231,8 @@ export async function activateOrRefund(txn: PaymentTransaction): Promise<'ACTIVA
 }
 
 /**
- * REFUND transactions that are PAID but the cancel-after-refund call to the owning
- * service failed. Each row already carries its own relatedEntityType/relatedEntityId
- * (copied from the original at creation) — no lookup of the original is needed.
+ * Các giao dịch REFUND đã PAID nhưng lời gọi huỷ-sau-hoàn-tiền sang service sở hữu bị lỗi. Mỗi dòng đã mang relatedEntityType/relatedEntityId của riêng nó (sao từ
+ * giao dịch gốc lúc tạo), nên không cần tra giao dịch gốc.
  */
 async function reconcilePendingRefundCancellations(): Promise<void> {
   try {
@@ -288,10 +268,8 @@ async function callCancelAfterRefundEndpoint(refundTxn: PaymentTransaction): Pro
 }
 
 /**
- * Split timeout sweep: wallet-transfer/refund resolve synchronously (10 min really means
- * stuck), while WALLET_TOPUP waits on an external provider (60 min default, configurable).
- * A topup marked FAILED here is NOT terminal — a late webhook can still flip it to PAID
- * (see webhook.service.ts's idempotent credit guard).
+ * Sweep quá hạn tách làm hai: chuyển ví/hoàn tiền resolve đồng bộ (10 phút thật sự là bị kẹt), còn WALLET_TOPUP chờ nhà cung cấp bên ngoài (mặc định 60 phút, cấu hình được).
+ * Giao dịch nạp ví bị đánh dấu FAILED ở đây KHÔNG phải trạng thái cuối: webhook đến muộn vẫn có thể chuyển nó sang PAID (xem chốt chống cộng hai lần trong webhook.service.ts).
  */
 async function sweepStaleProcessing(): Promise<void> {
   try {

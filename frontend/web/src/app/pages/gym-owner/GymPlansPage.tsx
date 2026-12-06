@@ -34,7 +34,7 @@ export function GymPlansPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [showCreatePlan, setShowCreatePlan] = useState(false);
-  // Item 5 (Ngài chốt): a MANAGER may VIEW plans (to advise customers) but only the owner creates / stops them (POST/PATCH are requirePartnerOwner).
+  // Item 5 (đã chốt): a MANAGER may VIEW plans (to advise customers) but only the owner creates / stops them (POST/PATCH are requirePartnerOwner).
   // Fail-closed: write controls show only when the server's permissions[] lists plan.write.
   const { can } = useStaffRole();
   const canWritePlans = can("plan.write");

@@ -30,9 +30,9 @@ export const workoutRepository = {
     }),
 
   create: async (userId: string, data: any) => {
-    // History-protection snapshot (Gate 4, exerciseNameSnapshot's schema
-    // doc comment) — resolved once up front so a later exercise rename
-    // never retroactively changes what this logged set displays.
+    // Snapshot bảo vệ lịch sử (Gate 4, doc schema của exerciseNameSnapshot) — xác định một
+    // lần từ đầu để việc đổi tên bài tập về sau không bao giờ làm đổi retroactive những gì
+    // set đã log này hiển thị.
     const exerciseIds = [...new Set(data.exercises.map((ex: any) => ex.exerciseId))] as string[];
     const exerciseRows = await prisma.exercise.findMany({
       where: { id: { in: exerciseIds } },
@@ -46,16 +46,13 @@ export const workoutRepository = {
           userId,
           name: data.name,
           description: data.description,
-          // Defense-in-depth for the same bug workout.service.ts's
-          // createWorkout was fixed for (see its comment there): a second,
-          // independent caller of this repository function
-          // (workout.worker.ts's AI-generated-workout job) never passes a
-          // `date` either, and would otherwise hit this exact fallback. Use
-          // todayAsScheduleDate() (VN-timezone-aware, UTC-midnight-anchored
-          // calendar-day label — the same convention every date comparison
-          // in this codebase expects), not a raw `new Date()` instant, which
-          // reads as "yesterday" and gets immediately schedule-locked for
-          // roughly 7 hours of every real day.
+          // Phòng thủ theo chiều sâu cho cùng lỗi mà createWorkout của workout.service.ts đã
+          // được sửa (xem comment ở đó): một caller độc lập thứ hai của hàm repository này
+          // (job workout do AI sinh của workout.worker.ts) cũng không bao giờ truyền `date`, và
+          // nếu không sẽ rơi vào đúng nhánh dự phòng này. Dùng todayAsScheduleDate() (biết
+          // múi giờ VN, nhãn ngày lịch neo UTC-midnight — cùng quy ước mà mọi phép so ngày
+          // trong codebase này mong đợi), không phải một instant `new Date()` thô, vốn đọc là
+          // "hôm qua" và bị khóa lịch ngay khoảng 7 tiếng mỗi ngày thật.
           date: data.date ? new Date(data.date) : todayAsScheduleDate(),
           duration: data.duration,
           notes: data.notes,
@@ -119,7 +116,7 @@ export const workoutRepository = {
   },
 
   async update(id: string, data: any) {
-    // Same history-protection snapshot resolution as create() above.
+    // Cùng cách xác định snapshot bảo vệ lịch sử như create() ở trên.
     const exerciseIds = [...new Set(data.exercises.map((ex: any) => ex.exerciseId))] as string[];
     const exerciseRows = await prisma.exercise.findMany({
       where: { id: { in: exerciseIds } },
@@ -240,7 +237,7 @@ export const workoutRepository = {
       orderBy: { weight: "desc" },
     });
 
-    // Group by exercise, keep max weight per exercise
+    // Gom theo bài tập, giữ tạ lớn nhất cho mỗi bài
     const prMap = new Map<string, any>();
     for (const r of records) {
       if (!r.weight) continue;
@@ -260,12 +257,10 @@ export const workoutRepository = {
     return Array.from(prMap.values());
   },
 
-  // All logged sets for the given exercises, for this user, EXCLUDING the
-  // named workout — the "history to beat" when deciding whether the
-  // just-completed session set a new PR (see workout.service.ts
-  // getSessionSummary). Raw rows only: the estimated-1RM comparison lives
-  // in the service layer, next to the one place that formula is imported
-  // from, not duplicated here.
+  // Mọi set đã log của các bài tập cho trước, của người dùng này, LOẠI TRỪ workout
+  // được nêu tên — "lịch sử phải vượt" khi quyết định buổi vừa hoàn thành có lập PR mới không
+  // (xem getSessionSummary của workout.service.ts). Chỉ dòng thô: phép so e1RM ước tính nằm
+  // ở tầng service, cạnh nơi duy nhất công thức đó được import, không nhân đôi ở đây.
   findPriorSetsForExercises: (
     userId: string,
     exerciseIds: string[],
@@ -283,16 +278,13 @@ export const workoutRepository = {
     });
   },
 
-  // Same "history to beat" query as findPriorSetsForExercises above, but for
-  // bodyweight exercises (weight === null — no added load). Kept as a
-  // separate method rather than widening the existing query's `weight`
-  // filter: findPriorSetsForExercises's weight-based PR comparison would
-  // break if bodyweight rows (weight null) started flowing through it, so
-  // this is additive, not a change to existing behavior. See
-  // docs/OPENGYM_VS_FITNESS_ASSISTANT_GAP_ANALYSIS.md's "Bodyweight exercise
-  // semantics" row: bodyweight-only exercises never got PR credit before
-  // this, because both findPriorSetsForExercises and findExercisePRs
-  // require weight != null.
+  // Cùng truy vấn "lịch sử phải vượt" như findPriorSetsForExercises ở trên, nhưng cho
+  // bài bodyweight (weight === null — không có tải ngoài). Giữ là method riêng thay vì nới
+  // bộ lọc `weight` của truy vấn hiện có: phép so PR theo tạ của findPriorSetsForExercises sẽ
+  // hỏng nếu các dòng bodyweight (weight null) bắt đầu chảy qua nó, nên đây là bổ sung, không
+  // đổi hành vi hiện có. Xem hàng "Bodyweight exercise semantics" trong
+  // docs/OPENGYM_VS_FITNESS_ASSISTANT_GAP_ANALYSIS.md: các bài chỉ-bodyweight trước đây không bao
+  // giờ được tính PR, vì cả findPriorSetsForExercises lẫn findExercisePRs đều đòi weight != null.
   findPriorBodyweightRepsForExercises: (
     userId: string,
     exerciseIds: string[],
@@ -317,36 +309,29 @@ export const workoutRepository = {
       include: { exercises: true },
     }),
 
-  // "Previous performance" prefill (docs/TRAINING_PROGRESSION_ARCHITECTURE.md
-  // §3, gap analysis P0 #1) — the most recent PRIOR session's real logged
-  // sets for one exercise, per-set (not the WorkoutExercise-level aggregate
-  // findPriorSetsForExercises above uses for PR comparison). Deliberately
-  // separate from any recommended-target computation — this is reference
-  // context only ("what you actually did last time"), never mixed with
-  // exercise-progression.engine.ts's prescriptive nextTarget.
+  // Điền sẵn "thành tích lần trước" (docs/TRAINING_PROGRESSION_ARCHITECTURE.md
+  // §3, gap analysis P0 #1) — các set đã log thật theo từng set của buổi TRƯỚC gần nhất
+  // cho một bài (không phải tổng ở mức WorkoutExercise mà findPriorSetsForExercises ở trên
+  // dùng để so PR). Cố ý tách khỏi mọi phép tính mục tiêu đề xuất — chỉ là ngữ cảnh tham
+  // khảo ("lần trước bạn thật sự làm gì"), không bao giờ trộn với nextTarget kê đơn của
+  // exercise-progression.engine.ts.
   findLastCompletedSetsForExercise: async (
     userId: string,
     exerciseId: string,
     excludeWorkoutId?: string,
   ) => {
-    // Real bug found + fixed via this session's own E2E testing (same bug
-    // class as the createWorkout date-defaulting fix elsewhere in this
-    // file — see that comment for the full mechanism): a `date: { lt: new
-    // Date() }` clause used to sit here, intending "only a session that has
-    // already happened." But `Workout.date` is a UTC-midnight-anchored
-    // calendar-day LABEL (matching every other date in this codebase, see
-    // schedule-lock.util.ts's module doc comment), not a real instant —
-    // comparing it against a raw `new Date()` instant is the same category
-    // error. For roughly 7 hours of every real day (VN midnight-7am), a
-    // workout genuinely completed "today" (VN-local) has a date label that
-    // is still technically in the future relative to raw UTC "now",
-    // wrongly excluding it — "previous performance" silently returned
-    // hasHistory:false for a session the user had just that day completed.
-    // Dropped entirely: `excludeWorkoutId` already correctly excludes the
-    // current in-progress session by id (the actual intent), and
-    // `orderBy: date desc` + `findFirst` already picks the most recent
-    // completed session — no date-instant filter was ever needed for
-    // correctness here.
+    // Lỗi thật tìm ra + sửa qua chính E2E của phiên này (cùng lớp lỗi với việc sửa mặc
+    // định ngày của createWorkout ở nơi khác trong file này — xem comment đó về toàn bộ cơ
+    // chế): một mệnh đề `date: { lt: new Date() }` từng nằm ở đây, nhằm "chỉ buổi đã xảy ra".
+    // Nhưng `Workout.date` là một NHÃN ngày lịch neo UTC-midnight (khớp mọi ngày khác trong
+    // codebase này, xem comment module của schedule-lock.util.ts), không phải instant thật —
+    // so nó với một instant `new Date()` thô là cùng loại sai. Khoảng 7 tiếng mỗi ngày thật
+    // (VN nửa đêm-7 giờ sáng), một workout thật sự hoàn thành "hôm nay" (giờ VN) có nhãn ngày
+    // vẫn về mặt kỹ thuật nằm trong tương lai so với "bây giờ" UTC thô, nên bị loại sai — "thành
+    // tích lần trước" lặng lẽ trả hasHistory:false cho một buổi người dùng vừa hoàn thành hôm
+    // đó. Đã bỏ hẳn: `excludeWorkoutId` đã loại đúng buổi đang diễn ra theo id (ý định thật),
+    // và `orderBy: date desc` + `findFirst` đã chọn buổi hoàn thành gần nhất — chưa bao giờ cần
+    // bộ lọc instant ngày cho tính đúng ở đây.
     const priorWorkoutExercise = await prisma.workoutExercise.findFirst({
       where: {
         exerciseId,
@@ -379,11 +364,10 @@ export const workoutRepository = {
     return priorWorkoutExercise ?? null;
   },
 
-  // Multi-session variant of findLastCompletedSetsForExercise above, for
-  // exercise-progression.engine.ts (docs/TRAINING_PROGRESSION_ARCHITECTURE.md
-  // §3), which needs at least 2 recent sessions to compare, not just the
-  // single most recent one. Same completed-sets-only / no date-instant
-  // filter reasoning as the single-session version.
+  // Biến thể nhiều buổi của findLastCompletedSetsForExercise ở trên, cho
+  // exercise-progression.engine.ts (docs/TRAINING_PROGRESSION_ARCHITECTURE.md §3), vốn cần
+  // ít nhất 2 buổi gần đây để so sánh, không chỉ buổi gần nhất. Cùng lý do chỉ-set-đã-hoàn-
+  // thành / không-bộ-lọc-instant-ngày như phiên bản một buổi.
   findRecentCompletedSessionsForExercise: async (
     userId: string,
     exerciseId: string,
@@ -401,10 +385,9 @@ export const workoutRepository = {
       take: limit,
       select: {
         workout: { select: { id: true, date: true, name: true } },
-        // Roadmap P3.6 "Exercise history detail page" — §26's own "notes"
-        // bullet reads this per real logged instance. Purely additive
-        // (existing callers, e.g. exercise-progression.engine.ts's input
-        // mapping, only ever destructure the fields they already used).
+        // Roadmap P3.6 "Exercise history detail page" — mục "notes" của §26 đọc cái này
+        // theo từng lần log thật. Thuần bổ sung (caller hiện có, vd ánh xạ đầu vào của
+        // exercise-progression.engine.ts, chỉ destructure các field họ đã dùng).
         notes: true,
         workoutSets: {
           where: { completed: true },
@@ -427,13 +410,11 @@ export const workoutRepository = {
     return workoutExercises;
   },
 
-  // Canonical "completed session" count for a date range — WorkoutSchedule
-  // rows the user actually finished (status === "COMPLETED"), matching the
-  // same definition used by adherence/training-cycle metrics elsewhere.
-  // Deliberately NOT a count of raw Workout rows (see findForStats above):
-  // a Workout can be logged without ever being tied to a completed schedule
-  // (or a schedule can be re-logged), which previously made this page's
-  // "completed sessions" number diverge from the cycle report's.
+  // Số "buổi hoàn thành" chuẩn cho một khoảng ngày — các dòng WorkoutSchedule mà người
+  // dùng thật sự đã xong (status === "COMPLETED"), khớp cùng định nghĩa mà adherence/metrics
+  // training-cycle dùng ở nơi khác. Cố ý KHÔNG phải đếm các dòng Workout thô (xem findForStats
+  // ở trên): một Workout có thể được log mà không gắn với lịch hoàn thành nào (hoặc một lịch
+  // có thể được log lại), điều từng làm số "buổi hoàn thành" của trang này lệch khỏi báo cáo cycle.
   countCompletedSchedules: (userId: string, startDate: Date, endDate: Date) =>
     prisma.workoutSchedule.count({
       where: {
@@ -443,9 +424,8 @@ export const workoutRepository = {
       },
     }),
 
-  // Dates (only) of every COMPLETED schedule since `since` — the raw
-  // material for a real consecutive-day streak calculation, rather than a
-  // hardcoded UI placeholder.
+  // Chỉ ngày của mọi lịch COMPLETED kể từ `since` — nguyên liệu thô cho phép tính
+  // streak ngày liên tiếp thật, thay vì placeholder UI hard-code.
   findCompletedScheduleDates: (userId: string, since: Date) =>
     prisma.workoutSchedule.findMany({
       where: { userId, status: "COMPLETED", date: { gte: since } },
@@ -453,8 +433,8 @@ export const workoutRepository = {
       orderBy: { date: "desc" },
     }),
 
-  // Append a set to an existing workout's exercise. If the WorkoutExercise pair
-  // (workoutId, exerciseId) doesn't exist, create it first with the next `order`.
+  // Thêm một set vào bài tập của workout đã có. Nếu cặp WorkoutExercise (workoutId, exerciseId)
+  // chưa tồn tại, tạo nó trước với `order` kế tiếp.
   async appendSet(
     workoutId: string,
     exerciseId: string,
@@ -484,8 +464,8 @@ export const workoutRepository = {
         orderBy: { order: "desc" },
         select: { order: true },
       });
-      // History-protection snapshot — same reasoning as create()/update()
-      // above.
+      // Snapshot bảo vệ lịch sử — cùng lý do với create()/update()
+      // ở trên.
       const exerciseRow = await prisma.exercise.findUnique({
         where: { id: exerciseId },
         select: { exerciseName: true },

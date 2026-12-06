@@ -7,12 +7,12 @@ import { transactionRepository } from '../repositories/transaction.repository';
 
 const router = Router();
 
-// GET /payments/webhook/vnpay — VNPay's IPN is a GET whose query string is the payload.
-// Verified synchronously so we can answer VNPay's expected {RspCode} contract. ALL validation (signature,
-// merchant, currency, order exists, EXACT amount, not already confirmed) lives in handleVnpayCallback so the
-// browser-return route is held to the identical rules — see vnpay-callback.service.ts for the code table:
-// 00 confirmed · 01 order/merchant unknown · 02 already confirmed · 04 invalid amount · 97 bad signature ·
-// 99 unexpected failure (VNPay retries, which is what we want when settlement itself could not complete).
+// GET /payments/webhook/vnpay: IPN của VNPay là GET, payload nằm trong query string.
+// Xác minh đồng bộ để trả đúng hợp đồng {RspCode} mà VNPay chờ. MỌI kiểm tra (chữ ký, merchant, tiền tệ, đơn
+// tồn tại, số tiền CHÍNH XÁC, chưa xác nhận) nằm trong handleVnpayCallback để route return trên trình duyệt chịu
+// đúng cùng luật; bảng mã xem vnpay-callback.service.ts:
+// 00 đã xác nhận · 01 không biết đơn/merchant · 02 đã xác nhận trước đó · 04 số tiền không hợp lệ · 97 sai chữ ký ·
+// 99 lỗi bất ngờ (VNPay sẽ gửi lại, đúng ý khi bản thân việc settle chưa hoàn thành được).
 router.get('/vnpay', async (req: Request, res: Response) => {
   try {
     const rawQuery = req.originalUrl.split('?')[1] ?? '';
@@ -25,17 +25,16 @@ router.get('/vnpay', async (req: Request, res: Response) => {
 });
 
 /**
- * What a non-VNPay callback came to, in terms each gateway's own acknowledgement format is built from.
+ * Kết quả của một callback không phải VNPay, theo các khái niệm mà định dạng phản hồi của từng cổng dựa vào.
  *
- *   SETTLED / DUPLICATE   the callback was authentic and is fully dealt with (booked now, or booked before)
- *   REFUSED_*             authentic enough to read, but nothing was booked: bad signature, someone else's merchant
- *                         id, an order we do not know, an amount that is not the price, a gateway that may not
- *                         settle real money here, a processing error
+ *   SETTLED / DUPLICATE   callback xác thực và đã xử lý xong (ghi sổ lần này, hoặc đã ghi từ trước)
+ *   REFUSED_*             đọc được nhưng không ghi sổ gì: sai chữ ký, merchant của người khác, đơn không biết,
+ *                         số tiền không bằng giá, cổng chưa được phép thu tiền thật ở đây, hoặc lỗi xử lý
  */
 type WebhookResult =
   | { kind: 'SETTLED' }
   | { kind: 'DUPLICATE' }
-  | { kind: 'IGNORED' } // authentic failure notice: acknowledged, nothing to book
+  | { kind: 'IGNORED' } // thông báo thất bại xác thực: ack, không có gì để ghi sổ
   | { kind: 'REFUSED'; reason: 'BAD_SIGNATURE' | 'MERCHANT_MISMATCH' | 'MISSING_REFERENCE' | 'ORDER_NOT_FOUND' | 'AMOUNT_MISMATCH' | 'GATEWAY_DISABLED' | 'ERROR' };
 
 const ZALOPAY_MESSAGES: Record<string, string> = {
@@ -48,11 +47,11 @@ const ZALOPAY_MESSAGES: Record<string, string> = {
   ERROR: 'internal error',
 };
 
-// POST /payments/webhook/:provider  (ZaloPay only)
-// Mounted with express.raw() in app.ts — rawBody available as Buffer.
-// VNPay is deliberately NOT served here: its IPN is the GET above, and its verification yields a query string, not a
-// JSON body. Any other name is not a gateway door: MOCK, MOMO and PAYOS were retired (their DB rows stay readable, but
-// nothing verifies or books a callback for them), STRIPE / MANUAL_BANK_TRANSFER never had a verifier.
+// POST /payments/webhook/:provider  (chỉ ZaloPay)
+// Mount với express.raw() trong app.ts nên rawBody là Buffer.
+// VNPay CỐ Ý không phục vụ ở đây: IPN của nó là GET ở trên và kết quả xác minh là query string, không phải JSON body.
+// Tên khác không phải cổng hợp lệ: MOCK, MOMO, PAYOS đã ngừng (dòng DB còn đọc được nhưng không còn gì xác minh
+// hay ghi sổ callback của chúng), STRIPE / MANUAL_BANK_TRANSFER chưa từng có bộ xác minh.
 const POST_GATEWAYS = new Set(['ZALOPAY']);
 const RETIRED_GATEWAYS = new Set(['MOCK', 'MOMO', 'PAYOS']);
 
@@ -61,19 +60,19 @@ router.post('/:provider', async (req: Request, res: Response) => {
   const rawBody = req.body as Buffer;
 
   if (!POST_GATEWAYS.has(providerName)) {
-    // Refused before any verification or DB access, with the answer every unknown name gets. A retired gateway is only
-    // named in the log, so a stray late delivery is visible to an operator.
+    // Từ chối trước mọi bước xác minh hay truy cập DB, bằng đúng câu trả lời mọi tên lạ nhận được. Cổng đã ngừng
+    // chỉ được nêu tên trong log để vận hành thấy được một lần gửi muộn lạc đến.
     if (RETIRED_GATEWAYS.has(providerName)) {
       logger.warn(`[Webhook] Callback for retired gateway ${providerName} refused — nothing processed`);
     }
     return res.status(404).json({ success: false, error: { code: 'UNKNOWN_WEBHOOK_PROVIDER' } });
   }
 
-  // ZaloPay expects a specific acknowledgement body → process synchronously.
+  // ZaloPay chờ một body phản hồi cụ thể nên xử lý đồng bộ.
   const result = await processWebhook(providerName, rawBody);
-  // ZaloPay: return_code 1 = success, 2 = already processed (neither is retried); anything else is retried.
-  // A callback we refused is answered -1 with the reason, so the gateway keeps it visible and retries a little
-  // (duplicates are harmless: one discrepancy record, one alert — see recordGatewayDiscrepancy).
+  // ZaloPay: return_code 1 = thành công, 2 = đã xử lý (hai mã này không bị gửi lại); mã khác thì bị gửi lại.
+  // Callback mình từ chối trả -1 kèm lý do, để cổng giữ nó hiển thị và thử lại một ít (gửi trùng không gây hại:
+  // chỉ một bản ghi chênh lệch, một cảnh báo; xem recordGatewayDiscrepancy).
   if (result.kind === 'SETTLED' || result.kind === 'IGNORED') return res.json({ return_code: 1, return_message: 'success' });
   if (result.kind === 'DUPLICATE') return res.json({ return_code: 2, return_message: 'order already processed' });
   return res.json({ return_code: -1, return_message: ZALOPAY_MESSAGES[result.reason] ?? 'refused' });
@@ -85,7 +84,7 @@ function fromOutcome(outcome: HandleEventOutcome): WebhookResult {
       return { kind: 'SETTLED' };
     case 'ALREADY_PAID':
     case 'DUPLICATE_EVENT':
-    case 'NOT_PAYABLE': // REFUNDED / retired flow: handled, nothing for the gateway to retry
+    case 'NOT_PAYABLE': // REFUNDED / luồng đã ngừng: đã xử lý, cổng không cần gửi lại
       return { kind: 'DUPLICATE' };
     case 'NOT_PAID_EVENT':
       return { kind: 'IGNORED' };
@@ -109,8 +108,8 @@ async function processWebhook(providerName: string, rawBody: Buffer): Promise<We
       return { kind: 'REFUSED', reason: reason === 'MERCHANT_MISMATCH' || reason === 'MISSING_REFERENCE' ? reason : 'BAD_SIGNATURE' };
     }
 
-    // A provider that verifies but hands back no normalized event is a bug, not a payment — do not invent an event
-    // from the unverified request body.
+    // Provider xác minh được mà không trả event chuẩn hoá là lỗi code chứ không phải một khoản thanh toán; không
+    // được tự dựng event từ body request chưa xác minh.
     if (!normalized) {
       logger.warn(`[Webhook] ${providerName} verified but returned no event — ignoring`);
       return { kind: 'REFUSED', reason: 'ERROR' };
@@ -125,9 +124,9 @@ async function processWebhook(providerName: string, rawBody: Buffer): Promise<We
       paidAmountVnd: normalized.paidAmountVnd,
       source: 'IPN',
     });
-    // The very same callback was handled before. If that handling REFUSED it over the amount, say so again: a retry of a
-    // wrong-amount callback must hear the same thing the first delivery did (and must not be told "already processed",
-    // which reads as success). Mirrors VNPay's IPN, where a retry of a 04 is answered 04 (D50 V1).
+    // Đúng callback này đã được xử lý trước đó. Nếu lần đó TỪ CHỐI vì số tiền thì phải trả lời lại như vậy: retry của
+    // callback sai số tiền phải nghe đúng điều lần đầu nghe (và không được báo "đã xử lý" vì điều đó đọc như thành
+    // công). Giống IPN VNPay, nơi retry của mã 04 cũng được trả lời 04.
     if (outcome === 'DUPLICATE_EVENT') {
       const txn = await transactionRepository.findByProviderTransactionId(normalized.providerTransactionId, providerName as never);
       const flagged = (txn?.metadata as Record<string, unknown> | null)?.gatewayDiscrepancy;

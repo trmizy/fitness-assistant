@@ -1,17 +1,21 @@
 /**
- * Fetches personal user data for use in plan generation workers.
- * Workers run without user auth tokens, so they use the internal service secret.
+ * Lấy dữ liệu cá nhân của người dùng (profile, InBody, lịch sử tập, dinh dưỡng, chu kỳ gần nhất) để đưa vào prompt
+ * sinh plan trong worker. Worker chạy nền, không có token đăng nhập của người dùng, nên gọi các service khác
+ * bằng INTERNAL_SERVICE_SECRET: user-service nhận header `x-service-secret`; fitness-service nhận `x-internal-token`
+ * kèm `x-user-id` (danh tính lấy từ job đã được route xác minh lúc enqueue, không từ lời gọi thứ ba).
  */
 import { logger } from "@gym-coach/shared";
 import { prisma } from "../repositories/conversation.repository";
 import { requestService } from "../clients/service-lambda.client";
 
+// Header gọi user-service (/internal/profile, /internal/inbody).
 function userServiceHeaders() {
   return {
     "x-service-secret": process.env.INTERNAL_SERVICE_SECRET || "",
   };
 }
 
+// Header gọi fitness-service thay mặt một user cụ thể.
 function internalHeaders(userId: string) {
   return {
     "x-internal-token": process.env.INTERNAL_SERVICE_SECRET || "",
@@ -20,7 +24,7 @@ function internalHeaders(userId: string) {
 }
 
 export interface WorkerUserContext {
-  /** Latest InBody measurement — most accurate physical data */
+  /** Số đo InBody mới nhất, dữ liệu thể chất chính xác nhất */
   latestInBody: {
     weightKg?: number;
     bodyFatPct?: number;
@@ -37,14 +41,14 @@ export interface WorkerUserContext {
       leftLeg?: number;
     };
   } | null;
-  /** All InBody entries for trend display */
+  /** Toàn bộ các lần đo InBody (code chỉ lấy 5 lần gần nhất) để hiện xu hướng */
   inBodyHistory: Array<{
     weightKg?: number;
     bodyFatPct?: number;
     muscleMassKg?: number;
     measuredAt?: string;
   }>;
-  /** Basic profile fields */
+  /** Trường profile cơ bản */
   profile: {
     age?: number;
     gender?: string;
@@ -54,22 +58,21 @@ export interface WorkerUserContext {
     experienceLevel?: string;
     currentWeight?: number;
     targetWeight?: number;
-    // Immutable "journey start" weight — see UserProfile.startingWeight
-    // (user-service). Passed through as-is from the profile response; may
-    // be absent for accounts predating this field.
+    // Cân nặng "điểm xuất phát hành trình", bất biến: xem UserProfile.startingWeight (user-service). Chuyển nguyên từ
+    // response profile; có thể không có ở tài khoản tạo trước khi có trường này.
     startingWeight?: number;
-    /** Vietnamese regional food preference: BAC | TRUNG | NAM. */
+    /** Sở thích món Việt theo vùng: BAC | TRUNG | NAM. */
     region?: string;
     injuries?: string[];
   } | null;
-  /** Recent workout logs (last 10, with exercise details) */
+  /** Các buổi tập gần đây (tối đa 7 buổi sau khi cắt, kèm bài tập) */
   recentWorkouts: Array<{
     date?: string;
     duration?: number;
     exerciseNames?: string[];
     muscleGroups?: string[];
   }>;
-  /** Recent nutrition daily totals (last 7 days) */
+  /** Tổng dinh dưỡng theo ngày của 7 ngày gần nhất */
   recentNutritionDays: Array<{
     date?: string;
     calories?: number;
@@ -78,11 +81,9 @@ export interface WorkerUserContext {
     fat?: number;
   }>;
   /**
-   * Outcome of the user's most recently finished monthly training cycle (v2
-   * cycle model: decision KEEP/ADJUST/NEW_PLAN + deterministic progressSignals,
-   * replaces the earlier ACHIEVED/PARTIAL/NOT_ACHIEVED outcome field), plus
-   * how that cycle's underlying plan fared in the marketplace (Part B) and
-   * with PT review — feeds the next plan's generation/adjustment (Part D).
+   * Kết quả của chu kỳ tập hằng tháng vừa đóng gần nhất (mô hình cycle v2: decision KEEP/ADJUST/NEW_PLAN + progressSignals xác
+   * định, thay cho trường ACHIEVED/PARTIAL/NOT_ACHIEVED trước đây), kèm việc plan của chu kỳ đó được đánh giá thế nào trên
+   * marketplace (Part B) và PT review: làm đầu vào cho việc sinh/điều chỉnh plan kế tiếp (Part D).
    */
   lastCycleOutcome: {
     decision?: string | null;
@@ -97,9 +98,8 @@ export interface WorkerUserContext {
 }
 
 /**
- * Fetch all personal context for plan generation.
- * Non-critical failures are swallowed — missing data means AI generates a slightly less personalised plan
- * but won't fail the job.
+ * Lấy toàn bộ ngữ cảnh cá nhân cho việc sinh plan. Năm lời gọi chạy song song (timeout 5 s mỗi lời gọi). Lỗi không quan trọng
+ * bị nuốt: thiếu dữ liệu chỉ khiến AI sinh plan kém cá nhân hoá hơn một chút chứ không làm job thất bại.
  */
 export async function fetchWorkerUserContext(
   userId: string,
@@ -148,7 +148,7 @@ export async function fetchWorkerUserContext(
       }),
     ]);
 
-  // ── Profile ──────────────────────────────────────────────────────────────
+  // Profile
   const profileData =
     profileRes.status === "fulfilled"
       ? (profileRes.value.data?.profile ?? profileRes.value.data ?? null)
@@ -160,7 +160,7 @@ export async function fetchWorkerUserContext(
     );
   }
 
-  // ── InBody ────────────────────────────────────────────────────────────────
+  // InBody
   const rawInBody: any[] =
     inBodyRes.status === "fulfilled" ? (inBodyRes.value.data ?? []) : [];
   if (inBodyRes.status === "rejected") {
@@ -199,7 +199,7 @@ export async function fetchWorkerUserContext(
     measuredAt: (e.date ?? e.dateOnly ?? "").split("T")[0] || undefined,
   }));
 
-  // ── Workouts ──────────────────────────────────────────────────────────────
+  // Workouts
   const rawWorkouts: any[] =
     workoutsRes.status === "fulfilled" ? (workoutsRes.value.data ?? []) : [];
   if (workoutsRes.status === "rejected") {
@@ -231,7 +231,7 @@ export async function fetchWorkerUserContext(
     };
   });
 
-  // ── Nutrition ─────────────────────────────────────────────────────────────
+  // Nutrition
   const rawNutrition: any[] =
     nutritionRes.status === "fulfilled" ? (nutritionRes.value.data ?? []) : [];
   if (nutritionRes.status === "rejected") {
@@ -240,7 +240,7 @@ export async function fetchWorkerUserContext(
       "[worker-context] nutrition fetch failed",
     );
   }
-  // Group by date
+  // Gom theo ngày
   const byDate: Record<
     string,
     { cal: number; pro: number; carbs: number; fat: number }
@@ -265,7 +265,7 @@ export async function fetchWorkerUserContext(
       fat: Math.round(v.fat),
     }));
 
-  // ── Last cycle outcome + plan rating + PT review ────────────────────────────
+  // Kết quả chu kỳ gần nhất + đánh giá plan + PT review
   const rawCycle =
     latestCycleRes.status === "fulfilled"
       ? (latestCycleRes.value.data?.data?.cycle ?? null)
@@ -283,6 +283,7 @@ export async function fetchWorkerUserContext(
     let ptReview: { status?: string | null; note?: string | null } | null =
       null;
 
+    // planId của cycle chỉ được dùng để tra bảng local (PublishedPlan/WorkoutPlan); lỗi tra cứu chỉ ghi log debug.
     if (rawCycle.planId) {
       try {
         const [publishedPlan, workoutPlan] = await Promise.all([
@@ -339,12 +340,12 @@ export async function fetchWorkerUserContext(
   };
 }
 
+// Dựng bản tóm tắt dạng text gọn của ngữ cảnh người dùng để chèn vào prompt sinh plan.
 /** Build a compact text summary of the user context to inject into plan prompts */
 export function formatWorkerContextForPrompt(ctx: WorkerUserContext): string {
   const lines: string[] = [];
 
-  // Last cycle outcome — surfaced first so the model weighs it when deciding
-  // whether to repeat or change approach for the new plan.
+  // Kết quả chu kỳ gần nhất được đặt lên đầu để model cân nhắc khi quyết định lặp lại hay đổi cách tiếp cận cho plan mới.
   if (ctx.lastCycleOutcome) {
     const c = ctx.lastCycleOutcome;
     const decisionLabel: Record<string, string> = {

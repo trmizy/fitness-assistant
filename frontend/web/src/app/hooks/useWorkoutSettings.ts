@@ -2,28 +2,26 @@ import { useCallback, useEffect, useState } from "react";
 
 /**
  * Settings Center → Workout (docs/features/PRODUCT_COMPLETENESS_IMPACT_ANALYSIS.md
- * §14/§15). Deliberately localStorage-only, same justified exception as
- * theme/language in SettingsContext.tsx: these are cosmetic active-workout
- * UI toggles, not domain data, and threading them through the profile
- * round-trip would mean touching WorkoutLogPage.tsx's active-session state
- * (8900+ lines) far beyond what's needed to make the toggle real. Every
- * key here gates ACTUAL rendered behavior in WorkoutLogPage.tsx — nothing
- * here is decorative (per spec §9's "every visible toggle must change
- * actual behavior").
+ * §14/§15). Cố ý chỉ dùng localStorage, cùng ngoại lệ có lý do như theme/ngôn ngữ trong
+ * SettingsContext.tsx: đây là các nút bật/tắt giao diện lúc tập (không phải dữ liệu miền), và
+ * đưa chúng qua vòng profile sẽ phải sửa state phiên tập của WorkoutLogPage.tsx (8900+ dòng),
+ * quá xa so với việc cần làm để nút có tác dụng thật. Mỗi key ở đây điều khiển hành vi THẬT
+ * được render trong WorkoutLogPage.tsx — không có gì chỉ để trang trí (theo spec §9: "mọi nút
+ * hiển thị phải đổi hành vi thật"). Lưu theo trình duyệt, không theo tài khoản.
  */
 
 export type WorkoutSettings = {
-  // Hides the RPE/RIR sliders + explainer during active set logging.
-  // Wired at WorkoutLogPage.tsx's set-detail RPE/RIR block.
+  // Ẩn thanh trượt RPE/RIR + phần giải thích khi đang ghi set.
+  // Được nối ở khối RPE/RIR trong chi tiết set của WorkoutLogPage.tsx.
   showRpeRir: boolean;
-  // Used when a set/exercise has no prescribed rest duration.
+  // Dùng khi set/bài tập không có thời gian nghỉ theo chương trình.
   defaultRestSeconds: number;
-  // Controls the existing Screen Wake Lock integration while timers run.
+  // Điều khiển tích hợp Screen Wake Lock có sẵn trong lúc đồng hồ chạy.
   keepScreenAwake: boolean;
-  // Browser-only feedback when the rest timer reaches zero.
+  // Phản hồi chỉ ở trình duyệt khi đồng hồ nghỉ về 0.
   restTimerSound: boolean;
   restTimerVibration: boolean;
-  // Gates previous-performance/progression based active-set prefill.
+  // Bật/tắt việc điền sẵn set đang tập dựa trên kết quả lần trước/tiến trình.
   smartPrefill: boolean;
 };
 
@@ -83,7 +81,7 @@ export function playRestTimerFeedback(settings: {
     try {
       navigator.vibrate?.([120, 70, 120]);
     } catch {
-      // Vibration is best-effort only.
+      // Rung chỉ làm theo khả năng, không đảm bảo.
     }
   }
 
@@ -114,16 +112,15 @@ export function playRestTimerFeedback(settings: {
       ctx.close().catch(() => {});
     }, 500);
   } catch {
-    // Autoplay/audio restrictions must never break the timer.
+    // Hạn chế autoplay/âm thanh không bao giờ được làm hỏng đồng hồ.
   }
 }
 
 /**
- * Two components need this independently (WorkoutSection in Settings, and
- * WorkoutLogPage itself, which aren't in a parent/child relationship at
- * mount time) — a "storage" event listener keeps a change made in one tab
- * reflected in another without a shared context provider neither page
- * already has a reason to sit inside.
+ * Hai component cần hook này độc lập (WorkoutSection trong Settings, và chính WorkoutLogPage,
+ * hai bên không có quan hệ cha/con lúc mount) — listener sự kiện "storage" giữ cho thay đổi ở một
+ * tab hiện sang tab khác mà không cần một context provider chung mà không trang nào có lý do
+ * để nằm bên trong.
  */
 export function useWorkoutSettings() {
   const [settings, setSettings] = useState<WorkoutSettings>(() => readStored());
@@ -143,12 +140,10 @@ export function useWorkoutSettings() {
         next.defaultRestSeconds = normalizeRestSeconds(patch.defaultRestSeconds);
       }
       localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-      // Same-tab consumers (e.g. WorkoutLogPage already mounted) don't get
-      // a native "storage" event for writes made from their own tab —
-      // dispatch one manually so a toggle in Settings takes effect
-      // immediately if a workout is already open in another tab of the
-      // same app instance, and so this hook's own other instances in the
-      // same tab re-read consistently.
+      // Consumer cùng tab (vd. WorkoutLogPage đã mount) không nhận sự kiện "storage" gốc cho lần
+      // ghi từ chính tab của nó — tự phát một sự kiện để thay đổi trong Settings có hiệu lực ngay
+      // nếu một buổi tập đang mở ở tab khác của cùng app, và để các instance khác của hook này
+      // trong cùng tab đọc lại nhất quán.
       window.dispatchEvent(new StorageEvent("storage", { key: STORAGE_KEY }));
       return next;
     });

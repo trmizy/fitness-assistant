@@ -43,23 +43,21 @@ import {
 } from './rules';
 
 /**
- * GYM COMPLAINT CASE - the CaseDecision EXECUTOR (design 1.2.2, 1.3.4, 1.7.4). The ONLY door through which a Case changes a complaint's resolution or moves
- * money, and the money goes out ONLY through the existing membershipService.refundByAdmin (which computes the amount itself: this file never passes one).
- * No new money source, no automatic refund from a complaint: execute is an explicit admin call on an APPROVED decision.
+ * HỒ SƠ KHIẾU NẠI GYM — BÊN THỰC THI CaseDecision (design 1.2.2, 1.3.4, 1.7.4). Cửa DUY NHẤT để một Case đổi kết quả xử
+ * lý khiếu nại hoặc chuyển tiền, và tiền chỉ ra qua membershipService.refundByAdmin có sẵn (nó tự tính số tiền: file
+ * này không bao giờ truyền số tiền). Không có nguồn tiền mới, không tự hoàn tiền từ một khiếu nại: execute là lời gọi
+ * admin tường minh trên một quyết định ĐÃ DUYỆT.
  *
- *   flag        GYM_COMPLAINT_CASE_ENABLED, fail-closed (flags.ts): effective only in NODE_ENV=test with an accepted isolated test DB.
- *   pre-checks  everything is re-read from the database (the decision id only SELECTS among the case's approvals): decision APPROVED + of THIS case; outcome
- *               RE-COMPUTED from (class, latest finding); four-eyes + conflict of interest re-checked; the executor is not a party; no unacknowledged evidence
- *               change; for a refund the membership is still refundable. A refusal before the start changes nothing.
- *   start       ONE transaction: compare-and-set on the case (NOT_STARTED | EXEC_BLOCKED -> EXECUTING) + the STARTED history row (key GYM_CASE_DECISION:<id>).
- *   money       refundByAdmin(membership, verified actor, reason). It is retry-safe by itself (payment idempotency keys + refundClawbackDone).
- *   finish      ONE transaction: EXECUTING -> BUSINESS_DONE + the BUSINESS_DONE row (what payment-service returned) + the complaint RESOLVED. BUSINESS_DONE means
- *               the business exit answered; it is NOT "money arrived": the money axis is DERIVED from the stored payment answers (rules.deriveFinancialView).
- *   crash       reconcileExecution reads the real state first: membership still ACTIVE -> run refundByAdmin again (safe); membership CANCELLED -> replay the
- *               payment-service release by its key and only accept it when it shows a refund to the member; anything else -> NEEDS_HUMAN. Never a blind retry.
+ *   cờ          GYM_COMPLAINT_CASE_ENABLED, fail-closed (flags.ts): chỉ có hiệu lực khi NODE_ENV=test với DB test cô lập được chấp nhận.
+ *   kiểm trước  mọi thứ được đọc lại từ database (id quyết định chỉ để CHỌN trong các lần duyệt của case): quyết định APPROVED + thuộc case NÀY; outcome TÍNH LẠI từ (loại, finding mới nhất); bốn mắt + xung đột lợi ích được kiểm lại; người thực thi không phải một bên liên quan; không có thay đổi bằng chứng chưa xác nhận; với hoàn tiền thì membership còn hoàn được. Từ chối trước khi bắt đầu thì không đổi gì.
+ *   bắt đầu     MỘT transaction: compare-and-set trên case (NOT_STARTED | EXEC_BLOCKED -> EXECUTING) + dòng lịch sử STARTED (khóa GYM_CASE_DECISION:<id>).
+ *   tiền        refundByAdmin(membership, actor đã xác minh, lý do). Tự nó retry an toàn (khóa idempotency của payment + refundClawbackDone).
+ *   kết thúc    MỘT transaction: EXECUTING -> BUSINESS_DONE + dòng BUSINESS_DONE (thứ payment-service trả về) + khiếu nại RESOLVED. BUSINESS_DONE nghĩa là lối ra nghiệp vụ đã trả lời; KHÔNG phải "tiền đã tới": trục tiền được SUY RA từ các câu trả lời payment đã lưu (rules.deriveFinancialView).
+ *   crash       reconcileExecution đọc trạng thái thật trước: membership còn ACTIVE -> chạy lại refundByAdmin (an toàn); membership CANCELLED -> phát lại lần giải phóng của payment-service theo khóa của nó và chỉ chấp nhận khi nó cho thấy có hoàn tiền cho hội viên; mọi trường hợp khác -> NEEDS_HUMAN. Không bao giờ retry mù.
  *
- * Identity: refundByAdmin is handed the VERIFIED actor (the token's admin). Its calls to payment-service are internal-secret routes that carry no admin id,
- * so the known B-6 issue (adminId taken from the body of POST /admin/payments/:id/refund) is NOT on this path; this layer never calls that route.
+ * Danh tính: refundByAdmin nhận actor ĐÃ XÁC MINH (admin trong token). Các lời gọi của nó sang payment-service là route
+ * nội bộ dùng secret và không mang admin id, nên vấn đề B-6 đã biết (adminId lấy từ body của POST
+ * /admin/payments/:id/refund) KHÔNG nằm trên đường này; lớp này không bao giờ gọi route đó.
  */
 export const EXECUTION_IN_PROGRESS = 'EXECUTION_IN_PROGRESS';
 export const executionKey = (decisionId: string) => `GYM_CASE_DECISION:${decisionId}`;
@@ -70,15 +68,15 @@ export interface RefundResult {
   release: { refundedToClient?: string; shortfall?: string } & Record<string, unknown>;
 }
 export interface ExecDeps {
-  /** The money exit. Default: membershipService.refundByAdmin. */
+  /** Cửa ra tiền. Mặc định: membershipService.refundByAdmin. */
   refund: (membershipId: string, actorId: string, reason: 'TRANSACTION_ERROR' | 'GYM_CLOSED' | 'GYM_VIOLATION_SUSPENDED', caseDecisionId: string, fixedAmount: number) => Promise<RefundResult>;
-  /** Q5: the supplementary refund of an after-refund appeal (ONLY the difference). Default: paymentClient.refundMembershipSupplement, idempotent on the key. */
+  /** Q5: hoàn bù của kháng nghị sau-hoàn-tiền (CHỈ phần chênh lệch). Mặc định: paymentClient.refundMembershipSupplement, idempotent theo khóa. */
   supplement?: (m: { id: string; paymentTxnId: string; gymId: string; clientId: string }, amount: number, decisionId: string) => Promise<{ refundedToClient?: string; shortfall?: string; gymShortfall?: string; obligationId?: string }>;
-  /** Replays the payment-service release of a membership by its key (idempotent read of the first answer). Default: paymentClient.releaseMembershipPending with refund 0. */
+  /** Phát lại lần giải phóng của payment-service cho một membership theo khóa của nó (đọc idempotent câu trả lời đầu tiên). Mặc định: paymentClient.releaseMembershipPending với refund 0. */
   replayRelease: (m: { id: string; paymentTxnId: string; gymId: string; clientId: string; ptUserId: string | null }) => Promise<{ refundedToClient?: string; shortfall?: string }>;
-  /** TEST SEAM - awaited after the case was set to EXECUTING and before money is asked to move. */
+  /** ĐIỂM CẮM CHO TEST — được await sau khi case đặt EXECUTING và trước khi tiền được yêu cầu chuyển. */
   afterExecutingCas?: () => Promise<void>;
-  /** TEST SEAM - awaited after refundByAdmin returned and before BUSINESS_DONE is recorded. */
+  /** ĐIỂM CẮM CHO TEST — được await sau khi refundByAdmin trả về và trước khi ghi BUSINESS_DONE. */
   afterRefund?: () => Promise<void>;
 }
 export const defaultExecDeps = (): ExecDeps => ({
@@ -119,7 +117,7 @@ async function findApproval(where: { id: string } | { result: 'APPROVED'; propos
   return 'id' in where ? prisma.gymCaseApproval.findUnique({ where, include: approvalInclude }) : prisma.gymCaseApproval.findFirst({ where, include: approvalInclude, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
 }
 
-/** Everything read again from the database. */
+/** Mọi thứ được đọc lại từ database. */
 async function loadAndCheck(actor: Actor, caseId: string, decisionId: string | undefined): Promise<Loaded> {
   if (actor.role !== 'ADMIN') throw forbiddenRole();
   if (!gymCaseEnabled()) throw caseError(409, 'GYM_CASE_DISABLED', 'Lớp hồ sơ khiếu nại phòng gym đang tắt (chỉ bật được trong môi trường kiểm thử cô lập)');
@@ -133,7 +131,7 @@ async function loadAndCheck(actor: Actor, caseId: string, decisionId: string | u
     if (!approval) throw caseError(404, 'DECISION_NOT_FOUND', 'Không tìm thấy quyết định');
     if (approval.proposal.caseId !== c.id) throw caseError(409, 'DECISION_WRONG_CASE', 'Quyết định này không thuộc hồ sơ');
   } else {
-    // E3: the current decision = the newest APPROVED approval that was NOT replaced by an approved replacement
+    // E3: quyết định hiện hành = lần duyệt APPROVED mới nhất KHÔNG bị một bản thay thế đã duyệt thay thế
     approval = await prisma.gymCaseApproval.findFirst({ where: await currentApprovalWhere(prisma, c.id), include: approvalInclude, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
     if (!approval) throw caseError(409, 'DECISION_NOT_APPROVED', 'Hồ sơ chưa có quyết định được duyệt');
   }
@@ -142,10 +140,12 @@ async function loadAndCheck(actor: Actor, caseId: string, decisionId: string | u
   if (await hasPendingReplacement(prisma, c.id)) throw caseError(409, 'REPLACEMENT_PENDING', 'Quyết định này đang có đề xuất thay thế chờ xử lý: chưa thực thi được');
   if (c.status !== 'DECISION_APPROVED') throw caseError(409, 'CASE_STATE_NOT_ALLOWED', 'Hồ sơ chưa ở trạng thái đã duyệt quyết định', { status: c.status });
 
-  // The outcome is computed again from (class, the finding the proposal was built on) - and that finding must still be the case's latest.
+  // Outcome được tính lại từ (loại case, finding mà đề xuất dựa vào) — và finding đó vẫn phải là finding mới nhất của
+  // case.
   const latest = await prisma.gymCaseFinding.findFirst({ where: { caseId: c.id }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { id: true } });
   const recomputed = outcomeFor(c.caseClass as CaseClass, approval.proposal.finding.finding as FindingKind);
-  // Q5: an appeal reviewed AFTER a refund finished under an EARLIER decision uses the after-refund outcomes (the proposal step already validated them against the finding).
+  // Q5: kháng nghị được xét SAU khi một khoản hoàn đã xong dưới quyết định TRƯỚC dùng các outcome sau-hoàn-tiền (bước
+  // đề xuất đã kiểm chúng với finding).
   const afterRefund = await priorRefundFacts(prisma, c.id, approval.id);
   const outcomeOk = afterRefund ? appealOutcomeAllowed(approval.proposal.finding.finding as FindingKind, approval.proposal.outcome as Outcome) : recomputed === approval.proposal.outcome;
   if (!outcomeOk || latest?.id !== approval.proposal.findingId) {
@@ -179,8 +179,9 @@ async function assertEvidenceUnchanged(l: Loaded): Promise<void> {
   const { c, approval } = l;
   if (!(c.execStatus === 'NOT_STARTED' || c.execStatus === 'EXEC_BLOCKED')) return; // a replay must still answer
   const raw = await evidenceGuard(prisma, c, approval.proposal.evidenceSnapshot as unknown as SnapshotEntry[]);
-  // E1: for a refund with a fixed quote the membership's own status / dates / check-ins may legitimately move on (the term ends while the case runs); the executor checks
-  // the facts that matter (status ACTIVE|EXPIRED, money still held) itself, so that drift alone must not strand an approved decision.
+  // E1: với khoản hoàn có báo giá cố định, status / ngày / check-in của membership có thể hợp lệ thay đổi (kỳ kết thúc
+  // khi case đang chạy); bên thực thi tự kiểm các sự kiện quan trọng (status ACTIVE|EXPIRED, tiền còn được giữ), nên
+  // riêng sự lệch đó không được làm kẹt một quyết định đã duyệt.
   const staleLive = isRefundOutcome(l.outcome) ? raw.staleLive.filter((s) => !s.startsWith('MEMBERSHIP_RECORD#') && !s.startsWith('CHECKIN_SUMMARY#')) : raw.staleLive;
   const guard = { ...raw, staleLive, changed: raw.newIds.length > 0 || raw.mutatedIds.length > 0 || staleLive.length > 0 };
   if (!guard.changed) return;
@@ -218,13 +219,14 @@ async function recordNeedsHuman(c: { id: string }, approval: { id: string; propo
   });
 }
 
-/** What the executor remembers from payment-service's answers; the money axis is derived from it. */
+/** Thứ bên thực thi nhớ từ các câu trả lời của payment-service; trục tiền được suy ra từ đây. */
 function observationFrom(r: RefundResult, clawbackWasAlreadyDone: boolean, hasReferral: boolean): PaymentObservation {
   return {
     refundAmount: String(r.refundAmount),
     refundedToClient: r.release?.refundedToClient ?? null,
     releaseShortfall: r.release?.shortfall ?? null,
-    // null clawback is normal when there is no referral or nothing to claw; it is "not observed" only when an earlier attempt already ran the clawback step
+    // clawback null là bình thường khi không có giới thiệu hoặc không có gì để thu hồi; chỉ là "chưa quan sát được" khi
+    // một lần thử trước đã chạy bước clawback
     clawbackObserved: !(hasReferral && clawbackWasAlreadyDone && r.clawback === null),
     clawbackRecovered: r.clawback?.recovered ?? null,
     clawbackShortfall: r.clawback?.shortfall ?? null,
@@ -235,7 +237,8 @@ function observationFrom(r: RefundResult, clawbackWasAlreadyDone: boolean, hasRe
 async function finish(c: { id: string; complaintId: string; reporterUserId: string }, approval: { id: string; approverId: string; proposal: { outcome: any } }, actor: Actor, via: string, observation: PaymentObservation | null) {
   const outcome = approval.proposal.outcome as Outcome;
   const view = deriveFinancialView({ outcome, execStatus: 'BUSINESS_DONE', observation });
-  // Q5: a RESOLVE_* result reached through an appeal that came AFTER a refund (the member keeps what they were paid; the wording and the record say so)
+  // Q5: kết quả RESOLVE_* đạt được qua một kháng nghị SAU khoản hoàn (hội viên giữ số đã được trả; câu chữ và bản ghi
+  // nói rõ điều đó)
   const afterRefund = isRefundOutcome(outcome) ? null : await priorRefundFacts(prisma, c.id, approval.id);
   const text = memberResolutionText(outcome, view, { afterRefundAppeal: !!afterRefund });
   const gymFavour = !!afterRefund && outcome === 'RESOLVE_INSUFFICIENT_EVIDENCE';
@@ -250,10 +253,11 @@ async function finish(c: { id: string; complaintId: string; reporterUserId: stri
     await tx.gymCaseExecution.create({
       data: { caseId: c.id, decisionId: approval.id, outcome, actorUserId: actor.id, idempotencyKey: executionKey(approval.id), attempt: 0, state: 'BUSINESS_DONE', response: toJson(response) },
     });
-    // The complaint is resolved HERE (and only here for a complaint that has a case): same wording the member is told.
+    // Khiếu nại được giải quyết Ở ĐÂY (và chỉ ở đây với khiếu nại có case): cùng câu chữ nói với hội viên.
     await tx.gymComplaint.update({ where: { id: c.complaintId }, data: { status: 'RESOLVED', adminResponse: text, resolvedAt: new Date(), resolvedBy: actor.id } });
     await tx.gymCaseEvent.create({ data: { caseId: c.id, actorUserId: actor.id, actorRole: actor.role, action: 'EXECUTION_BUSINESS_DONE', note: via, payload: toJson(response) } });
-    // Q5: the manual-handling RECORD of an appeal overturned in favour of the gym (append-only history, same transaction as the closing). No wallet is touched.
+    // Q5: BẢN GHI xử lý thủ công của kháng nghị bị lật có lợi cho gym (lịch sử chỉ-thêm, cùng transaction với việc
+    // đóng). Không đụng ví nào.
     if (manualHandling) {
       const row = await tx.gymComplaintCase.findUniqueOrThrow({ where: { id: c.id }, select: { membershipId: true, gymId: true, reporterUserId: true } });
       await tx.gymCaseEvent.create({ data: { caseId: c.id, actorUserId: actor.id, actorRole: actor.role, action: 'APPEAL_GYM_FAVOUR_MANUAL_HANDLING', note: manualHandling.note, payload: toJson({ ...manualHandling, decisionId: approval.id, membershipId: row.membershipId, gymId: row.gymId, memberUserId: row.reporterUserId }) } });
@@ -277,12 +281,13 @@ function answer(l: { c: CaseRow; outcome: Outcome }, replayed: boolean, view: Re
   };
 }
 
-/** Runs the money step (if the outcome has one) for a case that is EXECUTING, then records the end. Used by the first run and by the recovery. */
+/** Chạy bước tiền (nếu outcome có) cho case đang EXECUTING, rồi ghi phần kết thúc. Dùng cho lần chạy đầu và cho việc phục hồi. */
 async function runAndFinish(l: Loaded, actor: Actor, deps: ExecDeps, via: string) {
   const { c, approval, outcome } = l;
   let observation: PaymentObservation | null = null;
   if (isSupplementOutcome(outcome)) {
-    // Q5: ONLY the difference, re-read NOW from what the case already paid (idempotent on the decision id; never a second full refund).
+    // Q5: CHỈ phần chênh lệch, đọc lại NGAY BÂY GIỜ từ những gì case đã chi (idempotent theo id quyết định; không bao
+    // giờ hoàn đầy đủ lần hai).
     const prior = await priorRefundFacts(prisma, c.id, approval.id);
     if (!prior) throw caseError(409, 'NO_PRIOR_REFUND', 'Hồ sơ này chưa có khoản hoàn nào đã thực hiện nên không có phần chênh lệch để hoàn thêm');
     if (prior.shortfall > 0) await recordBlocked(c, approval, actor, 'PRIOR_REFUND_SHORTFALL', 'Lần hoàn trước còn khoản chưa trả được (cần đối soát) nên chưa hoàn thêm được. Chưa có khoản tiền nào được chuyển');
@@ -318,8 +323,9 @@ async function runAndFinish(l: Loaded, actor: Actor, deps: ExecDeps, via: string
     if (!quote) throw caseError(409, 'REFUND_QUOTE_MISSING', 'Hồ sơ chưa chốt số tiền hoàn tại ngày khiếu nại');
     const fixed = Math.min(Number(quote.amount), Number(quote.pricePaid)); // never above what was paid
     if (pre?.payoutReleasedAt && pre.status !== 'CANCELLED' && fixed > 0) {
-      // E1: the money held for THIS membership was already released (before the case existed / outside it). Nothing is paid, nothing is taken from another membership or the
-      // gym's money: the shortfall is recorded and the case closes as NEEDS_RECONCILIATION - never shown as paid.
+      // E1: tiền đang giữ cho membership NÀY đã được giải phóng (trước khi case tồn tại / ngoài case). Không trả gì,
+      // không lấy từ membership khác hay tiền của gym: phần thiếu được ghi lại và case đóng ở NEEDS_RECONCILIATION —
+      // không bao giờ hiện là đã trả.
       observation = { refundAmount: String(fixed), refundedToClient: '0.00', releaseShortfall: fixed.toFixed(2), clawbackObserved: true, observedAt: new Date().toISOString() };
       return finish(c, approval, actor, via + ':HELD_MONEY_GONE', observation);
     }
@@ -327,7 +333,8 @@ async function runAndFinish(l: Loaded, actor: Actor, deps: ExecDeps, via: string
     try {
       r = await deps.refund(c.membershipId!, actor.id, reason, approval.id, fixed);
     } catch (e: any) {
-      // refundByAdmin refuses (409/404/400) BEFORE any money step when the membership is no longer refundable: nothing moved, the case waits.
+      // refundByAdmin từ chối (409/404/400) TRƯỚC mọi bước tiền khi membership không còn hoàn được: chưa có gì chuyển,
+      // case chờ.
       if (typeof e?.status === 'number' && e.status >= 400 && e.status < 500) {
         await recordBlocked(c, approval, actor, `REFUND_REFUSED:${String(e?.message ?? e?.status)}`.slice(0, 200), 'Hệ thống từ chối hoàn tiền cho gói hội viên này (không còn ở trạng thái hoàn được). Chưa có khoản tiền nào được chuyển');
       }
@@ -341,15 +348,16 @@ async function runAndFinish(l: Loaded, actor: Actor, deps: ExecDeps, via: string
 
 export const complaintCaseExecutionService = {
   /**
-   * Executes the approved decision of a case. Returns { executionState: "BUSINESS_DONE", money (derived), ... } or throws a coded refusal:
-   * 404/409/403 with a stable `code`; EXEC_BLOCKED / NEEDS_HUMAN / EXECUTION_IN_PROGRESS are 409 with `details.reason`.
+   * Thực thi quyết định đã duyệt của một case. Trả { executionState: "BUSINESS_DONE", money (suy ra), ... } hoặc ném
+   * lời từ chối có mã: 404/409/403 với `code` ổn định; EXEC_BLOCKED / NEEDS_HUMAN / EXECUTION_IN_PROGRESS là 409 kèm
+   * `details.reason`.
    */
   async executeDecision(actor: Actor, caseId: string, opts: { decisionId?: string } = {}, deps: ExecDeps = defaultExecDeps()) {
     const l = await loadAndCheck(actor, caseId, opts.decisionId);
     const { c, approval, outcome } = l;
     const key = executionKey(approval.id);
 
-    // Already executed: the SAME answer, nothing runs again (no second refund).
+    // Đã thực thi: trả CÙNG câu trả lời, không gì chạy lại (không hoàn lần hai).
     if (c.execStatus === 'BUSINESS_DONE' && c.execDecisionId === approval.id) {
       const executions = await prisma.gymCaseExecution.findMany({ where: { caseId: c.id }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
       return answer(l, true, financialOf(c, outcome, executions));
@@ -368,7 +376,7 @@ export const complaintCaseExecutionService = {
       }
     }
 
-    // START: CAS on the case + the STARTED row, one transaction.
+    // BẮT ĐẦU: CAS trên case + dòng STARTED, một transaction.
     await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM gym_complaint_cases WHERE id = ${c.id}::uuid FOR UPDATE`;
       const r = await tx.gymComplaintCase.updateMany({
@@ -376,7 +384,8 @@ export const complaintCaseExecutionService = {
         data: { execStatus: 'EXECUTING', execDecisionId: approval.id, version: { increment: 1 } },
       });
       if (r.count !== 1) throw caseError(409, EXECUTION_IN_PROGRESS, 'Quyết định đang được thực thi bởi một lệnh khác', { decisionId: approval.id });
-      // E3: ordered against a replacement by the case row lock taken above - one proposed or approved before this point stops the start
+      // E3: được sắp thứ tự với một lần thay thế bằng khóa dòng case đã lấy ở trên — bản được đề xuất hay duyệt trước
+      // thời điểm này sẽ chặn việc bắt đầu
       if (await hasPendingReplacement(tx, c.id)) throw caseError(409, 'REPLACEMENT_PENDING', 'Quyết định này đang có đề xuất thay thế chờ xử lý: chưa thực thi được');
       if ((await replacedApprovalIds(tx, c.id)).includes(approval.id)) throw caseError(409, 'DECISION_REPLACED', 'Quyết định này đã được thay thế: chưa thực thi được');
       const attempt = (await tx.gymCaseExecution.count({ where: { idempotencyKey: key, state: 'STARTED' } })) + 1;
@@ -390,11 +399,11 @@ export const complaintCaseExecutionService = {
   },
 
   /**
-   * Crash recovery for a case left in EXECUTING. Reads the real state first:
-   *   no money step (RESOLVE_*)                          -> BUSINESS_DONE
-   *   membership still ACTIVE                            -> refundByAdmin again (its idempotency keys make a second run safe)
-   *   membership CANCELLED and the payment release replay shows a refund to the member -> BUSINESS_DONE (clawback result then NOT observed -> reconcile flag)
-   *   anything else (cancelled elsewhere / expired / unreadable) -> NEEDS_HUMAN, no retry
+   * Phục hồi sau crash cho case bị bỏ ở EXECUTING. Đọc trạng thái thật trước:
+   *   không có bước tiền (RESOLVE_*)                      -> BUSINESS_DONE
+   *   membership còn ACTIVE                               -> refundByAdmin lần nữa (khóa idempotency làm lần chạy thứ hai an toàn)
+   *   membership CANCELLED và phát lại lần giải phóng cho thấy có hoàn cho hội viên -> BUSINESS_DONE (kết quả clawback lúc đó CHƯA quan sát -> cờ reconcile)
+   *   mọi trường hợp khác (bị hủy nơi khác / hết hạn / không đọc được) -> NEEDS_HUMAN, không retry
    */
   async reconcileExecution(actor: Actor, caseId: string, deps: ExecDeps = defaultExecDeps()) {
     if (actor.role !== 'ADMIN') throw forbiddenRole();
@@ -447,7 +456,7 @@ export const complaintCaseExecutionService = {
     return handOver('MEMBERSHIP_STATE_UNEXPECTED', { status: m.status });
   },
 
-  /** The recovery sweep: every case EXECUTING for longer than `olderThanMs`. */
+  /** Sweep phục hồi: mọi case đã EXECUTING quá `olderThanMs`. */
   async reconcileStale(actor: Actor, olderThanMs = 60_000, deps: ExecDeps = defaultExecDeps()) {
     if (!gymCaseEnabled()) return [];
     const rows = await prisma.gymComplaintCase.findMany({ where: { execStatus: 'EXECUTING', updatedAt: { lt: new Date(Date.now() - olderThanMs) } }, select: { id: true }, take: 50 });

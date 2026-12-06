@@ -5,29 +5,7 @@ import { getProvider } from './payment.service';
 import { compareGatewayAmount, recordGatewayDiscrepancy } from './gateway-amount';
 import { failFromSignedGatewayResult, handleEvent } from './webhook.service';
 
-/**
- * The single entry point for a VNPay callback that arrives over HTTP — the server-to-server IPN
- * (GET /payments/webhook/vnpay) and the payer's browser coming back (GET /payments/vnpay/return).
- *
- * Both carry the same signed query string and must be held to exactly the same rules, because the
- * browser return is not a weaker door: anyone can replay or hand-build one if a check is missing.
- * So both go through here, and the only thing that differs is how the caller presents the result
- * (IPN: a {RspCode, Message} JSON body; return: a redirect to the result page).
- *
- * Checks, in the order VNPay's integration guide prescribes, each fail-closed:
- *   1. signature (HMAC-SHA512 over the sorted params, our secret)            -> 97
- *   2. the callback names a reference, our merchant code, and VND            -> 01 / 04
- *   3. the reference is a VNPay transaction that exists here                 -> 01
- *   4. a PAID callback carries exactly the transaction's price               -> 04 (recorded, nothing moves)
- *   5. the transaction is not already settled                                -> 02
- *   6. only now, settle through handleEvent (compare-and-swap on PAID).
- * A failed payment (response code or transaction status not "00") moves no money and is answered 00,
- * as VNPay expects an acknowledgement for those too; definitive failures close the checkout.
- *
- * RspCodes are VNPay's own: 00 confirmed, 01 order not found, 02 already confirmed, 04 invalid
- * amount, 97 invalid signature, 99 unknown error (the route returns 99 if anything here throws, so
- * VNPay retries a settlement that could not be completed).
- */
+/** Kết quả xử lý một callback VNPay (xem handleVnpayCallback). */
 export type VnpayCallbackOutcome =
   | 'BAD_SIGNATURE'
   | 'ORDER_NOT_FOUND'
@@ -41,14 +19,14 @@ export interface VnpayCallbackResult {
   outcome: VnpayCallbackOutcome;
   rspCode: '00' | '01' | '02' | '04' | '97';
   message: string;
-  /** Display-only status for the return redirect; never trusted by the UI, which re-asks the server. */
+  /** Status chỉ để hiển thị cho redirect return; UI không tin nó mà hỏi lại server. */
   uiStatus: 'success' | 'failed' | 'invalid';
-  /** Our transaction id (vnp_TxnRef) when the callback named one that exists. */
+  /** Id giao dịch của mình (vnp_TxnRef) khi callback nêu một mã tồn tại. */
   transactionId?: string;
 }
 
-// Purposes that are paid through a gateway checkout. Anything else with provider VNPAY (there is none today)
-// must never be settled by a callback.
+// Các purpose được trả qua checkout cổng. Giao dịch VNPAY với purpose khác (hiện không có) không bao giờ được
+// settle bằng callback.
 const GATEWAY_PURPOSES = new Set([
   'WALLET_TOPUP',
   'PT_CONTRACT',
@@ -57,6 +35,28 @@ const GATEWAY_PURPOSES = new Set([
   'PERSONALIZED_SERVICE_PURCHASE',
 ]);
 
+/**
+ * Cửa duy nhất cho callback VNPay đến qua HTTP: IPN server-to-server (GET /payments/webhook/vnpay) và
+ * trình duyệt người trả quay về (GET /payments/vnpay/return).
+ *
+ * Hai đường mang cùng query string có chữ ký và phải chịu đúng cùng luật, vì return trên trình duyệt không phải
+ * cửa yếu hơn: nếu thiếu một kiểm tra thì ai cũng replay hoặc tự dựng được một query. Nên cả hai đi qua đây,
+ * chỉ khác cách caller trình bày kết quả (IPN: JSON {RspCode, Message}; return: redirect sang trang kết quả).
+ *
+ * Các kiểm tra theo thứ tự tài liệu tích hợp của VNPay, đều fail-closed:
+ *   1. chữ ký (HMAC-SHA512 trên các tham số đã sắp xếp, secret của mình)        -> 97
+ *   2. callback có mã tham chiếu, đúng merchant code của mình, và là VNĐ        -> 01 / 04
+ *   3. mã tham chiếu là một giao dịch VNPay tồn tại ở đây                       -> 01
+ *   4. callback PAID mang đúng giá của giao dịch                                -> 04 (ghi lại, không di chuyển tiền)
+ *   5. giao dịch chưa được settle                                               -> 02
+ *   6. đến đây mới settle qua handleEvent.
+ * Thanh toán thất bại (response code hoặc transaction status khác "00") không di chuyển tiền và vẫn trả 00 vì
+ * VNPay cũng chờ ack cho loại này; thất bại dứt khoát thì đóng checkout.
+ *
+ * RspCode là của VNPay: 00 đã xác nhận, 01 không thấy đơn, 02 đã xác nhận trước đó, 04 số tiền không hợp lệ,
+ * 97 sai chữ ký, 99 lỗi không xác định (route trả 99 nếu có gì ở đây ném lỗi, để VNPay gửi lại khi việc
+ * settle chưa hoàn thành được).
+ */
 export async function handleVnpayCallback(rawQuery: string, source: 'IPN' | 'RETURN'): Promise<VnpayCallbackResult> {
   const verified = getProvider('VNPAY').verifyWebhookSignature(Buffer.from(rawQuery, 'utf-8'));
 
@@ -81,12 +81,11 @@ export async function handleVnpayCallback(rawQuery: string, source: 'IPN' | 'RET
     return { outcome: 'ORDER_NOT_FOUND', rspCode: '01', message: 'Order not found', uiStatus: 'invalid' };
   }
 
-  // ── The payment did not go through. No money moves. ───────────────────────────────────────────
+  // ── Thanh toán không thành công: không di chuyển tiền. ──────────────────────────────────────
   if (event.status !== 'PAID') {
-    // Bookkeeping + (for definitive failures: payer cancelled, window expired, card declined, ...) close the
-    // checkout now instead of leaving it PENDING until the stale sweep. Both only ever act on an OPEN
-    // transaction, so a failure notice can never downgrade a PAID one. A later genuine, exact-amount PAID
-    // callback still settles a FAILED purchase.
+    // Ghi nhận event + (với thất bại dứt khoát: người trả huỷ, hết hạn, thẻ bị từ chối, ...) đóng checkout ngay
+    // thay vì để PENDING đến lúc sweep. Cả hai chỉ tác động lên giao dịch đang MỞ nên thông báo thất bại không bao
+    // giờ hạ được giao dịch đã PAID. Callback PAID thật, đúng số tiền đến sau vẫn settle được giao dịch FAILED.
     await handleEvent({
       provider: 'VNPAY',
       providerEventId: `vnpay_${source.toLowerCase()}:${event.providerEventId}`,
@@ -104,9 +103,9 @@ export async function handleVnpayCallback(rawQuery: string, source: 'IPN' | 'RET
     return { outcome: 'PAYMENT_NOT_SUCCESSFUL', rspCode: '00', message: 'Confirm Success', uiStatus: 'failed', transactionId: txn.id };
   }
 
-  // ── The gateway says it collected money. It must be exactly the price. ───────────────────────
-  // Checked here (to answer 04 precisely, and before the "already confirmed" shortcut) and again inside
-  // handleEvent, which is what actually guards settlement for every caller.
+  // ── Cổng nói đã thu tiền: phải đúng bằng giá. ─────────────────────────────────────────────
+  // Kiểm ở đây (để trả 04 chính xác, và trước lối tắt "đã xác nhận") rồi kiểm lại trong handleEvent, nơi thật sự
+  // chặn việc settle cho mọi caller.
   const verdict = compareGatewayAmount(txn.amount, event.paidAmountVnd);
   if (!verdict.ok) {
     await recordGatewayDiscrepancy({
@@ -119,17 +118,16 @@ export async function handleVnpayCallback(rawQuery: string, source: 'IPN' | 'RET
     return { outcome: 'AMOUNT_MISMATCH', rspCode: '04', message: 'Invalid amount', uiStatus: 'failed', transactionId: txn.id };
   }
 
-  // Exact amount from here on.
+  // Từ đây số tiền đã đúng.
   if (txn.status === 'PAID' || txn.status === 'REFUNDED') {
     return { outcome: 'ALREADY_CONFIRMED', rspCode: '02', message: 'Order already confirmed', uiStatus: 'success', transactionId: txn.id };
   }
 
   const outcome = await handleEvent({
     provider: 'VNPAY',
-    // Per source AND per VNPay transaction number: an IPN and a return for the same payment are distinct
-    // deliveries (the second finds the transaction PAID and moves nothing), while a retry of the SAME IPN
-    // is the same event. A shared key per reference would let an earlier FAILED notice for this reference
-    // shadow the later genuine PAID one.
+    // Khoá theo cả nguồn VÀ số giao dịch VNPay: IPN và return của cùng một khoản là hai lần gửi khác nhau (lần sau
+    // thấy giao dịch đã PAID nên không di chuyển gì), còn retry của CÙNG một IPN là cùng event. Nếu dùng chung một
+    // khoá cho mỗi mã tham chiếu thì thông báo FAILED đến trước sẽ che mất PAID thật đến sau.
     providerEventId: `vnpay_${source.toLowerCase()}:${event.providerEventId}`,
     providerTransactionId: event.providerTransactionId,
     payload: raw,
@@ -148,7 +146,7 @@ export async function handleVnpayCallback(rawQuery: string, source: 'IPN' | 'RET
     case 'NOT_PAYABLE':
       return { outcome: 'ALREADY_CONFIRMED', rspCode: '02', message: 'Order already confirmed', uiStatus: 'success', transactionId: txn.id };
     case 'DUPLICATE_EVENT': {
-      // The very same callback was processed before (a VNPay retry). Say what its result was.
+      // Đúng callback này đã được xử lý (VNPay gửi lại). Trả lời theo kết quả của lần trước.
       const fresh = await transactionRepository.findById(txn.id);
       return fresh?.status === 'PAID'
         ? { outcome: 'ALREADY_CONFIRMED', rspCode: '02', message: 'Order already confirmed', uiStatus: 'success', transactionId: txn.id }

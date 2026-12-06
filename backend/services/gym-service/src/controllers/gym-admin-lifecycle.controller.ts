@@ -10,7 +10,7 @@ const body = z
   })
   .strict();
 
-/** FIX2-ADMIN Q5 — PATCH /admin/gyms/:id/lifecycle. See gymAdminLifecycleService for the rules. */
+/** FIX2-ADMIN Q5 — PATCH /admin/gyms/:id/lifecycle. Xem gymAdminLifecycleService về các quy tắc. */
 export const gymAdminLifecycleController = {
   async apply(req: Request, res: Response) {
     const parsed = body.safeParse(req.body ?? {});

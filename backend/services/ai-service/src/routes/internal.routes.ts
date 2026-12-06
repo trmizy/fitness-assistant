@@ -22,6 +22,8 @@ import {
 
 const router = Router();
 
+// Cổng cho /internal/*: router này KHÔNG đi qua requireAuth mà tự so header `x-service-secret` với
+// INTERNAL_SERVICE_SECRET (khác header `x-internal-token` của requireAuth). Thiếu secret trong env thì 500, sai secret thì 401.
 function requireInternalSecret(req: Request, res: Response): boolean {
   const SECRET = process.env.INTERNAL_SERVICE_SECRET;
   if (!SECRET) {
@@ -38,6 +40,7 @@ function requireInternalSecret(req: Request, res: Response): boolean {
   return true;
 }
 
+// Xoá toàn bộ dữ liệu AI của một user (gọi khi user bị xoá ở dịch vụ khác).
 router.delete(
   "/users/:userId",
   async (req: Request, res: Response, next: NextFunction) => {
@@ -51,6 +54,8 @@ router.delete(
   },
 );
 
+// Các endpoint /knowledge/*: chạy pipeline kiến thức. Bản không có "/async" chạy đồng bộ trong request;
+// bản "/async" chỉ đẩy job vào hàng đợi BullMQ và trả 202 kèm jobId. `embed=false` bỏ qua bước embedding.
 router.post(
   "/knowledge/local-evidence",
   async (req: Request, res: Response, next: NextFunction) => {
@@ -370,10 +375,9 @@ router.delete(
   },
 );
 
-// P0 cluster C2/C3 — called by payment-service once the gateway's signed webhook confirms
-// payment (reconciliation.service.ts's callActivateEndpoint), mirroring user-service's
-// /internal/contracts/:id/activate-after-payment and gym-service's
-// /internal/gym-memberships/:id/activate exactly.
+// P0 cụm C2/C3: payment-service gọi khi webhook đã ký của cổng thanh toán xác nhận thanh toán
+// (callActivateEndpoint trong reconciliation.service.ts), giống hệt /internal/contracts/:id/activate-after-payment
+// của user-service và /internal/gym-memberships/:id/activate của gym-service.
 router.post(
   "/personalized-service/orders/:id/activate-after-payment",
   async (req: Request, res: Response, next: NextFunction) => {
@@ -387,7 +391,7 @@ router.post(
       const order = await personalizedServiceService.activateAfterPayment(req.params.id, transactionId);
       res.json({ success: true, data: order });
     } catch (err) {
-      // 409 NOT_ACTIVATABLE is a definite answer, not a failure: payment-service refunds the buyer on it.
+      // 409 NOT_ACTIVATABLE là câu trả lời dứt khoát chứ không phải lỗi: payment-service hoàn tiền cho người mua khi nhận mã này.
       if (err instanceof PersonalizedOrderNotActivatableError) {
         res.status(409).json({
           success: false,

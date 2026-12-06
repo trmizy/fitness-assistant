@@ -1,28 +1,24 @@
 /**
- * Gate 3 — multi-signal exercise duplicate/variant detection.
+ * Gate 3 — phát hiện trùng/biến thể bài tập đa tín hiệu.
  *
- * Root-cause requirement this exists to satisfy: name-only matching is
- * exactly what the task's own examples warn against — "Bench Press" and
- * "Dumbbell Bench Press" are NOT the same exercise and must never be
- * silently merged just because their names overlap. This module is a pure,
- * deterministic, fully unit-testable classifier — no LLM, no fuzzy
- * ML-similarity black box — so every decision is explainable and
- * reproducible. It NEVER writes to a database; callers decide what to do
- * with the returned decision (auto-link, queue for review, or leave
- * distinct).
+ * Yêu cầu gốc mà module này tồn tại để thỏa: chỉ khớp theo tên chính là điều mà các ví
+ * dụ của task cảnh báo — "Bench Press" và "Dumbbell Bench Press" KHÔNG phải cùng một bài
+ * và không bao giờ được lặng lẽ gộp chỉ vì tên chồng nhau. Module này là bộ phân loại
+ * thuần, tất định, unit test được hoàn toàn — không LLM, không hộp đen tương đồng ML mờ — nên
+ * mọi quyết định đều giải thích và tái lập được. Nó KHÔNG BAO GIỜ ghi vào database; caller quyết
+ * định làm gì với quyết định trả về (tự liên kết, xếp hàng review, hay để riêng biệt).
  *
- * Match-key priority (per the task's own spec, checked in order):
+ * Thứ tự ưu tiên khóa khớp (theo spec của task, kiểm tra lần lượt):
  *   1. source + externalId               -> EXACT_SAME_SOURCE
- *   2. canonicalSlug                      -> EXACT_SAME_SOURCE (once slugs exist)
- *   3. normalizedName + equipment + movementPattern -> EXACT_CROSS_SOURCE (if no variant conflict)
- *   4. normalizedName + primaryMuscles + equipment   -> EXACT_CROSS_SOURCE (if no variant conflict)
- * Below that: token-overlap heuristics distinguishing LIKELY_DUPLICATE
- * (probably the same exercise, send to review) from POSSIBLE_VARIANT
- * (related but a real distinct exercise — the explicit non-merge list).
+ *   2. canonicalSlug                      -> EXACT_SAME_SOURCE (khi slug đã tồn tại)
+ *   3. normalizedName + equipment + movementPattern -> EXACT_CROSS_SOURCE (nếu không có xung đột biến thể)
+ *   4. normalizedName + primaryMuscles + equipment   -> EXACT_CROSS_SOURCE (nếu không có xung đột biến thể)
+ * Dưới mức đó: heuristic chồng token phân biệt LIKELY_DUPLICATE (có khả năng cùng một bài,
+ * đưa đi review) với POSSIBLE_VARIANT (liên quan nhưng là một bài khác thật — danh sách không-gộp tường minh).
  *
- * Auto-link is only ever returned for EXACT_SAME_SOURCE or a conflict-free
- * EXACT_CROSS_SOURCE match — LIKELY_DUPLICATE and POSSIBLE_VARIANT always
- * go to a review queue, never auto-merged, per the task's explicit rule.
+ * Tự liên kết chỉ được trả cho EXACT_SAME_SOURCE hoặc một kết quả EXACT_CROSS_SOURCE không
+ * xung đột — LIKELY_DUPLICATE và POSSIBLE_VARIANT luôn vào hàng đợi review, không bao giờ tự
+ * gộp, theo quy tắc tường minh của task.
  */
 
 export type DuplicateDecision =
@@ -56,7 +52,7 @@ export interface DuplicateMatchResult {
   affectedForeignKeys: string[]; // which of the two candidate ids would be affected if merged/linked
 }
 
-// ── Name normalization ───────────────────────────────────────────────────
+// ── Chuẩn hóa tên ───────────────────────────────────────────────────
 
 const STOPWORDS = new Set(["a", "an", "the", "with", "on", "using", "and"]);
 
@@ -84,13 +80,12 @@ function jaccard(a: Set<string>, b: Set<string>): number {
   return union === 0 ? 0 : intersection / union;
 }
 
-// ── Hard variant-distinguishing dimensions ───────────────────────────────
-// Any name-token overlap between two exercises that differ on ONE of these
-// groups is a real, distinct exercise — never auto-merge, never even
-// silently classify as "likely duplicate". This directly encodes the
-// task's explicit non-merge examples (bench vs dumbbell bench, flat vs
-// incline, back vs front squat, conventional vs Romanian deadlift, cable
-// row vs barbell row, left/right unilateral, machine vs free-weight).
+// ── Các chiều phân biệt biến thể cứng ───────────────────────────────────────
+// Mọi chồng token tên giữa hai bài khác nhau ở MỘT trong các nhóm này là hai bài
+// riêng thật — không bao giờ tự gộp, thậm chí không bao giờ lặng lẽ phân loại là "likely
+// duplicate". Mã hóa trực tiếp các ví dụ không-gộp tường minh của task (bench vs dumbbell
+// bench, flat vs incline, back vs front squat, conventional vs Romanian deadlift, cable
+// row vs barbell row, đơn phương trái/phải, machine vs free-weight).
 const VARIANT_GROUPS: string[][] = [
   ["barbell", "dumbbell", "machine", "cable", "kettlebell", "bodyweight", "band", "smith", "trap", "ez", "bar"],
   ["incline", "decline", "flat"],
@@ -100,12 +95,10 @@ const VARIANT_GROUPS: string[][] = [
   ["seated", "standing", "lying", "kneeling"],
 ];
 
-/** Checks BOTH exercises' name tokens AND their equipment arrays for a
- * hard variant-distinguishing conflict — a difference that shows up only
- * in structured equipment data (e.g. plain "Bench Press" vs "Dumbbell
- * Bench Press" where only the equipment field, not necessarily every
- * name, carries the distinguishing word) must be caught just as reliably
- * as one spelled out in both names. */
+/** Kiểm tra token tên CỦA CẢ HAI bài VÀ mảng thiết bị của chúng để tìm xung đột phân
+ * biệt biến thể cứng — một khác biệt chỉ hiện ở dữ liệu thiết bị có cấu trúc (vd "Bench
+ * Press" thường so với "Dumbbell Bench Press" mà chỉ trường thiết bị, không nhất thiết mọi
+ * tên, mang từ phân biệt) phải được bắt đáng tin như khi nó được ghi rõ trong cả hai tên. */
 function variantConflicts(
   nameA: string,
   nameB: string,
@@ -125,13 +118,11 @@ function variantConflicts(
   return conflicts;
 }
 
-/** Name-token overlap computed AFTER stripping variant-distinguishing
- * words from both sides — "back squat" vs "front squat" share their real
- * base movement ("squat") once "back"/"front" are removed, but a plain
- * jaccard over the raw tokens undercounts that overlap precisely because
- * the distinguishing words themselves count against it. This is what lets
- * the conflict check below fire on a genuinely related pair instead of
- * two names that just happen to share no variant-group word at all. */
+/** Chồng token tên tính SAU khi bỏ các từ phân biệt biến thể ở cả hai phía —
+ * "back squat" và "front squat" chia sẻ động tác cơ bản thật ("squat") khi bỏ "back"/
+ * "front", nhưng jaccard thuần trên token thô đếm thiếu phần chồng đó vì chính các từ
+ * phân biệt bị tính ngược lại. Đây là thứ cho phép kiểm tra xung đột bên dưới kích hoạt
+ * trên một cặp thật sự liên quan thay vì hai tên tình cờ không chia sẻ từ nhóm biến thể nào. */
 function baseNameOverlap(nameA: string, nameB: string): number {
   const variantWords = new Set(VARIANT_GROUPS.flat());
   const stripVariants = (tokens: Set<string>) => new Set([...tokens].filter((t) => !variantWords.has(t)));
@@ -193,14 +184,12 @@ export function detectDuplicate(
     b.movementPattern != null &&
     a.movementPattern.toLowerCase() === b.movementPattern.toLowerCase();
 
-  // A hard variant conflict (e.g. "incline" vs "flat", or "barbell" vs
-  // "dumbbell" surfaced only via the equipment field) is decisive
-  // regardless of everything else — this is precisely the case the task
-  // says must never be auto-merged, even when the base movement otherwise
-  // matches strongly. baseNameOverlap (computed AFTER stripping the very
-  // variant words being compared) is the right relatedness signal here —
-  // a plain raw-token jaccard would undercount "back squat"/"front squat"
-  // precisely because the distinguishing words count against it.
+  // Một xung đột biến thể cứng (vd "incline" vs "flat", hay "barbell" vs
+  // "dumbbell" chỉ lộ ra qua trường thiết bị) mang tính quyết định bất kể mọi thứ khác —
+  // đúng trường hợp task nói không bao giờ được tự gộp, kể cả khi động tác cơ bản khớp mạnh.
+  // baseNameOverlap (tính SAU khi bỏ chính các từ biến thể đang so) là tín hiệu liên quan
+  // đúng ở đây — jaccard token thô sẽ đếm thiếu "back squat"/"front squat" vì chính các từ
+  // phân biệt bị tính ngược lại.
   if (conflicts.length > 0 && (nameIdentical || baseNameOverlap(a.name, b.name) >= 0.5 || equip.overlap >= 0.5)) {
     return {
       decision: "POSSIBLE_VARIANT",
@@ -243,8 +232,8 @@ export function detectDuplicate(
     };
   }
 
-  // Identical name but a real signal conflict (e.g. name matches but
-  // movement pattern / muscles disagree) — ambiguous, needs a human.
+  // Tên giống hệt nhưng có xung đột tín hiệu thật (vd tên khớp nhưng movement
+  // pattern / cơ bất đồng) — mơ hồ, cần con người xem.
   if (nameIdentical && !equip.matches) {
     return {
       decision: "MANUAL_REVIEW",

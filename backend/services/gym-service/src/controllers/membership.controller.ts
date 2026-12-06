@@ -6,10 +6,10 @@ import { principalId } from '../middleware/partner-context.middleware';
 import { membershipsFor } from '../services/staff-views';
 import { resolveDisplayNamesBatch } from '../services/display-name.service';
 
-// See the identical helper's comment in ai-service/controllers/personalized-service.controller.ts
-// — same signal (the fixed, port-less `Origin: http://localhost` the Expo app sets by hand on
-// checkout requests, frontend/mobile MOBILE_CHECKOUT), same purpose (pick the gateway return-URL),
-// duplicated rather than shared because backend/shared isn't hot-reloaded.
+// Xem comment của helper giống hệt trong ai-service/controllers/personalized-service.controller.ts — cùng tín hiệu
+// (header `Origin: http://localhost` cố định, không cổng, mà app Expo tự đặt tay ở các request checkout,
+// frontend/mobile MOBILE_CHECKOUT), cùng mục đích (chọn return-URL của gateway); nhân đôi thay vì dùng chung vì
+// backend/shared không hot-reload.
 function detectPlatform(req: Request): 'web' | 'mobile' {
   return req.headers.origin === 'http://localhost' ? 'mobile' : 'web';
 }
@@ -19,7 +19,7 @@ function publicBaseUrl(req: Request): string | undefined {
   return typeof h === 'string' ? h : undefined;
 }
 
-/** Vietnamese fallbacks for payment-service error codes whose upstream message is just the code. */
+/** Thông điệp tiếng Việt dự phòng cho các mã lỗi của payment-service mà thông điệp upstream chỉ là chính mã đó. */
 const PAYMENT_ERROR_MESSAGES: Record<string, string> = {
   PROVIDER_NOT_CONFIGURED: 'Cổng thanh toán này chưa sẵn sàng — hãy chọn cổng thanh toán khác',
   GATEWAY_ERROR: 'Cổng thanh toán đang gặp sự cố, vui lòng thử lại hoặc chọn cổng khác',
@@ -27,8 +27,8 @@ const PAYMENT_ERROR_MESSAGES: Record<string, string> = {
 };
 
 /**
- * B24 - the final catch of purchase / pay used to answer { error: { message } } and so dropped the `code` payment-service
- * gave (PROVIDER_NOT_CONFIGURED 400, GATEWAY_ERROR 502, ...). Status, code and a readable message are kept.
+ * B24 — chỗ catch cuối của purchase / pay từng trả { error: { message } } nên làm rơi `code` mà payment-service đưa ra
+ * (PROVIDER_NOT_CONFIGURED 400, GATEWAY_ERROR 502, ...). Nay giữ status, code và một thông điệp dễ đọc.
  */
 function failBody(e: any) {
   const code: string | undefined = typeof e?.code === 'string' ? e.code : undefined;
@@ -79,8 +79,8 @@ export const membershipController = {
     }
   },
 
-  // A4: warns the client before they confirm a purchase if they already hold an active
-  // membership elsewhere — called by the UI before showing the final "Buy" confirmation.
+  // A4: cảnh báo client trước khi xác nhận mua nếu họ đã có membership ACTIVE ở nơi khác — UI gọi trước khi hiện bước
+  // xác nhận "Mua" cuối cùng.
   async warnOtherActiveMemberships(req: Request, res: Response) {
     const clientId = req.user!.userId;
     const warnings = await membershipService.warnOtherActiveMemberships(clientId, req.params.gymId);
@@ -112,9 +112,8 @@ export const membershipController = {
   },
 
   /**
-   * Money-flow plan §2.4: the client cancelling their own ACTIVE membership forfeits the
-   * unused portion — there is no refund on this path any more (that is now
-   * `refundByAdmin`, gated to admins and the three exceptional reasons).
+   * Money-flow plan §2.4: client tự hủy membership ACTIVE của mình thì mất phần chưa dùng — đường này không còn hoàn
+   * tiền nữa (việc đó nay là `refundByAdmin`, chỉ admin và ba lý do ngoại lệ).
    */
   async cancelActive(req: Request, res: Response) {
     try {
@@ -123,7 +122,7 @@ export const membershipController = {
       return res.json({ success: true, data: result });
     } catch (e: any) {
       if (e.code === 'MEMBERSHIP_CANCEL_DISABLED') {
-        // B47: an expected refusal, not an error to log.
+        // B47: một lần từ chối được dự đoán trước, không phải lỗi cần log.
         return res.status(e.status || 409).json({ success: false, error: { code: e.code, message: e.message }, message: e.message });
       }
       logger.error(e, 'membership self-cancel error');
@@ -131,7 +130,7 @@ export const membershipController = {
     }
   },
 
-  /** Admin-only exceptional refund — see membership.service.ts#refundByAdmin. */
+  /** Hoàn tiền ngoại lệ, chỉ admin — xem membership.service.ts#refundByAdmin. */
   async refundByAdmin(req: Request, res: Response) {
     try {
       const adminId = req.user!.userId;
@@ -146,7 +145,8 @@ export const membershipController = {
       return res.json({ success: true, data: result });
     } catch (e: any) {
       if (typeof e.code === 'string' && e.status === 409 && e.code.startsWith('GYM_CASE_')) {
-        // Q21: a deliberate refusal (the refund would bypass / contradict a Gym Case): stable code, Vietnamese message, no error log
+        // Q21: một lần từ chối có chủ đích (khoản hoàn sẽ né / mâu thuẫn với một Gym Case): mã ổn định, thông điệp
+        // tiếng Việt, không ghi log lỗi.
         return res.status(409).json({ success: false, error: { code: e.code, message: e.message, ...(e.details === undefined ? {} : { details: e.details }) } });
       }
       logger.error(e, 'membership admin refund error');
@@ -154,13 +154,13 @@ export const membershipController = {
     }
   },
 
-  /** Admin queue — see membership.service.ts#listPendingIssues (P0 cluster E2). */
+  /** Hàng đợi của admin — xem membership.service.ts#listPendingIssues (P0 cluster E2). */
   async listPendingIssues(_req: Request, res: Response) {
     const list = await membershipService.listPendingIssues();
     res.json({ success: true, data: list });
   },
 
-  /** Admin manual retry — see membership.service.ts#resolvePendingIssueByAdmin (P0 cluster E2). */
+  /** Admin thử lại thủ công — xem membership.service.ts#resolvePendingIssueByAdmin (P0 cluster E2). */
   async resolvePendingIssue(req: Request, res: Response) {
     try {
       const adminId = req.user!.userId;
@@ -192,14 +192,15 @@ export const membershipController = {
     try {
       const ownerId = principalId(req);
       if (req.query.q !== undefined) {
-        // Searching by name reveals identity, so it needs membership.full: an accountant (membership.sales) keeps the list but cannot search it.
+        // Tìm theo tên làm lộ danh tính nên cần quyền membership.full: kế toán (membership.sales) vẫn xem được danh
+        // sách nhưng không tìm kiếm được.
         if (req.partner && !hasPermission(req.partner.role, 'membership.full')) {
           res.status(403).json({ success: false, error: { code: 'MEMBER_SEARCH_FORBIDDEN', message: 'MEMBER_SEARCH_FORBIDDEN' } });
           return;
         }
         consumeMemberSearchQuota(req.user!.userId);
       }
-      // Additive pagination: `data` stays a plain array (old callers keep working); `meta` carries hasMore / nextCursor.
+      // Phân trang kiểu cộng thêm: `data` vẫn là mảng thuần (caller cũ chạy như cũ); `meta` mang hasMore / nextCursor.
       const { items: list, meta } = await membershipService.listPageForOwner(req.params.gymId, ownerId, req.query as Record<string, unknown>);
       // D15: lễ tân thấy hạn/lượt, kế toán thấy doanh số (không có danh tính hội viên), chủ/quản lý thấy đủ.
       // N13I-04: tên hiển thị chỉ tra cho chủ / quản lý (xem đủ danh tính hội viên); lễ tân và kế toán không nhận tên.

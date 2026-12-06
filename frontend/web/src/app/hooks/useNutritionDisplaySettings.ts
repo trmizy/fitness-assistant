@@ -2,19 +2,15 @@ import { useCallback, useEffect, useState } from "react";
 
 /**
  * Settings Center → Nutrition (docs/features/PRODUCT_COMPLETENESS_IMPACT_ANALYSIS.md
- * §10/§15). Same justified localStorage-only exception as
- * useWorkoutSettings.ts — a cosmetic display toggle, not domain data. Wired
- * into Food Library/Detail (frontend/web/src/app/pages/client/library) to
- * show/hide the protein/carbs/fat breakdown; calories always show
- * regardless, since that's the figure nutrition targets are actually
- * expressed against.
+ * §10/§15). Cùng ngoại lệ chỉ-localStorage có lý do như useWorkoutSettings.ts — một nút bật/tắt
+ * hiển thị, không phải dữ liệu miền. Được nối vào Food Library/Detail
+ * (frontend/web/src/app/pages/client/library) để ẩn/hiện phần protein/carbs/fat; calo luôn hiện,
+ * vì đó là con số mà mục tiêu dinh dưỡng thực sự được biểu diễn theo.
  *
- * Meal reminders and hydration reminders are deliberately NOT settings
- * here — no NotificationPreference field or delivery path exists for
- * either in user-service (verified; only workoutUpcoming/workoutRescheduled
- * /workoutUnfinished/planUpdated/ptFeedback are real), so exposing a toggle
- * for them would violate spec §9 ("every visible toggle must change actual
- * behavior").
+ * Nhắc bữa ăn và nhắc uống nước cố ý KHÔNG nằm trong cài đặt này — user-service không có trường
+ * NotificationPreference hay đường gửi nào cho cả hai (đã kiểm chứng; chỉ workoutUpcoming/
+ * workoutRescheduled/workoutUnfinished/planUpdated/ptFeedback là thật), nên đưa nút bật/tắt cho
+ * chúng sẽ vi phạm spec §9 ("mọi nút hiển thị phải đổi hành vi thật").
  */
 export type NutritionDisplaySettings = {
   showMacros: boolean;

@@ -1,19 +1,15 @@
 /**
- * Shared, READ-ONLY ledger-state checks (FH-4 part 2).
+ * Các kiểm tra trạng thái sổ cái dùng chung, CHỈ ĐỌC.
  *
- * These are the payment-database queries that `post-deploy-state-check` (user-service/src/scripts) runs as
- * P-02 (negative wallet bucket), P-03 (wallet bucket != its own ledger) and P-04 (negative PENDING sub-ledger:
- * a contract whose escrow share was spent beyond what it was credited). They live here, as plain parameter-free SQL
- * text, so the admin reconciliation endpoint and the FH-8 inventory script run the SAME statements instead of a copy.
- * (The user-service script still holds its own copy of the text; it reads the payment DB through a raw `pg` client
- * and cannot import this package. Keep the three statements below as the reference when that script is next touched.)
+ * Đây là các truy vấn database thanh toán mà `post-deploy-state-check` (user-service/src/scripts) chạy dưới tên P-02 (bucket ví âm), P-03 (bucket ví lệch với chính sổ cái của nó) và P-04 (sổ phụ PENDING âm: một hợp đồng
+ * có phần escrow bị tiêu vượt quá số được ghi có). Chúng nằm ở đây dưới dạng SQL thuần không tham số để endpoint đối soát của admin và script kiểm kê chạy CÙNG các câu lệnh thay vì một bản sao.
+ * (Script của user-service vẫn giữ bản sao riêng của văn bản này; nó đọc DB thanh toán qua client `pg` thô và không import được package này. Giữ ba câu lệnh dưới đây làm tham chiếu khi script đó được sửa lần tới.)
  *
- * Ids are shortened to 8 characters: this is for human reading, never a key to act on.
- * Every statement only SELECTs; callers run them inside a READ ONLY transaction.
+ * Id được rút còn 8 ký tự: dành cho người đọc, không bao giờ là khoá để hành động. Mọi câu lệnh chỉ SELECT; caller chạy chúng trong transaction READ ONLY.
  */
 import { Prisma } from '../generated/prisma';
 
-/** Anything with `$queryRawUnsafe`: the PrismaClient or an interactive-transaction client. */
+/** Bất cứ thứ gì có `$queryRawUnsafe`: PrismaClient hoặc client của interactive transaction. */
 export interface RawQueryable {
   $queryRawUnsafe<T = unknown>(query: string, ...values: unknown[]): Promise<T>;
 }
@@ -29,7 +25,7 @@ export const P02_NEGATIVE_WALLETS_SQL = `
    ORDER BY owner_type, owner_id
    LIMIT $1`;
 
-/** P-03 (a: every wallet except ESCROW, b: ESCROW). One statement; callers split on the escrow row. */
+/** P-03 (a: mọi ví trừ ESCROW, b: ESCROW). Một câu lệnh; caller tách theo dòng escrow. */
 export const P03_WALLET_VS_LEDGER_SQL = `
   WITH l AS (SELECT wallet_id, bucket::text AS bucket, sum(CASE WHEN entry_type='CREDIT' THEN amount ELSE -amount END) AS net
                FROM wallet_ledger_entries GROUP BY 1,2)
@@ -41,7 +37,7 @@ export const P03_WALLET_VS_LEDGER_SQL = `
    WHERE coalesce(l.net,0) <> (CASE b.bucket WHEN 'AVAILABLE' THEN w.available_balance WHEN 'PENDING' THEN w.pending_balance WHEN 'HOLDBACK' THEN w.holdback_balance ELSE w.locked_balance END)
    ORDER BY is_escrow, w.owner_type, w.owner_id, b.bucket`;
 
-/** P-04. `txn_full` is the payment transaction id (an internal id, needed to look the row up; not personal data). */
+/** P-04. `txn_full` là id giao dịch thanh toán (id nội bộ, cần để tra dòng; không phải dữ liệu cá nhân). */
 export const P04_NEGATIVE_SUBLEDGERS_SQL = `
   SELECT w.owner_type::text AS t, left(w.owner_id,8) AS owner, e.transaction_id AS txn_full, left(e.transaction_id,8) AS txn,
          sum(${SIGNED})::text AS net, count(*)::int AS entries,
@@ -66,7 +62,7 @@ export interface WalletLedgerMismatchRow {
   bucket: string;
   ledger: string;
   wallet: string;
-  /** wallet - ledger */
+  /** ví - sổ cái */
   difference: string;
   isEscrow: boolean;
 }
@@ -92,7 +88,7 @@ export async function findNegativeWallets(q: RawQueryable, limit: number): Promi
   };
 }
 
-/** Non-escrow mismatches are a defect (P-03a). The escrow row is informational (P-03b: seeded data is not fully ledgered). */
+/** Lệch ở ví không phải escrow là lỗi (P-03a). Dòng escrow chỉ để tham khảo (P-03b: dữ liệu seed không được ghi sổ cái đầy đủ). */
 export async function findWalletLedgerMismatches(q: RawQueryable, limit: number): Promise<{ total: number; nonEscrowTotal: number; rows: WalletLedgerMismatchRow[] }> {
   const all = await q.$queryRawUnsafe<any[]>(P03_WALLET_VS_LEDGER_SQL);
   const mapped = all.map((r) => ({

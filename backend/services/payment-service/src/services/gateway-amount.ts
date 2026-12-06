@@ -3,29 +3,27 @@ import { Prisma } from '../generated/prisma';
 import { prisma } from '../repositories/prisma';
 
 /**
- * The gateway-reported amount must equal the price of the transaction it claims to pay for.
+ * Số tiền cổng báo đã thu phải bằng đúng giá của giao dịch mà nó nói là thanh toán cho.
  *
- * Why this exists. A signed "paid" callback only proves the gateway said SOMETHING about this
- * reference; it does not prove the payer handed over the price of the order. Settlement used to
- * allocate `txn.amount` — the amount WE asked for — and never looked at the amount the gateway
- * reported, so a signed IPN for 1,000 VND against a 5,000,000 VND contract credited the full
- * 5,000,000 into escrow and activated the contract (cross-service test H1). An underpayment
- * therefore turned into free money for the client, and an overpayment into money the ledger
- * never received.
+ * Lý do có file này: callback "đã trả" có chữ ký chỉ chứng minh cổng nói GÌ ĐÓ về mã tham chiếu này,
+ * không chứng minh người trả đã đưa đủ giá đơn. Trước đây settle phân bổ `txn.amount` (số tiền mình yêu cầu)
+ * mà không nhìn số tiền cổng báo, nên một IPN có chữ ký báo 1.000 VNĐ cho hợp đồng 5.000.000 VNĐ vẫn cộng đủ
+ * 5.000.000 vào escrow và kích hoạt hợp đồng. Trả thiếu thành tiền miễn phí cho client, trả thừa thành
+ * khoản sổ cái chưa từng nhận.
  *
- * Only an EXACT match settles. Everything else is recorded durably on the transaction and left
- * for a human, because neither direction can be resolved automatically: an underpayment is cash
- * we hold that belongs to nobody's order, an overpayment needs a partial refund at the gateway.
+ * Chỉ khớp CHÍNH XÁC mới settle. Mọi trường hợp khác được ghi lại bền vững trên giao dịch rồi để người xử lý,
+ * vì không có chiều nào tự giải quyết được: trả thiếu là tiền mình đang giữ mà không thuộc đơn nào,
+ * trả thừa cần hoàn một phần ở cổng.
  *
- * Integer arithmetic only: the expected price is converted to a BigInt of whole VND (and refused
- * if it is not a whole number), the reported figure arrives already as a digit string.
+ * Chỉ dùng số nguyên: giá kỳ vọng đổi sang BigInt VNĐ nguyên (và bị từ chối nếu không nguyên), số cổng báo
+ * đã đến ở dạng chuỗi chữ số.
  */
 export type GatewayDiscrepancyKind =
   | 'AMOUNT_MISMATCH'
   | 'AMOUNT_MISSING'
   | 'PRICE_NOT_WHOLE_VND'
-  // A signed "paid" callback for a purchase this deployment will not book (a retired flow). The money was taken at the
-  // gateway but no ledger entry exists for it, so an admin has to give it back there.
+  // Callback "đã trả" có chữ ký cho một khoản mua mà môi trường này không ghi sổ (luồng đã ngừng). Tiền đã bị
+  // thu ở cổng nhưng không có bút toán nào, nên admin phải hoàn lại ở cổng.
   | 'PURPOSE_NOT_SETTLEABLE';
 
 export type GatewayAmountVerdict =
@@ -40,7 +38,7 @@ export function compareGatewayAmount(
 ): GatewayAmountVerdict {
   const dec = new Prisma.Decimal(price);
   if (!dec.isInteger()) {
-    // Our checkout only ever sends a gateway a whole-VND integer; a fractional price cannot have been paid exactly.
+    // Checkout của mình chỉ gửi cổng số nguyên VNĐ; giá có phần lẻ thì không thể đã được trả chính xác.
     return { ok: false, kind: 'PRICE_NOT_WHOLE_VND', expectedAmountVnd: dec.toFixed(2), reportedAmountVnd: reportedAmountVnd ?? null };
   }
   const expected = BigInt(dec.toFixed(0));
@@ -54,31 +52,27 @@ export function compareGatewayAmount(
 }
 
 /**
- * Durably flags a transaction whose gateway callback disagreed with its price, in
- * `metadata.gatewayDiscrepancy`, and closes the checkout (PENDING/PROCESSING -> FAILED) so nothing
- * keeps polling or settling it. One atomic UPDATE:
+ * Ghi bền vững vào `metadata.gatewayDiscrepancy` việc callback của cổng lệch với giá giao dịch, và đóng
+ * checkout (PENDING/PROCESSING -> FAILED) để không còn gì tiếp tục poll hay settle nó. Một câu UPDATE nguyên tử:
  *
- *  - the first detection wins for the descriptive fields, later deliveries of the same callback
- *    (VNPay retries an IPN it does not get 00/02 for; ZaloPay retries a callback it is not answered 1)
- *    only bump `occurrences` / `lastSeenAt` - there is exactly ONE discrepancy record per transaction;
- *  - the admin alert (an error-level log line, the only alert channel this service has) fires on the FIRST
- *    detection only (`firstDetection` in the result). A repeat logs at warn level, so a gateway hammering the
- *    same callback cannot flood the alert channel;
- *  - the status is touched ONLY from an open state, so a transaction that is already PAID (e.g. a
- *    second, wrong-amount callback arriving after the right one settled) keeps its PAID status and
- *    its ledger — the discrepancy is recorded next to it and nothing moves;
- *  - metadata is merged with jsonb `||`, so the frozen `rates` / `parties` snapshot is preserved.
+ *  - lần phát hiện đầu quyết định các field mô tả; các lần gửi lại cùng callback (VNPay gửi lại IPN nếu không
+ *    nhận 00/02, ZaloPay gửi lại nếu không được trả lời 1) chỉ tăng `occurrences` / `lastSeenAt`,
+ *    nên mỗi giao dịch chỉ có MỘT bản ghi chênh lệch;
+ *  - cảnh báo cho admin (log mức error, kênh cảnh báo duy nhất của service này) chỉ bắn ở lần phát hiện ĐẦU
+ *    (`firstDetection` trong kết quả). Lần lặp log mức warn để cổng gửi dồn cùng callback không làm ngập kênh;
+ *  - status chỉ bị đổi khi đang ở trạng thái mở, nên giao dịch đã PAID (ví dụ callback sai số tiền đến sau
+ *    callback đúng đã settle) giữ nguyên PAID và sổ cái; chênh lệch ghi cạnh đó và không có tiền nào di chuyển;
+ *  - metadata gộp bằng jsonb `||` nên snapshot `rates` / `parties` đã đóng băng được giữ nguyên.
  *
- * This is an existing column (no schema change). Admins list these through
- * GET /admin/payments/gateway-discrepancies (and the rows also appear, with metadata, in GET /admin/payments).
- * `provider` in the record is the transaction's own provider column.
+ * Dùng cột sẵn có (không đổi schema). Admin xem qua GET /admin/payments/gateway-discrepancies (các dòng này
+ * cũng hiện, kèm metadata, trong GET /admin/payments). `provider` trong bản ghi lấy từ cột provider của giao dịch.
  */
 export async function recordGatewayDiscrepancy(input: {
   transactionId: string;
   verdict: Extract<GatewayAmountVerdict, { ok: false }>;
   source: string;
   gatewayTransactionNo?: string | null;
-  /** The figure exactly as the gateway sent it (VNPay: the x100 vnp_Amount; the others: the plain amount). */
+  /** Con số đúng như cổng gửi (VNPay: vnp_Amount đã x100; các cổng khác: số tiền thường). */
   reportedMinorUnits?: string | null;
 }): Promise<{ firstDetection: boolean; occurrences: number }> {
   const { transactionId, verdict, source } = input;

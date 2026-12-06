@@ -3,13 +3,13 @@ import type { NextFunction, Request, Response } from "express";
 import { sniffMime } from "../services/dispute-case/evidence-storage";
 
 /**
- * N13A-05 / N13B-03: multer's fileFilter only sees what the client DECLARES (file name + Content-Type). This middleware runs AFTER multer has written the
- * file to disk and judges the real bytes (magic numbers, the same `sniffMime` the dispute-evidence upload uses): JPEG / PNG / WEBP / PDF, nothing else.
- * A file that is not one of `allowed` is deleted from disk and answered 400 in Vietnamese; the controller never sees it.
+ * fileFilter của multer chỉ thấy thứ client KHAI BÁO (tên file + Content-Type). Middleware này chạy SAU khi multer đã ghi file xuống đĩa
+ * và xét các byte thật (magic number, dùng chung `sniffMime` với luồng upload bằng chứng dispute): chỉ JPEG / PNG / WEBP / PDF.
+ * File không thuộc danh sách `allowed` bị xoá khỏi đĩa và trả 400 bằng tiếng Việt; controller không bao giờ thấy file đó.
  */
 export type SniffedType = "image/jpeg" | "image/png" | "image/webp" | "application/pdf";
 
-/** Reads the first bytes of a stored file and returns the type its BYTES say it is (or null). */
+/** Đọc 16 byte đầu của file đã lưu và trả về loại file theo BYTE thật (hoặc null nếu không nhận ra / không đọc được). */
 export async function sniffFileOnDisk(filePath: string): Promise<string | null> {
   let handle: fs.FileHandle | null = null;
   try {
@@ -27,7 +27,7 @@ export async function sniffFileOnDisk(filePath: string): Promise<string | null> 
 export function requireRealFileType(allowed: readonly SniffedType[], message: string, code: string) {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const file = (req as Request & { file?: { path?: string } }).file;
-    // no file at all: the controller answers its own "no file" error
+    // không có file: để controller tự trả lỗi "chưa chọn tệp"
     if (!file?.path) return next();
     const real = await sniffFileOnDisk(file.path);
     if (real && (allowed as readonly string[]).includes(real)) return next();

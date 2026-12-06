@@ -15,16 +15,14 @@ import { disputeCaseService, __internals, type Actor } from "./dispute-case.serv
 import { isTerminal, type CaseStatus } from "./rules";
 
 /**
- * DISPUTE V2.1 TIMERS (Ngai 05/11/2026). One sweep, behind the fail-closed flag DISPUTE_CASE_TIMERS_ENABLED, every rule driven by an INJECTABLE clock. NOTHING here rules, pays or writes a
- * settlement: a silent party is RECORDED (NO_RESPONSE_RECORDED), the step MOVES, and a person decides.
+ * TIMER CỦA DISPUTE V2.1. Một sweep duy nhất, sau cờ fail-closed DISPUTE_CASE_TIMERS_ENABLED, mọi quy tắc chạy theo đồng hồ TIÊM ĐƯỢC. KHÔNG gì ở đây phán, trả tiền hay ghi tất toán: một bên im lặng được GHI NHẬN
+ * (NO_RESPONSE_RECORDED), bước đi TIẾP, và một người quyết định.
  *
- *   response clocks   48 h (PT answering a no-show report) / 72 h (first response of each party) / 48 h (each supplement round); continuous hours from the moment the in-app notice
- *                     to THAT party was validly recorded; paused while that party's account is locked in auth-service (unknown lock state = nothing happens this tick).
- *   S2.4              PT_NO_SHOW_REPORTED with the PT silent past 48 h -> the session becomes DISPUTED under the contract lock (a new transition, PT_NO_SHOW_CLAIM) and the Case goes to
- *                     ASSESSING. The system NEVER answers AGREE for the PT.
- *   SLA               calendar day 10 -> warning (event + notice, once); day 14 -> escalated flag + notice (once). No ruling.
- *   held money        a held (UNCONFIRMED) settlement row gets a review record: a mandatory decision every 7 days (process.service), owner escalation after 30 days.
- *                     No automatic payout, no write-off.
+ *   đồng hồ phản hồi  48 giờ (PT trả lời báo cáo no-show) / 72 giờ (phản hồi đầu của mỗi bên) / 48 giờ (mỗi vòng bổ sung); số giờ liên tục tính từ lúc thông báo trong app tới CHÍNH bên đó được ghi hợp lệ;
+ *                     tạm dừng khi tài khoản bên đó bị khoá ở auth-service (trạng thái khoá không biết = tick này không làm gì).
+ *   S2.4              PT_NO_SHOW_REPORTED mà PT im lặng quá 48 giờ -> buổi thành DISPUTED dưới khoá hợp đồng (một chuyển trạng thái mới, PT_NO_SHOW_CLAIM) và Case sang ASSESSING. Hệ thống KHÔNG BAO GIỜ trả lời AGREE thay PT.
+ *   SLA               ngày lịch thứ 10 -> cảnh báo (sự kiện + thông báo, một lần); ngày 14 -> cờ leo thang + thông báo (một lần). Không phán.
+ *   tiền đang giữ     một dòng tất toán bị giữ (UNCONFIRMED) có một bản ghi rà soát: quyết định bắt buộc mỗi 7 ngày (process.service), leo thang lên chủ sau 30 ngày. Không tự trả, không xoá sổ.
  */
 export const SYSTEM_ACTOR: Actor = { id: "system:dispute-timers", role: "ADMIN" };
 export const SLA_WARN_DAYS = 10;
@@ -32,7 +30,7 @@ export const SLA_OVERDUE_DAYS = 14;
 export const HELD_REVIEW_DAYS = 7;
 export const HELD_OWNER_ESCALATION_DAYS = 30;
 
-/** true = the account is locked, false = usable, null = unknown (auth-service unreachable): an unknown state changes nothing. */
+/** true = tài khoản bị khoá, false = dùng được, null = không biết (auth-service không tới được): trạng thái không biết thì không đổi gì. */
 export type AccountLockLookup = (userId: string) => Promise<boolean | null>;
 const httpLockLookup: AccountLockLookup = async (userId) => {
   try {
@@ -92,7 +90,7 @@ export async function runDisputeTimersSweep(opts: { now?: Date } = {}): Promise<
   }
 }
 
-// ── S2.4: the PT's 48 h clock starts from the PT's own in-app notice ─────────────────────────────────────────────────────────────────────
+// ── S2.4: đồng hồ 48 giờ của PT bắt đầu từ thông báo trong app của chính PT ──
 
 async function startNoShowDeadlines(at: Date, out: TimersSummary) {
   const sessions = await prisma.session.findMany({ where: { status: SessionStatus.PT_NO_SHOW_REPORTED }, select: { id: true, ptUserId: true }, take: 200 });
@@ -109,7 +107,7 @@ async function startNoShowDeadlines(at: Date, out: TimersSummary) {
   void at;
 }
 
-// ── every OPEN clock: closed by the real state, paused while locked, expired when due ─────────────────────────────────────────────────────
+// ── mọi đồng hồ MỞ: đóng theo trạng thái thật, tạm dừng khi bị khoá, hết hạn khi đến hạn ──
 
 async function advanceDeadlines(at: Date, out: TimersSummary) {
   const open = await prisma.disputeCaseDeadline.findMany({ where: { status: "OPEN" }, orderBy: [{ startedAt: "asc" }, { id: "asc" }], take: 500 });
@@ -151,7 +149,7 @@ async function advanceDeadlines(at: Date, out: TimersSummary) {
   }
 }
 
-/** First/supplement response expired: NO_RESPONSE_RECORDED, and when nobody else is still expected the step MOVES (AWAITING_PARTIES -> ASSESSING). Never a ruling. */
+/** Phản hồi đầu / bổ sung hết hạn: NO_RESPONSE_RECORDED, và khi không còn ai khác được chờ thì bước ĐI TIẾP (AWAITING_PARTIES -> ASSESSING). Không bao giờ là phán quyết. */
 async function expireResponse(d: { id: string; caseId: string | null; userId: string; partyRole: string; kind: string }, at: Date, out: TimersSummary) {
   if (!d.caseId) return;
   await __internals.mutate<Record<string, unknown>>({
@@ -176,7 +174,7 @@ async function expireResponse(d: { id: string; caseId: string | null; userId: st
   out.expired += 1;
 }
 
-/** S2.4: the PT stayed silent for 48 h. The session goes PT_NO_SHOW_REPORTED -> DISPUTED under the contract lock; the Case (opened here if needed) goes to ASSESSING. */
+/** S2.4: PT im lặng 48 giờ. Buổi chuyển PT_NO_SHOW_REPORTED -> DISPUTED dưới khoá hợp đồng; Case (mở ở đây nếu cần) sang ASSESSING. */
 async function expireNoShowAnswer(d: { id: string; sessionId: string; userId: string }, at: Date, out: TimersSummary) {
   const session = await prisma.session.findUnique({ where: { id: d.sessionId }, select: { id: true, contractId: true, status: true, clientUserId: true, ptUserId: true } });
   if (!session || session.status !== SessionStatus.PT_NO_SHOW_REPORTED) {
@@ -232,7 +230,7 @@ async function expireNoShowAnswer(d: { id: string; sessionId: string; userId: st
   out.expired += 1;
 }
 
-// ── SLA: calendar day 10 / 14 ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── SLA: ngày lịch thứ 10 / 14 ──
 
 async function slaSweep(at: Date, out: TimersSummary) {
   const cases = await prisma.disputeCase.findMany({ where: { status: { notIn: ["DECISION_APPROVED", "REJECTED_INTAKE", "CLOSED"] } }, select: { id: true, sessionId: true, escalated: true, createdAt: true }, take: 500 });
@@ -281,7 +279,7 @@ async function slaSweep(at: Date, out: TimersSummary) {
   }
 }
 
-// ── held money: a review record per held row, owner escalation after 30 days. Decisions are made by a person (process.service) ────────────
+// ── tiền đang giữ: một bản ghi rà soát cho mỗi dòng bị giữ, leo thang lên chủ sau 30 ngày. Quyết định do một người làm (process.service) ──
 
 async function heldMoneySweep(at: Date, out: TimersSummary) {
   const held = await prisma.sessionSettlement.findMany({ where: { status: "UNCONFIRMED" }, select: { id: true, sessionId: true, contractId: true }, take: 500 });
@@ -309,7 +307,7 @@ async function heldMoneySweep(at: Date, out: TimersSummary) {
   }
 }
 
-// ── scheduling ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── lên lịch ──
 
 const INTERVAL_MS = Number(process.env.DISPUTE_TIMERS_SWEEP_INTERVAL_MS ?? 60_000);
 export function startDisputeTimersSweepJob(): () => void {

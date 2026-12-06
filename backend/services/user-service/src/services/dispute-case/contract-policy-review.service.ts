@@ -7,16 +7,15 @@ import { checkApprover } from "./rules";
 import { policyReviewsOf } from "./dispute-case.service";
 
 /**
- * D-NEW-12, CONTRACT-LEVEL policy review (Ngai's decision 03/11/2026). A review of ONE contract that needs NO Case: a non-disputed transaction (release, no-show) must not be blocked
- * globally just because nobody could attach a Case. It writes the SAME table the Case-level review writes (case_id NULL), so `assertPolicyEligibility` accepts an approved contract-level
- * review exactly like a Case-level one; nothing else about that guard changes.
+ * Review chính sách CẤP HỢP ĐỒNG (quyết định ngày 03/11/2026). Review của MỘT hợp đồng KHÔNG cần Case: một giao dịch không tranh chấp (giải ngân, no-show) không được bị chặn toàn cục chỉ vì không ai gắn được một Case.
+ * Nó ghi CÙNG bảng mà review cấp Case ghi (case_id NULL), nên `assertPolicyEligibility` chấp nhận review cấp hợp đồng đã duyệt y như cấp Case; không gì khác của chốt chặn đó đổi.
  *
- *   evidence   a list of REFERENCES the server RESOLVES against real rows of THIS contract (a pt_terms_acceptances row of the contract's PT, or an audit_logs row of the contract).
- *              Free text is never proof: `reasoning` is explanation only and is never read by any rule. A reference that names a DRAFT terms version is refused (a draft is never proof).
- *              PT acceptance says nothing about the client, so there is no reference kind that pretends otherwise.
- *   four eyes  proposer: an ADMIN who is not a party of the contract; approver: another ADMIN, not the proposer, not a party, declares no conflict (checkApprover, the same rule as everywhere).
- *   audit      append-only dispute_policy_review_events (who, what, the stored answer of an Idempotency-Key). Idempotency-Key replays the stored answer.
- *   classifier READ-ONLY `classify`: shows the group and the missing facts. It never writes and never makes the guard pass.
+ *   bằng chứng  danh sách THAM CHIẾU mà server TỰ TRA với các dòng thật của hợp đồng NÀY (một dòng pt_terms_acceptances của PT của hợp đồng, hoặc một dòng audit_logs của hợp đồng).
+ *               Văn bản tự do không bao giờ là bằng chứng: `reasoning` chỉ để giải thích và không quy tắc nào đọc. Tham chiếu tới phiên bản điều khoản NHÁP bị từ chối (bản nháp không bao giờ là bằng chứng).
+ *               PT chấp nhận điều khoản không nói gì về client nên không có loại tham chiếu nào giả vờ ngược lại.
+ *   bốn mắt     người đề xuất: một ADMIN không phải bên của hợp đồng; người duyệt: ADMIN khác, không phải người đề xuất, không phải một bên, khai không có xung đột (checkApprover, cùng quy tắc ở mọi nơi).
+ *   audit       dispute_policy_review_events chỉ ghi thêm (ai, gì, câu trả lời đã lưu của một Idempotency-Key). Idempotency-Key phát lại câu trả lời đã lưu.
+ *   phân loại   `classify` CHỈ ĐỌC: cho thấy nhóm và các dữ kiện còn thiếu. Không bao giờ ghi và không bao giờ làm chốt chặn qua.
  */
 export interface Actor {
   id: string;
@@ -40,7 +39,7 @@ async function loadContract(db: Tx | typeof prisma, contractId: string) {
 }
 const isParty = (c: { clientUserId: string; ptUserId: string }, userId: string) => userId === c.clientUserId || userId === c.ptUserId;
 
-/** Resolves every reference against the database. Throws a coded 422 for the first that is not proof. Returns the stored form (kind, id, hash, small summary). */
+/** Tra mọi tham chiếu với DB. Ném 422 có mã cho tham chiếu đầu tiên không phải bằng chứng. Trả dạng lưu (loại, id, hash, tóm tắt nhỏ). */
 async function resolveRefs(tx: Tx, contract: { id: string; ptUserId: string }, refs: EvidenceRefInput[]) {
   const seen = new Set<string>();
   const out: Array<{ kind: EvidenceRefKind; id: string; hash: string; summary: Record<string, unknown> }> = [];
@@ -163,7 +162,7 @@ export const contractPolicyReviewService = {
           });
           if (!verdict.ok) throw caseError(verdict.status, verdict.code, verdict.message);
           if (row.approvedAt) throw caseError(409, "POLICY_REVIEW_ALREADY_APPROVED", "Kết luận chính sách này đã được duyệt");
-          // the references are checked AGAIN at approval: a row the review cites must still resolve (the approver approves what is true now)
+          // các tham chiếu được kiểm LẠI lúc duyệt: một dòng mà review trích dẫn vẫn phải tra ra được (người duyệt duyệt điều đang đúng bây giờ)
           const refs = (row.evidenceRefs ?? []) as unknown as Array<{ kind: EvidenceRefKind; id: string; hash: string }>;
           const fresh = await resolveRefs(tx, contract, refs.map((r) => ({ kind: r.kind, id: r.id })));
           if (fresh.length !== refs.length || fresh.some((f) => refs.find((r) => r.kind === f.kind && r.id === f.id)?.hash !== f.hash)) {
@@ -198,7 +197,7 @@ export const contractPolicyReviewService = {
     }
   },
 
-  /** READ-ONLY: the group of a contract and the facts the data can / cannot support. Writes nothing; its answer is never read by assertPolicyEligibility. */
+  /** CHỈ ĐỌC: nhóm của một hợp đồng và các dữ kiện dữ liệu hỗ trợ / không hỗ trợ được. Không ghi gì; câu trả lời của nó không bao giờ được assertPolicyEligibility đọc. */
   async classify(actor: Actor, contractId: string) {
     if (actor.role !== "ADMIN") throw caseError(403, "ADMIN_ONLY", "Chỉ quản trị viên được thực hiện thao tác này");
     const contract = await loadContract(prisma, contractId);
@@ -227,7 +226,7 @@ export interface ClassifyInput {
   ptAcceptances: Array<{ id: string; version: string; source: string; acceptedAt: Date; isDraft: boolean }>;
   ptTermsAtAcceptance: { auditLogId: string; version: string; at: Date } | null;
   reviews: { currentReviewId: string | null; currentResult: string | null; pending: number };
-  /** Nguồn chưa tồn tại (D-NEW-12 đề xuất mục 5): luôn null cho tới khi Ngài quyết định tạo ra nó. */
+  /** Nguồn chưa tồn tại (D-NEW-12 đề xuất mục 5): luôn null cho tới khi có quyết định tạo ra nó. */
   effectivePolicy?: { version: string; effectiveFrom: Date; isDraft: boolean } | null;
   /** Nguồn chưa tồn tại: bản ghi chấp nhận của KHÁCH theo hợp đồng + phiên bản. */
   clientAcceptance?: { version: string; acceptedAt: Date } | null;
@@ -247,14 +246,14 @@ export function classifyContractPolicy(i: ClassifyInput) {
   else if (isDraftTermsVersionId(i.ptTermsAtAcceptance.version)) missing.push({ code: "LINKED_TERMS_VERSION_IS_DRAFT", message: "Phiên bản điều khoản gắn với hợp đồng là bản nháp" });
 
   const exception = i.reviews.currentResult === "EXCEPTION_APPLIES";
-  // NEW_CURRENT_POLICY needs EVERY machine-checkable condition; today the sources of two of them do not exist, so this is unreachable until Ngai decides to create them.
+  // NEW_CURRENT_POLICY cần MỌI điều kiện máy kiểm được; hiện nguồn của hai điều kiện chưa tồn tại nên không tới được tới khi chủ sản phẩm quyết định tạo chúng.
   const allMachineConditions =
     !!policy && !policy.isDraft && !!i.clientAcceptance && officialPt.length > 0 && !!i.ptTermsAtAcceptance && !isDraftTermsVersionId(i.ptTermsAtAcceptance.version) && i.contract.createdAt >= policy.effectiveFrom && !exception;
   const group: PolicyGroup = exception ? "EXCEPTION_VERIFIED" : allMachineConditions ? "NEW_CURRENT_POLICY" : i.contract.createdAt < REVIEW_CUTOFF ? "HISTORICAL_NOTICE" : "INSUFFICIENT_DATA";
   return {
     contractId: i.contract.id,
     group,
-    /** Ngài chưa duyệt tự động đủ điều kiện: luôn false. Phân loại không bao giờ làm cổng chính sách qua. */
+    /** Chưa duyệt tự động đủ điều kiện: luôn false. Phân loại không bao giờ làm cổng chính sách qua. */
     autoEligible: false as const,
     reviewRequired: true as const,
     reviewCutoff: { date: REVIEW_CUTOFF.toISOString(), role: "REVIEW_HINT_ONLY" as const },

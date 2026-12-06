@@ -13,37 +13,21 @@ import { findSimilarPlans, type SimilarityCandidate } from "./plan-similarity";
 import { planModerationAnalysisService } from "./plan-moderation-analysis.service";
 import { fetchPtMarketplaceEligibility, fetchUserGoalAndLevel } from "../clients/user.client";
 
-/** Indirection point for tests — same rationale as fitness-service's
- * coachDeps (coach.service.ts): a bare named-import binding can't be
- * reassigned from a test (ESM namespace properties are getter-only), so
- * this plain mutable object exists specifically so marketplace-phase8
- * .integration.test.ts can stub the cross-service eligibility check. */
+/**
+ * Điểm chèn cho test, cùng lý do với coachDeps trong coach.service.ts của fitness-service: binding import có tên
+ * không gán lại được từ test (thuộc tính namespace ESM chỉ có getter), nên dùng object thường có thể ghi đè này để
+ * marketplace-phase8.integration.test.ts giả lập các lời gọi liên service (điều kiện PT, kiểm tra schedule map được).
+ */
 export const marketplaceDeps = {
   hasCompletedCycleForPlan,
   fetchPtMarketplaceEligibility,
   validateMarketplaceSchedulesMappable,
 };
 
-// Root cause of the reported "Apply -> 500" blocker: a marketplace listing
-// could be published/approved with a weeklySchedule that has one or more
-// days with ZERO exercises (leftover test/seed WorkoutPlan rows, or a plan
-// abandoned mid-generation). fitness-service's aiPlanDaySchema legitimately
-// rejects that with "each day must have at least one exercise" the moment a
-// real user tries to Apply it — by then it's too late, the listing is
-// already live and un-adoptable. A live audit found 86 of 112 currently
-// APPROVED listings affected. Fixed at the source: this same predicate now
-// gates publishPlan/republishVersion (a plan can never enter the moderation
-// queue with unusable content) and filters browse() (existing broken
-// listings, none of which have ever been successfully adopted, stop being
-// shown/adoptable without deleting the rows — no destructive migration).
-// §XLIV — never expose an internal id as a listing's display title. Some
-// existing listings (test/seed WorkoutPlan rows published without a real
-// title ever being set by a human) literally have `title = "Listing
-// <uuid>"` — this derives a meaningful fallback from the plan's own real
-// data instead, matching the example in the spec ("Muscle Gain •
-// Intermediate • 4 Days/Week"). Applied at read time (browse/detail/mine),
-// never rewrites the stored row — no migration needed, and a publisher who
-// genuinely titled their plan "Listing ABC" (however unlikely) keeps it.
+// §XLIV: không bao giờ lộ id nội bộ làm tiêu đề hiển thị của listing. Một số listing cũ (dòng WorkoutPlan test/seed
+// được publish mà chưa ai đặt tiêu đề) có `title = "Listing <uuid>"`; hàm này suy ra tiêu đề có nghĩa từ dữ liệu
+// của chính plan (ví dụ "Tăng cơ • 8 tuần • 4 buổi/tuần"). Áp lúc đọc (browse/detail/mine), không ghi đè dòng đã
+// lưu nên không cần migration; publisher tự đặt tên "Listing ABC" thật thì giữ nguyên.
 const GOAL_LABEL_VI: Record<string, string> = {
   WEIGHT_LOSS: "Giảm mỡ",
   MUSCLE_GAIN: "Tăng cơ",
@@ -61,6 +45,12 @@ function deriveDisplayTitle(item: { title: string; goal: string; sourcePlan?: { 
   return parts.join(" • ");
 }
 
+// Lỗi gốc của "Apply -> 500": listing từng được publish/duyệt với weeklySchedule có ngày KHÔNG có bài tập (dòng
+// WorkoutPlan test/seed còn sót, hoặc plan bỏ dở khi đang sinh). fitness-service từ chối đúng lúc người dùng Apply
+// ("each day must have at least one exercise"), khi đó listing đã live nhưng không dùng được (audit thực: 86/112 listing
+// APPROVED bị ảnh hưởng). Sửa tại nguồn: predicate này chặn publishPlan/republishVersion (plan không vào hàng đợi duyệt
+// với nội dung vô dụng) và lọc browse() (listing hỏng có sẵn, chưa từng adopt được, thôi hiển thị nhưng không xoá dòng,
+// không migration phá huỷ).
 function isWeeklyScheduleAdoptable(plan: any): boolean {
   const weeklySchedule = plan?.weeklySchedule;
   if (!Array.isArray(weeklySchedule) || weeklySchedule.length === 0) return false;
@@ -69,15 +59,14 @@ function isWeeklyScheduleAdoptable(plan: any): boolean {
   );
 }
 
-/** Second gate, on top of isWeeklyScheduleAdoptable's structural check: a day can have
- * exercises and still be un-adoptable if those exercises don't resolve against
- * fitness-service's real exercise catalog — e.g. leftover E2E-fixture content
- * ("Fixture Exercise 1", a day titled "Full body" with no real exercises, etc.), which
- * importAiPlanToSchedule rejects at apply-time with "Unable to map AI exercises to
- * exercise master". Found live while testing the marketplace flow — same "fixed at the
- * source, filters browse(), never a destructive migration" approach as the structural
- * check above. One batched cross-service call for the whole candidate pool, not one per
- * listing; fails open (keeps everything) if fitness-service can't be reached. */
+/**
+ * Cổng thứ hai, ngoài kiểm tra cấu trúc của isWeeklyScheduleAdoptable: một ngày có bài tập vẫn có thể không adopt được
+ * nếu tên bài tập không khớp danh mục bài tập thật của fitness-service, ví dụ nội dung fixture E2E còn sót ("Fixture
+ * Exercise 1", ngày "Full body" không có bài tập thật...), importAiPlanToSchedule từ chối lúc apply với "Unable to
+ * map AI exercises to exercise master". Tìm thấy khi test luồng marketplace trực tiếp; cùng cách "sửa tại nguồn, lọc
+ * browse(), không migration phá huỷ". Một lời gọi liên service theo lô cho cả pool ứng viên (không gọi từng listing);
+ * fail open (giữ nguyên tất cả) nếu không gọi được fitness-service.
+ */
 async function filterExerciseCatalogMappable<T extends { id: string; sourcePlan: { plan: any } }>(
   items: T[],
 ): Promise<T[]> {
@@ -88,6 +77,7 @@ async function filterExerciseCatalogMappable<T extends { id: string; sourcePlan:
   return items.filter((item) => mappableIds.has(item.id));
 }
 
+// Chỉ tài khoản Personal Trainer đã được duyệt (kiểm qua user-service) mới được đăng bán gói trả phí; không thì 403.
 async function assertApprovedPtSeller(sellerId: string) {
   const eligibility = await marketplaceDeps.fetchPtMarketplaceEligibility(sellerId);
   if (!eligibility?.isApprovedPt) {
@@ -100,15 +90,17 @@ async function assertApprovedPtSeller(sellerId: string) {
   return eligibility;
 }
 
+// Lấy thông điệp lỗi từ response của service hạ nguồn để chuyển lại cho client; không có thì dùng `fallback`.
 function downstreamMessage(error: unknown, fallback: string) {
   if (!axios.isAxiosError(error)) return fallback;
   const body = error.response?.data as any;
   return body?.error?.message ?? body?.error ?? body?.message ?? fallback;
 }
 
-/** Recomputes and persists the deterministic quality score for a listing —
- * called after every review submission. Never invoked from anywhere
- * AI-related; this is pure rule-based aggregation (Phase 8). */
+/**
+ * Tính lại và lưu điểm chất lượng xác định của listing, gọi sau mỗi lần có review mới. Không dính AI; chỉ là
+ * tổng hợp theo luật (Phase 8).
+ */
 async function recomputeQualityScore(publishedPlanId: string) {
   const reviews = await prisma.planReview.findMany({ where: { publishedPlanId } });
   const result = computePlanQualityScore(reviews as unknown as PlanReviewLike[]);
@@ -135,15 +127,13 @@ function daySummariesOf(planContent: unknown): string[] {
   });
 }
 
-/** Runs automatically right after a plan is submitted (publishPlan /
- * republishVersion), BEFORE any admin sees it — deterministic content
- * analysis + deterministic similarity check + AI interpretation, persisted
- * as a PlanModerationAnalysis row. Never changes moderationStatus itself;
- * purely a report attached for the admin to read (see reviewAction, which
- * remains the only place that actually approves/rejects). Failures here
- * must never block a publish/republish from succeeding — a missing
- * analysis just means the admin reviews without it, same tolerance as
- * every other best-effort audit write in this codebase. */
+/**
+ * Chạy tự động ngay sau khi plan được gửi (publishPlan / republishVersion), TRƯỚC khi admin thấy: phân tích nội
+ * dung xác định + kiểm tra trùng lặp xác định + diễn giải bằng AI, lưu thành dòng PlanModerationAnalysis. Không bao
+ * giờ đổi moderationStatus; chỉ là báo cáo đính kèm cho admin đọc (reviewAction vẫn là nơi duy nhất duyệt/từ chối).
+ * Lỗi ở đây không được chặn publish/republish: thiếu phân tích thì admin duyệt mà không có nó, cùng mức chịu lỗi
+ * với các lần ghi audit best-effort khác trong codebase.
+ */
 async function runModerationAnalysis(publishedPlanId: string, publisherId: string, title: string, goal: string, sourcePlanId: string) {
   try {
     const plan = await prisma.workoutPlan.findUnique({ where: { id: sourcePlanId } });
@@ -202,6 +192,9 @@ async function runModerationAnalysis(publishedPlanId: string, publisherId: strin
 }
 
 export const marketplaceService = {
+  // Đăng plan lên marketplace. Điều kiện: plan là của chính user, đã COMPLETED, lịch có bài tập mọi ngày, chưa có
+  // listing còn hiệu lực cho plan này, và chính user đã hoàn thành một training cycle trên plan. Kết quả là listing
+  // SUBMITTED, chờ admin duyệt (reviewAction).
   async publishPlan(
     userId: string,
     sourcePlanId: string,
@@ -234,14 +227,7 @@ export const marketplaceService = {
       );
     }
 
-    // Publisher qualification: "COMPLETED" above only means the AI finished
-    // GENERATING the plan, not that anyone ever trained on it. Reuse the
-    // exact same eligibility rule already required of REVIEWERS
-    // (hasCompletedCycleForPlan) — a publisher must have real, completed
-    // experience with a plan before sharing it, symmetric with the
-    // existing "you must have trained it to review it" rule. Applies to
-    // every publisher equally, PT or not — see publisherIsVerifiedPt's doc
-    // comment, which is a label only, never a bypass of this check.
+    // Mỗi plan nguồn chỉ có một listing còn hiệu lực (DRAFT/SUBMITTED/APPROVED).
     const existing = await prisma.publishedPlan.findFirst({
       where: {
         sourcePlanId,
@@ -256,6 +242,10 @@ export const marketplaceService = {
       );
     }
 
+    // Điều kiện của publisher: "COMPLETED" ở trên chỉ nghĩa là AI sinh plan xong, không có nghĩa ai đã tập theo plan.
+    // Dùng lại đúng quy tắc đã áp cho REVIEWER (hasCompletedCycleForPlan): publisher phải thật sự hoàn thành một cycle
+    // với plan trước khi chia sẻ, đối xứng với quy tắc "phải tập rồi mới được review". Áp cho mọi publisher như nhau,
+    // PT hay không; publisherIsVerifiedPt chỉ là nhãn, không phải đường vòng qua kiểm tra này.
     const publisherHasTrainedIt = await marketplaceDeps.hasCompletedCycleForPlan(userId, sourcePlanId);
     if (!publisherHasTrainedIt) {
       throw new ApiError(
@@ -278,11 +268,9 @@ export const marketplaceService = {
       },
     });
 
-    // Runs before any admin ever sees this listing — see the function's own
-    // doc comment. Awaited (not fire-and-forget) so the very first admin
-    // view is never a race against an in-flight analysis; the LLM call is
-    // synchronous elsewhere in this codebase for the same reason (e.g.
-    // assessCycleSafe).
+    // Chạy trước khi admin thấy listing (xem doc của runModerationAnalysis). Có await (không fire-and-forget) để lần xem
+    // đầu của admin không đua với phân tích đang chạy; ở các chỗ khác trong codebase lời gọi LLM cũng đồng bộ vì lý do
+    // này (ví dụ assessCycleSafe).
     await runModerationAnalysis(created.id, userId, title, plan.goal, sourcePlanId);
 
     return created;
@@ -300,6 +288,7 @@ export const marketplaceService = {
     return listings.map((l) => ({ ...l, title: deriveDisplayTitle(l) }));
   },
 
+  // Rút listing: chỉ publisher; XOÁ CỨNG dòng PublishedPlan, không kiểm trạng thái.
   async withdraw(id: string, userId: string) {
     const listing = await prisma.publishedPlan.findUnique({ where: { id } });
     if (!listing) {
@@ -315,6 +304,7 @@ export const marketplaceService = {
     await prisma.publishedPlan.delete({ where: { id } });
   },
 
+  // Admin xoá một listing đã APPROVED (xoá cứng). Số lượng package/review/gợi ý/phân tích chỉ để ghi log.
   async adminDeleteApproved(id: string, adminUserId?: string) {
     const listing = await prisma.publishedPlan.findUnique({
       where: { id },
@@ -369,17 +359,15 @@ export const marketplaceService = {
     durationWeeksMax?: number;
     page?: number;
     limit?: number;
-    /** Present only for sort="recommended" — the browsing user's own id,
-     * used to fetch their goal/level for deterministic (no-AI) scoring. */
+    /** Chỉ có khi sort="recommended": id của chính người đang duyệt, dùng để lấy
+     * mục tiêu/trình độ cho việc chấm điểm xác định (không AI). */
     viewerId?: string;
   }) {
     const page = Math.max(1, params.page ?? 1);
     const limit = Math.min(50, Math.max(1, params.limit ?? 20));
 
-    // Hide a version once a NEWER version of the same lineage has been
-    // APPROVED — otherwise both keep showing side by side as seemingly
-    // unrelated duplicate listings. An older version stays visible for as
-    // long as no newer one has cleared moderation yet.
+    // Ẩn một version khi đã có version MỚI hơn của cùng dòng listing được APPROVED, nếu không cả hai cùng hiện cạnh
+    // nhau như hai listing trùng không liên quan. Version cũ vẫn hiện chừng nào chưa có version mới qua kiểm duyệt.
     const superseded = await prisma.publishedPlan.findMany({
       where: { moderationStatus: "APPROVED", previousVersionId: { not: null } },
       select: { previousVersionId: true },
@@ -395,10 +383,9 @@ export const marketplaceService = {
     };
 
     if (params.sort === "recommended") {
-      // Deterministic personalization (NOT AI): fetch a broader candidate
-      // pool sorted by recency, then re-rank by goal-match + quality score
-      // — explainable and cheap, matching this codebase's "no black box"
-      // convention (same philosophy as plan-similarity.ts/plan-quality-scorer.ts).
+      // Cá nhân hoá xác định (KHÔNG AI): lấy pool ứng viên rộng sắp theo thời gian rồi xếp lại theo mức khớp mục tiêu +
+      // điểm chất lượng; giải thích được, rẻ, theo quy ước "không hộp đen" của codebase (cùng triết lý
+      // plan-similarity.ts / plan-quality-scorer.ts).
       const viewerProfile = params.viewerId ? await fetchUserGoalAndLevel(params.viewerId) : null;
       const pool = await prisma.publishedPlan.findMany({
         where,
@@ -432,15 +419,11 @@ export const marketplaceService = {
           ? [{ qualityScore: "desc" as const }, { ratingCount: "desc" as const }]
           : [{ publishedAt: "desc" as const }];
 
-    // Root-cause fix for the "Apply -> 500" bug (see isWeeklyScheduleAdoptable's
-    // doc comment): a listing with no adoptable content must never be shown
-    // as browsable in the first place. Prisma can't filter on nested JSONB
-    // array-of-objects content portably, so — same pattern as the
-    // "recommended" branch above — fetch a bounded candidate pool already
-    // DB-sorted, filter in-memory, then paginate the filtered result. 500 is
-    // comfortably above the current total APPROVED count (see final report's
-    // data audit); revisit with a raw-SQL JSONB predicate if the catalog
-    // ever grows past that.
+    // Sửa lỗi gốc của "Apply -> 500" (xem doc của isWeeklyScheduleAdoptable): listing không adopt được thì không bao
+    // giờ được hiện trong browse. Prisma không lọc portable được trên nội dung JSONB mảng-đối-tượng lồng, nên giống
+    // nhánh "recommended" ở trên: lấy pool ứng viên có giới hạn đã sắp theo DB, lọc trong bộ nhớ rồi mới phân trang.
+    // 500 đủ lớn hơn tổng số APPROVED hiện tại (xem audit dữ liệu trong báo cáo cuối); nếu catalog vượt mức đó thì
+    // đổi sang điều kiện JSONB bằng SQL thô.
     const pool = await prisma.publishedPlan.findMany({
       where,
       orderBy,
@@ -460,15 +443,15 @@ export const marketplaceService = {
     return { items, total, page, limit };
   },
 
+  // Chi tiết listing (chỉ APPROVED), kèm tối đa 50 review mới nhất.
   async getApprovedDetail(id: string) {
     const listing = await prisma.publishedPlan.findFirst({
       where: { id, moderationStatus: "APPROVED" },
       include: {
         reviews: { orderBy: { createdAt: "desc" }, take: 50 },
         sourcePlan: { select: { plan: true, duration: true, daysPerWeek: true } },
-        // Surfaced so the frontend can show "requires purchasing X" and the
-        // price BEFORE the user tries to adopt, instead of only finding out
-        // via a 402 from POST /plans/:id/adopt after already committing.
+        // Trả kèm gói đang bán để frontend hiện "cần mua gói X" và giá TRƯỚC khi người dùng thử adopt, thay vì chỉ biết
+        // qua 402 của POST /plans/:id/adopt sau khi đã quyết định.
         packages: { where: { status: "ACTIVE" }, select: { id: true, name: true, price: true } },
       },
     });
@@ -478,14 +461,16 @@ export const marketplaceService = {
     return { ...listing, title: deriveDisplayTitle(listing) };
   },
 
+  // Gửi review. Điều kiện: listing APPROVED, không review listing của chính mình, đã adopt và hoàn thành một
+  // training cycle với plan, mỗi người một review (409 nếu trùng). Ghi review và cập nhật avgRating/ratingCount trong
+  // một transaction.
   async submitReview(
     listingId: string,
     reviewerId: string,
     rating: number,
     comment?: string,
-    // Phase 8 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — additive
-    // multi-dimensional fields, all optional (see PlanReview's schema
-    // comment for why nulls are never treated as negative signals).
+    // Phase 8 của docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md: các trường đa chiều được thêm vào, đều tuỳ chọn
+    // (xem comment schema của PlanReview: giá trị null không bao giờ bị coi là tín hiệu tiêu cực).
     dimensions?: {
       goalFit?: number;
       difficultyFit?: "too_easy" | "just_right" | "too_hard";
@@ -587,15 +572,14 @@ export const marketplaceService = {
       return created;
     });
 
-    // Deterministic quality score recompute — outside the transaction (it
-    // does its own read+write and a failure here shouldn't roll back a
-    // successfully-submitted review).
+    // Tính lại điểm chất lượng xác định; làm ngoài transaction (nó tự đọc+ghi, và lỗi ở đây không được rollback
+    // review đã gửi thành công).
     await recomputeQualityScore(listingId).catch(() => {});
 
     return review;
   },
 
-  // ── Phase 8: versioning — publishing an update creates a NEW row ────────
+  // Phase 8: versioning (đăng bản cập nhật tạo một dòng MỚI, version+1, trỏ về previousVersionId)
   async republishVersion(
     publisherId: string,
     previousPublishedPlanId: string,
@@ -621,10 +605,8 @@ export const marketplaceService = {
       );
     }
 
-    // Same publisher-qualification rule as publishPlan — only re-checked
-    // when this version points at a DIFFERENT underlying WorkoutPlan than
-    // the previous version did (a pure title/changelog edit on the same
-    // plan already satisfied this the first time it was published).
+    // Cùng quy tắc điều kiện publisher như publishPlan, chỉ kiểm lại khi version này trỏ tới WorkoutPlan KHÁC với
+    // version trước (sửa title/changelog trên cùng plan thì đã thoả điều kiện từ lần publish đầu).
     if (sourcePlanId !== previous.sourcePlanId) {
       const publisherHasTrainedIt = await marketplaceDeps.hasCompletedCycleForPlan(publisherId, sourcePlanId);
       if (!publisherHasTrainedIt) {
@@ -636,8 +618,7 @@ export const marketplaceService = {
       }
     }
 
-    // New version always re-enters moderation — never inherits the prior
-    // version's APPROVED status (an edited plan hasn't been reviewed yet).
+    // Version mới luôn vào lại hàng đợi duyệt, không thừa hưởng APPROVED của version trước (bản đã sửa chưa ai duyệt).
     const created = await prisma.publishedPlan.create({
       data: {
         sourcePlanId,
@@ -660,10 +641,11 @@ export const marketplaceService = {
     return created;
   },
 
+  // Lịch sử version của một listing. Không kiểm quyền sở hữu hay trạng thái: bất kỳ người dùng đã đăng nhập nào có id
+  // listing cũng xem được.
   async listVersionHistory(publishedPlanId: string) {
-    // Walk backward via previousVersionId to build the full chain, then
-    // also include any newer version that points back at this one (so the
-    // caller sees the whole lineage regardless of which version id it has).
+    // Đi ngược theo previousVersionId để dựng chuỗi đầy đủ, rồi thêm version mới hơn trỏ về listing này
+    // (để thấy cả dòng version dù đang cầm id của version nào).
     const all = await prisma.publishedPlan.findMany({
       where: { OR: [{ id: publishedPlanId }] },
     });
@@ -686,7 +668,8 @@ export const marketplaceService = {
     return [...chain, ...newer];
   },
 
-  // ── Phase 8: adopt — closes the "no adopt action exists" gap ────────────
+  // Phase 8: adopt, nhập plan của listing vào lịch tập của chính người dùng qua fitness-service. Listing có gói
+  // trả phí đang bán thì bị chặn (xem bên dưới).
   async adoptPlan(
     adopterId: string,
     publishedPlanId: string,
@@ -695,13 +678,11 @@ export const marketplaceService = {
       repeatWeeks?: number;
       selectedWeekdays: number[];
       replaceExisting?: boolean;
-      /** Phase 9 — lets the adopter trim exercises they can't do / adjust
-       * sets before importing, instead of a rigid one-size-fits-all copy.
-       * Must have the same number of days as the published plan (can't
-       * add/remove whole days here — only edit within-day composition);
-       * every exerciseId must already exist in the original plan (this is
-       * a trim/adjust tool, not a way to inject arbitrary content). Falls
-       * back to the published plan's own content unchanged when omitted. */
+      /**
+       * Phase 9: cho người adopt bớt bài tập không làm được / chỉnh số set trước khi import, thay vì bản sao cứng cho mọi
+       * người. Phải có đúng số ngày như plan đã đăng (không thêm/bớt cả ngày; chỉ sửa trong từng ngày); mọi exerciseId phải
+       * đã có trong plan gốc (chỉ để bớt/chỉnh, không để nhét nội dung tuỳ ý). Bỏ trống thì dùng nguyên nội dung plan đã đăng.
+       */
       customizedWeeklySchedule?: Array<{
         day: string;
         exercises: Array<{ exerciseId: string; name: string; sets: number; reps: string; restSeconds?: number }>;
@@ -720,22 +701,19 @@ export const marketplaceService = {
         "Paid PT marketplace offers are personalized coaching services and cannot be applied as fixed plans. Purchase the package to request a custom plan from the PT.",
         409,
       );
-      // At least one active paid package wraps this listing — adopting
-      // requires a PAID purchase of one of them.
+      // Còn ít nhất một gói trả phí ACTIVE bọc listing này thì luôn bị chặn adopt (409), bất kể người dùng đã mua gói hay chưa;
+      // người mua gói được PT làm plan riêng, không áp plan cố định này. (Comment cũ nói "adopting requires a PAID purchase":
+      // sai với code, adoptPlan không có nhánh nào cho adopt sau khi mua gói.)
     }
 
     const planContent = listing.sourcePlan.plan as any;
     if (!planContent || !Array.isArray(planContent.weeklySchedule) || planContent.weeklySchedule.length === 0) {
       throw new ApiError("VALIDATION_ERROR", "This plan has no usable weekly schedule to adopt", 422);
     }
-    // Defense in depth: publishPlan/republishVersion now reject this at
-    // submission time and browse() no longer surfaces it, but a pre-existing
-    // broken listing (published before this fix) could still be reached via
-    // a direct/bookmarked URL. Fail here with an honest, user-facing message
-    // instead of forwarding fitness-service's internal Zod validation error
-    // ("each day must have at least one exercise") — that's the actual root
-    // cause of the reported Apply -> 500/400, now caught before the
-    // cross-service call is even made.
+    // Phòng thủ nhiều lớp: publishPlan/republishVersion nay đã từ chối nội dung này lúc gửi và browse() không còn hiện nó,
+    // nhưng listing hỏng có từ trước vẫn có thể bị vào qua URL trực tiếp/bookmark. Từ chối ở đây bằng thông điệp rõ ràng
+    // thay vì chuyển tiếp lỗi Zod nội bộ của fitness-service ("each day must have at least one exercise"), vốn là nguyên
+    // nhân thật của lỗi Apply -> 500/400, nay được chặn trước khi gọi liên service.
     if (!isWeeklyScheduleAdoptable(planContent)) {
       throw new ApiError(
         "PUBLISHED_PLAN_INVALID_STATE",
@@ -743,12 +721,10 @@ export const marketplaceService = {
         422,
       );
     }
-    // Same defense-in-depth reasoning as the structural check above, for the
-    // exercise-catalog-mappability gate browse() now also applies: a listing reached via
-    // a direct/bookmarked URL (or the brief window before this check existed) could still
-    // slip through with un-mappable exercise names. Fail here with the same honest message
-    // instead of letting fitness-service's "Unable to map AI exercises to exercise master"
-    // reach the user below.
+    // Cùng lý do phòng thủ như kiểm tra cấu trúc ở trên, cho cổng "bài tập map được vào danh mục" mà browse() cũng áp:
+    // listing vào qua URL trực tiếp (hoặc trong khoảng trước khi có kiểm tra này) vẫn có thể lọt với tên bài tập không map
+    // được. Từ chối ở đây với cùng thông điệp, không để "Unable to map AI exercises to exercise master" của
+    // fitness-service tới người dùng.
     const mappableIds = await marketplaceDeps.validateMarketplaceSchedulesMappable([
       { listingId: publishedPlanId, weeklySchedule: planContent.weeklySchedule },
     ]);
@@ -789,6 +765,8 @@ export const marketplaceService = {
       weeklySchedule = input.customizedWeeklySchedule;
     }
 
+    // Gọi fitness-service import plan vào lịch của người dùng. Xác thực service-to-service bằng `x-internal-token` kèm
+    // `x-user-id` = adopterId (danh tính do ai-service đã xác minh); timeout 15 s.
     const fitnessServiceUrl = process.env.FITNESS_SERVICE_URL || "http://localhost:3002";
     const internalSecret = process.env.INTERNAL_SERVICE_SECRET;
     let response;
@@ -813,6 +791,7 @@ export const marketplaceService = {
           timeout: 15000,
         },
       );
+    // Lỗi hạ nguồn: 4xx giữ nguyên mã (400/422 là VALIDATION_ERROR), 5xx đổi thành 502; không có phản hồi thì 504.
     } catch (error) {
       if (axios.isAxiosError(error) && error.response) {
         const status = error.response.status >= 400 && error.response.status < 500 ? error.response.status : 502;
@@ -829,6 +808,7 @@ export const marketplaceService = {
       );
     }
 
+    // Chỉ ghi PlanAdoption SAU KHI fitness-service import thành công (accessBasis "free"); bản ghi này là điều kiện để về sau được review.
     await prisma.planAdoption.create({
       data: {
         publishedPlanId,
@@ -844,10 +824,8 @@ export const marketplaceService = {
 
   // ── Admin moderation ────────────────────────────────────────────────────
   async listForModeration(status?: string) {
-    // Includes the full plan content + the latest moderation analysis so
-    // the admin decision is never made blind — see runModerationAnalysis's
-    // doc comment. sourcePlan.plan carries the same weeklySchedule shape
-    // the client-facing "Xem trước lịch tập" preview already renders.
+    // Kèm toàn bộ nội dung plan + phân tích kiểm duyệt mới nhất để admin không phải quyết định mù (xem doc của
+    // runModerationAnalysis). sourcePlan.plan có cùng dạng weeklySchedule mà preview "Xem trước lịch tập" phía client đã render.
     return prisma.publishedPlan.findMany({
       where: status ? { moderationStatus: status as any } : undefined,
       orderBy: { createdAt: "asc" },
@@ -858,6 +836,8 @@ export const marketplaceService = {
     });
   },
 
+  // Admin duyệt/từ chối: chỉ listing SUBMITTED, và REJECT bắt buộc có ghi chú. Quyền ADMIN được ép ở tầng route
+  // (requireRole), service không kiểm lại.
   async reviewAction(
     id: string,
     action: "APPROVE" | "REJECT",
@@ -894,6 +874,7 @@ export const marketplaceService = {
   },
 
   // ── Selling packages ─────────────────────────────────────────────────────
+  // Tạo gói bán cho listing: chỉ chủ listing đã APPROVED và là PT đã duyệt (assertApprovedPtSeller). Giá do seller đặt.
   async createPackage(
     sellerId: string,
     publishedPlanId: string,
@@ -940,6 +921,7 @@ export const marketplaceService = {
     });
   },
 
+  // Gỡ bán một gói: chỉ seller; chuyển sang ARCHIVED, không xoá dòng.
   async archivePackage(id: string, sellerId: string) {
     const pkg = await prisma.trainingPackage.findUnique({ where: { id } });
     if (!pkg) {
@@ -958,6 +940,7 @@ export const marketplaceService = {
     });
   },
 
+  // Danh sách gói đang bán (ACTIVE) có phân trang.
   async browsePackages(params: { page?: number; limit?: number }) {
     const page = Math.max(1, params.page ?? 1);
     const limit = Math.min(50, Math.max(1, params.limit ?? 20));
@@ -977,6 +960,9 @@ export const marketplaceService = {
     return { items, total, page, limit };
   },
 
+  // Mua gói tập, bước có tiền. Kiểm: gói còn ACTIVE, không tự mua gói của mình, người bán là PT đã duyệt, chưa có purchase
+  // PAID. Tạo (hoặc dùng lại) bản ghi trainingPackagePurchase rồi gọi payment-service walletTransfer: trừ ví client của
+  // buyer, ghi có ví PT của seller. PAID thì đánh dấu PAID; ngược lại đánh FAILED và trả 402 PAYMENT_FAILED.
   async purchasePackage(packageId: string, buyerId: string) {
     const pkg = await prisma.trainingPackage.findUnique({
       where: { id: packageId },
@@ -1018,6 +1004,9 @@ export const marketplaceService = {
         },
       }));
 
+    // idempotencyKey chứa randomUUID nên MỖI LẦN gọi là một key mới: nó không chống trùng giữa các lần thử lại; chống
+    // mua lặp dựa vào kiểm tra purchase đã PAID ở trên. Nếu walletTransfer ném lỗi (mạng/timeout) thì purchase giữ nguyên
+    // trạng thái cũ, không bị đánh FAILED.
     const idempotencyKey = `training-package:${purchase.id}:attempt:${randomUUID()}`;
     const result = await paymentClient.walletTransfer({
       payerOwnerId: buyerId,
@@ -1064,7 +1053,9 @@ export const marketplaceService = {
     });
   },
 
-  // ── Phase 8: AI improvement suggestions (advisory only) ──────────────────
+  // Phase 8: gợi ý cải thiện bằng AI (chỉ tham khảo)
+  // Sinh gợi ý cải thiện từ review của listing: chỉ publisher; điểm chất lượng được tính xác định, AI chỉ viết gợi ý và
+  // tóm tắt, rồi lưu thành planImprovementSuggestion.
   async generateImprovementSuggestions(publisherId: string, publishedPlanId: string) {
     const listing = await prisma.publishedPlan.findUnique({ where: { id: publishedPlanId } });
     if (!listing) throw new ApiError("PUBLISHED_PLAN_NOT_FOUND", "Listing not found", 404);

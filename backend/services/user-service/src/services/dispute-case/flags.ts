@@ -1,45 +1,43 @@
 /**
- * DISPUTE CASE slice 2 - feature flags, FAIL-CLOSED.
+ * Feature flag của Dispute giai đoạn 2, FAIL-CLOSED.
  *
- * (Isolated E2E environment: runtime-gate.ts also opens the gate for DISPUTE_RUNTIME_MODE=e2e-isolated + compose marker + allowlisted *_e2e DB, for a fixed
- *  subset of flags only (E2E_PERMITTED_FLAGS) and, for money flags, only while payment-service reports the same gate verdict - see payment-peer.ts.
- *  The shared dev stack opens the same way ONLY with the override file docker-compose.dispute-dev.yml: DISPUTE_RUNTIME_MODE=dev-shared + its own marker + a hard-coded
- *  database allowlist, for the fixed list DEV_SHARED_PERMITTED_FLAGS, with the same payment-service agreement for money flags.)
+ * (Môi trường E2E cô lập: runtime-gate.ts cũng mở cổng cho DISPUTE_RUNTIME_MODE=e2e-isolated + marker compose + DB *_e2e nằm trong allowlist, chỉ cho một tập cờ cố định (E2E_PERMITTED_FLAGS) và, với cờ tiền,
+ *  chỉ khi payment-service báo cùng kết luận của cổng: xem payment-peer.ts. Stack dev dùng chung mở theo cách tương tự CHỈ với file override docker-compose.dispute-dev.yml: DISPUTE_RUNTIME_MODE=dev-shared + marker riêng
+ *  + allowlist DB đặt cứng, cho danh sách cố định DEV_SHARED_PERMITTED_FLAGS, cùng sự đồng thuận của payment-service cho cờ tiền.)
  *
- * In the test environment a flag is EFFECTIVE only when ALL THREE hold:
- *   1. its value is exactly the string "true",
+ * Trong môi trường test một cờ chỉ HIỆU LỰC khi CẢ BA đúng:
+ *   1. giá trị đúng bằng chuỗi "true",
  *   2. NODE_ENV === "test",
- *   3. the database-isolation preload (src/__tests__/setup/db-isolation.ts) accepted an isolated *_test database: DB_ISOLATION === "accepted".
- * Anything else - unset, "TRUE", "1", "true " - is OFF, even when the variable says true outside a test: a flag copied into a dev / production
- * environment by mistake cannot turn the executor, the T0 gate or evidence storage on. The mistake is reported once (warning), never acted on.
+ *   3. bước preload cô lập DB (src/__tests__/setup/db-isolation.ts) đã chấp nhận một DB *_test cô lập: DB_ISOLATION === "accepted".
+ * Bất cứ thứ gì khác (chưa đặt, "TRUE", "1", "true ") là TẮT, kể cả khi biến nói true ngoài môi trường test: một cờ bị chép nhầm vào môi trường dev / production không thể bật executor, chốt T0 hay lưu bằng chứng.
+ * Sai sót đó được báo một lần (cảnh báo), không bao giờ được thực hiện.
  *
- * The functions read process.env on every call (a test flips them between cases); nothing is cached except the "already warned" marker.
+ * Các hàm đọc process.env ở mỗi lần gọi (test đổi giữa các ca); không gì được cache ngoài dấu "đã cảnh báo".
  */
 
 import { evaluateRuntimeGate, type GateRefusal, type GateVerdict } from "./runtime-gate";
 import { peerAgrees } from "./payment-peer";
 
 export const DISPUTE_CASE_FLAGS = {
-  /** S2.1 - the CaseDecision executor (the only door through which a Case may change a session / quota / money). */
+  /** Executor CaseDecision (cửa DUY NHẤT để một Case đổi buổi / hạn mức / tiền). */
   EXECUTION: "DISPUTE_CASE_EXECUTION_ENABLED",
-  /** S2.2 - T0: the old `POST /admin/sessions/:id/resolve` answers 409 CASE_REQUIRED and every entry point to the ruling core needs a verified CaseDecision. */
+  /** T0: `POST /admin/sessions/:id/resolve` cũ trả 409 CASE_REQUIRED và mọi lối vào lõi phán quyết đều cần một CaseDecision đã xác minh. */
   T0: "DISPUTE_CASE_T0",
   /** S2.8 - server-side storage + hashing of evidence files (dev / test, synthetic data only). */
   EVIDENCE_STORAGE: "DISPUTE_CASE_EVIDENCE_STORAGE_ENABLED",
   /**
-   * Late-open (D77 OPEN) settlement: every mutating admin reconciliation route, the executor, and the settlement gate (contract-payout lateOpenGate), which gives NO
-   * settleLateOpen to any session while this is off - not for a stored reconciliation approval and not for an approved ELIGIBLE_CURRENT_POLICY review either.
-   * payment-service holds its own copy of the same rule (services/late-open-settlement-flag.ts) at the single point where OPEN L money moves, so a direct call to its
-   * internal routes with settleLateOpen:true is refused too. OFF = the whole path is refused / ignored. A D77 that is already SETTLED in cash, WAIVED or PAID_VIA_LEDGER is not affected.
+   * Tất toán late-open (D77 OPEN): mọi route đối soát admin có ghi, executor, và cổng tất toán (lateOpenGate trong contract-payout) vốn KHÔNG cấp settleLateOpen cho buổi nào khi cờ này tắt, kể cả với lần duyệt đối soát đã lưu
+   * hay review ELIGIBLE_CURRENT_POLICY đã duyệt. payment-service giữ bản sao quy tắc riêng (services/late-open-settlement-flag.ts) tại điểm duy nhất tiền L MỞ di chuyển, nên gọi thẳng route nội bộ của nó với settleLateOpen:true cũng bị từ chối.
+   * TẮT = cả đường bị từ chối / bỏ qua. D77 đã SETTLED bằng tiền mặt, WAIVED hay PAID_VIA_LEDGER không bị ảnh hưởng.
    */
   LATE_OPEN_RECONCILIATION: "DISPUTE_CASE_LATE_OPEN_RECONCILIATION_ENABLED",
-  /** D65-B: every MUTATING route of the four-eyes admin resolution of a held NO_SHOW session (POST propose / approve, retries and resumes included). Reads stay open. OFF = 409 D65B_RESOLUTION_DISABLED. */
+  /** D65-B: mọi route CÓ GHI của luồng admin bốn mắt giải quyết một buổi NO_SHOW bị giữ (POST propose / approve, kể cả thử lại và tiếp tục). Đọc vẫn mở. TẮT = 409 D65B_RESOLUTION_DISABLED. */
   D65B_RESOLUTION: "DISPUTE_CASE_D65B_RESOLUTION_ENABLED",
-  /** V2.1 (Ngai 05/11): the response clocks and everything a timer does (48h / 72h deadlines, S2.4 PT silent -> DISPUTED, SLA day 10/14, held-money review sweep). Moves no money. OFF = the sweep does nothing and no clock starts. */
+  /** V2.1: các đồng hồ phản hồi và mọi việc timer làm (hạn 48h / 72h, S2.4 PT im lặng -> DISPUTED, SLA ngày 10/14, sweep rà soát tiền đang giữ). Không di chuyển tiền. TẮT = sweep không làm gì và không đồng hồ nào bắt đầu. */
   TIMERS: "DISPUTE_CASE_TIMERS_ENABLED",
-  /** V2.1 (Ngai 05/11): mutating routes of mutual agreement, appeal (review request), its consequences and the quota correction. OFF = 409 DISPUTE_PROCESS_DISABLED. Reads stay open. */
+  /** V2.1: các route CÓ GHI của thoả thuận chung, kháng cáo (yêu cầu xét), hệ quả của nó và sửa hạn mức. TẮT = 409 DISPUTE_PROCESS_DISABLED. Đọc vẫn mở. */
   APPEALS: "DISPUTE_CASE_APPEALS_ENABLED",
-  /** A4: every MUTATING route that replaces an approved Case decision that has had no effect (propose / approve / reject). OFF = 409 DECISION_REPLACEMENT_DISABLED. Reads stay open. */
+  /** A4: mọi route CÓ GHI thay một quyết định Case đã duyệt mà chưa có tác động (đề xuất / duyệt / từ chối). TẮT = 409 DECISION_REPLACEMENT_DISABLED. Đọc vẫn mở. */
   DECISION_REPLACEMENT: "DISPUTE_CASE_DECISION_REPLACEMENT_ENABLED",
 } as const;
 
@@ -58,26 +56,26 @@ export type FlagRefusal =
 
 export interface FlagVerdict {
   effective: boolean;
-  /** why it is off although the variable asks for on (undefined when the variable does not ask for on) */
+  /** vì sao nó tắt dù biến yêu cầu bật (undefined khi biến không yêu cầu bật) */
   refusedBecause?: FlagRefusal;
 }
 
 /**
- * The only flags the isolated E2E environment may switch on. T0 and late-open OPEN-L settlement are NOT here: they stay test-only (owner decision).
+ * Các cờ duy nhất mà môi trường E2E cô lập được bật. T0 và tất toán OPEN-L của late-open KHÔNG nằm ở đây: chúng chỉ dành cho test (quyết định của chủ sản phẩm).
  */
 export const E2E_PERMITTED_FLAGS: ReadonlySet<DisputeCaseFlag> = new Set<DisputeCaseFlag>([
   DISPUTE_CASE_FLAGS.EXECUTION,
   DISPUTE_CASE_FLAGS.EVIDENCE_STORAGE,
   DISPUTE_CASE_FLAGS.D65B_RESOLUTION,
   DISPUTE_CASE_FLAGS.TIMERS,
-  // Owner decisions A1 (appeal) and A4 (replacement of a decision with no effect), 04/11: the Admin Redesign tests them in the isolated E2E env; never production.
+  // Quyết định A1 (kháng cáo) và A4 (thay một quyết định chưa có tác động): Admin Redesign test chúng trong môi trường E2E cô lập; không bao giờ production.
   DISPUTE_CASE_FLAGS.APPEALS,
   DISPUTE_CASE_FLAGS.DECISION_REPLACEMENT,
 ]);
 
 /**
- * The only flags the shared dev stack (docker-compose.dispute-dev.yml, mode dev-shared) may switch on. Same list as E2E_PERMITTED_FLAGS, written out on its own so
- * that changing one environment's list never silently changes the other. T0 and late-open OPEN-L settlement are NOT here (owner decision 09/11/2026).
+ * Các cờ duy nhất mà stack dev dùng chung (docker-compose.dispute-dev.yml, chế độ dev-shared) được bật. Cùng danh sách với E2E_PERMITTED_FLAGS nhưng viết riêng để đổi danh sách của môi trường này không bao giờ lặng lẽ đổi môi trường kia.
+ * T0 và tất toán OPEN-L của late-open KHÔNG nằm ở đây (quyết định của chủ sản phẩm).
  */
 export const DEV_SHARED_PERMITTED_FLAGS: ReadonlySet<DisputeCaseFlag> = new Set<DisputeCaseFlag>([
   DISPUTE_CASE_FLAGS.EXECUTION,
@@ -88,7 +86,7 @@ export const DEV_SHARED_PERMITTED_FLAGS: ReadonlySet<DisputeCaseFlag> = new Set<
   DISPUTE_CASE_FLAGS.DECISION_REPLACEMENT,
 ]);
 
-/** Flags that move money / settle sessions: in e2e and dev-shared mode they additionally need payment-service to agree on the gate verdict. */
+/** Các cờ di chuyển tiền / tất toán buổi: ở chế độ e2e và dev-shared còn cần payment-service đồng ý cùng kết luận của cổng. */
 const NEEDS_PAYMENT_PEER: ReadonlySet<DisputeCaseFlag> = new Set<DisputeCaseFlag>([
   DISPUTE_CASE_FLAGS.EXECUTION,
   DISPUTE_CASE_FLAGS.LATE_OPEN_RECONCILIATION,
@@ -133,7 +131,7 @@ function warn(name: string, why: FlagRefusal): FlagVerdict {
   return { effective: false, refusedBecause: why };
 }
 
-/** One audit line at startup: the gate verdict and the verdict of every flag (payment's agreement is logged separately by payment-peer.ts once it has answered). */
+/** Một dòng audit lúc khởi động: kết luận của cổng và của từng cờ (sự đồng thuận của payment được log riêng bởi payment-peer.ts khi nó đã trả lời). */
 export function auditDisputeRuntimeGate(env: NodeJS.ProcessEnv = process.env): void {
   const g = gateVerdict(env);
   const flags = Object.values(DISPUTE_CASE_FLAGS).map((n) => `${n}=${env[n] === "true" ? (flagVerdict(n, env).refusedBecause ?? "ON") : "off"}`);

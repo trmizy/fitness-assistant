@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from "express";
 import { conversationRepository } from "../repositories/conversation.repository";
 import { formatSuccessResponse, formatErrorResponse } from "../errors/api-error";
 
+// "Bộ nhớ" AI của người dùng (memory): xem danh sách và xoá. Xoá yêu cầu memory thuộc về chính người dùng (404/403).
 export const memoryController = {
   async list(req: Request, res: Response, next: NextFunction): Promise<void> {
     const { userId } = req.context;

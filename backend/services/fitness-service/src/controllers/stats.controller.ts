@@ -9,7 +9,7 @@ import {
 import type { AuthRequest } from "../middleware/auth.middleware";
 
 export const statsController = {
-  // Phase 4.4 — observed body state + goal gap/trajectory. Read-only; identity from the authenticated request only.
+  // Phase 4.4 — trạng thái cơ thể quan sát được + khoảng cách/quỹ đạo tới mục tiêu. Chỉ đọc; danh tính chỉ từ request đã xác thực.
   async getBodyGoalState(req: AuthRequest, res: Response): Promise<void> {
     let lookbackDays: number;
     try {
@@ -22,14 +22,14 @@ export const statsController = {
     try {
       res.json(await getBodyGoalState(req.user!.id, { lookbackDays }));
     } catch (error) {
-      // An upstream (user-service) failure is reported as such — never as an empty body state.
+      // Lỗi phía upstream (user-service) được báo đúng là lỗi — không bao giờ thành một trạng thái cơ thể rỗng.
       logger.error("Error fetching body/goal state:", error);
       res.status(502).json({ error: "Failed to read body/goal state" });
     }
   },
 
-  // Phase 4.1 — rolling-window training analytics. Read-only; identity comes
-  // from the authenticated request only (no userId parameter exists).
+  // Phase 4.1 — phân tích tập luyện theo cửa sổ trượt. Chỉ đọc; danh tính chỉ lấy
+  // từ request đã xác thực (không có tham số userId nào).
   async getTrainingWindow(req: AuthRequest, res: Response): Promise<void> {
     let days: number;
     try {

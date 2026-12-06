@@ -1,10 +1,10 @@
 /**
- * Listing Management (Phase D2) — installs the "new client" headers (see listingFlow.ts) on the shared axios instance.
+ * Listing Management (Phase D2) — gắn các header "client mới" (xem listingFlow.ts) lên axios instance dùng chung.
  *
- * A side-effect module: importing it once registers ONE request interceptor. It is imported by the files that make the
- * affected calls (services/partnerApplication.ts for the application wizard, services/gymListingApi.ts, the add-branch
- * wizard page), so the interceptor exists before any of those requests is sent. Registering is idempotent per module load
- * (ES modules evaluate once); services/api.ts itself is untouched.
+ * Đây là module có side-effect: import một lần là đăng ký MỘT request interceptor. Nó được import bởi các file thực hiện
+ * những lời gọi bị ảnh hưởng (services/partnerApplication.ts cho wizard đăng ký đối tác, services/gymListingApi.ts, trang
+ * wizard thêm chi nhánh), nên interceptor luôn có trước khi các request đó được gửi. Việc đăng ký chỉ chạy một lần cho mỗi
+ * lần load module (ES module chỉ evaluate một lần); services/api.ts không bị sửa.
  */
 import { api } from "./api";
 import { listingFlowHeaders } from "./listingFlow";

@@ -3,25 +3,25 @@ import { logger } from "@gym-coach/shared";
 import { verifyToken as defaultVerifyToken } from "../clients/auth-service.client";
 
 /**
- * Per-socket access-token holder (CALL-01).
+ * Giữ access token của từng socket.
  *
- * A socket authenticates once, at the handshake, with the access token the client had then (~15 min life). The call
- * path forwards that token to user-service (check-relationship / sessions) which verifies it again on every
- * call — so a socket older than ~15 min made every chat call fail with "Session expired" even though the user was
- * logged in (the client refreshed its token over REST but the socket never saw the new one).
+ * Socket chỉ xác thực một lần lúc handshake, với access token client đang có khi đó (sống ~15 phút). Đường gọi
+ * (call) chuyển token này sang user-service (check-relationship / sessions), nơi xác thực lại ở mỗi lần gọi; nên
+ * socket cũ hơn ~15 phút làm mọi cuộc gọi chat lỗi "Session expired" dù user vẫn đăng nhập (client đã refresh token
+ * qua REST nhưng socket không biết token mới).
  *
- * The token is now MUTABLE and refreshed two ways, both re-verified by auth-service:
- *  - push: the client emits `auth:refresh` {token} after each /auth/refresh (and after a reconnect-less resume);
- *  - pull: when a call needs the token and it is (about to be) expired, the server asks the client for a fresh one
- *    with `auth:request_token` (ack carries {token}); and the same pull runs when the token expires, so a socket
- *    cannot outlive its session unnoticed.
+ * Token nay có thể THAY ĐỔI và được làm mới theo hai cách, cả hai đều được auth-service xác thực lại:
+ *  - đẩy: client emit `auth:refresh` {token} sau mỗi lần /auth/refresh (và khi tiếp tục lại mà không reconnect);
+ *  - kéo: khi một cuộc gọi cần token mà nó đã (sắp) hết hạn, server hỏi client token mới bằng `auth:request_token`
+ *    (ack mang {token}); cùng cách kéo đó cũng chạy khi token hết hạn, nên socket không thể sống quá phiên mà không ai hay.
  *
- * Security: a token auth-service refuses (expired, user gone, account locked, SESSION_REPLACED) DISCONNECTS the
- * socket; a token of another user is refused and disconnects too. Auth-service being unreachable keeps the socket
- * (it is not a verdict) but the stale token is never used for a call. A client that does not answer the pull
- * (an older build) is left connected on its old token for chat, exactly as before; calls then still say "expired".
+ * Bảo mật: token mà auth-service từ chối (hết hạn, user không còn, tài khoản bị khoá, SESSION_REPLACED) sẽ NGẮT
+ * socket; token của user khác cũng bị từ chối và ngắt. Auth-service không liên lạc được thì giữ socket (đó
+ * không phải phán quyết) nhưng token cũ không bao giờ được dùng cho cuộc gọi. Client không trả lời lệnh kéo
+ * (bản cũ) vẫn nối bằng token cũ cho chat như trước; cuộc gọi lúc đó vẫn báo "expired".
  */
 
+// Token còn dưới 20 giây là coi như đã cũ (cần làm mới). Chờ client trả token mới tối đa 8 giây (đổi bằng SOCKET_TOKEN_PULL_TIMEOUT_MS).
 export const TOKEN_SAFETY_MS = 20_000;
 export const PULL_TIMEOUT_MS = Number(process.env.SOCKET_TOKEN_PULL_TIMEOUT_MS) || 8_000;
 
@@ -31,11 +31,11 @@ export interface SocketAuthDeps {
   verify?: VerifyFn;
   now?: () => number;
   pullTimeoutMs?: number;
-  /** Wait before cutting a refused socket, so the `auth:refresh` ack carrying the reason still reaches it. */
+  /** Chờ một chút trước khi ngắt socket bị từ chối, để ack của `auth:refresh` mang lý do kịp tới client. */
   disconnectDelayMs?: number;
 }
 
-/** `exp` of a JWT in ms, without verifying (the caller verified it). null when unreadable. */
+/** `exp` của JWT tính bằng ms, chỉ đọc không xác thực (nơi gọi đã xác thực). null nếu không đọc được. */
 export function tokenExpiryMs(token: string | null | undefined): number | null {
   if (!token) return null;
   const part = token.split(".")[1];
@@ -53,7 +53,7 @@ function statusOf(err: unknown): number | undefined {
   return Number.isFinite(status) ? status : undefined;
 }
 
-/** The auth-service verdict on a token: 4xx = the token (or account) is refused. Anything else is not a verdict. */
+/** Phán quyết của auth-service về token: 4xx nghĩa là token (hoặc tài khoản) bị từ chối. Lỗi khác không phải phán quyết. */
 function isRefusal(err: unknown): boolean {
   const status = statusOf(err);
   return typeof status === "number" && status >= 400 && status < 500;
@@ -87,7 +87,7 @@ export class SocketAuth {
     this.schedule();
   }
 
-  /** The token currently held (may be expired — use ensureFresh() before relying on it). */
+  /** Token đang giữ (có thể đã hết hạn, hãy gọi ensureFresh() trước khi dựa vào nó). */
   current(): string {
     return this.token;
   }
@@ -101,7 +101,7 @@ export class SocketAuth {
     this.timer = null;
     if (this.closed || this.expiresAt === null) return;
     const wait = Math.max(this.expiresAt - this.now(), 1_000);
-    // setTimeout cannot hold more than 2^31-1 ms.
+    // setTimeout không chứa được quá 2^31-1 ms.
     this.timer = setTimeout(() => void this.onExpiry(), Math.min(wait, 2_000_000_000));
     this.timer.unref?.();
   }
@@ -110,20 +110,21 @@ export class SocketAuth {
     if (this.closed) return;
     const result = await this.pull();
     if (result.ok || result.fatal || this.closed) return;
-    // No answer (an older client) or auth-service unreachable: not a verdict. Keep the socket and look again
-    // later without a hot loop (the token stays stale, so a call still asks again by itself).
+    // Không có trả lời (client cũ) hoặc auth-service không liên lạc được: không phải phán quyết. Giữ socket và
+    // thử lại sau (5 phút nếu client không trả lời, 30 giây nếu auth-service lỗi) để không lặp liên tục; token vẫn
+    // cũ nên một cuộc gọi vẫn tự hỏi lại.
     this.timer = setTimeout(() => void this.onExpiry(), result.reason === "no-answer" ? 300_000 : 30_000);
     this.timer.unref?.();
   }
 
-  /** Stops the expiry timer (socket gone). */
+  /** Dừng timer hết hạn (socket đã đi). */
   close() {
     this.closed = true;
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
   }
 
-  /** Verifies `token` against auth-service and, when it is this socket's own user's, adopts it. */
+  /** Xác thực `token` với auth-service và, nếu đúng là của user của socket này, thì dùng nó. */
   async adopt(token: unknown): Promise<RefreshResult> {
     if (typeof token !== "string" || !token) return { ok: false, fatal: false, reason: "bad-token" };
     let data: any;
@@ -137,7 +138,7 @@ export class SocketAuth {
     if (!data?.user?.id) return this.fail(true, "refused");
     if (data.user.id !== this.userId) return this.fail(true, "user-mismatch");
     const exp = tokenExpiryMs(token);
-    // Never move backwards to an older token.
+    // Không bao giờ lùi về token cũ hơn.
     if (exp !== null && this.expiresAt !== null && exp < this.expiresAt) return { ok: true };
     this.token = token;
     this.expiresAt = exp;
@@ -154,7 +155,7 @@ export class SocketAuth {
     return { ok: false, fatal, reason };
   }
 
-  /** Asks the client for a fresh token (`auth:request_token`) and adopts it. Concurrent calls share one ask. */
+  /** Hỏi client token mới (`auth:request_token`) và dùng nó. Các lời gọi đồng thời dùng chung một lần hỏi. */
   pull(): Promise<RefreshResult> {
     if (this.inflight) return this.inflight;
     const run = new Promise<RefreshResult>((resolve) => {
@@ -170,7 +171,7 @@ export class SocketAuth {
     return run;
   }
 
-  /** A token that is good for the next few seconds, or null when none could be obtained. */
+  /** Token còn dùng được trong vài giây tới, hoặc null nếu không lấy được. */
   async ensureFresh(): Promise<string | null> {
     if (!this.isStale()) return this.token;
     await this.pull();
@@ -179,8 +180,8 @@ export class SocketAuth {
 }
 
 /**
- * Registers the client-pushed `auth:refresh` event. Ack: {ok:true} | {ok:false, code}. A refused token (incl. a
- * replaced session) disconnects the socket (SocketAuth.adopt).
+ * Đăng ký sự kiện `auth:refresh` do client đẩy lên. Ack: {ok:true} | {ok:false, code}. Token bị từ chối (kể cả
+ * phiên đã bị thay thế) thì socket bị ngắt (SocketAuth.adopt).
  */
 export function registerAuthRefreshHandler(
   socket: Pick<Socket, "on">,

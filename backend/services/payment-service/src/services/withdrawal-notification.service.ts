@@ -4,23 +4,19 @@ import { listActiveAdminIdsInternal } from '../clients/auth-service.client';
 import { formatVnd } from './refund-notification.service';
 
 /**
- * Q9 (owner decision 14/11/2026) - in-app notices for the manual withdrawal flow, through the one notification path
- * payment-service already uses (refund-notification.service.ts): user-service's `POST /internal/notifications`, which stores a
- * listable bell notification and pushes it in real time.
+ * Thông báo trong app cho luồng rút tiền thủ công, qua đúng đường thông báo mà payment-service đã dùng (refund-notification.service.ts): `POST /internal/notifications` của user-service,
+ * lưu một thông báo chuông liệt kê được và đẩy realtime.
  *
- *   - the WITHDRAWING USER is told when their request is approved, paid or rejected;
- *   - every other active ADMIN is told when a large request (>= the four-eyes threshold) was approved by one admin and now waits
- *     for a second admin to confirm the payout (the approver is left out: they cannot take that step).
+ *   - NGƯỜI RÚT được báo khi yêu cầu được duyệt, đã chi hoặc bị từ chối;
+ *   - mọi ADMIN đang hoạt động khác được báo khi một yêu cầu lớn (>= ngưỡng bốn mắt) đã được một admin duyệt và đang chờ admin thứ hai xác nhận khoản chi (người duyệt bị loại: họ không
+ *     làm được bước đó).
  *
- * Rules (same as the refund notice): sent AFTER the money transaction committed, never inside it; best-effort and never throws, so a
- * user-service / auth-service outage cannot fail or roll back an approve / pay / reject; the caller sends one notice per REAL state
- * transition only (a replayed approve/pay/reject that changes nothing sends nothing).
+ * Quy tắc (giống thông báo hoàn tiền): gửi SAU KHI transaction tiền đã commit, không bao giờ bên trong; best-effort và không bao giờ ném lỗi, để sự cố user-service / auth-service không
+ * làm hỏng hay rollback một lần approve / pay / reject; caller chỉ gửi một thông báo cho mỗi chuyển trạng thái THẬT (approve/pay/reject phát lại mà không đổi gì thì không gửi gì).
  *
- * GYM withdrawals (Gym Owner handoff item 3, owner decision 22/11/2026): ownerId is a BRANCH id, not a user, so the recipients are
- * resolved at notice time: gym-service (`POST /internal/gyms/:gymId/withdrawal-recipients`, the only service that knows who owns a
- * branch's partner) returns the ACTIVE OWNER account(s) of the branch's partner, and the person who made the request
- * (withdrawal_requests.requested_by_user_id, when known) is added. Resolved after the decision, not frozen at request time, so an
- * owner added or removed in between is handled. If gym-service cannot answer, the requester alone is told (best-effort, never throws).
+ * Rút tiền của GYM: ownerId là id CHI NHÁNH chứ không phải user, nên người nhận được xác định lúc báo: gym-service (`POST /internal/gyms/:gymId/withdrawal-recipients`, service duy nhất biết ai sở hữu
+ * đối tác của một chi nhánh) trả (các) tài khoản CHỦ đang hoạt động của đối tác của chi nhánh, và người đã tạo yêu cầu (withdrawal_requests.requested_by_user_id, khi biết) được thêm vào. Xác định sau
+ * quyết định, không đóng băng lúc yêu cầu, nên chủ được thêm hay bớt ở giữa vẫn đúng. Nếu gym-service không trả lời được thì chỉ báo người tạo yêu cầu (best-effort, không bao giờ ném lỗi).
  */
 const INTERNAL_SERVICE_SECRET =
   process.env.INTERNAL_SERVICE_SECRET || 'dev_internal_service_secret_change_in_production';
@@ -37,7 +33,7 @@ export interface WithdrawalNoticeRequest {
   ownerType: string;
   ownerId: string;
   amount: { toString(): string };
-  /** Who asked (null on rows created before the column existed and on PT / CLIENT rows). */
+  /** Ai yêu cầu (null với dòng tạo trước khi có cột và với dòng PT / CLIENT). */
   requestedByUserId?: string | null;
 }
 
@@ -48,7 +44,7 @@ export interface GymWithdrawalRecipients {
 
 const ADMIN_LINK = '/admin/finance/withdrawals';
 const OWNER_LINK: Record<string, string> = { CLIENT: '/client/wallet', PT: '/pt/wallet' };
-/** A GYM request's wallet lives on the branch page (the withdrawal panel + history), the same page the branch lifecycle notices open. */
+/** Ví của yêu cầu GYM nằm ở trang chi nhánh (bảng rút tiền + lịch sử), cùng trang mà các thông báo vòng đời chi nhánh mở ra. */
 export function gymWithdrawalLink(gymId: string): string {
   return `/gym-owner/gyms/${gymId}`;
 }
@@ -73,7 +69,7 @@ export function withdrawalOwnerNoticeText(
   return `Yêu cầu rút ${amt} ${whose} đã bị từ chối${reason ? `. Lý do: ${reason.slice(0, 200)}` : ''}. Số tiền vẫn nằm trong ví ${gym ? 'chi nhánh' : 'của bạn'}.`;
 }
 
-/** The people to tell about a GYM withdrawal: the branch's partner owner(s) from gym-service plus the requester, once each. Pure, unit-tested. */
+/** Những người cần báo về một lần rút của GYM: (các) chủ đối tác của chi nhánh từ gym-service cộng người yêu cầu, mỗi người một lần. Thuần, có unit test. */
 export function mergeGymRecipients(ownerUserIds: ReadonlyArray<unknown>, requestedByUserId?: string | null): string[] {
   const out = new Set<string>();
   for (const id of ownerUserIds) if (typeof id === 'string' && id.trim()) out.add(id.trim());
@@ -81,7 +77,7 @@ export function mergeGymRecipients(ownerUserIds: ReadonlyArray<unknown>, request
   return [...out];
 }
 
-/** gym-service's answer (read-only POST, secret-gated) for who owns this branch's partner. Throws on any transport / shape failure. */
+/** Câu trả lời của gym-service (POST chỉ đọc, có khoá secret) về ai sở hữu đối tác của chi nhánh này. Ném lỗi với mọi sự cố transport / dạng dữ liệu. */
 async function fetchGymRecipients(gymId: string): Promise<GymWithdrawalRecipients> {
   const res = await postServiceJson({
     service: 'gym',
@@ -100,8 +96,8 @@ async function fetchGymRecipients(gymId: string): Promise<GymWithdrawalRecipient
 export type GymRecipientResolver = (gymId: string) => Promise<GymWithdrawalRecipients>;
 
 /**
- * Recipients + branch name for a GYM request. A resolver failure is logged and degrades to the requester alone (never throws), so the
- * decision the admin just made is never affected and a known requester is still told.
+ * Người nhận + tên chi nhánh cho một yêu cầu GYM. Resolver lỗi thì ghi log và hạ xuống chỉ báo người yêu cầu (không bao giờ ném lỗi), để quyết định admin vừa làm không bị ảnh hưởng và
+ * người yêu cầu đã biết vẫn được báo.
  */
 export async function resolveGymWithdrawalRecipients(
   request: Pick<WithdrawalNoticeRequest, 'id' | 'ownerId' | 'requestedByUserId'>,
@@ -122,13 +118,13 @@ export function withdrawalAdminNoticeText(amount: string): string {
 
 const inFlight = new Set<Promise<unknown>>();
 
-/** Test hook: replaces how the gym owners are looked up (default: gym-service). Pass null to restore. */
+/** Hook cho test: thay cách tra chủ gym (mặc định: gym-service). Truyền null để khôi phục. */
 let gymRecipientResolver: GymRecipientResolver | undefined;
 export function setGymRecipientResolverForTest(resolver: GymRecipientResolver | null): void {
   gymRecipientResolver = resolver ?? undefined;
 }
 
-/** Test hook: resolves once every notice started so far has finished (sent or failed). */
+/** Hook cho test: resolve khi mọi thông báo đã bắt đầu đến giờ đã xong (gửi được hoặc lỗi). */
 export async function drainWithdrawalNotifications(): Promise<void> {
   while (inFlight.size > 0) await Promise.allSettled([...inFlight]);
 }
@@ -143,7 +139,7 @@ async function send(body: { userId: string; text: string; eventType: string; ent
   });
 }
 
-/** Runs `work` best-effort: never throws, waits at most CALLER_WAIT_MS so a slow user-service cannot stall the admin's click. */
+/** Chạy `work` best-effort: không bao giờ ném lỗi, chờ tối đa CALLER_WAIT_MS để user-service chậm không làm đứng cú bấm của admin. */
 async function bestEffort(label: string, withdrawalId: string, work: () => Promise<void>): Promise<void> {
   const p = work().catch((e) => {
     logger.warn({ err: (e as Error).message, withdrawalId, notice: label }, '[Withdrawal] notification could not be sent (best-effort, the withdrawal itself is unaffected)');
@@ -185,7 +181,7 @@ export async function notifyWithdrawalOwner(
   );
 }
 
-/** Tells every active admin except the approver that this (large) approved withdrawal waits for a second admin. */
+/** Báo mọi admin đang hoạt động trừ người duyệt rằng khoản rút (lớn) đã duyệt này đang chờ admin thứ hai. */
 export async function notifyAdminsAwaitingSecondApproval(request: WithdrawalNoticeRequest, approverId: string): Promise<void> {
   await bestEffort('admins:awaiting-second', request.id, async () => {
     const adminIds = (await listActiveAdminIdsInternal()).filter((id) => id !== approverId);

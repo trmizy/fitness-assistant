@@ -6,23 +6,16 @@ import { splitThreeWays, ZERO } from './contract-money';
 import { ownPending, recordObligation } from './contract-ledger.service';
 
 /**
- * P0 cluster C3 — escrow for Personalized PT Service orders (ai-service).
+ * Escrow cho đơn Personalized PT Service (ai-service).
  *
- * A deliberately small sibling of contract-ledger.service.ts, not a reuse of its PT-contract
- * shaped functions: a personalized-service order has no totalSessions/usedSessions concept —
- * it is one lump-sum price, held until the buyer accepts the delivered work (or the
- * auto-accept sweep does, on their behalf, after the review window lapses) or refunded. Same
- * underlying primitives (walletService.withWallets, withIdempotentLedgerOp,
- * recordObligation) — a different shape of formula.
+ * Cố ý là anh em nhỏ của contract-ledger.service.ts, không tái dùng các hàm có hình dạng hợp đồng PT của nó: đơn personalized-service không có khái niệm totalSessions/usedSessions,
+ * mà là một khoản giá trọn gói, được giữ cho đến khi người mua chấp nhận phần việc đã giao (hoặc sweep tự chấp nhận làm thay họ sau khi hết thời gian xem xét) hoặc được hoàn. Cùng các
+ * primitive bên dưới (walletService.withWallets, withIdempotentLedgerOp, recordObligation), chỉ khác dạng công thức.
  *
- * There is no `holdOrder` here: the "hold" step (price → escrow, PT/platform shares →
- * PENDING) is exactly what the existing generic checkout + webhook pipeline already does for
- * every gateway purchase (settleContractPayment, called from webhook.service.ts's
- * settlePurchase) — personalized-service just needed to start using that pipeline instead of
- * the old direct wallet-transfer (C2). Writing a second "hold" primitive here would duplicate
- * that, not add anything.
+ * Ở đây không có `holdOrder`: bước "giữ" (giá → escrow, phần PT/nền tảng → PENDING) chính là việc đường checkout + webhook chung đã làm cho mọi khoản mua qua cổng (settleContractPayment,
+ * gọi từ settlePurchase của webhook.service.ts); personalized-service chỉ cần chuyển sang dùng đường đó thay vì chuyển ví trực tiếp cũ. Viết primitive "giữ" thứ hai ở đây chỉ trùng lặp, không thêm gì.
  *
- * No gym share: PersonalizedService has no gymId — every split here is PT vs platform only.
+ * Không có phần của gym: PersonalizedService không có gymId, nên mọi phép chia ở đây chỉ giữa PT và nền tảng.
  */
 
 export interface OrderParties {
@@ -60,10 +53,8 @@ export interface ReleaseResult {
 }
 
 /**
- * Step 2 of the lifecycle: the buyer accepted (or auto-accept did). The PT and platform's
- * full pending share for this order becomes withdrawable. There is no partial-release
- * concept — one order, one delivery, accepted or refunded as a whole — so this always moves
- * everything still sitting in pending for the order's two parties.
+ * Bước 2 của vòng đời: người mua chấp nhận (hoặc tự chấp nhận). Toàn bộ phần pending của PT và nền tảng cho đơn này thành rút được. Không có khái niệm release một phần
+ * (một đơn, một lần giao, chấp nhận hoặc hoàn cả đơn), nên hàm này luôn chuyển mọi thứ còn nằm trong pending của hai bên cho đơn đó.
  */
 export async function releaseOrder(params: {
   transactionId: string;
@@ -71,8 +62,8 @@ export async function releaseOrder(params: {
   rates: OrderRates;
   parties: OrderParties;
   label: string;
-  /** Business key `PERSONALIZED_RELEASE:<orderId>` — an order is only ever accepted once, so
-   * this key is stable across retries of the SAME acceptance (manual or auto-accept). */
+  /** Khoá nghiệp vụ `PERSONALIZED_RELEASE:<orderId>`: một đơn chỉ được chấp nhận một lần, nên khoá này ổn định qua
+   * các lần retry của CÙNG một lần chấp nhận (thủ công hay tự chấp nhận). */
   idempotencyKey: string;
 }): Promise<ReleaseResult> {
   const { transactionId, price, rates, parties, label, idempotencyKey } = params;
@@ -87,8 +78,7 @@ export async function releaseOrder(params: {
         who: string,
       ): Promise<Prisma.Decimal> => {
         if (amount.lessThanOrEqualTo(0)) return ZERO;
-        // This order's pending, not the wallet's pooled bucket: the PT's and the platform's
-        // pending also holds their contracts', memberships' and other orders' unearned money.
+        // Pending của đơn NÀY, không phải bucket gộp của ví: pending của PT và nền tảng còn chứa tiền chưa kiếm của các hợp đồng, membership và đơn khác.
         const held = await ownPending(ops, walletId, transactionId);
         const moving = held.lessThan(amount) ? held : amount;
         if (moving.lessThanOrEqualTo(0)) {
@@ -109,35 +99,30 @@ export async function releaseOrder(params: {
 }
 
 export interface RefundResult {
-  /** What the client was actually credited (== `paid`). */
+  /** Số client thật sự được ghi có (== `paid`). */
   refund: string;
   clawedBack: { pt: string; platform: string };
-  /** Same number as `unpaid` (kept for callers that read the older field). */
+  /** Cùng con số với `unpaid` (giữ cho caller đọc field cũ). */
   shortfall: string;
-  /** D48 / DQ-3: what the refund asked for, what this order's own money could fund, and the rest. */
+  /** Số mà hoàn tiền yêu cầu, số mà tiền riêng của đơn này trả nổi, và phần còn lại. */
   owed: string;
   paid: string;
   unpaid: string;
-  /** Present only when `unpaid > 0`: the OPEN REFUND_SHORT row in contract_unpaid_obligations. */
+  /** Chỉ có khi `unpaid > 0`: dòng REFUND_SHORT đang MỞ trong contract_unpaid_obligations. */
   obligationId?: string;
 }
 
 /**
- * Hands the client back `refundAmount`, funded ONLY by this order's own money (D48 / DQ-1 S, DQ-3).
+ * Trả lại client `refundAmount`, chỉ tài trợ bằng tiền RIÊNG của đơn này.
  *
- * The PT's and the platform's share of the refund is taken from what each still holds in PENDING
- * for this order (ownPending). Nothing else is ever touched: not the PT's or the platform's pooled
- * AVAILABLE balance (which holds their other work), and the platform does not front the gap or book
- * a PartnerReceivable. The client is credited exactly what was drawn (`paid`). When the order's own
- * money is not enough - typically it was already accepted and released, so its pending is gone - the
- * difference (`unpaid`) becomes a durable, idempotent OPEN REFUND_SHORT obligation to the client in
- * contract_unpaid_obligations, written in the same DB transaction as the ledger rows, for the admin
- * to settle through the audited obligation tooling.
+ * Phần hoàn của PT và nền tảng lấy từ số mỗi bên còn giữ trong PENDING cho đơn này (ownPending). Không đụng gì khác: không đụng số dư AVAILABLE gộp của PT hay nền tảng (chứa công việc khác của họ),
+ * và nền tảng không ứng phần thiếu hay ghi PartnerReceivable. Client được ghi có đúng số đã rút (`paid`). Khi tiền riêng của đơn không đủ (thường vì nó đã được chấp nhận và release, nên pending
+ * không còn), phần chênh (`unpaid`) thành nghĩa vụ REFUND_SHORT OPEN bền vững, idempotent với client trong contract_unpaid_obligations, ghi trong cùng DB transaction với các dòng sổ cái,
+ * để admin xử lý qua công cụ nghĩa vụ có kiểm toán.
  *
- * Escrow does not move: the cash never left the platform, only whose claim on it changed.
+ * Escrow không đổi: tiền mặt chưa rời nền tảng, chỉ quyền đòi nó đổi chủ.
  *
- * This is a financial invariant (D48): no flag, env or API restores the old pooled draw / platform
- * fronting / PartnerReceivable behaviour.
+ * Đây là bất biến tài chính: không cờ, env hay API nào khôi phục kiểu rút gộp / nền tảng ứng / PartnerReceivable cũ.
  */
 export async function refundOrder(params: {
   transactionId: string;
@@ -145,11 +130,8 @@ export async function refundOrder(params: {
   rates: OrderRates;
   parties: OrderParties;
   label: string;
-  /** Business key `PERSONALIZED_REFUND:<orderId>:<refundAmount>` - amount-scoped (not just
-   * `<orderId>`) because, like the pre-existing generic-refund path this replaces, an order
-   * can be partially refunded more than once (adminResolveRefund's ceiling-tracked partial
-   * approvals). A stable per-order key would make every refund after the first a no-op
-   * replay of the first amount instead of a real second movement. */
+  /** Khoá nghiệp vụ `PERSONALIZED_REFUND:<orderId>:<refundAmount>`: gắn theo số tiền (không chỉ `<orderId>`) vì, như đường hoàn tiền chung trước đây mà nó thay thế, một đơn có thể được hoàn một
+   * phần nhiều lần (các lần duyệt một phần có theo dõi trần của adminResolveRefund). Khoá cố định theo đơn sẽ biến mọi lần hoàn sau lần đầu thành phát lại vô hiệu của lần đầu thay vì một lần di chuyển thật thứ hai. */
   idempotencyKey: string;
 }): Promise<RefundResult> {
   const { transactionId, refundAmount, rates, parties, label, idempotencyKey } = params;
@@ -163,8 +145,7 @@ export async function refundOrder(params: {
 
       const clawback = async (walletId: string, amount: Prisma.Decimal, key: 'pt' | 'platform') => {
         if (amount.lessThanOrEqualTo(0)) return;
-        // Only this order's own pending: a refund taken from the pool would be paid out of the
-        // PT's other contracts and orders. The rest is the client's unpaid obligation, recorded below.
+        // Chỉ pending của chính đơn này: hoàn lấy từ hũ gộp sẽ bị trả bằng các hợp đồng và đơn khác của PT. Phần còn lại là nghĩa vụ chưa trả của client, ghi bên dưới.
         const pending = await ownPending(ops, walletId, transactionId);
         const fromPending = pending.lessThan(amount) ? pending : amount;
         if (fromPending.greaterThan(0)) {
@@ -176,7 +157,7 @@ export async function refundOrder(params: {
       await clawback(wallets.ptId, shares.pt, 'pt');
       await clawback(wallets.revenueId, shares.platform, 'platform');
 
-      // The client gets exactly what the order's own money funded.
+      // Client nhận đúng số mà tiền riêng của đơn đã tài trợ.
       const paid = clawedBack.pt.plus(clawedBack.platform);
       if (paid.greaterThan(0)) {
         await ops.credit(wallets.clientId, paid, `${label} — refund`);

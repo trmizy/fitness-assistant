@@ -13,16 +13,14 @@ const server = createServer(app);
 
 const io = initializeSocketServer(server);
 
-// Chat's Socket.IO is proxied at "/chat-socket.io" (see proxy.routes.ts). Express
-// middleware only ever sees ordinary HTTP requests, so the WebSocket handshake — an
-// HTTP "upgrade" on the raw server — has to be forwarded here explicitly; without
-// this the client silently degrades to HTTP long-polling. The path check keeps this
-// off the gateway's OWN Socket.IO server, which handles "/socket.io" upgrades.
+// Socket.IO của chat được proxy ở "/chat-socket.io" (xem proxy.routes.ts). Middleware Express chỉ
+// thấy request HTTP thường, còn handshake WebSocket là sự kiện "upgrade" trên server thô nên phải
+// chuyển tiếp thủ công ở đây; thiếu đoạn này client âm thầm rớt xuống HTTP long-polling. Kiểm tra
+// path để không đụng vào Socket.IO riêng của gateway (xử lý upgrade "/socket.io").
 server.on("upgrade", (req, socket, head) => {
   if (req.url?.startsWith("/chat-socket.io")) {
-    // http-proxy-middleware types `upgrade` against Express's Request, but the raw
-    // "upgrade" event hands us a plain IncomingMessage — the proxy only reads url/
-    // headers off it, so the cast is safe.
+    // http-proxy-middleware khai báo kiểu `upgrade` theo Request của Express, còn sự kiện "upgrade"
+    // thô đưa IncomingMessage thường; proxy chỉ đọc url/headers nên ép kiểu là an toàn.
     chatSocketProxy.upgrade?.(req as never, socket as never, head);
   }
 });
@@ -52,13 +50,12 @@ initPartnerApplicationRateLimit()
 process.on("SIGTERM", () => {
   logger.info("SIGTERM received, shutting down gracefully");
   io.close();
-  // Stop accepting new connections and let in-flight proxied requests
-  // (including long-lived SSE streams) finish before exiting.
+  // Ngừng nhận kết nối mới, để các request đang proxy (kể cả stream SSE dài) chạy xong rồi mới thoát.
   server.close(() => {
     logger.info("Gateway HTTP server closed");
     process.exit(0);
   });
-  // Force-exit if something (e.g. a stuck SSE stream) never lets close() finish.
+  // Quá 10 giây mà close() chưa xong (vd stream SSE bị kẹt) thì ép thoát với mã 1.
   setTimeout(() => {
     logger.warn("Forceful shutdown after 10s drain timeout");
     process.exit(1);

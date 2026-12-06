@@ -12,7 +12,7 @@ export const membershipEligibilityController = {
       bad(res, 'gymId and brandId must be single string values');
       return;
     }
-    // A present-but-empty value is a caller bug (e.g. an undefined id interpolated), not "no filter".
+    // Giá trị có mặt nhưng rỗng là lỗi của caller (vd một id undefined bị nội suy vào), không phải "không lọc".
     if (gymId === '' || brandId === '') {
       bad(res, 'gymId and brandId must not be empty');
       return;

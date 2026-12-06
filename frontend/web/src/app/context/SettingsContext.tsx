@@ -10,11 +10,10 @@ import {
 } from "react";
 
 // Settings Center → Appearance (docs/features/PRODUCT_COMPLETENESS_IMPACT_ANALYSIS.md
-// §7) added "system" as a third, real stored value — previously only
-// dark/light explicit choices existed. `effectiveTheme` is what actually
-// gets applied to the DOM; Topbar's quick ThemeToggle button still only
-// ever sets an explicit dark/light (never "system"), so it keeps working
-// unchanged for anyone who never opens Settings.
+// §7) thêm "system" làm giá trị lưu thứ ba (thật) — trước đó chỉ có lựa chọn dark/light
+// tường minh. `effectiveTheme` mới là giá trị thực sự áp lên DOM; nút ThemeToggle nhanh
+// ở Topbar vẫn chỉ đặt dark/light tường minh (không bao giờ đặt "system"), nên vẫn chạy
+// như cũ với người chưa từng mở Settings.
 export type AppTheme = "dark" | "light" | "system";
 export type AppLanguage = "en" | "vi";
 
@@ -26,9 +25,9 @@ type SettingsContextValue = {
   setLanguage: (language: AppLanguage) => void;
   toggleTheme: () => void;
   /**
-   * A workspace (currently only the admin shell) can ask for a different theme WHEN THE
-   * USER HAS NEVER CHOSEN ONE. An explicit choice (ThemeToggle / Settings) always wins, and
-   * with no registration nothing changes for any other role. Returns an unregister function.
+   * Một workspace (hiện chỉ có shell admin) có thể xin theme khác KHI NGƯỜI DÙNG CHƯA TỪNG
+   * CHỌN theme nào. Lựa chọn tường minh (ThemeToggle / Settings) luôn thắng, và nếu không
+   * đăng ký thì các role khác không đổi gì. Trả về hàm huỷ đăng ký.
    */
   registerDefaultTheme: (theme: "dark" | "light") => () => void;
 };
@@ -65,8 +64,8 @@ function readSystemPrefersDark(): boolean {
 }
 
 export function SettingsProvider({ children }: { children: ReactNode }) {
-  // `null` stored value = the user never chose a theme (the default is only written to
-  // storage once they do), which is what lets a workspace supply its own default.
+  // Giá trị lưu `null` = người dùng chưa từng chọn theme (mặc định chỉ được ghi vào storage khi
+  // họ chọn), nhờ đó workspace mới có thể cung cấp theme mặc định riêng.
   const [storedTheme] = useState<AppTheme | null>(() => readStoredTheme());
   const [chosenTheme, setChosenTheme] = useState<AppTheme | null>(storedTheme);
   const [scopedDefault, setScopedDefault] = useState<"dark" | "light" | null>(
@@ -83,8 +82,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const effectiveTheme: "dark" | "light" =
     theme === "system" ? (systemPrefersDark ? "dark" : "light") : theme;
 
-  // Only listens while theme === "system" — an explicit dark/light choice
-  // should never move once made, even if the OS preference changes later.
+  // Chỉ lắng nghe khi theme === "system" — lựa chọn dark/light tường minh không được tự đổi
+  // sau khi đã chọn, kể cả khi cài đặt của hệ điều hành đổi sau đó.
   useEffect(() => {
     if (theme !== "system" || typeof window.matchMedia !== "function") return;
     const mql = window.matchMedia("(prefers-color-scheme: dark)");
@@ -93,8 +92,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     return () => mql.removeEventListener("change", onChange);
   }, [theme]);
 
-  // Layout effect: a workspace default registered on mount must reach the DOM before the
-  // first paint, otherwise the admin shell would flash dark and then flip to light.
+  // Dùng layout effect: theme mặc định của workspace đăng ký lúc mount phải tới DOM trước lần
+  // paint đầu, nếu không shell admin sẽ nháy tối rồi mới đổi sang sáng.
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = effectiveTheme;
     document.documentElement.classList.toggle("dark", effectiveTheme === "dark");
@@ -108,12 +107,12 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       .forEach((link) => {
         link.href = logoHref;
       });
-    // Persist only an explicit choice (see `chosenTheme`).
+    // Chỉ lưu lựa chọn tường minh (xem `chosenTheme`).
     if (chosenTheme) {
       try {
         localStorage.setItem(THEME_STORAGE_KEY, chosenTheme);
       } catch {
-        /* storage blocked — theme still applies for this session */
+        /* storage bị chặn — theme vẫn áp dụng cho phiên này */
       }
     }
   }, [chosenTheme, effectiveTheme]);
@@ -136,9 +135,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     setLanguageState(nextLanguage);
   }, []);
 
-  // Quick chrome toggle (Topbar) — always picks an explicit dark/light
-  // based on what's currently showing, even when the stored preference is
-  // "system"; it never sets "system" itself (that's Settings-only).
+  // Nút đổi nhanh ở Topbar — luôn chọn dark/light tường minh dựa trên giao diện đang hiển thị,
+  // kể cả khi giá trị lưu là "system"; nó không bao giờ tự đặt "system" (chỉ Settings làm được).
   const toggleTheme = useCallback(() => {
     setChosenTheme(effectiveTheme === "dark" ? "light" : "dark");
   }, [effectiveTheme]);

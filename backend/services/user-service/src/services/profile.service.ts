@@ -13,12 +13,10 @@ const INTERNAL_SERVICE_SECRET =
   "dev_internal_service_secret_change_in_production";
 
 /**
- * Batch-fetch identity from auth-service for profiles missing it. Fail-safe.
+ * Lấy hàng loạt danh tính từ auth-service cho các profile còn thiếu. Fail-safe.
  *
- * A UserProfile row here is created by whatever service touched the user first, so
- * firstName/lastName/email are frequently null even though auth-service has them. Anything
- * that shows a person to another person (contract parties, client lists) has to fill them in
- * or it ends up printing a UUID.
+ * Dòng UserProfile ở đây do service nào chạm tới user đầu tiên tạo ra, nên firstName/lastName/email thường null dù auth-service có. Mọi chỗ hiển thị một người cho người khác (các bên của hợp đồng, danh sách client)
+ * phải điền chúng, nếu không sẽ in ra UUID.
  */
 export async function enrichProfilesWithAuthNames(
   profiles: Array<{
@@ -68,7 +66,7 @@ export async function enrichProfilesWithAuthNames(
       if (!p.email) p.email = n.email;
     }
   } catch {
-    /* fail-safe: profiles returned without names */
+    /* fail-safe: trả profile không có tên */
   }
 }
 
@@ -92,12 +90,8 @@ async function syncRole(
 }
 
 /**
- * Money-flow plan 5.5 — resolved TODO. PATCH /me/become-pt is a live, authenticated route any
- * CUSTOMER can call directly, bypassing the UI — an unconditional `true` here meant anyone
- * could self-elevate to PT with zero verification, sidestepping the entire PT-application
- * review flow (submit -> admin review -> approve) that pt_application.service.ts otherwise
- * enforces before ever calling profileRepository.setIsPT. The real gate is the same one that
- * flow uses: an application on file with status APPROVED.
+ * PATCH /me/become-pt là route sống, có xác thực, mà CUSTOMER nào cũng gọi thẳng được (bỏ qua UI): trả `true` vô điều kiện ở đây từng cho ai cũng tự nâng mình lên PT mà không xác minh, vượt qua cả luồng duyệt đơn PT
+ * (nộp -> admin duyệt -> approve) mà pt_application.service.ts ép trước khi gọi profileRepository.setIsPT. Cổng thật là cùng cổng của luồng đó: có đơn ứng tuyển với trạng thái APPROVED.
  */
 async function canBecomePT(userId: string): Promise<boolean> {
   const application = await ptApplicationRepository.findByUserId(userId);
@@ -115,8 +109,7 @@ export async function withSignedProfilePhoto<T extends { photoUrl?: string | nul
 }
 
 /**
- * Shared mapper for a profile-shaped object that belongs to ANOTHER user (contract parties, session counterparties,
- * PT application applicant, agent PT candidates). Returns a copy with `photoUrl` signed; same shape otherwise.
+ * Hàm map dùng chung cho một object dạng profile thuộc về user KHÁC (các bên của hợp đồng, đối phương của buổi tập, ứng viên của đơn PT, ứng viên PT của agent). Trả bản sao với `photoUrl` đã ký; hình dạng giữ nguyên.
  */
 export async function withSignedOtherUserPhoto<T extends { photoUrl?: string | null } | null | undefined>(
   profile: T,
@@ -128,7 +121,7 @@ export async function withSignedOtherUserPhoto<T extends { photoUrl?: string | n
   };
 }
 
-/** Same, for a userId -> profile map (values are replaced; the batch runs in parallel). */
+/** Giống trên, cho map userId -> profile (giá trị được thay; lô chạy song song). */
 export async function signOtherUserPhotosInMap<V extends { photoUrl?: string | null } | null | undefined>(
   map: Map<string, V>,
 ): Promise<void> {
@@ -211,13 +204,13 @@ export const profileService = {
         }
       }
     }
-    // If dateOfBirth is provided, derive age so downstream services stay consistent
+    // Có dateOfBirth thì suy ra tuổi để các service phía sau nhất quán
     if (data.dateOfBirth) {
       payload.dateOfBirth = new Date(data.dateOfBirth);
       payload.age = computeAgeFromDob(data.dateOfBirth);
     }
     
-    // Normalize names for search
+    // Chuẩn hoá tên để tìm kiếm
     if ((data as any).firstName !== undefined) {
       payload.firstNameNormalized = (data as any).firstName 
         ? (data as any).firstName.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase() 
@@ -229,13 +222,8 @@ export const profileService = {
         : null;
     }
 
-    // AI Nutrition Cycle Engine (Gymini) — read the PRE-write state only
-    // when this write could possibly be the onboarding completion moment,
-    // so every ordinary profile edit (the overwhelming majority of calls
-    // here) pays zero extra cost. hasCompletedOnboarding is a one-way flag
-    // (see UserProfile.hasCompletedOnboarding's schema comment) — only a
-    // real false->true transition should ever trigger a bootstrap attempt,
-    // never a re-submit of an already-completed onboarding.
+    // Chỉ đọc trạng thái TRƯỚC khi ghi khi lần ghi này có thể là lúc hoàn tất onboarding, để mọi lần sửa profile bình thường (đa số lời gọi) không tốn thêm gì. hasCompletedOnboarding là cờ một chiều
+    // (xem chú thích schema của UserProfile.hasCompletedOnboarding): chỉ một lần chuyển false -> true thật sự mới được kích hoạt bootstrap, không bao giờ một lần gửi lại onboarding đã hoàn tất.
     const wasIncomplete =
       data.hasCompletedOnboarding === true
         ? ((await profileRepository.findByUserId(userId))?.hasCompletedOnboarding !== true)
@@ -247,10 +235,7 @@ export const profileService = {
     };
 
     if (wasIncomplete) {
-      // Fire this AFTER the profile write commits (not before) so the
-      // bootstrap call reads back a profile that already has every field
-      // from this exact submission — including one submitted in the very
-      // same request as the onboarding-completion flag itself.
+      // Gọi SAU khi lần ghi profile đã commit (không phải trước) để lời gọi bootstrap đọc lại được một profile đã có đủ mọi trường của chính lần gửi này, kể cả lần gửi cùng request với cờ hoàn tất onboarding.
       const bootstrap = await bootstrapNutritionSafe(userId);
       if (bootstrap) result.nutritionBootstrap = bootstrap;
     }
@@ -278,7 +263,7 @@ export const profileService = {
 
   async deleteProfile(userId: string) {
     await profileRepository.deleteByUserId(userId);
-    // BR-34B: cascade delete AI conversations (fire-and-forget — profile deletion is not blocked)
+    // Xoá dây chuyền các hội thoại AI (gửi và quên: việc xoá profile không bị chặn bởi nó)
     axios
       .delete(`${AI_SERVICE_URL}/internal/users/${userId}`, {
         headers: { "x-service-secret": INTERNAL_SERVICE_SECRET },

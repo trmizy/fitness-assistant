@@ -1,16 +1,12 @@
 /**
- * Vòng 4 / Phase D3 — an in-memory mirror of the access token already persisted via
- * @capacitor/preferences. `api.ts`'s request interceptor used to `await Preferences.get(...)`
- * (a native-bridge round-trip) on EVERY single request; reading this module-level variable
- * instead is synchronous, no await needed.
+ * Bản sao trong bộ nhớ của access token (bản lưu bền nằm ở `Preferences`, tức AsyncStorage, xem
+ * storage.ts). Request interceptor của `api.ts` trước đây phải `await Preferences.get(...)` (một lượt qua
+ * native bridge) cho MỌI request; đọc biến cấp module này thì đồng bộ, không cần await.
  *
- * This is a CACHE, not the source of truth — Preferences (storage) still is. Every write site
- * (login, register/verify, refresh) must write BOTH storage AND this store, in that order or
- * the other; every clear (logout) must clear both. Forgetting the storage half here would
- * break session persistence across an app restart (memory resets to null on a fresh process,
- * so a token that only ever lived here is gone the moment the app is closed) — the exact
- * regression this phase's own task doc warned about undoing Vòng 3's fix. bootstrapSession is
- * what seeds this store from storage at startup, before anything else reads it.
+ * Đây là CACHE, không phải nguồn sự thật: nguồn vẫn là Preferences. Mọi chỗ ghi (login, register/verify,
+ * refresh) phải ghi CẢ storage lẫn store này; mọi chỗ xoá (logout) phải xoá cả hai. Nếu chỉ ghi vào đây
+ * mà quên storage thì phiên mất khi khởi động lại app (process mới thì bộ nhớ về null). bootstrapSession
+ * là nơi nạp store này từ storage lúc khởi động, trước khi có gì khác đọc nó.
  */
 
 let accessToken: string | null = null;

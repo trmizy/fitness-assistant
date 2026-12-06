@@ -4,34 +4,19 @@ import { LambdaClient, InvokeCommand } from "@aws-sdk/client-lambda";
 import { logger } from "@gym-coach/shared";
 
 /**
- * Single point of contact for every call user-service makes to auth-service. Two transports:
+ * Một đầu mối duy nhất cho mọi lời gọi từ user-service sang auth-service. Hai đường truyền:
  *
- *   A. AWS Lambda runtime (AUTH_LAMBDA_NAME is set): invoke fitness-assistant-dev-auth directly
- *      via the Lambda API, never through the public API Gateway. This is what lets
- *      /auth/internal/* stay unreachable from the internet — those routes are never registered
- *      on any API Gateway, only reachable by a service that can call lambda:InvokeFunction on
- *      this exact function.
- *   B. local/Docker development (AUTH_LAMBDA_NAME unset): the existing AUTH_SERVICE_URL HTTP
- *      call, byte-for-byte what every call site already did before this file existed. This
- *      path is untouched axios — no behavior change for local dev.
+ *   A. Runtime AWS Lambda (AUTH_LAMBDA_NAME được đặt): gọi thẳng Lambda fitness-assistant-dev-auth qua Lambda API, không bao giờ qua API Gateway công khai. Nhờ vậy /auth/internal/* không với tới được từ internet:
+ *      các route đó không được đăng ký ở API Gateway nào, chỉ service có quyền lambda:InvokeFunction trên đúng function đó mới gọi được.
+ *   B. Dev local/Docker (AUTH_LAMBDA_NAME không đặt): lời gọi HTTP AUTH_SERVICE_URL sẵn có, giống hệt điều mọi nơi gọi đã làm trước khi có file này (axios thuần, không đổi hành vi).
  *
- * Every method returns `{ status, data }` on a 2xx response — the same shape callers already
- * destructure from `axios.post(...)` (`const { data } = await ...`). On failure it throws:
- *   - AuthServiceUnavailableError — auth-service could not be reached at all (HTTP: connection
- *     refused/timeout/DNS; Lambda: SDK error, FunctionError, or a malformed/missing payload).
- *     Mirrors the existing GymServiceUnavailableError pattern in clients/gym.client.ts.
- *   - a plain Error with `.response = { status, data }` attached (axios-error-shaped) when
- *     auth-service was reached and answered with a non-2xx status — so every existing
- *     `catch (e) { const status = e?.response?.status; ... }` call site keeps working exactly
- *     as it did against real axios errors, with zero changes to that logic.
+ * Mỗi hàm trả `{ status, data }` khi nhận 2xx, cùng dạng mà bên gọi vốn destructure từ `axios.post(...)`. Khi lỗi nó ném:
+ *   - AuthServiceUnavailableError: không tới được auth-service (HTTP: từ chối kết nối / hết giờ / DNS; Lambda: lỗi SDK, FunctionError, hoặc payload sai / thiếu). Cùng mẫu GymServiceUnavailableError ở clients/gym.client.ts.
+ *   - một Error thường kèm `.response = { status, data }` (dạng giống lỗi axios) khi auth-service đã trả lời bằng mã không phải 2xx, nên mọi `catch (e) { const status = e?.response?.status; ... }` hiện có vẫn chạy y như với lỗi axios thật.
  */
 
-// Read fresh from process.env on every call rather than captured once at module-load time —
-// matches config/lambda-runtime.ts's own established pattern in this codebase. Matters for two
-// real reasons, not just test convenience: a warm Lambda execution environment must not get
-// stuck on whatever these were on a previous cold start if they're ever changed, and this file
-// gets imported exactly once per process either way (module caching), so a captured constant
-// would never re-read at all.
+// Đọc mới từ process.env ở MỖI lần gọi chứ không chụp một lần lúc load module (cùng mẫu của config/lambda-runtime.ts). Có hai lý do thật chứ không chỉ cho tiện test: môi trường Lambda còn ấm không được kẹt ở giá trị của lần cold start trước nếu chúng đổi,
+// và file này chỉ được import một lần mỗi tiến trình (cache module) nên một hằng được chụp sẽ không bao giờ đọc lại.
 function authLambdaName(): string | undefined {
   return process.env.AUTH_LAMBDA_NAME;
 }
@@ -66,11 +51,8 @@ function throwAxiosShapedError(status: number, data: any): never {
 }
 
 /**
- * Builds the minimum API Gateway HTTP API v2.0 proxy event auth-service's serverless-http
- * adapter (dist/lambda.handler) needs to route the request exactly like a normal HTTP call —
- * same shape verified against the real deployed auth Lambda (see
- * docs/aws-deployment and the auth-lambda.zip build's own handler tests). No cookies field:
- * auth-service never sets or reads cookies (Bearer-token only).
+ * Dựng event proxy API Gateway HTTP API v2.0 tối thiểu mà adapter serverless-http của auth-service (dist/lambda.handler) cần để định tuyến y như một lời gọi HTTP thường; cùng dạng đã kiểm trên Lambda auth thật đã deploy.
+ * Không có trường cookies: auth-service không bao giờ đặt hay đọc cookie (chỉ Bearer token).
  */
 function buildHttpApiV2Event(params: {
   method: string;
@@ -80,14 +62,11 @@ function buildHttpApiV2Event(params: {
   query?: Record<string, string>;
 }) {
   const { method, path, body, query } = params;
-  // A real API Gateway v2 event carries the query both as `rawQueryString` and `queryStringParameters`. Without it (the old
-  // hard-coded "") a paged / filtered call such as GET /auth/users?page=2&role=PT reached auth-service with NO parameters.
+  // Một event API Gateway v2 thật mang query ở cả `rawQueryString` và `queryStringParameters`. Thiếu nó (bản cũ đặt cứng "") thì một lời gọi phân trang / lọc như GET /auth/users?page=2&role=PT tới auth-service KHÔNG có tham số nào.
   const queryEntries = Object.entries(query ?? {});
   const rawQueryString = new URLSearchParams(queryEntries).toString();
-  // express.json() in auth-service only parses a body that declares a JSON content-type. Real
-  // API Gateway events always carry one; this hand-built event did not, so every internal
-  // POST/PATCH reached the handler with an empty body and answered 400 (e.g. approving a PT
-  // application failed at "sync role to PT" with "auth-service responded 400").
+  // express.json() ở auth-service chỉ parse body có khai content-type JSON. Event API Gateway thật luôn có; event dựng tay này thì không, nên mọi POST/PATCH nội bộ tới handler với body rỗng và trả 400
+  // (vd duyệt đơn PT hỏng ở bước "đồng bộ role sang PT" với "auth-service responded 400").
   const headers =
     body !== undefined
       ? { "content-type": "application/json", ...params.headers }
@@ -136,17 +115,14 @@ async function invokeAuthLambda(params: {
       { abortSignal: AbortSignal.timeout(params.timeoutMs) },
     );
   } catch (err) {
-    // SDK-level failure: permissions, network, function not found, timeout, etc. Never log the
-    // event body (may carry an Authorization header) — just the transport failure itself.
+    // Lỗi cấp SDK: quyền, mạng, không thấy function, hết giờ, ... Không bao giờ log body của event (có thể mang header Authorization), chỉ log chính lỗi truyền tải.
     logger.warn({ err: (err as Error)?.message, path: params.path }, "auth Lambda invoke failed");
     throw new AuthServiceUnavailableError(err);
   }
 
   if (response.FunctionError) {
-    // The Lambda itself threw an unhandled exception (cold-start config failure, etc.) rather
-    // than auth-service's own Express error handling answering normally. Payload here is
-    // {errorType, errorMessage, trace} — never surfaced to callers/logs since it can leak
-    // implementation details; the transport-failure classification is what matters to callers.
+    // Chính Lambda ném exception không bắt được (lỗi cấu hình lúc cold start, ...) thay vì auth-service trả lời bằng error handler Express của nó. Payload ở đây là {errorType, errorMessage, trace}:
+    // không bao giờ lộ cho bên gọi / log vì có thể lộ chi tiết cài đặt; việc phân loại là lỗi truyền tải mới là điều bên gọi cần.
     logger.warn({ path: params.path }, "auth Lambda returned a FunctionError");
     throw new AuthServiceUnavailableError(new Error("auth Lambda FunctionError"));
   }
@@ -171,8 +147,7 @@ async function invokeAuthLambda(params: {
     try {
       data = JSON.parse(envelope.body);
     } catch {
-      // Non-JSON body — pass it through as-is rather than treating a 2xx with a plain-text
-      // body as a transport failure.
+      // Body không phải JSON: chuyển nguyên thay vì coi một 2xx có body văn bản thuần là lỗi truyền tải.
       data = envelope.body;
     }
   }
@@ -201,11 +176,10 @@ async function callHttp(params: {
     return { status, data };
   } catch (err: any) {
     if (axios.isAxiosError(err) && err.response) {
-      // auth-service answered with a non-2xx status — not a transport failure. Preserve the
-      // exact axios error shape (`.response.status` / `.response.data`) callers already check.
+      // auth-service trả lời bằng mã không phải 2xx: không phải lỗi truyền tải. Giữ đúng dạng lỗi axios (`.response.status` / `.response.data`) mà bên gọi vẫn kiểm.
       throw err;
     }
-    // No response at all: ECONNREFUSED, ETIMEDOUT, DNS failure, etc.
+    // Hoàn toàn không có phản hồi: ECONNREFUSED, ETIMEDOUT, lỗi DNS, ...
     throw new AuthServiceUnavailableError(err);
   }
 }
@@ -234,10 +208,8 @@ async function call(params: {
 
 export const authServiceClient = {
   /**
-   * Admin-gated auth-service routes (GET /auth/users, PATCH /auth/users/:id/role|enable|disable):
-   * forwards the calling admin's OWN Authorization header verbatim — auth-service re-checks the
-   * actor's role itself, nothing is trusted from this service. Used by routes/admin-users.routes.ts,
-   * the AWS replacement for the gateway's admin user-management aggregation.
+   * Các route của auth-service dành cho admin (GET /auth/users, PATCH /auth/users/:id/role|enable|disable): chuyển tiếp NGUYÊN header Authorization của chính admin đang gọi; auth-service tự kiểm lại vai trò người thực hiện,
+   * không tin gì từ service này. Dùng bởi routes/admin-users.routes.ts, bản thay trên AWS cho phần quản lý user tổng hợp ở gateway.
    */
   forward(
     method: "get" | "patch" | "post",
@@ -256,7 +228,7 @@ export const authServiceClient = {
     });
   },
 
-  /** POST /auth/verify — forwards the caller's own Authorization header verbatim. */
+  /** POST /auth/verify: chuyển nguyên header Authorization của chính người gọi. */
   verifyToken(authorizationHeader: string, opts?: { timeoutMs?: number }): Promise<Result> {
     return call({
       method: "post",
@@ -267,7 +239,7 @@ export const authServiceClient = {
     });
   },
 
-  /** GET /auth/internal/* — attaches x-service-secret. */
+  /** GET /auth/internal/*: gắn x-service-secret. */
   internalGet(path: string, opts?: { timeoutMs?: number }): Promise<Result> {
     return call({
       method: "get",
@@ -277,7 +249,7 @@ export const authServiceClient = {
     });
   },
 
-  /** POST /auth/internal/* — attaches x-service-secret. */
+  /** POST /auth/internal/*: gắn x-service-secret. */
   internalPost(path: string, body: unknown, opts?: { timeoutMs?: number }): Promise<Result> {
     return call({
       method: "post",
@@ -288,7 +260,7 @@ export const authServiceClient = {
     });
   },
 
-  /** PATCH /auth/internal/* — attaches x-service-secret. */
+  /** PATCH /auth/internal/*: gắn x-service-secret. */
   internalPatch(path: string, body: unknown, opts?: { timeoutMs?: number }): Promise<Result> {
     return call({
       method: "patch",

@@ -3,17 +3,15 @@
  * "Strong import" (docs/features/CANONICAL_IMPORT_FRAMEWORK_IMPACT_ANALYSIS.md,
  * docs/features/STRONG_IMPORT_IMPACT_ANALYSIS.md).
  *
- * Two-phase preview → commit workout-history import. Preview parses +
- * stages canonical data on a WorkoutImportBatch row (never touches
- * Workout/WorkoutExercise/WorkoutSet). Commit is the only step that
- * writes real history, and never creates a WorkoutSchedule row — imported
- * history is pure "actual", no "planned" counterpart (roadmap §25).
+ * Import lịch sử workout hai pha preview → commit. Preview parse + staging dữ liệu
+ * chuẩn lên một dòng WorkoutImportBatch (không bao giờ đụng Workout/WorkoutExercise/
+ * WorkoutSet). Commit là bước duy nhất ghi lịch sử thật, và không bao giờ tạo dòng
+ * WorkoutSchedule — lịch sử import thuần là "actual", không có đối ứng "planned" (roadmap §25).
  *
- * Provider-agnostic by construction: previewHevyImport/previewStrongImport
- * are thin wrappers (parse with the provider's own parser, then hand the
- * canonical result to the SAME previewFromParsed/commitImportBatch below)
- * — adding a provider never means a second pipeline, matching §14's own
- * "do not build four unrelated importers" rule.
+ * Không phụ thuộc nhà cung cấp theo cách xây: previewHevyImport/previewStrongImport là
+ * wrapper mỏng (parse bằng parser của chính nhà cung cấp, rồi đưa kết quả chuẩn cho CÙNG
+ * previewFromParsed/commitImportBatch bên dưới) — thêm một nhà cung cấp không bao giờ nghĩa là
+ * một pipeline thứ hai, khớp quy tắc "đừng xây bốn importer không liên quan" của §14.
  */
 import { prisma } from "../repositories/prisma";
 import { parseHevyCsv } from "../utils/hevy-csv-parser.util";
@@ -63,10 +61,9 @@ function computeDateRange(workouts: ImportedWorkout[]) {
   return { earliest: dates[0] ?? null, latest: dates[dates.length - 1] ?? null };
 }
 
-/** Shared by every provider's previewXImport wrapper — parses are already
- * done by the caller; this handles matching, idempotency-preview,
- * staging the batch, and shaping the response, identically regardless
- * of source. */
+/** Dùng chung bởi mọi wrapper previewXImport của từng nhà cung cấp — parse đã được
+ * caller làm xong; hàm này lo việc khớp, xem trước idempotency, staging batch và dựng phản
+ * hồi, giống hệt nhau bất kể nguồn. */
 async function previewFromParsed(userId: string, source: string, fileName: string, parsed: ProviderParseResult) {
   const { workouts: allWorkouts, rowErrors } = parsed;
   const { importable: workouts, future: futureWorkouts } = partitionFutureWorkouts(allWorkouts);
@@ -139,12 +136,10 @@ export const importService = {
     if (batch.status !== "PREVIEW") throw { status: 409, message: `Batch is already ${batch.status}` };
 
     const allWorkouts = batch.parsedWorkoutsJson as unknown as ImportedWorkout[];
-    // Defense in depth — recompute the future-date filter fresh rather than
-    // trusting whatever "today" was at preview time (a preview left open
-    // across a day boundary must never let a now-future-appearing... this
-    // direction can't actually happen since imports are always past-dated
-    // relative to preview time, but recomputing fresh costs nothing and
-    // avoids ever trusting a stale snapshot for a safety check).
+    // Phòng thủ theo chiều sâu — tính lại bộ lọc ngày-tương-lai mới thay vì tin "hôm nay"
+    // tại lúc preview (một preview để mở qua ranh giới ngày không bao giờ được cho phép... hướng
+    // này thực ra không thể xảy ra vì import luôn là ngày quá khứ so với lúc preview, nhưng tính
+    // lại mới không tốn gì và tránh việc tin một snapshot cũ cho một kiểm tra an toàn).
     const { importable: workouts } = partitionFutureWorkouts(allWorkouts);
 
     const distinctTitles = [...new Set(workouts.flatMap((w) => w.exercises.map((e) => e.exerciseTitle)))];
@@ -152,16 +147,13 @@ export const importService = {
       if (!resolutions[title]) throw { status: 400, message: `Missing resolution for exercise "${title}"` };
     }
 
-    // Resolve exerciseId per distinct title FIRST, outside the write
-    // transaction below — createCustomExercise runs its own queries
-    // against the top-level prisma client (not a `tx`), so it can never be
-    // safely nested inside the transaction that writes the actual
-    // workouts. Known, disclosed limitation: if one CREATE_CUSTOM
-    // resolution blocks (matches an existing exercise) after an earlier
-    // one in the same commit already succeeded, that earlier exercise was
-    // still genuinely created (a valid, owned USER_CUSTOM row — nothing
-    // corrupted) even though this call throws before writing any
-    // Workout/WorkoutSet rows. Retrying resolves it as USE_EXISTING.
+    // Xác định exerciseId cho từng tên riêng biệt TRƯỚC, bên ngoài transaction ghi bên
+    // dưới — createCustomExercise chạy truy vấn riêng trên client prisma cấp cao nhất (không
+    // phải `tx`), nên không bao giờ lồng an toàn trong transaction ghi workout thật. Hạn chế
+    // đã biết, được nêu rõ: nếu một lần giải quyết CREATE_CUSTOM bị chặn (khớp một bài có sẵn)
+    // sau khi một lần trước đó trong cùng commit đã thành công, bài trước đó vẫn thật sự được
+    // tạo (một dòng USER_CUSTOM hợp lệ, có chủ — không có gì hỏng) dù lời gọi này throw trước
+    // khi ghi bất kỳ dòng Workout/WorkoutSet nào. Thử lại sẽ giải quyết nó thành USE_EXISTING.
     const resolvedExerciseIdByTitle = new Map<string, string | null>(); // null = SKIP
     for (const title of distinctTitles) {
       const resolution = resolutions[title];

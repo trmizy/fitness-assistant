@@ -3,27 +3,25 @@ import { logger } from "@gym-coach/shared";
 import { prisma } from "../repositories/auth.repository";
 
 /**
- * Money-flow redesign plan 2.6 — "khoá tài khoản PT không gỡ nghiệp vụ".
+ * Chuyển lệnh khoá/mở khoá tài khoản PT sang user-service để gỡ phần nghiệp vụ đi kèm.
  *
- * user-service already has `ptDeactivationService.deactivatePT` (unwinds live contracts with
- * prorated refunds, hides the PT from discovery) and a ready `POST /internal/pt/:id/deactivate`
- * endpoint — but locking a PT's account here only ever flipped `isActive`. Nothing called it.
+ * user-service đã có `ptDeactivationService.deactivatePT` (gỡ các hợp đồng đang chạy kèm hoàn tiền theo tỷ lệ,
+ * ẩn PT khỏi trang khám phá) và endpoint `POST /internal/pt/:id/deactivate`, nhưng khoá tài khoản PT ở đây
+ * trước đây chỉ đổi cờ `isActive`, không ai gọi sang đó.
  *
- * This relay is best-effort: the account lock/unlock itself (the primary action) must always
- * succeed regardless of whether user-service is reachable. A failure is recorded in
- * `PtDeactivationCall` — NOT silently swallowed — for `pt-deactivation-relay-sweep.service.ts`
- * to retry.
+ * Relay này làm hết sức, không bảo đảm: việc khoá/mở tài khoản (việc chính) luôn phải thành công dù
+ * user-service có liên lạc được hay không. Lỗi được ghi vào `PtDeactivationCall` (không bị nuốt lặng lẽ)
+ * để `pt-deactivation-relay-sweep.service.ts` thử lại.
  *
- * PT-lock slice 1 — what makes a retry safe:
- *  · every command row carries `seq`, a database-allocated number that orders ALL lock/unlock
- *    commands. It is sent to user-service, which keeps the last seq it applied per PT and ignores
- *    anything lower; and before (re)sending, this side checks that no HIGHER command exists for
- *    the same PT. So lock → unlock → a late or retried lock never locks again: the old row is
- *    retired as SUPERSEDED instead of being re-sent every sweep tick.
- *  · a retry re-sends the SAME row (same seq) — it does not create a new one — so the row's
- *    status is the single record of whether that command is done.
- *  · user-service answers 200 only when every contract of the unwind is done (or the command was
- *    superseded); a partial failure comes back as an error and the row stays FAILED for the sweep.
+ * Điều khiến việc thử lại an toàn:
+ *  · mỗi dòng lệnh mang `seq`, số do database cấp để sắp thứ tự MỌI lệnh khoá/mở. Nó được gửi sang user-service,
+ *    nơi lưu seq cuối đã áp dụng cho từng PT và bỏ qua mọi lệnh nhỏ hơn; trước khi gửi (lại), phía này cũng
+ *    kiểm tra không có lệnh CÓ seq CAO HƠN cho cùng PT. Nên khoá → mở → một lệnh khoá đến muộn hoặc gửi lại
+ *    sẽ không khoá lần nữa: dòng cũ được đóng là SUPERSEDED thay vì gửi lại mỗi lượt sweep.
+ *  · thử lại gửi lại ĐÚNG dòng đó (cùng seq), không tạo dòng mới, nên trạng thái của dòng là bản ghi duy nhất cho
+ *    biết lệnh đã xong chưa.
+ *  · user-service chỉ trả 200 khi mọi hợp đồng cần gỡ đều xong (hoặc lệnh đã bị thay thế); thất bại một phần
+ *    trả về lỗi và dòng giữ trạng thái FAILED để sweep xử lý.
  */
 
 const USER_SERVICE_URL = process.env.USER_SERVICE_URL || "http://localhost:3004";
@@ -32,7 +30,7 @@ const INTERNAL_SERVICE_SECRET =
 
 export type PtDeactivationAction = "DEACTIVATE" | "REACTIVATE";
 
-/** The part of a PtDeactivationCall row a delivery attempt needs. */
+/** Phần của một dòng PtDeactivationCall mà một lần gửi cần. */
 export interface PtDeactivationCallRef {
   id: string;
   ptUserId: string;
@@ -44,9 +42,9 @@ export interface PtDeactivationCallRef {
 
 export interface RelayDeps {
   createRow: (input: { ptUserId: string; action: PtDeactivationAction; adminId: string; reason?: string }) => Promise<{ id: string; seq: bigint }>;
-  /** True when a command with a higher seq exists for this PT (whatever its status). */
+  /** True khi tồn tại lệnh có seq cao hơn cho PT này (bất kể trạng thái). */
   hasNewerCall: (ptUserId: string, seq: bigint) => Promise<boolean>;
-  /** Resolves when user-service reports the command done; `{ stale: true }` when it refused it as superseded. Throws otherwise. */
+  /** Xong khi user-service báo lệnh đã hoàn tất; trả `{ stale: true }` khi nó từ chối vì lệnh đã bị thay thế. Còn lại thì ném lỗi. */
   callUserService: (
     ptUserId: string,
     action: PtDeactivationAction,
@@ -73,8 +71,8 @@ export const defaultRelayDeps: RelayDeps = {
       );
       return { stale: res.data?.stale === true };
     } catch (e: any) {
-      // user-service answers an incomplete unwind with an error status and the per-contract
-      // outcomes; keep what failed in lastError instead of just "status code 500".
+      // user-service trả mã lỗi kèm kết quả từng hợp đồng khi gỡ chưa xong; giữ phần thất bại lại trong
+      // lastError thay vì chỉ "status code 500".
       const body = e?.response?.data;
       if (body?.error) {
         const failed = Array.isArray(body.outcomes)
@@ -97,25 +95,26 @@ export const defaultRelayDeps: RelayDeps = {
   markSuperseded: (id) => prisma.ptDeactivationCall.update({ where: { id }, data: { status: "SUPERSEDED" } }),
 };
 
+// Gọi sang user-service bằng x-service-secret, timeout 15 giây; lastError cắt tối đa 2000 ký tự khi ghi DB.
 export type PtDeactivationAttemptResult = "SETTLED" | "SUPERSEDED" | "FAILED";
 
 /**
- * One delivery attempt of one command row — used for the first send and for every sweep retry.
- * Never throws for a delivery problem: it is recorded on the row.
+ * Một lần gửi của một dòng lệnh, dùng cho lần gửi đầu và mọi lần sweep thử lại.
+ * Không ném lỗi khi gửi thất bại: lỗi được ghi vào dòng.
  */
 export async function attemptPtDeactivationCall(
   call: PtDeactivationCallRef,
   deps: RelayDeps = defaultRelayDeps,
 ): Promise<PtDeactivationAttemptResult> {
   try {
-    // A later lock or unlock exists: this command is history and must never be (re)executed.
+    // Đã có lệnh khoá/mở mới hơn: lệnh này thành lịch sử, không bao giờ được (chạy lại).
     if (await deps.hasNewerCall(call.ptUserId, call.seq)) {
       await deps.markSuperseded(call.id);
       return "SUPERSEDED";
     }
     const answer = await deps.callUserService(call.ptUserId, call.action, call.adminId, call.reason ?? undefined, call.seq);
     if (answer && answer.stale) {
-      // user-service already applied something newer than this command and refused it.
+      // user-service đã áp dụng lệnh mới hơn lệnh này và từ chối nó.
       await deps.markSuperseded(call.id);
       return "SUPERSEDED";
     }
@@ -135,8 +134,8 @@ export async function attemptPtDeactivationCall(
 }
 
 /**
- * Only ever called for a user whose role is PT (the caller checks) — relaying for a CUSTOMER
- * or ADMIN account would just 404 against user-service's PT-only internal endpoint.
+ * Chỉ gọi cho user có role PT (nơi gọi đã kiểm); chuyển cho tài khoản CUSTOMER hoặc ADMIN chỉ nhận 404
+ * từ endpoint nội bộ chỉ dành cho PT của user-service.
  */
 export async function relayPtActiveStateChange(
   ptUserId: string,

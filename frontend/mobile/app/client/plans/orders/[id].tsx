@@ -37,7 +37,7 @@ import {
   buildCheckInPayload,
   buildIntakePayload,
   canCancel,
-  // canDispute, canRequestRefund — TẠM TẮT 22/9 theo lệnh Ngài — xem MOBILE_BACKEND_GAPS.md GAP-13 (chờ bàn với partner)
+  // canDispute, canRequestRefund — TẠM TẮT 22/9 theo quyết định sản phẩm — xem MOBILE_BACKEND_GAPS.md GAP-13 (chờ bàn với partner)
   canRequestRevision,
   checkInBlockedReason,
   DEFAULT_CONSENT,
@@ -161,7 +161,7 @@ export default function PersonalizedOrderScreen() {
     act(() => personalizedServiceApi.requestRevision(orderId, { category: revisionCategory, comment: revisionComment.trim() }), "Đã gửi yêu cầu chỉnh sửa cho PT.", "Không thể gửi yêu cầu chỉnh sửa."),
   );
   const cancel = useMutation(act(() => personalizedServiceApi.cancel(orderId, reason.trim() || "Khách hàng huỷ đơn"), "Đã huỷ đơn.", "Không thể huỷ đơn."));
-  // TẠM TẮT 22/9 theo lệnh Ngài — xem MOBILE_BACKEND_GAPS.md GAP-13 (chờ bàn với partner). Giữ nguyên code, bật lại bằng cách bỏ comment ở đây, ở hai nút và hai sheet bên dưới.
+  // TẠM TẮT 22/9 theo quyết định sản phẩm — xem MOBILE_BACKEND_GAPS.md GAP-13 (chờ bàn với partner). Giữ nguyên code, bật lại bằng cách bỏ comment ở đây, ở hai nút và hai sheet bên dưới.
   // const refund = useMutation(act(() => personalizedServiceApi.requestRefund(orderId, reason.trim()), "Đã gửi yêu cầu hoàn tiền — chờ Admin xem xét.", "Không thể gửi yêu cầu hoàn tiền."));
   // const dispute = useMutation(act(() => personalizedServiceApi.openDispute(orderId, reason.trim()), "Đã gửi khiếu nại — Admin sẽ phân xử.", "Không thể gửi khiếu nại."));
   const complete = useMutation(act(() => personalizedServiceApi.complete(orderId), "Đã đánh dấu dịch vụ hoàn thành.", "Không thể hoàn thành dịch vụ."));
@@ -419,7 +419,7 @@ export default function PersonalizedOrderScreen() {
               Huỷ đơn
             </Button>
           ) : null}
-          {/* TẠM TẮT 22/9 theo lệnh Ngài — xem MOBILE_BACKEND_GAPS.md GAP-13 (chờ bàn với partner)
+          {/* TẠM TẮT 22/9 theo quyết định sản phẩm — xem MOBILE_BACKEND_GAPS.md GAP-13 (chờ bàn với partner)
           {canRequestRefund(status) ? (
             <Button variant="secondary" full icon={Banknote} onPress={() => setSheet("refund")}>
               Yêu cầu hoàn tiền
@@ -455,7 +455,7 @@ export default function PersonalizedOrderScreen() {
         </View>
       </BottomSheet>
 
-      {/* TẠM TẮT 22/9 theo lệnh Ngài — xem MOBILE_BACKEND_GAPS.md GAP-13 (chờ bàn với partner)
+      {/* TẠM TẮT 22/9 theo quyết định sản phẩm — xem MOBILE_BACKEND_GAPS.md GAP-13 (chờ bàn với partner)
       <BottomSheet open={sheet === "refund"} onClose={close} title="Yêu cầu hoàn tiền">
         <View className="mb-3 rounded-xl bg-panel p-3.5">
           <Text className="font-body text-sm text-muted-foreground">

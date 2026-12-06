@@ -4,33 +4,27 @@ import type { ActivityDayState } from "./activity-heatmap.util";
  * Roadmap P3.4 "Training consistency and adherence" (§ 24,
  * docs/features/TRAINING_CONSISTENCY_ADHERENCE_IMPACT_ANALYSIS.md).
  *
- * §24: show `planned / completed / rescheduled / missed` — not raw count
- * only. Real audit finding: `training-cycle.service.ts`'s existing
- * `getCycleReport` already had a `workouts` breakdown, but it was exactly
- * that "raw count only" shape (`completed`/`missed`/`upcoming`, missed and
- * upcoming both just `status !== "COMPLETED"` split by date), and — more
- * importantly — a session that was RESCHEDULED silently vanishes from it
- * entirely: its `WorkoutSchedule` row's `date` moves to the new date (see
- * P1.2's reschedule mechanism, also relied on by P3.2's Activity Heatmap),
- * so the row simply reappears under `completed` or `missed`/`upcoming` at
- * its NEW date with zero indication a reschedule ever happened.
+ * §24: hiện `planned / completed / rescheduled / missed` — không chỉ số đếm thô. Phát hiện audit thật:
+ * `getCycleReport` có sẵn của `training-cycle.service.ts` vốn đã có một phân tích `workouts`, nhưng
+ * đúng dạng "chỉ số đếm thô" đó (`completed`/`missed`/`upcoming`, missed và upcoming đều chỉ là
+ * `status !== "COMPLETED"` chia theo ngày), và — quan trọng hơn — một buổi bị DỜI LỊCH biến mất hẳn
+ * khỏi nó: `date` của dòng `WorkoutSchedule` của nó chuyển sang ngày mới (xem cơ chế dời lịch của
+ * P1.2, cũng được Activity Heatmap của P3.2 dựa vào), nên dòng chỉ đơn giản xuất hiện lại dưới
+ * `completed` hay `missed`/`upcoming` ở ngày MỚI của nó mà không có dấu hiệu nào cho thấy từng dời lịch.
  *
- * This module is a pure aggregator, deliberately NOT a re-derivation of
- * per-day state — it reuses `classifyDayState` (P3.2, already proven
- * correct and unit-tested for exactly this 5-state day classification,
- * including the reschedule-source-vs-destination distinction) for every
- * calendar day. The one thing `classifyDayState` intentionally does NOT
- * cover — a FUTURE day that has a real planned session — is added here as
- * a 5th, additive `planned` bucket (§24's own first-listed category).
+ * Module này là bộ tổng hợp thuần, cố ý KHÔNG suy ra lại trạng thái theo từng ngày — nó dùng lại
+ * `classifyDayState` (P3.2, đã được chứng minh đúng và unit test cho đúng phép phân loại ngày 5
+ * trạng thái này, kể cả phân biệt nguồn-với-đích của dời lịch) cho mọi ngày lịch. Điều duy nhất mà
+ * `classifyDayState` cố ý KHÔNG bao phủ — một ngày TƯƠNG LAI có một buổi đã lên kế hoạch thật — được
+ * thêm ở đây như một nhóm `planned` thứ 5, bổ sung (danh mục đầu tiên trong danh sách của §24).
  */
 
 export interface CycleAdherenceDayInput {
-  /** classifyDayState's own return value for this day — reused unchanged. */
+  /** giá trị trả về của chính classifyDayState cho ngày này — dùng lại nguyên vẹn. */
   state: ActivityDayState | null;
-  /** Whether a real WorkoutSchedule row sits at this exact date, regardless
-   * of state — only meaningful when `state` is null (a future day), to
-   * distinguish "a real session is planned here" (→ planned) from "nothing
-   * was ever planned this day" (→ excluded, same as a `rest` day). */
+  /** Có một dòng WorkoutSchedule thật ở đúng ngày này không, bất kể trạng thái — chỉ có
+     * nghĩa khi `state` là null (một ngày tương lai), để phân biệt "một buổi thật được lên kế
+     * hoạch ở đây" (→ planned) với "chưa từng lên kế hoạch gì ngày này" (→ bị loại, như ngày `rest`). */
   hasRealSchedule: boolean;
 }
 
@@ -41,16 +35,14 @@ export interface CycleAdherenceBreakdown {
   rescheduled: number;
   planned: number;
   /**
-   * completed / (completed + partial + missed + rescheduled) — i.e. "of
-   * every session that has already had its moment (whether or not it was
-   * ever rescheduled along the way), how many were actually completed."
-   * `planned` (not yet resolved) and `rest`/unplanned days are deliberately
-   * excluded from this denominator — they cannot yet be judged.
-   * null when that denominator is 0 (no data to judge yet), matching this
-   * codebase's own established "0/0 must never read as 0% or 100%"
-   * convention (see AdherenceMetric.percent in
-   * training-cycle-metrics.service.ts).
-   */
+     * completed / (completed + partial + missed + rescheduled) — tức "trong mọi buổi đã đến
+     * lượt của nó (dù có từng bị dời hay không), bao nhiêu buổi thật sự đã hoàn thành."
+     * `planned` (chưa có kết quả) và các ngày `rest`/không lên kế hoạch cố ý bị loại khỏi mẫu số
+     * này — chúng chưa thể đánh giá.
+     * null khi mẫu số đó bằng 0 (chưa có dữ liệu để đánh giá), khớp quy ước đã đặt của chính
+     * codebase này "0/0 không bao giờ được đọc là 0% hay 100%" (xem AdherenceMetric.percent trong
+     * training-cycle-metrics.service.ts).
+     */
   adherencePct: number | null;
 }
 
@@ -69,8 +61,8 @@ export function aggregateCycleAdherence(
     else if (day.state === "missed") missed += 1;
     else if (day.state === "rescheduled") rescheduled += 1;
     else if (day.state === null && day.hasRealSchedule) planned += 1;
-    // day.state === "rest", or a future day with no real schedule row:
-    // nothing was ever planned this day — excluded from every count.
+    // day.state === "rest", hoặc một ngày tương lai không có dòng lịch thật:
+        // chưa từng lên kế hoạch gì ngày này — bị loại khỏi mọi số đếm.
   }
 
   const resolvedTotal = completed + partial + missed + rescheduled;

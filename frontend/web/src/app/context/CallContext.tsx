@@ -15,10 +15,10 @@ import { acquireWithPermissionRetry } from "../services/mediaPermission";
 import { useApp } from "./AppContext";
 import type { CallUIState, CallSessionInfo, CallType } from "../types";
 
-// BUG FIX: acquireMedia() now silently falls back to audio-only when the camera itself is
-// the problem (see useWebRTC.ts) — the stream it hands back is the only place that shows,
-// so tell the user their camera didn't come up instead of leaving them to wonder why the
-// other side never sees video. Called right after every acquireMedia() for a VIDEO call.
+// BUG FIX: acquireMedia() giờ âm thầm hạ xuống chỉ-âm-thanh khi chính camera bị lỗi
+// (xem useWebRTC.ts) — stream trả về là nơi duy nhất cho thấy điều đó, nên báo người dùng
+// camera không lên thay vì để họ thắc mắc vì sao bên kia không thấy hình. Gọi ngay sau
+// mỗi acquireMedia() của cuộc gọi VIDEO.
 function warnIfVideoUnavailable(stream: MediaStream, requestedType: CallType) {
   if (requestedType === "VIDEO" && stream.getVideoTracks().length === 0) {
     toast.warning(
@@ -36,15 +36,15 @@ interface ExistingCallData {
   callSessionId: string;
   status: string;
   iceServers?: RTCIceServer[];
-  /** Which role this client plays on the existing row — fixed for its whole lifetime,
-   * since call:offer/call:answer are only ever relayed caller→callee / callee→caller. */
+  /** Client này đóng vai nào trên bản ghi cuộc gọi đã có — cố định suốt vòng đời, vì
+   * call:offer/call:answer chỉ được chuyển tiếp caller→callee / callee→caller. */
   isCaller?: boolean;
 }
 interface PendingSessionJoin {
   id: string;
   otherUserId: string;
   joinToken: string;
-  /** When the room closes for good — see CallSessionInfo.roomClosesAt. */
+  /** Thời điểm phòng đóng hẳn — xem CallSessionInfo.roomClosesAt. */
   roomClosesAt?: string;
 }
 interface MediaToggledData {
@@ -66,10 +66,10 @@ interface CallState {
   remoteMuted: boolean;
   remoteVideoOff: boolean;
   callDuration: number;
-  /** Open-room sessions only: is the other party currently connected? Toggled by
-   * call:peer_left_room / call:peer_disconnected (false) and a fresh call:offer / their
-   * rejoin (true) — never ends the call by itself, just drives the "waiting for them to come
-   * back" banner while this side stays fully connected and ready. */
+  /** Chỉ cho phòng mở (SESSION): bên kia đang kết nối không? Chuyển false bởi
+   * call:peer_left_room / call:peer_disconnected, và true khi có call:offer mới / họ vào lại —
+   * bản thân nó không kết thúc cuộc gọi, chỉ điều khiển banner "đang chờ họ quay lại" trong khi
+   * phía này vẫn kết nối đầy đủ và sẵn sàng. */
   peerPresent: boolean;
 }
 
@@ -149,22 +149,22 @@ interface CallContextValue {
     calleeId: string,
     callType: CallType,
     conversationId: string,
-    /** Shown on the caller's own screens (who is being called). */
+    /** Hiện trên màn hình của chính người gọi (đang gọi cho ai). */
     peerName?: string,
   ) => void;
-  /** Open-room sessions: acquire media and show the mic/cam preview screen — does NOT
-   * signal anything yet. See confirmJoinFromPreview. */
+  /** Phòng mở (SESSION): lấy media và hiện màn xem trước mic/cam — CHƯA báo tín hiệu gì
+   * tới bên kia. Xem confirmJoinFromPreview. */
   startSessionPreview: (session: PendingSessionJoin) => Promise<void>;
-  /** Open-room sessions: actually enters the room after the preview screen — the point at
-   * which call:initiate is finally emitted. */
+  /** Phòng mở (SESSION): thực sự vào phòng sau màn xem trước — lúc này call:initiate mới
+   * được phát. */
   confirmJoinFromPreview: () => void;
-  /** Open-room sessions: back out of the preview screen before ever signaling anything. */
+  /** Phòng mở (SESSION): thoát màn xem trước khi chưa phát tín hiệu gì. */
   cancelPreview: () => void;
   acceptCall: () => void;
   rejectCall: () => void;
   cancelCall: () => void;
-  /** Ends a CHAT call for both parties, or — for an open-room SESSION call — leaves the
-   * room without ending it for the other party (see call:leave_room). */
+  /** Kết thúc cuộc gọi CHAT cho cả hai bên, hoặc — với cuộc gọi phòng mở SESSION — chỉ rời
+   * phòng mà không kết thúc với bên kia (xem call:leave_room). */
   endCall: () => void;
   toggleMute: () => void;
   toggleVideo: () => void;
@@ -181,6 +181,12 @@ export function useCall() {
 }
 
 // ── Provider ───────────────────────────────────────────────────
+/**
+ * Máy trạng thái cuộc gọi thoại/video (WebRTC + tín hiệu qua socket chat-service). Hai loại:
+ * CHAT (gọi 1-1 trong hội thoại, có đổ chuông) và SESSION (phòng mở của buổi tập, vào/ra
+ * nhiều lần). Chỉ lắng nghe socket khi đã đăng nhập; mọi sự kiện đều kiểm tra callSessionId
+ * để bỏ qua tín hiệu của cuộc gọi mà phía này không còn tham gia.
+ */
 export function CallProvider({ children }: { children: ReactNode }) {
   const { isAuthenticated } = useApp();
   const [state, dispatch] = useReducer(callReducer, initialState);
@@ -190,14 +196,14 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const durationRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const iceServersRef = useRef<RTCIceServer[]>([]);
   const isCallerRef = useRef(false);
-  // Open-room sessions: what startSessionPreview acquired media for, waiting on a click on
-  // the preview screen (confirmJoinFromPreview) to actually signal anything.
+  // Phòng mở (SESSION): phiên mà startSessionPreview đã lấy media cho, đang chờ một cú bấm trên
+  // màn xem trước (confirmJoinFromPreview) rồi mới phát tín hiệu thật.
   const pendingJoinRef = useRef<PendingSessionJoin | null>(null);
-  // ND-08: a CHAT call this side started and gave up on before the server's call:initiated (the id) came
-  // back. cancelCall had no id to send, so the call stayed ringing on the server; each entry is answered
-  // with a cancel as soon as that id shows up.
+  // ND-08: cuộc gọi CHAT mà phía này đã bắt đầu rồi bỏ trước khi call:initiated (chứa id) của server
+  // quay về. cancelCall khi đó chưa có id để gửi nên cuộc gọi vẫn đổ chuông trên server; mỗi phần tử
+  // sẽ được đáp bằng một lệnh cancel ngay khi id xuất hiện.
   const orphanedOutgoingRef = useRef<number[]>([]);
-  // Watchdog for "Đang gọi..." that the server never confirmed (see initiateCall).
+  // Đồng hồ canh cho trạng thái "Đang gọi..." mà server không bao giờ xác nhận (xem initiateCall).
   const initiateWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clearInitiateWatchdog = useCallback(() => {
     if (initiateWatchdogRef.current) {
@@ -233,7 +239,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
           () => dispatch({ type: "TICK_DURATION" }),
           1000,
         );
-        // Media really flows now — the server starts the call's duration from the first report.
+        // Media thật sự đã chạy — server bắt đầu tính thời lượng cuộc gọi từ báo cáo đầu tiên này.
         const connectedId = stateRef.current.callInfo?.callSessionId;
         if (connectedId && chatWsEnabled) {
           getSocket().emit("call:connected", { callSessionId: connectedId });
@@ -243,8 +249,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
         if (s.callInfo?.callSessionId && chatWsEnabled) {
           const socket = getSocket();
           if (s.callInfo.origin === "SESSION") {
-            // A technical hiccup, not a real end — leave the room instead of ending it for
-            // the other party; they simply keep waiting while this side can rejoin.
+            // Chỉ là trục trặc kỹ thuật, không phải kết thúc thật — rời phòng thay vì kết thúc với
+            // bên kia; họ cứ chờ tiếp trong khi phía này có thể vào lại.
             socket.emit("call:leave_room", {
               callSessionId: s.callInfo.callSessionId,
             });
@@ -281,7 +287,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     dispatch({ type: "SET_IDLE" });
   }, [clearInitiateWatchdog]);
 
-  // ── Socket listeners (registered once) ─────────────────────
+  // ── Socket listeners (đăng ký một lần) ─────────────────────
   useEffect(() => {
     if (!isAuthenticated || !chatWsEnabled) return;
 
@@ -307,8 +313,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
 
     const onInitiated = (data: any) => {
       clearInitiateWatchdog();
-      // The user already hung up on this call before its id arrived: end it on the server now, otherwise it
-      // keeps ringing the other person and keeps this account "busy" until the 30 s ring timeout.
+      // Người dùng đã cúp cuộc gọi này trước khi id của nó về: kết thúc nó trên server ngay, nếu không nó
+      // vẫn đổ chuông bên kia và giữ tài khoản này ở trạng thái "bận" tới khi hết 30 s đổ chuông.
       const stillOrphaned = orphanedOutgoingRef.current.filter((at) => Date.now() - at < 40_000);
       orphanedOutgoingRef.current = stillOrphaned;
       if (stillOrphaned.length > 0 && data?.callSessionId) {
@@ -319,29 +325,28 @@ export function CallProvider({ children }: { children: ReactNode }) {
       iceServersRef.current = data.iceServers || [];
       isCallerRef.current = data.isCaller ?? true;
       dispatch({ type: "UPDATE_CALL_SESSION_ID", payload: data.callSessionId });
-      // A brand new SESSION room: this is the first (and so far only) person in it — show
-      // the "waiting for the other party" screen instead of a CHAT-style ringing UI.
+      // Phòng SESSION mới tinh: đây là người đầu tiên (và hiện giờ duy nhất) trong phòng — hiện
+      // màn "đang chờ bên kia" thay vì giao diện đổ chuông kiểu CHAT.
       if (stateRef.current.callInfo?.origin === "SESSION") {
         dispatch({ type: "SET_WAITING" });
       }
     };
 
-    // A stray event for a call this side is no longer part of (explicitly left, or never
-    // joined at all) must be ignored outright. Without this, ANY call:offer/peer_rejoined
-    // arriving on this socket — which stays connected long after the user backs out of the
-    // call UI, since leaving a SESSION room never disconnects the socket itself — would
-    // silently pull them straight back into "Connecting..." the instant the OTHER party
-    // (re)joins, even though THIS side never asked to rejoin anything. doCleanup() resets
-    // callInfo to null on every real exit (leave, hang up, error), so comparing against the
-    // CURRENTLY-tracked callSessionId is exactly "am I still meant to be part of this call
-    // right now" — a stale/unrelated event for any other id (or none at all) is a no-op.
+    // Sự kiện lạc của một cuộc gọi mà phía này không còn tham gia (đã rời, hoặc chưa từng vào)
+    // phải bị bỏ qua hoàn toàn. Thiếu bước này, BẤT KỲ call:offer/peer_rejoined nào tới socket
+    // — socket vẫn kết nối rất lâu sau khi người dùng thoát giao diện cuộc gọi, vì rời phòng
+    // SESSION không ngắt chính socket — sẽ âm thầm kéo họ quay lại "Connecting..." ngay khi
+    // bên KIA vào (lại), dù phía NÀY chưa hề yêu cầu vào lại. doCleanup() đặt callInfo về null
+    // ở mọi lần thoát thật (rời, cúp, lỗi), nên so với callSessionId ĐANG theo dõi chính là
+    // "giờ tôi có còn thuộc cuộc gọi này không" — sự kiện cũ/không liên quan (id khác hoặc
+    // không có id) thì không làm gì.
     const isRelevantCall = (callSessionId: string) =>
       stateRef.current.callInfo?.callSessionId === callSessionId;
 
-    // Whoever is this row's caller (re)sends an offer whenever the callee (re)joins — first
-    // ever handshake (CHAT accept, or a SESSION room's second arrival) and every SESSION
-    // reconnect afterward all funnel through here, since call:offer may only ever come from
-    // the DB's callerId, never the other way, even mid-row.
+    // Bên là caller của bản ghi (gửi lại) offer mỗi khi callee vào (lại) — lần bắt tay đầu tiên
+    // (CHAT được chấp nhận, hoặc người thứ hai vào phòng SESSION) và mọi lần nối lại SESSION sau
+    // đó đều đi qua đây, vì call:offer chỉ được phép đến từ callerId trong DB, không bao giờ
+    // theo chiều ngược lại, kể cả giữa chừng.
     const sendFreshOffer = async (callSessionId: string) => {
       dispatch({ type: "SET_CONNECTING" });
       try {
@@ -355,9 +360,9 @@ export function CallProvider({ children }: { children: ReactNode }) {
       }
     };
 
-    // A local WebRTC failure must not end a SESSION room for the other party — only a CHAT
-    // call actually ends here; a SESSION call just leaves (see call:leave_room) so this side
-    // can retry joining without cutting the other party off.
+    // Lỗi WebRTC cục bộ không được kết thúc phòng SESSION với bên kia — chỉ cuộc gọi CHAT mới thật
+    // sự kết thúc ở đây; cuộc gọi SESSION chỉ rời phòng (xem call:leave_room) để phía này có thể
+    // thử vào lại mà không cắt bên kia.
     const giveUp = (callSessionId: string, reason: string) => {
       const isSession = stateRef.current.callInfo?.origin === "SESSION";
       socket.emit(isSession ? "call:leave_room" : "call:end", {
@@ -367,16 +372,16 @@ export function CallProvider({ children }: { children: ReactNode }) {
       doCleanup();
     };
 
-    // Caller receives accepted (CHAT only — a SESSION room's equivalent is
-    // call:existing/call:peer_rejoined below) → create PeerConnection + offer.
+    // Caller nhận "accepted" (chỉ CHAT — phòng SESSION có tương đương là
+    // call:existing/call:peer_rejoined bên dưới) → tạo PeerConnection + offer.
     const onAccepted = async (data: any) => {
       if (!isCallerRef.current || !isRelevantCall(data.callSessionId)) return;
       iceServersRef.current = data.iceServers || iceServersRef.current;
       await sendFreshOffer(data.callSessionId);
     };
 
-    // Whoever is this row's callee receives an offer whenever the caller (re)sends one —
-    // create PeerConnection + answer. Receiving one at all means the peer is right here now.
+    // Bên là callee của bản ghi nhận offer mỗi khi caller (gửi lại) — tạo PeerConnection + answer.
+    // Nhận được offer nghĩa là bên kia đang có mặt ngay lúc này.
     const onOffer = async (data: any) => {
       if (isCallerRef.current || !isRelevantCall(data.callSessionId)) return;
       dispatch({ type: "SET_PEER_PRESENT", payload: true });
@@ -429,10 +434,9 @@ export function CallProvider({ children }: { children: ReactNode }) {
       doCleanup();
     };
 
-    // A room for this coaching session already exists — either the very first time the
-    // second party arrives, or a rejoin after this same person left/disconnected earlier.
-    // Terminal statuses mean the row is retired (e.g. the sweep or a manual action already
-    // ended it) — nothing to join, treat it like any other failure.
+    // Phòng cho buổi tập này đã tồn tại — hoặc là lần đầu bên thứ hai tới, hoặc là vào lại sau khi
+    // chính người này đã rời/mất kết nối. Các trạng thái kết thúc nghĩa là bản ghi đã đóng (vd. job
+    // dọn dẹp hoặc thao tác thủ công đã kết thúc nó) — không có gì để vào, xử lý như mọi lỗi khác.
     const onExisting = async (data: ExistingCallData) => {
       const { callSessionId, status, iceServers, isCaller } = data;
       if (["ENDED", "REJECTED", "CANCELLED", "MISSED", "FAILED"].includes(status)) {
@@ -445,46 +449,42 @@ export function CallProvider({ children }: { children: ReactNode }) {
       dispatch({ type: "UPDATE_CALL_SESSION_ID", payload: callSessionId });
       dispatch({ type: "SET_PEER_PRESENT", payload: true });
       if (isCaller) {
-        // We are this row's caller, (re)joining — only the caller may ever offer, so it's
-        // on us to (re)negotiate immediately rather than wait for anything from the server.
+        // Ta là caller của bản ghi, đang vào (lại) — chỉ caller mới được gửi offer, nên phải tự
+        // thương lượng lại ngay chứ không đợi server báo gì.
         await sendFreshOffer(callSessionId);
       } else {
-        // We are the callee — the server has separately nudged the caller
-        // (call:peer_rejoined) to send us a fresh offer; just wait for call:offer.
+        // Ta là callee — server đã báo riêng cho caller (call:peer_rejoined) gửi offer mới cho ta;
+        // chỉ cần chờ call:offer.
         dispatch({ type: "SET_CONNECTING" });
       }
     };
 
-    // Open-room sessions only: sent to whoever is this row's caller when the callee
-    // (re)joins — the caller cannot otherwise learn this happened. Critically also gated on
-    // isRelevantCall: leaving a SESSION room never disconnects the socket (see
-    // call:leave_room), so a caller who has themselves already left — and is now sitting
-    // idle — is STILL registered in this row's caller slot and would otherwise be silently
-    // pulled back into "Connecting..." the instant the other party rejoins, despite never
-    // asking to rejoin anything themselves.
+    // Chỉ phòng mở (SESSION): gửi cho caller của bản ghi khi callee vào (lại) — caller không có cách
+    // nào khác để biết chuyện này. Quan trọng: cũng phải qua isRelevantCall, vì rời phòng SESSION
+    // không ngắt socket (xem call:leave_room), nên caller đã tự rời — và đang rảnh — VẪN còn đăng ký ở
+    // slot caller của bản ghi, nếu không sẽ bị âm thầm kéo lại "Connecting..." ngay khi bên kia vào
+    // lại, dù chính họ chưa hề yêu cầu vào lại.
     const onPeerRejoined = async (data: any) => {
       if (!isCallerRef.current || !isRelevantCall(data.callSessionId)) return;
       dispatch({ type: "SET_PEER_PRESENT", payload: true });
       await sendFreshOffer(data.callSessionId);
     };
 
-    // Open-room sessions only: the other party explicitly left (or their connection failed
-    // locally) — the room itself stays open on our side. Proactively closing OUR OWN peer
-    // connection here (not the whole call — local media keeps running) matters, not just
-    // tidiness: left alone, this side's RTCPeerConnection would eventually notice the far
-    // end is gone and fire connectionState "failed" on its own a few seconds later, which
-    // handleConnectionStateChange would misread as THIS side's connection having broken and
-    // wrongly leave/end the call on the side that never actually left.
+    // Chỉ phòng mở (SESSION): bên kia chủ động rời (hoặc kết nối của họ lỗi cục bộ) — phòng vẫn mở ở
+    // phía ta. Chủ động đóng peer connection CỦA TA ở đây (không phải cả cuộc gọi — media cục bộ vẫn
+    // chạy) quan trọng chứ không chỉ cho gọn: nếu để yên, RTCPeerConnection của phía này sẽ tự nhận
+    // ra đầu bên kia đã mất và bắn connectionState "failed" sau vài giây, mà
+    // handleConnectionStateChange sẽ hiểu nhầm là kết nối của CHÍNH phía này hỏng và rời/kết thúc
+    // cuộc gọi sai ở phía chưa hề rời.
     const onPeerLeftRoom = (data: { callSessionId: string }) => {
       if (!isRelevantCall(data.callSessionId)) return;
       webrtcRef.current.closePeerConnection();
       dispatch({ type: "SET_PEER_PRESENT", payload: false });
     };
 
-    // CHAT and SESSION both: a network drop, distinct from a voluntary leave. Only closes
-    // the peer connection for SESSION calls (same reasoning as onPeerLeftRoom above) — a
-    // CHAT call's 30s grace-timer already ends it server-side regardless, so leaving CHAT's
-    // existing behavior here untouched.
+    // Cả CHAT lẫn SESSION: mất mạng, khác với việc chủ động rời. Chỉ đóng peer connection với cuộc gọi
+    // SESSION (cùng lý do với onPeerLeftRoom ở trên) — bộ đếm ân hạn 30s của cuộc gọi CHAT đã tự kết
+    // thúc nó phía server rồi, nên giữ nguyên hành vi cũ của CHAT.
     const onPeerDisconnected = (data: { callSessionId: string }) => {
       if (!isRelevantCall(data.callSessionId)) return;
       if (stateRef.current.callInfo?.origin === "SESSION") {
@@ -507,7 +507,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
 
     const onError = (data: CallErrorData) => {
       clearInitiateWatchdog();
-      // The server answered the abandoned call:initiate with a refusal, so there is nothing left to cancel.
+      // Server đã từ chối call:initiate bị bỏ dở, nên không còn gì để huỷ.
       orphanedOutgoingRef.current = [];
       const isTokenError =
         data.message?.includes("token") || data.message?.includes("join");
@@ -539,8 +539,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
     socket.on("call:media_toggled", onMediaToggled);
     socket.on("call:error", onError);
 
-    // A call that rang while this socket was down (or before its listeners existed) is still "ringing" on
-    // the server for 30 s; ask for it on every (re)connect, and once now if the socket is already up.
+    // Cuộc gọi đổ chuông lúc socket này đang mất (hoặc trước khi listener tồn tại) vẫn "đang đổ chuông"
+    // trên server trong 30 s; hỏi lại ở mọi lần (re)connect, và một lần ngay bây giờ nếu socket đã sẵn sàng.
     const onConnect = () => socket.emit("call:sync");
     socket.on("connect", onConnect);
     if (socket.connected) onConnect();
@@ -569,7 +569,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     };
   }, [isAuthenticated, chatWsEnabled, doCleanup, clearInitiateWatchdog]);
 
-  // ── Actions (acquire media in click context, THEN signal) ──
+  // ── Actions (lấy media trong ngữ cảnh cú bấm, RỒI mới phát tín hiệu) ──
 
   const initiateCall = useCallback(
     async (calleeId: string, callType: CallType, conversationId: string, peerName?: string) => {
@@ -584,8 +584,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
         toast.error("Trình duyệt không hỗ trợ micro/camera hoặc cần chạy trên HTTPS/localhost");
         return;
       }
-      // ND-08: an emit on a socket that is not connected is only queued. The caller used to see "Đang gọi..."
-      // for the whole ring time while the callee was never asked. Say so up front and reconnect instead.
+      // ND-08: emit trên socket chưa kết nối chỉ bị xếp hàng chờ. Người gọi từng thấy "Đang gọi..." suốt thời
+      // gian đổ chuông trong khi callee chưa hề được hỏi. Báo ngay từ đầu và nối lại thay vì để vậy.
       const readySocket = connectSocket();
       if (!readySocket.connected) {
         toast.error("Chưa kết nối được máy chủ cuộc gọi. Vui lòng thử lại sau vài giây.");
@@ -624,8 +624,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
         origin: "CHAT",
       });
 
-      // The server confirms with call:initiated (or refuses with call:error) within moments. No answer in
-      // 10 s means the request never got through: stop pretending to ring, and cancel it if it turns up late.
+      // Server xác nhận bằng call:initiated (hoặc từ chối bằng call:error) trong chốc lát. Không có trả lời
+      // sau 10 s nghĩa là yêu cầu chưa hề tới nơi: ngừng giả vờ đang đổ chuông, và huỷ nó nếu nó tới muộn.
       clearInitiateWatchdog();
       initiateWatchdogRef.current = setTimeout(() => {
         initiateWatchdogRef.current = null;
@@ -640,10 +640,9 @@ export function CallProvider({ children }: { children: ReactNode }) {
     [chatWsEnabled, showRealtimeDisabled, clearInitiateWatchdog, doCleanup],
   );
 
-  // Open-room sessions: acquire media for a live self-view and show the mic/cam preview
-  // screen — like Meet/Teams, nothing is signaled to the other party yet, and the user can
-  // still toggle their own mic/cam off before ever entering (toggleMute/toggleVideo already
-  // work on the acquired tracks, no separate mechanism needed).
+  // Phòng mở (SESSION): lấy media để tự xem hình mình và hiện màn xem trước mic/cam — giống
+  // Meet/Teams, chưa báo gì cho bên kia, và người dùng vẫn có thể tắt mic/cam của mình trước khi
+  // vào (toggleMute/toggleVideo đã chạy được trên các track đã lấy, không cần cơ chế riêng).
   const startSessionPreview = useCallback(
     async (session: PendingSessionJoin): Promise<void> => {
       if (stateRef.current.uiState !== "idle") return;
@@ -685,16 +684,15 @@ export function CallProvider({ children }: { children: ReactNode }) {
     [chatWsEnabled, showRealtimeDisabled],
   );
 
-  // The actual "enter the room" step — media was already acquired for the preview, so this
-  // is signaling only. call:initiated (brand new room) or call:existing (someone's already
-  // there) both take it from here.
+  // Bước "vào phòng" thật sự — media đã lấy từ lúc xem trước nên chỉ còn phát tín hiệu.
+  // call:initiated (phòng mới) hoặc call:existing (đã có người) sẽ đưa tiếp từ đây.
   const confirmJoinFromPreview = useCallback(() => {
     const s = stateRef.current;
     const pending = pendingJoinRef.current;
     if (s.uiState !== "preview" || !s.callInfo || !pending) return;
 
     const socket = connectSocket();
-    isCallerRef.current = true; // corrected from call:existing's own isCaller if this room already had someone in it
+    isCallerRef.current = true; // sẽ được sửa theo isCaller của call:existing nếu phòng đã có người
     dispatch({ type: "SET_WAITING" });
     socket.emit("call:initiate", {
       calleeId: s.callInfo.calleeId,
@@ -705,7 +703,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  // Back out of the preview screen — nothing was ever signaled, so this is just local cleanup.
+  // Thoát màn xem trước — chưa phát tín hiệu gì nên chỉ cần dọn cục bộ.
   const cancelPreview = useCallback(() => {
     pendingJoinRef.current = null;
     doCleanup();
@@ -714,8 +712,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const acceptCall = useCallback(async () => {
     const s = stateRef.current;
     if (!s.callInfo?.callSessionId) return;
-    // A second tap while the first is still acquiring media (or already sent call:accept) must not run the setup
-    // again: a second call:accept loses the server's first-accept-wins race against ourselves.
+    // Cú bấm thứ hai khi cú đầu còn đang lấy media (hoặc đã gửi call:accept) không được chạy lại phần thiết lập:
+    // call:accept thứ hai sẽ thua chính ta trong cuộc đua "accept đầu tiên thắng" của server.
     if (acceptInFlightForRef.current === s.callInfo.callSessionId) return;
     acceptInFlightForRef.current = s.callInfo.callSessionId;
     if (!chatWsEnabled) {
@@ -737,7 +735,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
       console.error("getUserMedia failed:", err?.name, err?.message, err);
       toast.error("Không truy cập được micro/camera. Vui lòng kiểm tra quyền của trình duyệt.");
 
-      // Reject the call since we can't take it
+      // Từ chối cuộc gọi vì ta không nhận được (không lấy được micro/camera)
       const socket = connectSocket();
       socket.emit("call:reject", { callSessionId: s.callInfo.callSessionId });
       doCleanup();
@@ -772,16 +770,15 @@ export function CallProvider({ children }: { children: ReactNode }) {
       const socket = connectSocket();
       socket.emit("call:cancel", { callSessionId: s.callInfo.callSessionId });
     } else if (s.uiState === "outgoing" && s.callInfo?.origin === "CHAT") {
-      // Hung up before the server said which call this is: cancel it the moment call:initiated names it.
+      // Cúp trước khi server cho biết đây là cuộc gọi nào: huỷ nó ngay khi call:initiated nêu tên id.
       orphanedOutgoingRef.current = [...orphanedOutgoingRef.current, Date.now()];
     }
     doCleanup();
   }, [chatWsEnabled, doCleanup]);
 
-  // Ends a CHAT call for both parties. For an open-room SESSION call, "ending" isn't a thing
-  // either side can do to the other — this only ever LEAVES the room (see call:leave_room's
-  // own doc comment): the other party is simply notified and keeps waiting, and the room
-  // itself only ever closes on its own schedule, via user-service's room-close sweep.
+  // Kết thúc cuộc gọi CHAT cho cả hai bên. Với phòng mở SESSION, "kết thúc" không phải việc bên nào
+  // làm với bên kia được — hàm này chỉ RỜI phòng (xem doc comment của call:leave_room): bên kia chỉ
+  // được báo và tiếp tục chờ, còn phòng tự đóng theo lịch riêng của nó, qua job dọn phòng của user-service.
   const endCall = useCallback(() => {
     const s = stateRef.current;
     if (!s.callInfo?.callSessionId) return;

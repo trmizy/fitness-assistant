@@ -5,17 +5,12 @@ import { assertAdmin, assertNotParty, assertRealAdmin, lockCase, mutate, notifyM
 import { appealWindow, canTransition, type CaseStatus } from './rules';
 
 /**
- * A1 (Ngài approved) - the APPEAL of a gym case. Rules, all enforced here and by the database:
- *   who      the MEMBER who filed the complaint, ONCE per case (UNIQUE case_id). The Gym never appeals; during an appeal it can only add evidence / an explanation
- *            (C10). Nobody else can file.
- *   when     only a CONCLUDED case (DECISION_APPROVED + BUSINESS_DONE), within 14 days of the VALID conclusion notice (a notice user-service accepted). If no valid
- *            notice was ever recorded the window has not started.
- *   how      the case re-opens as APPEAL_REVIEW with no investigator. An INDEPENDENT reviewer is then assigned: a real active admin who is not the member, not linked
- *            to the gym / brand, and has played NO role earlier in this case (investigator, assessor, finding author, proposer, approver, executor, opener).
- *   result   the reviewer works in the normal steps; the new finding references the old one (supersedes_id, set by recordFinding); a new proposal needs a different
- *            approver (four eyes). Money moves ONLY through the existing execute -> refundByAdmin path, whose own guard needs an ACTIVE membership, so an appeal can
- *            never refund twice and never reverses a refund that already happened (no automatic reversal exists; that stays a human matter).
- *   never    automatic: filing, assigning, deciding and executing are each an explicit call.
+ * A1 (chủ dự án duyệt) — KHÁNG NGHỊ của một case gym. Các quy tắc, đều được ép ở đây và bởi database:
+ *   ai       HỘI VIÊN đã gửi khiếu nại, MỘT LẦN cho mỗi case (UNIQUE case_id). Gym không bao giờ kháng nghị; trong lúc kháng nghị nó chỉ thêm được bằng chứng / giải trình (C10). Không ai khác nộp được.
+ *   khi nào  chỉ case ĐÃ KẾT LUẬN (DECISION_APPROVED + BUSINESS_DONE), trong 14 ngày kể từ thông báo kết luận HỢP LỆ (thông báo user-service đã nhận). Chưa từng ghi thông báo hợp lệ thì cửa sổ chưa bắt đầu.
+ *   cách nào case mở lại thành APPEAL_REVIEW không có người điều tra. Sau đó một người xét ĐỘC LẬP được gán: admin thật đang hoạt động, không phải hội viên, không liên quan tới gym / brand, và chưa từng có vai trò nào trước đó trong case này (người điều tra, đánh giá, tác giả finding, người đề xuất, người duyệt, người thực thi, người mở).
+ *   kết quả  người xét làm việc ở các bước thường; finding mới tham chiếu finding cũ (supersedes_id, do recordFinding đặt); đề xuất mới cần người duyệt khác (bốn mắt). Tiền CHỈ chuyển qua đường execute -> refundByAdmin có sẵn, mà guard của nó cần membership ACTIVE, nên kháng nghị không bao giờ hoàn hai lần và không bao giờ đảo ngược khoản hoàn đã xảy ra (không có đảo ngược tự động; việc đó vẫn là của con người).
+ *   không bao giờ tự động: nộp, gán, quyết định và thực thi đều là lời gọi tường minh.
  */
 export const appealService = {
   async fileAppeal(actor: Actor, caseId: string, b: { reason: string }, idempotencyKey?: string) {
@@ -39,7 +34,8 @@ export const appealService = {
         if (!win.open) throw caseError(409, 'APPEAL_WINDOW_CLOSED', 'Đã quá 14 ngày kể từ khi bạn nhận thông báo kết luận nên không kháng nghị được nữa', { noticeAt: notice!.createdAt, closedAt: win.closesAt });
         const finding = await ctx.tx.gymCaseFinding.findFirst({ where: { caseId: c.id }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { id: true } });
         if (!finding) throw caseError(409, 'FINDING_REQUIRED', 'Hồ sơ chưa có kết luận để kháng nghị');
-        // B1: the payout sweep decides "hold or release" under this same row lock, so the re-opening cannot slip between its check and its release.
+        // B1: sweep chi trả quyết định "giữ hay giải phóng" dưới cùng khóa dòng này, nên việc mở lại không thể lọt vào
+        // giữa lần kiểm và lần giải phóng của nó.
         if (c.membershipId) await ctx.tx.$queryRaw`SELECT id FROM gym_membership_contracts WHERE id = ${c.membershipId} FOR UPDATE`;
         if (!canTransition(c.status as CaseStatus, 'APPEAL_REVIEW')) throw caseError(409, 'CASE_STATE_NOT_ALLOWED', 'Trạng thái hiện tại của hồ sơ không cho phép thao tác này');
         const appeal = await ctx.tx.gymCaseAppeal.create({ data: { caseId: c.id, filedBy: actor.id, reason: b.reason, noticeAt: notice?.createdAt ?? null, reviewedFindingId: finding.id } });
@@ -64,7 +60,7 @@ export const appealService = {
     return r;
   },
 
-  /** The ids of everyone who played a role earlier in this case: none of them may review its appeal. */
+  /** Id của mọi người từng có vai trò trước đó trong case này: không ai trong số họ được xét kháng nghị của nó. */
   async priorParticipants(caseId: string): Promise<Set<string>> {
     const ids = new Set<string>();
     const c = await prisma.gymComplaintCase.findUnique({ where: { id: caseId }, select: { createdBy: true, investigatorId: true } });
@@ -116,8 +112,10 @@ export const appealService = {
         });
         if (moved.count !== 1) throw caseError(409, 'CASE_VERSION_CONFLICT', 'Hồ sơ vừa được cập nhật bởi người khác. Vui lòng tải lại rồi thử lại');
         ctx.transitions.push({ from: 'APPEAL_REVIEW', to: 'ASSESSING', note: 'giao người xem xét kháng nghị độc lập' });
-        // N15A-06: after an executed refund the membership changed by the refund itself (CANCELLED, ended, payout released). Re-collect the system evidence NOW so the reviewer's proposal
-        // snapshot already contains it (no EVIDENCE_CHANGED loop at approval) and keep the earlier assessments unless something changed BEYOND the refund's own effect.
+        // N15A-06: sau khoản hoàn đã thực thi, membership đã đổi bởi chính khoản hoàn (CANCELLED, đã kết thúc, chi trả
+        // đã giải phóng). Thu thập lại bằng chứng hệ thống NGAY BÂY GIỜ để snapshot đề xuất của người xét đã chứa nó
+        // (không có vòng EVIDENCE_CHANGED lúc duyệt) và giữ các đánh giá trước trừ khi có gì đổi NGOÀI tác động của
+        // chính khoản hoàn.
         let recollect: { changed: string[]; material: boolean } | undefined;
         if (await priorRefundFacts(ctx.tx, c.id)) {
           const r = await recollectSystemEvidence(ctx.tx, c);

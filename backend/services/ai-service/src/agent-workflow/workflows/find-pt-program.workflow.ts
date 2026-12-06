@@ -3,33 +3,12 @@ import { parseBudgetVnd, parseExperienceLevel, parseGoal, parseMinutes, parseTra
 import { normalizeAgentText, parseConstraintPhrase, parsePlacePhrase } from "../../services/fitness-agent-intent";
 
 /**
- * FIND_PT / FIND_TRAINING_PROGRAM — realized as the existing "PT"/"PROGRAM"
- * intents (fitness-agent.service.ts::tryTurn's shared PT/PROGRAM branch).
- * Required slots mirror that branch's own existing check exactly:
- * `!preferences.goal || !preferences.days?.length || (kind==="PT" &&
- * !preferences.budgetVnd)` — this is not a new requirement, just a real
- * multi-turn resolution of an existing one-shot dead-end message ("Để tìm
- * lựa chọn phù hợp, hãy cho biết mục tiêu, các ngày bạn tập được...").
+ * FIND_PT / FIND_TRAINING_PROGRAM: được hiện thực bằng các intent "PT"/"PROGRAM" có sẵn (nhánh PT/PROGRAM dùng chung của fitness-agent.service.ts::tryTurn). Các slot bắt buộc phản chiếu đúng phép kiểm có sẵn của nhánh đó: `!preferences.goal || !preferences.days?.length || (kind==="PT" && !preferences.budgetVnd)`: không phải yêu cầu mới, chỉ là việc resolve nhiều lượt thật cho một thông báo ngõ cụt một lần có sẵn
+ * ("Để tìm lựa chọn phù hợp, hãy cho biết mục tiêu, các ngày bạn tập được...").
  *
- * `days`/`sessionMinutes`/`budgetVnd` all stay WORKFLOW_ONLY (this pass's own
- * scoped decision — see roadmap.workflow.ts's comment on the same day-
- * numbering-convention risk for `preferredTrainingDays`, and
- * `sessionDurationMinutes`/`ptBudgetVnd` simply have no route in
- * user-service's real profileSchema that exposes them as user-writable via
- * PUT /profile/me — docs/conversational-ai-coach-workflow-audit.md §5).
- * WORKFLOW_ONLY does not mean "never read from context" though — a real
- * bug caught by this module's own existing regression suite
- * (fitness-agent-goal-intent-loop.test.ts): `budgetVnd` DOES have a real
- * UserProfile-backed field (`ptBudgetVnd`) and IS returned by
- * `/profile/agent/context` as `budgetVnd` — a `readFromContext` that always
- * returns `undefined` regardless made the workflow re-ask for budget even
- * when the user already had one on file, and broke the existing
- * single-turn "tìm pt cho tôi" test (which expects one immediate real
- * recommendation whenever preferences are already fully known). Every
- * WORKFLOW_ONLY slot here still reads its real, already-known value from
- * EnterpriseContext exactly like a PROFILE_FACT slot would — WORKFLOW_ONLY
- * only governs whether a NEWLY-typed value gets written back, never
- * whether an already-known one is honored.
+ * `days`/`sessionMinutes`/`budgetVnd` đều giữ WORKFLOW_ONLY (quyết định phạm vi của chính đợt này: xem comment của roadmap.workflow.ts về cùng rủi ro quy ước đánh số ngày của `preferredTrainingDays`, và `sessionDurationMinutes`/`ptBudgetVnd` đơn giản không có route nào trong profileSchema thật của user-service mở chúng là người dùng-ghi-được qua PUT /profile/me: docs/conversational-ai-coach-workflow-audit.md §5).
+ * WORKFLOW_ONLY thì không có nghĩa là "không bao giờ đọc từ ngữ cảnh": lỗi thật bắt được bởi bộ regression sẵn có của chính module này (fitness-agent-goal-intent-loop.test.ts): `budgetVnd` CÓ trường nền UserProfile thật (`ptBudgetVnd`) và ĐƯỢC `/profile/agent/context` trả là `budgetVnd`: một `readFromContext` luôn trả `undefined` làm workflow hỏi lại ngân sách dù người dùng đã có sẵn, và làm hỏng test một-lượt "tìm pt cho tôi" có sẵn
+ * (kỳ vọng một đề xuất thật ngay khi sở thích đã đủ). Mọi slot WORKFLOW_ONLY ở đây vẫn đọc giá trị thật, đã biết từ EnterpriseContext y như slot PROFILE_FACT: WORKFLOW_ONLY chỉ quyết định giá trị MỚI gõ có được ghi ngược lại không, không bao giờ quyết định giá trị đã biết có được tôn trọng không.
  */
 
 function profileArray(ctx: WorkflowContext, key: string): number[] | undefined {
@@ -48,7 +27,7 @@ const goalSlot: SlotDefinition<string> = {
   readFromContext: (ctx) => profileString(ctx, "goal"),
   parse: parseGoal,
   question: () => "Mục tiêu tập luyện của bạn là gì (giảm mỡ/tăng cơ/duy trì/hiệu suất)?",
-  // Shown to the user in the known/missing summary — was the raw enum ("MUSCLE_GAIN").
+  // Hiện cho người dùng trong bản tóm tắt đã-biết/thiếu: trước đây là enum thô ("MUSCLE_GAIN").
   format: (v) => ({ WEIGHT_LOSS: "Giảm mỡ", MUSCLE_GAIN: "Tăng cơ", MAINTENANCE: "Duy trì", ATHLETIC_PERFORMANCE: "Hiệu suất thể thao" }[v] ?? v),
 };
 const daysSlot: SlotDefinition<number[]> = {
@@ -66,54 +45,26 @@ const sessionMinutesSlot: SlotDefinition<number> = {
   },
   parse: parseMinutes, question: () => "Mỗi buổi bạn có khoảng bao nhiêu phút?", format: (v) => `${v} phút`,
 };
-// Codex Evaluation #1 §16/§40 — "Ngân sách không quan trọng"/"Không giới
-// hạn" was rejected as an unparseable number and re-asked identically,
-// which can feel like a trap. The follow-up task explicitly requires a
-// typed no-cap representation rather than the earlier decision to reject
-// with an explanation (that decision predates this requirement — see
-// docs/conversational-ai-coach-remediation-2.md §7).
+// Codex Evaluation #1 §16/§40: "Ngân sách không quan trọng"/"Không giới hạn" từng bị từ chối như một số không parse được và hỏi lại y hệt, có thể như một cái bẫy. Task theo dõi yêu cầu tường minh một biểu diễn "không giới hạn" có kiểu thay vì quyết định cũ là từ chối kèm giải thích (quyết định đó có trước yêu cầu này: xem docs/conversational-ai-coach-remediation-2.md §7).
 //
-// `NO_BUDGET_CAP` is a distinct string sentinel, never `0` (which
-// `!preferences.budgetVnd` would treat as "missing" and re-trigger the
-// exact re-ask this fixes) and never `Number.MAX_VALUE` (which would be
-// fake money silently smuggled into a numeric budget field downstream).
-// `resolveBudgetPreference()` (called from fitness-agent.service.ts, the
-// single place workflow-local slots become real `AgentPreferences`) is the
-// ONLY place this sentinel is ever interpreted — everywhere else
-// (findPTCandidates/scorePT) it must never appear at all: it becomes real
-// `undefined`, which agentic-fitness.service.ts's candidate search and
-// fitness-agent-scoring.ts's `scorePT` ALREADY treat as "no budget
-// constraint" today (`preferences.budgetVnd ? ... : 0` uniformly zeroes the
-// budget scoring term for every candidate, which does not change relative
-// ranking — see backend/shared/src/fitness-agent-scoring.ts:75). The one
-// piece of that existing behavior this DOES change is
-// fitness-agent.service.ts's own pre-search gate, which — before this fix —
-// hard-required a truthy `budgetVnd` for "PT" and would have rejected a
-// `NO_CAP` turn as "still missing"; `resolveBudgetPreference()` in that file
-// treats `NO_CAP` as satisfying the requirement. No PT search/scoring
-// business rule is reopened by this change.
+// `NO_BUDGET_CAP` là sentinel chuỗi riêng biệt, không bao giờ `0` (mà `!preferences.budgetVnd` coi là "thiếu" và kích hoạt đúng lần hỏi lại mà bản sửa này loại) và không bao giờ `Number.MAX_VALUE` (sẽ là tiền giả lặng lẽ lọt vào một trường ngân sách số ở phía sau). `resolveBudgetPreference()` (được gọi từ fitness-agent.service.ts, nơi duy nhất mà slot cục bộ của workflow trở thành `AgentPreferences` thật)
+// là nơi DUY NHẤT sentinel này được diễn giải: mọi nơi khác (findPTCandidates/scorePT) nó không bao giờ được xuất hiện: nó thành `undefined` thật, mà candidate search của agentic-fitness.service.ts và `scorePT` của fitness-agent-scoring.ts ĐÃ coi là "không ràng buộc ngân sách" ngày nay (`preferences.budgetVnd ? ... : 0` đưa số hạng điểm ngân sách về 0 đồng loạt cho mọi ứng viên, không đổi
+// xếp hạng tương đối: xem backend/shared/src/fitness-agent-scoring.ts:75). Một phần duy nhất của hành vi có sẵn mà việc này ĐỔI là cổng kiểm trước khi tìm của chính fitness-agent.service.ts, vốn trước bản sửa này đòi cứng `budgetVnd` truthy cho "PT" và sẽ từ chối một lượt `NO_CAP` là "vẫn thiếu"; `resolveBudgetPreference()` trong file đó coi `NO_CAP` là đã thoả yêu cầu. Không quy tắc nghiệp vụ tìm/chấm PT nào bị mở lại bởi thay đổi này.
 export const NO_BUDGET_CAP = "NO_CAP" as const;
 export type BudgetPreference = number | typeof NO_BUDGET_CAP;
 const NO_CAP_PHRASE_RE = /(khong quan trong|khong gioi han|khong can|tuy y|bao nhieu cung duoc|khong co gioi han|uu tien phu hop hon gia)/;
 
-/** Translates a resolved FIND_PT budget slot value (number | "NO_CAP") into
- * the real `AgentPreferences.budgetVnd` shape (number | undefined) — the
- * one and only boundary where the sentinel is allowed to exist and is
- * removed. Never returns 0 or Number.MAX_VALUE for "NO_CAP". */
+/**
+ * Chuyển giá trị slot ngân sách FIND_PT đã resolve (number | "NO_CAP") thành dạng `AgentPreferences.budgetVnd` thật (number | undefined): biên duy nhất mà sentinel được phép tồn tại và được gỡ. Không bao giờ trả 0 hay Number.MAX_VALUE cho "NO_CAP".
+ */
 export function resolveBudgetPreference(value: BudgetPreference | undefined): number | undefined {
   return value === NO_BUDGET_CAP || value === undefined ? undefined : value;
 }
 
 const budgetSlot: SlotDefinition<BudgetPreference> = {
   key: "budgetVnd", label: "ngân sách cho PT", source: "USER_PROFILE", persistence: "WORKFLOW_ONLY", required: true,
-  // Real field: UserProfile.ptBudgetVnd, surfaced as `budgetVnd` by
-  // /profile/agent/context (agentic-fitness.service.ts::context). Honoring
-  // an already-known value here does NOT persist it back (WORKFLOW_ONLY —
-  // no PUT /profile/me route exposes ptBudgetVnd as agent-writable), it
-  // only avoids re-asking for a preference Gymini already has on file. A
-  // profile-backed value is always a real positive number — the profile
-  // schema has no "no cap" representation, by design (§7's own instruction:
-  // "Do not persist this as a false profile numeric fact").
+  // Trường thật: UserProfile.ptBudgetVnd, được /profile/agent/context hiện thành `budgetVnd` (agentic-fitness.service.ts::context). Tôn trọng giá trị đã biết ở đây KHÔNG lưu ngược lại (WORKFLOW_ONLY: không route PUT /profile/me nào mở ptBudgetVnd là agent-ghi-được), nó chỉ tránh hỏi lại một sở thích mà Gymini đã có sẵn.
+  // Giá trị nền profile luôn là một số dương thật: schema profile không có biểu diễn "không giới hạn", có chủ đích (chỉ dẫn của §7: "đừng lưu cái này như một dữ kiện số giả của profile").
   readFromContext: (ctx) => {
     const v = (ctx.enterpriseContext.profile as Record<string, unknown>).budgetVnd;
     return typeof v === "number" && v > 0 ? v : undefined;
@@ -128,15 +79,8 @@ const budgetSlot: SlotDefinition<BudgetPreference> = {
   format: (v) => (v === NO_BUDGET_CAP ? "Không giới hạn" : new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" }).format(v)),
 };
 
-// Program search only (fitness-service agent-program.service.ts refuses without
-// UserProfile.experienceLevel — 422 "Provide goal, training days and experience level").
-// Without this slot a client with no level on file answered goal + days and then hit a
-// dead end (MOBILE_BACKEND_GAPS.md GAP-17). PROFILE_FACT, because fitness-service reads the
-// real profile, not AgentPreferences — a WORKFLOW_ONLY value would never reach it. The
-// write goes through the existing PROFILE_UPDATE_CONFIRMATION step like goal/age/height.
-// The context field is `experience` (agentic-fitness.service.ts::context); the
-// `experienceLevel` alias is added in fitness-agent-tools.ts::getUserFitnessContext so the
-// orchestrator's propose/confirm stale-check compares the same field it writes.
+// Chỉ cho tìm program (agent-program.service.ts của fitness-service từ chối khi thiếu UserProfile.experienceLevel: 422 "Provide goal, training days and experience level"). Thiếu slot này, một client chưa có trình độ trả lời mục tiêu + ngày rồi vào ngõ cụt (MOBILE_BACKEND_GAPS.md GAP-17). PROFILE_FACT, vì fitness-service đọc profile thật, không phải AgentPreferences: giá trị WORKFLOW_ONLY sẽ không bao giờ tới đó.
+// Lần ghi đi qua bước PROFILE_UPDATE_CONFIRMATION có sẵn như goal/age/height. Trường ngữ cảnh là `experience` (agentic-fitness.service.ts::context); alias `experienceLevel` được thêm ở fitness-agent-tools.ts::getUserFitnessContext để phép kiểm cũ propose/confirm của orchestrator so đúng trường mà nó ghi.
 const experienceSlot: SlotDefinition<"BEGINNER" | "INTERMEDIATE" | "ADVANCED"> = {
   key: "experienceLevel", label: "trình độ tập", source: "USER_PROFILE", persistence: "PROFILE_FACT",
   profileField: "experienceLevel", required: true,

@@ -1,3 +1,4 @@
+// Tên sự kiện và kiểu payload của Socket.IO ở gateway. Có tên "Legacy" giữ lại cho các bản client cũ.
 export type SocketUserRole = "ADMIN" | "CUSTOMER" | "PT";
 
 export type SocketUser = {

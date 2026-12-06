@@ -3,9 +3,9 @@ import { sessionService } from "../services/api";
 import { acceptedMovesOf } from "../utils/reschedule";
 
 /**
- * How many times each CONFIRMED session was already moved (max 2, server-enforced), read up front from its reschedule history -
- * the upcoming-sessions lists only carry the open proposal. Returns undefined for a session whose history has not loaded (yet),
- * so callers never claim the cap before they know. Invalidate ["session-reschedule-history"] after any reschedule action.
+ * Mỗi buổi CONFIRMED đã bị dời bao nhiêu lần (tối đa 2, do server cưỡng chế), đọc trước từ lịch sử dời lịch của nó -
+ * danh sách buổi sắp tới chỉ mang đề xuất đang mở. Trả undefined cho buổi chưa tải xong lịch sử, để nơi gọi
+ * không bao giờ khẳng định đã chạm giới hạn khi chưa biết. Phải invalidate ["session-reschedule-history"] sau mọi thao tác dời lịch.
  */
 export function useAcceptedMoves(sessions: ReadonlyArray<{ id: string; status: string }>): (sessionId: string) => number | undefined {
   const ids = sessions.filter((s) => s.status === "CONFIRMED").map((s) => s.id);

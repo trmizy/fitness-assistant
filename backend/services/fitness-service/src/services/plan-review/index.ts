@@ -5,14 +5,14 @@ import { createPlanReviewService, type PlanReviewDeps } from "./plan-review.serv
 import { prismaPlanReviewRepository } from "./plan-review.prisma-repository";
 
 /**
- * Mutable indirection point for tests (same convention as coachDeps): ESM namespace bindings are read-only, a plain object isn't.
- * `fetchActiveClientIds` is the STRICT roster read (throws on any failure) — never the swallow-to-false variant, so an
- * outage reads as "unavailable" (503), not as "contract ended" (which would wrongly revoke open requests).
+ * Điểm chèn có thể sửa cho test (cùng quy ước với coachDeps): binding namespace ESM là chỉ đọc, object thường thì không.
+ * `fetchActiveClientIds` là lần đọc roster STRICT (throw khi bất kỳ lỗi) — không bao giờ là biến thể nuốt lỗi thành false, để một
+ * sự cố được đọc là "không khả dụng" (503) chứ không phải "hợp đồng đã kết thúc" (sẽ thu hồi nhầm các request đang mở).
  */
 export const planReviewDeps: PlanReviewDeps = {
   repo: prismaPlanReviewRepository,
   async loadCurrentProgram(clientUserId) {
-    // Same selection rule as workoutService.getCurrentProgram, but only the prescription columns the snapshot needs.
+    // Cùng quy tắc chọn với workoutService.getCurrentProgram, nhưng chỉ lấy các cột đơn thuốc mà snapshot cần.
     return prisma.workoutProgram.findFirst({
       where: { userId: clientUserId, status: "ACTIVE", archivedAt: null },
       orderBy: { createdAt: "desc" },
@@ -63,13 +63,13 @@ export const planReviewDeps: PlanReviewDeps = {
     });
   },
   fetchActiveClientIds: (ptUserId) => fetchActiveClientIdsStrict(ptUserId),
-  // Persistent + real-time notification through user-service's /internal/notifications (PLAN_REVIEW_REQUESTED / PLAN_REVIEW_DECIDED).
-  // Strict (throws on failure => the outbox event stays pending and is retried) and idempotent on the event's dedupeKey.
+  // Thông báo lưu bền + thời gian thực qua /internal/notifications của user-service (PLAN_REVIEW_REQUESTED / PLAN_REVIEW_DECIDED).
+  // Strict (throw khi lỗi => sự kiện outbox còn pending và được thử lại) và idempotent theo dedupeKey của sự kiện.
   notify: (n) => deliverPlanReviewNotification(n),
   now: () => new Date(),
 };
 
-// The service reads `planReviewDeps` lazily on each call, so tests may replace its members after import.
+// Service đọc `planReviewDeps` lười ở mỗi lần gọi, nên test có thể thay các thành viên của nó sau khi import.
 export const planReviewService = createPlanReviewService({
   get repo() {
     return planReviewDeps.repo;

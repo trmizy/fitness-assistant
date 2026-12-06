@@ -5,68 +5,51 @@ import { ownPending, recordObligation } from './contract-ledger.service';
 import { withIdempotentLedgerOp } from './ledger-idempotency';
 
 /**
- * Money movements for gym memberships: the referral commission a PT earns for bringing in a
- * client, and settling a membership's pending money when it ends (naturally, by the client's
- * own cancellation, or by an admin's exceptional refund).
+ * Di chuyển tiền cho membership gym: hoa hồng giới thiệu mà PT nhận khi đưa client vào, và settle phần pending của một membership khi nó kết thúc (hết hạn tự
+ * nhiên, client tự huỷ, hoặc admin hoàn tiền ngoại lệ).
  *
- * A membership settles through the SAME `settleContractPayment` as a PT contract (money-flow
- * plan §2.2/B4b), with `ptRate: '0'` — the whole non-platform share lands in the gym's pending
- * bucket. Everything here either moves a slice of that gym pending sideways into a PT's
- * pending (referral) or drains what remains of a membership's pending buckets to their owners'
- * available buckets (release). Escrow never moves in any of it: nothing here is a real payout,
- * only a reallocation of cash the platform already holds — see contract-ledger.service.ts's
- * header comment for the same principle applied to PT contracts.
+ * Membership settle qua CHÍNH `settleContractPayment` như hợp đồng PT, với `ptRate: '0'`: toàn bộ phần không thuộc nền tảng nằm trong bucket pending của gym. Mọi
+ * thứ ở đây hoặc chuyển ngang một phần pending của gym sang pending của PT (giới thiệu), hoặc rút phần còn lại của các bucket pending của membership về bucket
+ * available của chủ của chúng (release). Escrow không bao giờ đổi: không có khoản chi thật nào ở đây, chỉ phân bổ lại số tiền mặt nền tảng đã giữ; xem comment
+ * đầu contract-ledger.service.ts cho cùng nguyên tắc áp dụng cho hợp đồng PT.
  *
- * F2 (money-flow plan feedback): "how much pending belongs to this membership" is never
- * recomputed from price. A gym's PENDING bucket is a POOL shared by every membership it has
- * sold, so `ops.balance(gymWallet, 'PENDING')` cannot be used directly — it would touch other
- * memberships' money. Every entry this file writes shares ONE transactionId per membership
- * (`membership.paymentTxnId`, reused across settlement/referral/clawback/release calls — the
- * same convention contract-payout.service.ts already uses for PT contracts by passing
- * `contract.paymentTransactionId` to every ledger call). `pendingRemainingForTxn` sums exactly
- * the ledger entries tagged with that one transactionId, so it reads what THIS membership
- * still has pending, correctly ignoring every other membership sharing the same gym wallet.
+ * "Pending nào thuộc membership này" không bao giờ tính lại từ giá. Bucket PENDING của gym là một HŨ dùng chung cho mọi membership nó đã bán, nên không dùng trực
+ * tiếp `ops.balance(gymWallet, 'PENDING')` được: sẽ đụng tiền của membership khác. Mọi dòng file này ghi dùng chung MỘT transactionId cho mỗi membership
+ * (`membership.paymentTxnId`, dùng lại qua các lời gọi settlement/referral/clawback/release, cùng quy ước mà contract-payout.service.ts đã dùng cho hợp đồng PT bằng cách
+ * truyền `contract.paymentTransactionId` cho mọi lời gọi sổ cái). `pendingRemainingForTxn` cộng đúng các dòng sổ cái gắn transactionId đó, nên đọc được phần pending CỦA
+ * membership này, bỏ qua đúng đắn mọi membership khác dùng chung ví gym.
  */
 
-/** Reads how much of a wallet's PENDING bucket is attributable to one transactionId — i.e.
- * one membership's own money, not the wallet's pooled total across every membership.
- * Exported for reuse by personalized-service-ledger.service.ts, which needs the exact same
- * "this wallet's pooled PENDING minus every OTHER order's share" scoping (F2's reasoning
- * applies identically: a PT/platform PENDING bucket is shared across every order they hold). */
+/** Đọc bao nhiêu trong bucket PENDING của một ví thuộc về một transactionId, tức tiền riêng của một membership chứ không phải tổng gộp của ví trên mọi membership.
+ * Export để personalized-service-ledger.service.ts dùng lại, nơi cần đúng cách khoanh "PENDING gộp của ví trừ phần của MỌI đơn khác" (lý lẽ giống hệt: bucket PENDING
+ * của PT/nền tảng dùng chung cho mọi đơn họ giữ). */
 export async function pendingRemainingForTxn(ops: LedgerOps, walletId: string, transactionId: string): Promise<Prisma.Decimal> {
-  // The implementation lives in wallet.service.ts so contract-ledger.service.ts can use it too
-  // without importing this file (which already imports that one).
+  // Phần cài đặt nằm ở wallet.service.ts để contract-ledger.service.ts cũng dùng được mà không phải import file này (file này đã import file kia).
   return pendingForTransaction(ops, walletId, transactionId);
 }
 
 export interface ReferralSettleResult {
-  /** Strict mode: exactly what moved out of THIS membership's gym pending into the PT's pending. Legacy: moved + platform-fronted. */
+  /** Chế độ chặt: đúng số đã di chuyển từ pending gym CỦA membership này sang pending của PT. Chế độ cũ: đã di chuyển + phần nền tảng ứng. */
   moved: string;
-  /** Strict mode: the commission the membership's own pending could not fund (== `unpaid`). Legacy: the platform-fronted part. */
+  /** Chế độ chặt: phần hoa hồng mà pending riêng của membership không trả nổi (== `unpaid`). Chế độ cũ: phần nền tảng ứng. */
   shortfall: string;
-  /** D48 / DQ-1 S: the commission requested, what was moved, and the rest. Absent on a zero-amount no-op. */
+  /** Hoa hồng được yêu cầu, số đã di chuyển và phần còn lại. Vắng ở trường hợp số tiền 0 (no-op). */
   owed?: string;
   paid?: string;
   unpaid?: string;
-  /** Present only when `unpaid > 0` : the OPEN OVER_RELEASED row in contract_unpaid_obligations. */
+  /** Chỉ có khi `unpaid > 0`: dòng OVER_RELEASED đang MỞ trong contract_unpaid_obligations. */
   obligationId?: string;
 }
 
 /**
- * ① The membership activated: move its referral commission from the gym's pending bucket to
- * the referring PT's pending bucket. `amount` is fixed by gym-service at purchase time
- * (GYM_MEMBERSHIP_REFERRAL_RATE × gross price) — this file does not recompute it, the same
- * "one implementation of the formula" rule the PT-contract side follows, except this formula
- * is a plain multiply-and-round gym-service already owns (see plan §2.5), not a three-way
- * split requiring contract-money.ts's reconciliation machinery.
+ * (1) Membership được kích hoạt: chuyển hoa hồng giới thiệu từ bucket pending của gym sang bucket pending của PT giới thiệu. `amount` do gym-service cố định lúc mua
+ * (GYM_MEMBERSHIP_REFERRAL_RATE × giá gộp); file này không tính lại, cùng quy tắc "một cài đặt của công thức" mà phía hợp đồng PT theo, chỉ khác công thức này là phép
+ * nhân-rồi-làm-tròn đơn giản mà gym-service đã sở hữu, không phải phép chia ba cần bộ máy đối soát của contract-money.ts.
  *
- * D48 / DQ-1 S (own funds only): only what THIS membership's gym pending holds is moved. If it holds
- * less than the commission, the PT is NOT credited the difference out of thin air, the platform does
- * NOT front it and no PartnerReceivable is created against the gym: the unpaid
- * commission is a durable, idempotent OPEN `OVER_RELEASED` row (party PT, same kind/party/key-suffix
- * convention as `clawbackMembershipReferral`) in contract_unpaid_obligations for the admin. REFUND_SHORT
- * is not used: it means "owed to the client", and this is a PT commission, i.e. an admin incident.
- * This is a financial invariant: no flag, env or API restores the old platform fronting.
+ * Chỉ dùng tiền riêng: chỉ phần mà pending gym CỦA membership này đang giữ mới được di chuyển. Nếu nó giữ ít hơn hoa hồng thì PT KHÔNG được ghi có phần chênh từ hư không,
+ * nền tảng KHÔNG ứng và không tạo PartnerReceivable với gym: hoa hồng chưa trả là một dòng OVER_RELEASED OPEN bền vững, idempotent (bên PT, cùng quy ước kind/party/hậu tố khoá như
+ * `clawbackMembershipReferral`) trong contract_unpaid_obligations cho admin. Không dùng REFUND_SHORT vì nó nghĩa là "nợ client", còn đây là hoa hồng PT, tức sự cố cho admin.
+ * Đây là bất biến tài chính: không cờ, env hay API nào khôi phục việc nền tảng ứng trước như xưa.
  */
 export async function settleMembershipReferral(params: {
   transactionId: string;
@@ -74,8 +57,8 @@ export async function settleMembershipReferral(params: {
   ptUserId: string;
   amount: Prisma.Decimal;
   label: string;
-  /** Business key `MEMBERSHIP_REFERRAL:<membershipId>` — a retry with the same key replays
-   * the first call's result instead of moving the commission a second time (plan 1.1). */
+  /** Khoá nghiệp vụ `MEMBERSHIP_REFERRAL:<membershipId>`: gọi lại cùng khoá thì phát lại kết quả lần đầu
+   * thay vì di chuyển hoa hồng lần thứ hai. */
   idempotencyKey: string;
 }): Promise<ReferralSettleResult> {
   const { transactionId, gymId, ptUserId, amount, label, idempotencyKey } = params;
@@ -89,8 +72,7 @@ export async function settleMembershipReferral(params: {
 
   return walletService.withWallets([gymWallet.id, ptWallet.id, revenueWallet.id], transactionId, (ops) =>
     withIdempotentLedgerOp(ops, idempotencyKey, async () => {
-      // This membership's own pending, also capped by what the pooled bucket really holds
-      // (never push the gym wallet negative).
+      // Pending riêng của membership này, đồng thời bị kẹp bởi số bucket gộp thật sự đang giữ (không bao giờ đẩy ví gym xuống âm).
       const gymPendingForTxn = await ownPending(ops, gymWallet.id, transactionId);
       const moving = gymPendingForTxn.lessThan(amount) ? gymPendingForTxn : amount;
       if (moving.greaterThan(0)) {
@@ -98,9 +80,8 @@ export async function settleMembershipReferral(params: {
         await ops.credit(ptWallet.id, moving, `${label} — referral commission`, 'PENDING');
       }
       const shortfall = amount.minus(moving);
-      // Should not happen — the commission is always a slice of the gym's own settlement share — but
-      // if this membership's pending is short, nothing outside it is touched. The PT's unpaid
-      // commission is an OPEN incident for the admin, not a debt of the gym and not fronted money.
+      // Lẽ ra không xảy ra (hoa hồng luôn là một lát của phần settle riêng của gym), nhưng nếu pending của membership này thiếu thì không đụng gì ngoài nó. Hoa hồng
+      // chưa trả của PT là sự cố MỞ cho admin, không phải nợ của gym và không phải tiền ứng.
       let obligationId: string | undefined;
       if (shortfall.greaterThan(0)) {
         obligationId = await recordObligation(ops, {
@@ -127,45 +108,34 @@ export async function settleMembershipReferral(params: {
 }
 
 export interface ClawbackResult {
-  /** What was actually reclaimed from the referring PT's pending money for THIS membership. */
+  /** Số thật sự thu hồi được từ tiền pending của PT giới thiệu cho membership NÀY. */
   recovered: string;
-  /** What could not be reclaimed (== `unpaid`). */
+  /** Số không thu hồi được (== `unpaid`). */
   shortfall: string;
-  /** D48 / DQ-3: what the clawback asked for, what was reclaimed, and the rest. Absent on a zero-amount no-op. */
+  /** Số mà clawback yêu cầu, số đã thu hồi và phần còn lại. Vắng ở trường hợp số tiền 0 (no-op). */
   owed?: string;
   paid?: string;
   unpaid?: string;
-  /** Present only when `unpaid > 0` : the OPEN OVER_RELEASED row in contract_unpaid_obligations. */
+  /** Chỉ có khi `unpaid > 0`: dòng OVER_RELEASED đang MỞ trong contract_unpaid_obligations. */
   obligationId?: string;
 }
 
 /**
- * ② An admin refund is reversing part or all of a membership. Reclaim the matching share of
- * the referral commission from the PT and return it to the gym's pending bucket, funding the
- * refund the same way the original commission was funded.
+ * (2) Hoàn tiền của admin đang đảo một phần hoặc toàn bộ membership. Thu lại phần hoa hồng giới thiệu tương ứng từ PT và trả về bucket pending của gym, tài trợ cho khoản hoàn
+ * theo cùng cách mà hoa hồng gốc đã được tài trợ.
  *
- * PENDING scoped to THIS membership's transactionId is reclaimed first — that's where the
- * commission being clawed back actually lives if it hasn't matured yet, and draining it keeps
- * this transaction's own pending ledger consistent with the price the client paid.
+ * PENDING khoanh theo transactionId của membership NÀY được thu hồi trước: đó là nơi khoản hoa hồng bị thu lại thật sự nằm nếu nó chưa chín, và rút nó giữ sổ pending của
+ * chính giao dịch này nhất quán với giá client đã trả.
  *
- * D48/DQ-3: nothing outside this membership's own pending is ever drawn. If the commission already
- * matured to AVAILABLE (and may have been withdrawn), the part that cannot be reclaimed is NOT taken from the
- * PT's pooled AVAILABLE (earnings of other work), NOT fronted by the platform and NOT booked as a
- * PartnerReceivable: it is a durable, idempotent OPEN `OVER_RELEASED` incident (party PT) in
- * contract_unpaid_obligations for the admin, and `recovered`/`shortfall` report exactly what moved.
- * This is a financial invariant: no flag, env or API restores the old pooled AVAILABLE draw + receivable.
+ * Không bao giờ rút gì ngoài pending riêng của membership này. Nếu hoa hồng đã chín thành AVAILABLE (và có thể đã được rút), phần không thu hồi được KHÔNG lấy từ AVAILABLE gộp
+ * của PT (thu nhập của việc khác), KHÔNG do nền tảng ứng và KHÔNG ghi thành PartnerReceivable: nó là sự cố OVER_RELEASED OPEN bền vững, idempotent (bên PT) trong
+ * contract_unpaid_obligations cho admin, và `recovered`/`shortfall` báo đúng số đã di chuyển. Đây là bất biến tài chính: không cờ, env hay API nào khôi phục kiểu rút AVAILABLE gộp + receivable cũ.
  *
- * History: this used to run AVAILABLE-first, pooled across every referral the PT has ever earned (the
- * same precedent compensateNoShow uses for a PT-contract no-show charge) — reasonable for a
- * no-show charge, which is a fresh debt with no transaction of its own to scope to, but wrong
- * here: when a PT holds AVAILABLE balance from an unrelated, already-settled referral (e.g. an
- * earlier membership a client self-cancelled, which never triggers a clawback), draining that
- * pool first left THIS transaction's own PENDING untouched while crediting the recovered money
- * back into THIS transaction's gym-pending bucket — inflating its total pending beyond the
- * original price and breaking `releaseMembershipPending`'s current-share rate invariant
- * (confirmed live: `platformRate must be >= 0.1` on an otherwise-correct 500k membership refund,
- * because gymPending+platformPending+ptPending summed to ~550k instead of 500k). Scoped-PENDING-
- * first avoids ever touching money the current transaction doesn't own.
+ * Lịch sử: trước đây hàm này chạy AVAILABLE-trước, gộp trên mọi khoản giới thiệu PT từng kiếm (cùng tiền lệ compensateNoShow dùng cho phí no-show của hợp đồng PT), hợp lý với phí
+ * no-show vì đó là khoản nợ mới không có giao dịch riêng để khoanh, nhưng sai ở đây: khi PT có AVAILABLE từ một lần giới thiệu khác đã settle (ví dụ membership client tự huỷ,
+ * vốn không bao giờ kích hoạt clawback), rút hũ đó trước để PENDING của chính giao dịch này nguyên vẹn trong khi ghi có số thu hồi vào bucket pending gym CỦA giao dịch này,
+ * làm tổng pending của nó phình vượt giá gốc và phá bất biến tỷ lệ-hiện-tại của `releaseMembershipPending` (đã thấy khi chạy thật: `platformRate must be >= 0.1` trên một lần hoàn
+ * membership 500k vốn đúng, vì gymPending+platformPending+ptPending cộng ra ~550k thay vì 500k). Khoanh PENDING-trước tránh không bao giờ đụng tiền mà giao dịch hiện tại không sở hữu.
  */
 export async function clawbackMembershipReferral(params: {
   transactionId: string;
@@ -173,8 +143,8 @@ export async function clawbackMembershipReferral(params: {
   ptUserId: string;
   amount: Prisma.Decimal;
   label: string;
-  /** Business key `REFERRAL_CLAWBACK:<membershipId>` — a retry with the same key replays the
-   * first call's result instead of reclaiming the commission a second time (plan 1.1). */
+  /** Khoá nghiệp vụ `REFERRAL_CLAWBACK:<membershipId>`: gọi lại cùng khoá thì phát lại kết quả lần đầu
+   * thay vì thu hồi hoa hồng lần thứ hai. */
   idempotencyKey: string;
 }): Promise<ClawbackResult> {
   const { transactionId, gymId, ptUserId, amount, label, idempotencyKey } = params;
@@ -198,8 +168,7 @@ export async function clawbackMembershipReferral(params: {
       outstanding = outstanding.minus(fromPending);
     }
 
-    // D48 / DQ-3: nothing outside THIS membership's own pending is ever touched. A commission that
-    // already matured and was withdrawn is not clawed back from the PT's other earnings.
+    // Không bao giờ đụng gì ngoài pending riêng của membership NÀY. Hoa hồng đã chín và đã rút thì không bị thu lại từ thu nhập khác của PT.
 
     if (recovered.greaterThan(0)) {
       await ops.credit(gymWallet.id, recovered, `${label} — referral clawback returned`, 'PENDING');
@@ -208,12 +177,9 @@ export async function clawbackMembershipReferral(params: {
     const shortfall = outstanding;
     let obligationId: string | undefined;
     if (shortfall.greaterThan(0)) {
-      // The PT's commission for this membership already matured (and may have been withdrawn), so
-      // the part of it this refund should have reclaimed is no longer in this membership's pending.
-      // That is an over-release, not a PT debt: an OPEN incident for the admin (same kind and party
-      // convention as a contract termination that finds a party over-released). No
-      // PartnerReceivable, no pooled draw, nothing fronted - the gym's refund source simply stays
-      // short by this amount and the release step refunds from what the membership still holds.
+      // Hoa hồng của PT cho membership này đã chín (và có thể đã được rút), nên phần mà lần hoàn này lẽ ra phải thu lại không còn trong pending của membership. Đó là release
+      // dư, không phải nợ của PT: sự cố OPEN cho admin (cùng quy ước kind và party như lần chấm dứt hợp đồng thấy một bên bị release dư). Không PartnerReceivable, không rút
+      // gộp, không ứng trước: nguồn hoàn của gym chỉ đơn giản vẫn thiếu chừng đó và bước release hoàn từ những gì membership còn giữ.
       obligationId = await recordObligation(ops, {
         key: `${idempotencyKey}#OVER_RELEASED:PT`,
         transactionId,
@@ -246,26 +212,16 @@ export interface MembershipReleaseResult {
 }
 
 /**
- * ③/④ A membership has reached a terminal state — expired naturally, the client cancelled it
- * themselves (no refund, money-flow plan §2.4), or an admin approved an exceptional refund
- * (§2.4's three reasons). One function serves both HTTP endpoints the plan asks for
- * (`membership-release`, `membership-cancel-forfeit`): they differ only in the caller's own
- * status assertion and in `refundToClient`, which is ZERO for the first two triggers and the
- * admin's computed proration for the third. See routes for the explicit CANCELLED/EXPIRED
- * gate (F4) — this function itself has no way to independently verify gym-service's status,
- * so the gate lives at the boundary the caller cannot lie to without a code bug.
+ * (3)/(4) Membership đạt trạng thái cuối: hết hạn tự nhiên, client tự huỷ (không hoàn tiền), hoặc admin duyệt hoàn tiền ngoại lệ. Một hàm phục vụ cả hai endpoint HTTP
+ * (`membership-release`, `membership-cancel-forfeit`): chúng chỉ khác ở phần khẳng định trạng thái của chính caller và ở `refundToClient`, là KHÔNG cho hai trigger đầu và
+ * số theo tỷ lệ mà admin tính cho trigger thứ ba. Xem các route về chốt CANCELLED/EXPIRED tường minh; bản thân hàm này không có cách tự xác minh trạng thái của gym-service,
+ * nên chốt nằm ở ranh giới mà caller không thể nói dối nếu không có bug code.
  *
- * The three parties' current pending — for GYM, PLATFORM(revenue), and the referring PT if
- * any — are read via `pendingRemainingForTxn` (F2) and, together, are guaranteed by
- * conservation to sum to the original price P: settlement puts the whole price into gym+
- * platform pending, and a referral move only ever shifts money between gym and PT, never
- * removes it. `refundToClient` is subtracted from that total, and the remainder is split back
- * to the three parties' AVAILABLE buckets in proportion to their CURRENT pending share (not
- * their originally-frozen rates — a referral move or clawback can have shifted gym vs PT's
- * share since settlement, and the party actually holding the money now is who release must
- * pay). Reusing `splitThreeWays` here — instead of hand-rolling a three-way proration — is
- * what keeps the đồng-exact reconciliation and rounding rules (PT/gym round down, platform
- * absorbs the remainder) identical to every other three-way split in this system.
+ * Pending hiện tại của ba bên (GYM, PLATFORM(revenue), và PT giới thiệu nếu có) được đọc qua `pendingRemainingForTxn` và, theo bảo toàn, cộng lại bằng đúng giá gốc P: settle đưa toàn
+ * bộ giá vào pending của gym+nền tảng, và việc chuyển giới thiệu chỉ dịch tiền giữa gym và PT, không bao giờ làm mất. `refundToClient` bị trừ khỏi tổng đó, và phần còn lại được chia
+ * về bucket AVAILABLE của ba bên theo tỷ lệ phần pending HIỆN TẠI của họ (không phải tỷ lệ đóng băng ban đầu: chuyển giới thiệu hay clawback có thể đã làm đổi phần gym so với PT kể từ
+ * lúc settle, và bên đang thực sự giữ tiền mới là bên release phải trả). Dùng lại `splitThreeWays` thay vì tự chia ba giữ nguyên các quy tắc đối soát chính xác đến đồng và làm tròn
+ * (PT/gym làm tròn xuống, nền tảng nhận phần dư) giống mọi phép chia ba khác trong hệ thống.
  */
 export async function releaseMembershipPending(params: {
   transactionId: string;
@@ -274,12 +230,9 @@ export async function releaseMembershipPending(params: {
   ptUserId?: string | null;
   refundToClient: Prisma.Decimal;
   label: string;
-  /** Business key `MEMBERSHIP_RELEASE:<membershipId>` — a retry with the same key replays
-   * the first call's result instead of re-running the release (plan 1.1). This also closes
-   * the pre-existing wrinkle where a retry with `refundToClient > 0` on an already-drained
-   * membership used to THROW ("pending is already fully released") instead of replaying —
-   * exactly the retry a caller does when this committed but it crashed before recording
-   * that success locally. */
+  /** Khoá nghiệp vụ `MEMBERSHIP_RELEASE:<membershipId>`: gọi lại cùng khoá thì phát lại kết quả lần đầu thay vì chạy release lại. Điều này cũng đóng chỗ vướng có sẵn
+   * mà lời gọi lại với `refundToClient > 0` trên membership đã rút hết từng ném lỗi ("pending is already fully released") thay vì phát lại, đúng kiểu retry mà
+   * caller làm khi lần này đã commit nhưng nó crash trước khi ghi nhận thành công ở phía mình. */
   idempotencyKey: string;
 }): Promise<MembershipReleaseResult> {
   const { transactionId, gymId, clientId, ptUserId, refundToClient, label, idempotencyKey } = params;
@@ -300,9 +253,7 @@ export async function releaseMembershipPending(params: {
     const ptPending = ptWallet ? await pendingRemainingForTxn(ops, ptWallet.id, transactionId) : ZERO;
     const totalPending = gymPending.plus(platformPending).plus(ptPending);
 
-    // Idempotent: a second call (e.g. the expiry sweep retrying, or a duplicate webhook-style
-    // delivery) finds nothing left tied to this transactionId and does nothing, matching the
-    // plan's "gọi hai lần liên tiếp, lần hai không giải phóng gì thêm".
+    // Idempotent: lời gọi thứ hai (ví dụ sweep hết hạn retry, hoặc gửi trùng) không thấy còn gì gắn với transactionId này và không làm gì.
     if (totalPending.isZero()) {
       if (refundToClient.greaterThan(0)) {
         throw new Error(
@@ -323,10 +274,8 @@ export async function releaseMembershipPending(params: {
     }
 
     const withheld = totalPending.minus(refundToClient);
-    // Current-share rates, derived from the actual pending split rather than the frozen
-    // settlement rates — Decimal division is precise well below a đồng (see contract-money.ts),
-    // so this reconstructs the exact integers when nothing has shifted (no referral) and the
-    // correct post-referral split when it has.
+    // Tỷ lệ theo phần hiện tại, suy từ phép chia pending thực tế chứ không từ tỷ lệ settle đã đóng băng: phép chia Decimal chính xác tới dưới một đồng (xem contract-money.ts), nên
+    // nó dựng lại đúng các số nguyên khi không có gì dịch (không giới thiệu) và đúng phép chia sau giới thiệu khi có.
     const rates: RateTable = {
       gymRate: gymPending.div(totalPending),
       platformRate: platformPending.div(totalPending),
@@ -352,11 +301,9 @@ export async function releaseMembershipPending(params: {
       await ops.credit(clientWallet.id, refundToClient, `${label} — refund`);
     }
 
-    // The gap between what was drained per party and what they were re-credited is exactly
-    // what funded the refund — by splitThreeWays's own guarantee, entitlement sums to
-    // `withheld`, so drained (totalPending) − entitlement-total (withheld) === refundToClient
-    // precisely. Nothing here can go short (refundToClient was bounds-checked above), so
-    // there is no shortfall path on this side, unlike settleMembershipReferral/clawback.
+    // Chênh lệch giữa số rút ra theo từng bên và số được ghi có lại chính là số đã tài trợ khoản hoàn: theo bảo đảm của splitThreeWays, tổng entitlement bằng `withheld`, nên
+    // rút (totalPending) − tổng entitlement (withheld) === refundToClient chính xác. Ở đây không có gì có thể thiếu (refundToClient đã được kiểm biên ở trên), nên không có
+    // đường thiếu như ở settleMembershipReferral/clawback.
     return {
       released: {
         gym: entitlement.gym.toFixed(2),

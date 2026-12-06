@@ -3,10 +3,9 @@ import { testAccountsBlocked } from "@gym-coach/shared";
 import { invokeHttpLambda } from "./lambda-http.client";
 
 /**
- * Ids of test/seed/eval accounts, from auth-service (the only service that knows emails) — left out of admin statistics
- * on the deployed server (2026-11-08, "lọc dữ liệu test khỏi thống kê"). Returns [] when the filter is off (local stacks,
- * where nearly every account is a test account) and null when auth cannot be read: callers then show unfiltered numbers
- * and say so, never a guess. Cached 5 minutes per warm instance.
+ * Id của các tài khoản test/seed/eval, lấy từ auth-service (nơi duy nhất biết email): được loại khỏi số liệu thống kê admin trên server đã deploy
+ * (2026-11-08, "lọc dữ liệu test khỏi thống kê"). Trả [] khi bộ lọc tắt (stack local, nơi gần như mọi tài khoản đều là tài khoản test) và null khi
+ * không đọc được từ auth: người gọi khi đó hiện số chưa lọc và nói rõ, không bao giờ đoán. Cache 5 phút cho mỗi instance còn ấm.
  */
 const TTL_MS = 5 * 60 * 1000;
 let cache: { at: number; ids: string[] } | null = null;
@@ -34,5 +33,5 @@ export async function fetchTestAccountIds(): Promise<string[] | null> {
   }
 }
 
-/** Test hook. */
+/** Hook cho test. */
 export function resetTestAccountIdsCache(): void { cache = null; }

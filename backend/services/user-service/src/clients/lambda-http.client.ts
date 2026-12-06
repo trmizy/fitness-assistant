@@ -2,18 +2,13 @@ import axios, { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig 
 import { InvocationType, InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 
 /**
- * user-service → gym-service / payment-service on AWS Lambda.
+ * user-service -> gym-service / payment-service trên AWS Lambda.
  *
- * On Lambda there is no internal HTTP between services (there is no gateway, and API Gateway exposes no
- * `/internal/*` routes), so `GYM_SERVICE_URL` / `PAYMENT_SERVICE_URL` can never work there. gym-service,
- * fitness-service and chat-service already solve this by invoking the target Lambda directly with an
- * API-Gateway-v2-shaped event (`invokeHttpLambda`). user-service had no such client, so every call to gym or
- * payment (gym-options, PT contract checkout, release/no-show money steps, dispute evidence…) failed.
+ * Trên Lambda không có HTTP nội bộ giữa các service (không có gateway, và API Gateway không mở route `/internal/*`), nên `GYM_SERVICE_URL` / `PAYMENT_SERVICE_URL` không bao giờ dùng được ở đó. gym-service, fitness-service và chat-service
+ * đã giải bằng cách gọi thẳng Lambda đích với event có dạng API-Gateway-v2 (`invokeHttpLambda`). user-service chưa có client như vậy nên mọi lời gọi sang gym hoặc payment (gym-options, checkout hợp đồng PT, các bước tiền giải ngân / no-show, bằng chứng dispute...) đều hỏng.
  *
- * Instead of rewriting ~30 call sites, a base URL is resolved with `serviceBaseUrl()`: when `<KIND>_LAMBDA_NAME`
- * is set it returns `lambda://<function-name>`, otherwise the usual `<KIND>_SERVICE_URL` (dev / compose / tests
- * are unchanged). A request interceptor on the shared axios instance swaps in `lambdaAdapter` for those URLs only,
- * so callers keep `axios.get/post`, their headers, params, timeouts and `err.response.status` handling.
+ * Thay vì viết lại ~30 chỗ gọi, base URL được xác định bằng `serviceBaseUrl()`: khi `<KIND>_LAMBDA_NAME` được đặt thì trả `lambda://<tên-function>`, nếu không thì `<KIND>_SERVICE_URL` như thường (dev / compose / test không đổi).
+ * Một request interceptor trên instance axios dùng chung chỉ thay `lambdaAdapter` cho các URL đó, nên bên gọi vẫn dùng `axios.get/post`, header, params, timeout và xử lý `err.response.status` như cũ.
  */
 
 const LAMBDA_SCHEME = "lambda://";
@@ -26,7 +21,7 @@ function getLambdaClient(): LambdaClient {
   return lambdaClient;
 }
 
-/** `lambda://<function>` when `<KIND>_LAMBDA_NAME` is set (AWS), else `<KIND>_SERVICE_URL` / the given default. */
+/** `lambda://<function>` khi `<KIND>_LAMBDA_NAME` được đặt (AWS), nếu không thì `<KIND>_SERVICE_URL` / giá trị mặc định được cho. */
 export function serviceBaseUrl(kind: "GYM" | "PAYMENT", fallback: string, env: NodeJS.ProcessEnv = process.env): string {
   const fn = env[`${kind}_LAMBDA_NAME`];
   if (fn) return `${LAMBDA_SCHEME}${fn}`;
@@ -89,12 +84,12 @@ const invokeViaSdk: InvokeFn = async ({ functionName, method, path, headers, que
 };
 
 let invoke: InvokeFn = invokeViaSdk;
-/** TEST SEAM: replace the real Lambda invoke. */
+/** ĐIỂM CHÈN CHO TEST: thay lời gọi Lambda thật. */
 export function __setLambdaInvokeForTests(fn: InvokeFn | null): void {
   invoke = fn ?? invokeViaSdk;
 }
 
-/** axios adapter: turns one axios request into one Lambda invoke and returns/throws exactly like the HTTP adapter would. */
+/** Adapter axios: biến một request axios thành một lần gọi Lambda và trả / ném đúng như adapter HTTP sẽ làm. */
 export async function lambdaAdapter(config: InternalAxiosRequestConfig): Promise<AxiosResponse> {
   const target = parseLambdaUrl(axios.getUri(config));
   if (!target) throw new AxiosError(`not a lambda:// url: ${String(config.url)}`, AxiosError.ERR_BAD_OPTION, config);
@@ -129,7 +124,7 @@ export async function lambdaAdapter(config: InternalAxiosRequestConfig): Promise
 }
 
 let installed = false;
-/** Idempotent. Only requests whose URL starts with `lambda://` get the adapter; everything else is untouched. */
+/** Idempotent. Chỉ request có URL bắt đầu bằng `lambda://` mới dùng adapter; mọi thứ khác không bị đụng. */
 export function installLambdaAdapter(): void {
   if (installed) return;
   installed = true;

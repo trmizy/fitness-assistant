@@ -17,44 +17,39 @@ import {
 
 const router = Router();
 
-// All /plans/* routes require a verified user identity.
+// Mọi route /plans/* yêu cầu danh tính đã xác minh (requireAuth). Quyền sở hữu từng plan được kiểm trong controller/service theo req.context.userId.
 router.use(requireAuth);
 
-// PUBLIC_AUTHENTICATED_AI. Two enforcement points, one shared per-user "ai-expensive" budget:
-//  - SYNCHRONOUS model routes (explain, nutrition/:id/explain) use expensiveRateLimiter here.
-//  - QUEUED generation routes (workout/generate, nutrition/generate, adjust, nutrition/:id/adjust)
-//    are admitted INSIDE the queue*Generation command (services/generation-admission.ts), which the
-//    AI-chat nutrition flow also calls — so REST and chat share the allowance and a request is never
-//    charged twice. Admission runs before any plan row / job is created. Identity is
-//    req.context.userId; these controllers never read a body userId.
+/**
+ * PUBLIC_AUTHENTICATED_AI. Hai điểm áp giới hạn, dùng chung một ngân sách "ai-expensive" theo người dùng:
+ *  - Các route model ĐỒNG BỘ (explain, nutrition/:id/explain) dùng expensiveRateLimiter ngay tại route.
+ *  - Các route sinh theo HÀNG ĐỢI (workout/generate, nutrition/generate, adjust, nutrition/:id/adjust) được kiểm bên TRONG lệnh
+ *    queue*Generation (services/generation-admission.ts), mà luồng dinh dưỡng trong chat AI cũng gọi: REST và chat dùng chung hạn mức và một request
+ *    không bị tính hai lần. Việc kiểm chạy trước khi tạo dòng plan / job nào. Danh tính là req.context.userId; các controller này không bao giờ đọc userId từ body.
+ */
 
 /**
- * GET /plans/llm-health
- * Preflight check used by the UI before starting LLM-backed actions.
+ * GET /plans/llm-health: kiểm tra trước, UI gọi trước khi bắt đầu các hành động dùng LLM.
  */
 router.get("/llm-health", planController.getLlmHealth);
 
 /**
- * POST /plans/nutrition/:planId/explain
- * Generate a natural-language explanation for a COMPLETED nutrition plan.
+ * POST /plans/nutrition/:planId/explain: sinh lời giải thích tự nhiên cho một nutrition plan đã COMPLETED.
  */
 router.post("/nutrition/:planId/explain", expensiveRateLimiter, planController.explainNutritionPlan);
 
 /**
- * POST /plans/nutrition/:planId/adjust
- * Queue an adjusted version of an existing COMPLETED nutrition plan.
+ * POST /plans/nutrition/:planId/adjust: đưa vào hàng đợi một phiên bản đã chỉnh của nutrition plan COMPLETED.
  */
 router.post("/nutrition/:planId/adjust", planController.adjustNutritionPlan);
 
 /**
- * DELETE /plans/nutrition/:planId
- * Soft-archive a nutrition plan.
+ * DELETE /plans/nutrition/:planId: lưu trữ mềm (soft-archive) một nutrition plan.
  */
 router.delete("/nutrition/:planId", planController.archiveNutritionPlan);
 
 /**
- * POST /plans/nutrition/generate
- * Queues a background job to generate an AI Nutrition Plan.
+ * POST /plans/nutrition/generate: đưa job nền vào hàng đợi để sinh AI Nutrition Plan.
  */
 router.post(
   "/nutrition/generate",
@@ -77,15 +72,12 @@ router.post(
 );
 
 /**
- * GET /plans/nutrition/current
- * Fetch the authenticated user's most recent nutrition plans.
+ * GET /plans/nutrition/current: các nutrition plan gần nhất của người dùng đã xác thực.
  */
 router.get("/nutrition/current", planController.getCurrentNutritionPlans);
 
 /**
- * POST /plans/workout/generate
- * Queue async plan generation. Returns 202 with planId + jobId.
- * Poll GET /plans/job/:jobId or GET /plans/:planId for status.
+ * POST /plans/workout/generate: đưa việc sinh plan vào hàng đợi bất đồng bộ. Trả 202 kèm planId + jobId; hỏi trạng thái bằng GET /plans/job/:jobId hoặc GET /plans/:planId.
  */
 router.post(
   "/workout/generate",
@@ -94,23 +86,17 @@ router.post(
 );
 
 /**
- * GET /plans/current
- * Fetch the authenticated user's most recent COMPLETED plans (up to 10).
- * Register BEFORE /:planId to avoid "current" being matched as a UUID.
+ * GET /plans/current: tối đa 10 plan COMPLETED gần nhất của người dùng đã xác thực. Đăng ký TRƯỚC /:planId để "current" không bị khớp như một UUID.
  */
 router.get("/current", planController.getCurrentPlans);
 
 /**
- * GET /plans/job/:jobId
- * Poll the status of an async plan generation job.
- * Register BEFORE /:planId to avoid "job" prefix being matched as a UUID.
+ * GET /plans/job/:jobId: hỏi trạng thái của job sinh plan bất đồng bộ. Đăng ký TRƯỚC /:planId để tiền tố "job" không bị khớp như một UUID.
  */
 router.get("/job/:jobId", planController.getJobStatus);
 
 /**
- * POST /plans/explain
- * Generate a natural-language explanation for a COMPLETED plan.
- * Accepts optional ?lang=vi|en query parameter.
+ * POST /plans/explain: sinh lời giải thích tự nhiên cho một plan COMPLETED. Nhận query ?lang=vi|en (tuỳ chọn).
  */
 router.post(
   "/explain",
@@ -120,8 +106,7 @@ router.post(
 );
 
 /**
- * POST /plans/adjust
- * Queue a new adjusted version of an existing COMPLETED plan.
+ * POST /plans/adjust: đưa vào hàng đợi một phiên bản mới đã chỉnh của plan COMPLETED hiện có.
  */
 router.post(
   "/adjust",
@@ -130,15 +115,12 @@ router.post(
 );
 
 /**
- * POST /plans/:planId/revert
- * Undo an adjustment: restore the plan this (adjusted) plan replaced.
+ * POST /plans/:planId/revert: hoàn tác một lần chỉnh: khôi phục plan mà plan (đã chỉnh) này đã thay thế.
  */
 router.post("/:planId/revert", planController.revertPlanAdjustment);
 
 /**
- * GET /plans/pt/pending-review
- * PT fetches plans pending their review.
- * MUST be before /:planId to avoid "pt" being matched as a planId.
+ * GET /plans/pt/pending-review: PT lấy các plan đang chờ mình review (chỉ role PT, requireRole). PHẢI đứng trước /:planId để "pt" không bị khớp như một planId.
  */
 router.get(
   "/pt/pending-review",
@@ -147,8 +129,7 @@ router.get(
 );
 
 /**
- * POST /plans/:planId/pt-review
- * PT submits approve/reject decision on a plan.
+ * POST /plans/:planId/pt-review: PT gửi quyết định duyệt/từ chối một plan (chỉ role PT, requireRole).
  */
 router.post(
   "/:planId/pt-review",
@@ -157,14 +138,12 @@ router.post(
 );
 
 /**
- * DELETE /plans/:planId
- * Soft-archive a plan without removing workout history.
+ * DELETE /plans/:planId: lưu trữ mềm một plan, không xoá lịch sử tập.
  */
 router.delete("/:planId", planController.archivePlan);
 
 /**
- * POST /plans/:planId/save-to-workout-log
- * Persist a COMPLETED AI plan into the user's workout schedule.
+ * POST /plans/:planId/save-to-workout-log: lưu một plan AI đã COMPLETED vào lịch tập của người dùng.
  */
 router.post(
   "/:planId/save-to-workout-log",
@@ -173,8 +152,7 @@ router.post(
 );
 
 /**
- * POST /plans/:planId/save-to-nutrition
- * Persist a COMPLETED AI plan into the user's nutrition schedule.
+ * POST /plans/:planId/save-to-nutrition: lưu một plan AI đã COMPLETED vào lịch dinh dưỡng của người dùng.
  */
 router.post(
   "/:planId/save-to-nutrition",
@@ -189,8 +167,7 @@ router.post(
 );
 
 /**
- * GET /plans/:planId
- * Fetch a single plan by ID (any status).
+ * GET /plans/:planId: lấy một plan theo ID (mọi trạng thái).
  */
 router.get("/:planId", planController.getPlanById);
 

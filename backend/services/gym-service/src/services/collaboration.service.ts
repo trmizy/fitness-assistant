@@ -14,31 +14,29 @@ function err(message: string, status: number, code?: string) {
 const D = (v: Prisma.Decimal.Value) => new Prisma.Decimal(v);
 const ONE = D(1);
 
-/** Cap on counter-offers, so a negotiation cannot ping-pong forever. */
+/** Trần số lần trả giá ngược, để cuộc đàm phán không đi qua đi lại mãi. */
 export const MAX_ROUNDS = Number(process.env.MAX_COLLABORATION_ROUNDS ?? '5');
-/** How long an offer stays open, measured from the most recent proposal. */
+/** Một đề xuất còn mở bao lâu, tính từ lần đề xuất gần nhất. */
 const OFFER_TTL_DAYS = Number(process.env.COLLABORATION_OFFER_TTL_DAYS ?? '7');
 const MIN_PLATFORM_RATE = D(process.env.MIN_PLATFORM_RATE ?? '0.10');
 /**
- * Notice period of a BRAND agreement's termination when the caller names no date. New contracts
- * stop the moment termination is initiated; contracts already paid keep being served until the
- * agreement is finally TERMINATED this many days later. (A legacy branch row still defaults to
- * "immediately" — see terminateLegacy.)
+ * Thời gian báo trước khi chấm dứt một thỏa thuận THƯƠNG HIỆU khi caller không nêu ngày. Hợp đồng MỚI dừng ngay khi bắt
+ * đầu chấm dứt; hợp đồng đã trả tiền vẫn được phục vụ cho tới khi thỏa thuận chính thức TERMINATED sau số ngày này.
+ * (Dòng chi nhánh cũ vẫn mặc định "ngay lập tức" — xem terminateLegacy.)
  */
 export const BRAND_TERMINATION_NOTICE_DAYS = Number(process.env.COLLABORATION_TERMINATION_NOTICE_DAYS ?? '14');
 /**
- * A caller-supplied termination date this far in the past still counts as "now": the date travels
- * from a client clock through a network hop, so "terminate right now" arrives a moment late.
- * Anything older is a real past date and is refused.
+ * Ngày chấm dứt do caller truyền lên mà lùi quá ít so với hiện tại vẫn tính là "bây giờ": ngày đó đi từ đồng hồ client
+ * qua một chặng mạng nên "chấm dứt ngay" luôn đến hơi trễ. Cũ hơn mức này là ngày quá khứ thật và bị từ chối.
  */
 const TERMINATION_DATE_GRACE_MS = 60 * 1000;
 
 /**
- * Rate tables must be exact, not approximately right.
+ * Bảng tỷ lệ phải chính xác, không phải xấp xỉ.
  *
- * These three numbers end up on every contract signed under this partnership and are split
- * to the đồng, so a table summing to 0.9999 is a data-entry mistake to reject rather than
- * floating-point noise to absorb. Mirrors assertRatesValid in payment-service.
+ * Ba con số này nằm trên mọi hợp đồng ký theo thỏa thuận và được chia chính xác đến từng đồng, nên bảng cộng ra 0.9999
+ * là lỗi nhập liệu cần từ chối chứ không phải nhiễu dấu phẩy động để bỏ qua. Phản chiếu assertRatesValid của
+ * payment-service.
  */
 export function validateRates(ptRate: Prisma.Decimal, gymRate: Prisma.Decimal, platformRate: Prisma.Decimal): void {
   if (ptRate.lessThan(0) || gymRate.lessThan(0) || platformRate.lessThan(0)) {
@@ -54,32 +52,23 @@ export function validateRates(ptRate: Prisma.Decimal, gymRate: Prisma.Decimal, p
 }
 
 /**
- * Which revenue-share agreement (if any) governs a NEW gym-tied PT contract at a branch — ONE
- * definition, shared by the client's gym picker (listAcceptedGymsForPt) and the rate lookup at
- * contract creation (activeRates), so the picker can never offer a branch the lookup would then
- * refuse. Both go through branchAcceptsNewContracts() + pickAgreement() below; neither has a
- * filter of its own.
+ * Thỏa thuận chia doanh thu nào (nếu có) chi phối hợp đồng PT-gắn-gym MỚI tại một chi nhánh — MỘT định nghĩa, dùng
+ * chung bởi ô chọn gym của client (listAcceptedGymsForPt) và lần tra tỷ lệ khi tạo hợp đồng (activeRates), nên ô chọn
+ * không bao giờ đưa ra chi nhánh mà lần tra rồi sẽ từ chối. Cả hai đều đi qua branchAcceptsNewContracts() +
+ * pickAgreement() bên dưới; không bên nào có bộ lọc riêng.
  *
- * For branch G and trainer PT a new contract is possible when ALL hold:
- *   1. G is APPROVED (admin moderation) AND OPEN (the owner's own switch). A temporarily or
- *      permanently closed branch is still APPROVED and must not take on a NEW contract.
- *   2. G's owner is accepting new money — partnerGuard.assertAcceptsNewMoney, the very check
- *      membership purchase uses (SUSPENDED / TERMINATED partner refused; an owner with no
- *      partner record, i.e. a pre-partner-model owner, allowed).
- *   3. An agreement applies, looked for in this order:
- *        a. BRAND: G has a brandId and (brand, PT) holds a GymBrandPtAgreement that is ACCEPTED
- *           with no termination started (terminationInitiatedAt AND effectiveAt both null).
- *           It covers EVERY branch of the brand, including ones that never had a legacy row.
- *        b. BRANCH (legacy): a GymPtCollaboration for exactly (G, PT) that is ACCEPTED, with no
- *           termination started, and NOT superseded by a brand agreement. This keeps pairs the
- *           backfill has not migrated, conflict pairs (several branches on different rates) and
- *           brandless gyms working on their own old terms, branch by branch.
+ * Với chi nhánh G và huấn luyện viên PT, hợp đồng mới khả thi khi TẤT CẢ đều đúng:
+ *   1. G đang APPROVED (admin duyệt) VÀ OPEN (công tắc của chính chủ gym). Chi nhánh đóng tạm/vĩnh viễn vẫn APPROVED và không được nhận hợp đồng MỚI.
+ *   2. Chủ của G đang nhận tiền mới — partnerGuard.assertAcceptsNewMoney, chính là kiểm tra mà việc mua membership dùng (partner SUSPENDED / TERMINATED bị từ chối; chủ không có hồ sơ partner, tức chủ gym trước mô hình partner, được phép).
+ *   3. Có một thỏa thuận áp dụng, tìm theo thứ tự:
+ *        a. BRAND: G có brandId và (brand, PT) có GymBrandPtAgreement ACCEPTED chưa bắt đầu chấm dứt (terminationInitiatedAt VÀ effectiveAt đều null). Nó bao MỌI chi nhánh của brand, kể cả chi nhánh chưa từng có dòng legacy.
+ *        b. BRANCH (legacy): một GymPtCollaboration đúng cho (G, PT) ở trạng thái ACCEPTED, chưa bắt đầu chấm dứt, và KHÔNG bị thỏa thuận brand thay thế. Nhờ vậy các cặp chưa được backfill chuyển, các cặp xung đột (nhiều chi nhánh khác tỷ lệ) và gym không có brand vẫn chạy theo điều khoản cũ của riêng chúng, từng chi nhánh.
  *
- * A SUPERSEDED legacy row is never an agreement again. Its terms were folded into a brand
- * agreement; if that agreement is later terminated, the old branch row must not quietly come
- * back to life at the old rates — the pair simply has no agreement until a new one is made.
+ * Dòng legacy đã bị THAY THẾ (superseded) không bao giờ là một thỏa thuận nữa. Điều khoản của nó đã được gộp vào thỏa
+ * thuận brand; nếu thỏa thuận đó sau này bị chấm dứt, dòng chi nhánh cũ không được lặng lẽ sống lại với tỷ lệ cũ — cặp
+ * đó đơn giản không có thỏa thuận cho tới khi lập cái mới.
  *
- * Contracts already signed never come back through here: their rates are a snapshot.
+ * Hợp đồng đã ký không bao giờ quay lại đây: tỷ lệ của chúng là bản chụp (snapshot).
  */
 const BRAND_AGREEMENT_USABLE = {
   status: 'ACCEPTED',
@@ -108,7 +97,7 @@ const RESOLUTION_GYM_SELECT = {
 type ResolutionGym = Prisma.GymGetPayload<{ select: typeof RESOLUTION_GYM_SELECT }>;
 
 interface ResolvedAgreement {
-  /** GymBrandPtAgreement.id for BRAND, GymPtCollaboration.id for BRANCH. */
+  /** GymBrandPtAgreement.id cho BRAND, GymPtCollaboration.id cho BRANCH. */
   id: string;
   scope: 'BRAND' | 'BRANCH';
   ptRate: string;
@@ -136,20 +125,20 @@ function toResolved(row: AgreementRow, scope: 'BRAND' | 'BRANCH'): ResolvedAgree
   };
 }
 
-/** Conditions 1 and 2. `ownerOk` memoises the partner lookup per owner (one query per owner, not per branch). */
+/** Điều kiện 1 và 2. `ownerOk` ghi nhớ lần tra partner theo chủ (một truy vấn mỗi chủ, không phải mỗi chi nhánh). */
 async function branchAcceptsNewContracts(gym: ResolutionGym, ownerOk: Map<string, boolean>): Promise<boolean> {
   if (gym.status !== 'APPROVED' || gym.operationalStatus !== 'OPEN') return false;
   let ok = ownerOk.get(gym.ownerId);
   if (ok === undefined) {
-    // Non-throwing form of the membership gate: only its own refusal reads as "no"; a database
-    // failure propagates, so an outage is never mistaken for "this branch is not eligible".
+    // Dạng không ném lỗi của cổng membership: chỉ lời từ chối của chính nó mới đọc là "không"; lỗi database thì nổi
+    // lên, để sự cố không bao giờ bị nhầm là "chi nhánh này không đủ điều kiện".
     ok = await partnerGuard.acceptsNewMoney(gym.ownerId);
     ownerOk.set(gym.ownerId, ok);
   }
   return ok;
 }
 
-/** Condition 3: the brand agreement wins; the legacy row is a fallback, and only if it is itself usable. */
+/** Điều kiện 3: thỏa thuận brand thắng; dòng legacy chỉ là dự phòng, và chỉ khi nó tự dùng được. */
 function pickAgreement(brandAgreement: AgreementRow | null | undefined, legacy: AgreementRow | null | undefined): ResolvedAgreement | null {
   if (brandAgreement) return toResolved(brandAgreement, 'BRAND');
   if (legacy) return toResolved(legacy, 'BRANCH');
@@ -161,19 +150,17 @@ function offerDeadline(): Date {
 }
 
 /**
- * Lazily retire an offer that has run out of time.
+ * Lười (lazy) kết thúc một đề xuất đã hết hạn.
  *
- * A cron sweep would work too, but every read already has the row in hand and the deadline is
- * a plain comparison — expiring here means a stale offer can never be accepted, even in the
- * window before a sweep would have caught it.
+ * Một cron sweep cũng được, nhưng mọi lần đọc đã có sẵn dòng trong tay và hạn chỉ là một phép so sánh — hết hạn tại đây
+ * nghĩa là đề xuất cũ không bao giờ được chấp nhận, kể cả trong khoảng trước khi sweep kịp bắt.
  *
- * ⚠️ This is a GET-shaped function that WRITES. That is deliberate — flag it if you're reading
- * this expecting a pure read. The write is a guarded `updateMany` (status must still be
- * PENDING/COUNTERED), not a plain `update`: two requests can call this on the same row at once
- * (one about to accept, one just listing), and a plain `update` would unconditionally stamp
- * EXPIRED over a status that had *already* raced to ACCEPTED/REJECTED in between the read and
- * this call — silently reverting a real decision. The guard makes that impossible: the flip
- * only lands if the row is still open when the write executes.
+ * ⚠️ Đây là hàm trông như GET mà GHI dữ liệu. Có chủ đích — hãy để ý nếu bạn đọc nó mà tưởng chỉ đọc. Việc ghi là
+ * `updateMany` có điều kiện (status phải còn PENDING/COUNTERED), không phải `update` thường: hai request có thể gọi hàm
+ * này trên cùng một dòng cùng lúc (một bên sắp chấp nhận, một bên chỉ liệt kê), và `update` thường sẽ vô điều kiện đóng
+ * dấu EXPIRED lên trạng thái đã kịp chuyển sang ACCEPTED/REJECTED giữa lần đọc và lần gọi này — lặng lẽ đảo ngược một
+ * quyết định thật. Điều kiện chặn đó làm điều ấy không thể xảy ra: việc lật chỉ có hiệu lực nếu dòng vẫn còn mở lúc
+ * ghi.
  */
 async function expireIfStale<T extends { id: string; status: CollaborationStatus; expiresAt: Date }>(row: T): Promise<T> {
   const open = row.status === 'PENDING' || row.status === 'COUNTERED';
@@ -183,10 +170,9 @@ async function expireIfStale<T extends { id: string; status: CollaborationStatus
     data: { status: 'EXPIRED' },
   });
   if (count === 0) {
-    // Someone else's write (accept/reject/counter) landed first. Merge the real scalar
-    // columns back onto `row` rather than replacing it outright — callers like `listFor`
-    // hand this a row carrying an `include`d `gym` relation that a plain re-fetch would not
-    // have, and losing it here would silently break their return shape.
+    // Ghi của bên khác (accept/reject/counter) tới trước. Trộn các cột scalar thật trở lại `row` thay vì thay thế hẳn —
+    // các caller như `listFor` đưa vào dòng mang quan hệ `gym` được `include`, mà lần đọc lại thường không có, mất nó ở
+    // đây sẽ lặng lẽ làm hỏng dạng trả về của họ.
     const real = await prisma.gymPtCollaboration.findUniqueOrThrow({ where: { id: row.id } });
     return { ...row, ...real };
   }
@@ -194,13 +180,11 @@ async function expireIfStale<T extends { id: string; status: CollaborationStatus
 }
 
 /**
- * Vòng 4 / Phase E3 — mirrors expireIfStale above, but for a collaboration whose notice-period
- * termination has actually arrived: status stays 'ACCEPTED' while effectiveAt is in the
- * future (existing affiliation/roster display is unaffected during the wind-down), and only
- * flips to TERMINATED (+ suspends the affiliation, same as an immediate terminate()) once
- * effectiveAt has passed. Called from every read path that returns collaboration rows, same as
- * expireIfStale, so a stale ACCEPTED never leaks out just because nothing has written to the
- * row since its effectiveAt passed.
+ * Vòng 4 / Phase E3 — phản chiếu expireIfStale ở trên, nhưng cho cộng tác mà thời gian báo trước chấm dứt thực sự đã
+ * tới: status giữ 'ACCEPTED' khi effectiveAt còn ở tương lai (hiển thị affiliation/roster hiện có không đổi trong lúc
+ * thu hẹp), và chỉ chuyển TERMINATED (+ khóa affiliation, như terminate() tức thì) khi effectiveAt đã qua. Được gọi từ
+ * mọi đường đọc trả về dòng cộng tác, giống expireIfStale, nên ACCEPTED cũ không bao giờ lọt ra chỉ vì chưa có gì ghi
+ * vào dòng kể từ khi effectiveAt qua.
  */
 async function finalizeIfEffective<T extends { id: string; gymId: string; ptUserId: string; status: CollaborationStatus; effectiveAt: Date | null }>(
   row: T,
@@ -223,8 +207,9 @@ async function finalizeIfEffective<T extends { id: string; gymId: string; ptUser
 const RATE_LABELS = { ptRate: 'PT', gymRate: 'phòng gym', platformRate: 'nền tảng' } as const;
 
 /**
- * C1-04 - one rate from the request body -> Decimal. A missing / blank / non-numeric value used to reach `new Decimal(undefined)` and
- * surface as a 500 "[DecimalError]"; it is now a 400 with a code. Each rate must lie within [0, 1] (they are shares of one whole).
+ * C1-04 — một tỷ lệ từ body request -> Decimal. Giá trị thiếu / rỗng / không phải số từng chạm `new Decimal(undefined)`
+ * và hiện thành lỗi 500 "[DecimalError]"; nay là 400 có mã. Mỗi tỷ lệ phải nằm trong [0, 1] (chúng là các phần của một
+ * tổng thể).
  */
 function parseRate(raw: unknown, field: keyof typeof RATE_LABELS): Prisma.Decimal {
   const label = RATE_LABELS[field];
@@ -241,14 +226,14 @@ function parseRate(raw: unknown, field: keyof typeof RATE_LABELS): Prisma.Decima
   return value;
 }
 
-/** Parse + validate a rate table in one place — the legacy and brand flows must never drift apart on this. */
+/** Parse + kiểm bảng tỷ lệ ở một chỗ — luồng legacy và brand không bao giờ được lệch nhau ở điểm này. */
 function parseRates(ptRate: unknown, gymRate: unknown, platformRate: unknown) {
   const rates = { ptRate: parseRate(ptRate, 'ptRate'), gymRate: parseRate(gymRate, 'gymRate'), platformRate: parseRate(platformRate, 'platformRate') };
   validateRates(rates.ptRate, rates.gymRate, rates.platformRate);
   return rates;
 }
 
-/** Shared by both flows: an answer is only possible while the offer is open. `fresh` has already been through expiry. */
+/** Dùng chung cho cả hai luồng: chỉ trả lời được khi đề xuất còn mở. `fresh` đã đi qua bước hết hạn. */
 function assertOpen(fresh: { status: CollaborationStatus }) {
   if (fresh.status === 'EXPIRED') throw err('Đề xuất đã hết hạn', 409);
   if (fresh.status !== 'PENDING' && fresh.status !== 'COUNTERED') {
@@ -256,16 +241,15 @@ function assertOpen(fresh: { status: CollaborationStatus }) {
   }
 }
 
-/** Without this the side that made the offer could "accept" its own proposal and bind the other party. */
+/** Thiếu kiểm này thì bên đưa ra đề xuất có thể tự "chấp nhận" đề xuất của mình và ràng buộc bên kia. */
 function assertMyTurn(fresh: { proposedBy: CollaborationParty }, actor: CollaborationParty) {
   if (fresh.proposedBy === actor) throw err('Đang chờ phía bên kia phản hồi, không phải lượt của bạn', 409);
 }
 
 /**
- * What a COUNTER does to the row, as plain update data — shared by the legacy and brand flows so
- * the round cap, the "rates required" rule and validateRates behave identically on both. Past
- * MAX_ROUNDS the negotiation is retired instead of continued (still a normal 200 to the caller,
- * as it always was).
+ * Một COUNTER làm gì với dòng, dưới dạng dữ liệu update thuần — dùng chung cho luồng legacy và brand để trần số vòng,
+ * quy tắc "bắt buộc có tỷ lệ" và validateRates chạy giống hệt nhau. Quá MAX_ROUNDS thì cuộc đàm phán bị kết thúc thay
+ * vì tiếp tục (vẫn là 200 bình thường với caller, như trước nay).
  */
 function planCounter(
   fresh: { round: number; platformRate: Prisma.Decimal; note: string | null },
@@ -291,9 +275,9 @@ function planCounter(
   };
 }
 
-// ───────────────────────────── Brand agreements (GymBrandPtAgreement) ─────────────────────────────
+// Thỏa thuận thương hiệu (GymBrandPtAgreement)
 
-/** expireIfStale for a brand agreement — same guarded write, same reasoning (see above). */
+/** expireIfStale cho thỏa thuận brand — cùng cách ghi có điều kiện, cùng lý do (xem ở trên). */
 async function expireBrandIfStale<T extends { id: string; status: CollaborationStatus; expiresAt: Date }>(row: T): Promise<T> {
   const open = row.status === 'PENDING' || row.status === 'COUNTERED';
   if (!open || row.expiresAt > new Date()) return row;
@@ -309,11 +293,10 @@ async function expireBrandIfStale<T extends { id: string; status: CollaborationS
 }
 
 /**
- * A terminated brand agreement stops serving every branch of the brand, so the PT's affiliation
- * rows there stop granting floor access too — the same SUSPENDED the legacy flow applies to its one
- * gym, just across the brand's gyms. Only ACTIVE rows are touched: a PENDING invitation or a row
- * the owner already rejected is not this agreement's to change. `db` is the transaction when the
- * caller has one, so the status flip and the suspension land together.
+ * Thỏa thuận brand bị chấm dứt thì ngừng phục vụ mọi chi nhánh của brand, nên các dòng affiliation của PT ở đó cũng
+ * thôi cấp quyền vào sàn — cùng trạng thái SUSPENDED mà luồng legacy áp cho một gym của nó, nhưng trải ra các gym của
+ * brand. Chỉ đụng các dòng ACTIVE: lời mời PENDING hay dòng chủ đã từ chối không phải việc của thỏa thuận này. `db` là
+ * transaction khi caller có, để lật status và khóa affiliation cùng thành công.
  */
 async function suspendBrandAffiliations(db: Prisma.TransactionClient, brandId: string, ptUserId: string) {
   await db.gymTrainerAffiliation.updateMany({
@@ -323,11 +306,10 @@ async function suspendBrandAffiliations(db: Prisma.TransactionClient, brandId: s
 }
 
 /**
- * finalizeIfEffective for a brand agreement: once the notice period has run out the status finally
- * flips to TERMINATED (guarded, so two readers racing cannot both do it) and the PT's ACTIVE
- * affiliations at the brand's gyms are suspended. Until then the status stays ACCEPTED — contracts
- * already signed keep being served — while the read path already refuses NEW contracts because
- * terminationInitiatedAt is set.
+ * finalizeIfEffective cho thỏa thuận brand: khi thời gian báo trước hết, status mới thực sự chuyển TERMINATED (có điều
+ * kiện, nên hai bên đọc đua nhau không thể cùng làm) và các affiliation ACTIVE của PT tại gym của brand bị khóa. Trước
+ * đó status giữ ACCEPTED — hợp đồng đã ký vẫn được phục vụ — trong khi đường đọc đã từ chối hợp đồng MỚI vì
+ * terminationInitiatedAt đã được đặt.
  */
 async function finalizeBrandIfEffective<
   T extends { id: string; brandId: string; ptUserId: string; status: CollaborationStatus; effectiveAt: Date | null },
@@ -345,12 +327,11 @@ async function finalizeBrandIfEffective<
 }
 
 /**
- * Fold every still-live legacy branch row of (brand, PT) into the new agreement: they are marked
- * superseded and from then on the read path ignores them (even if the agreement is later
- * terminated). Raw SQL on purpose — Prisma's @updatedAt would bump updated_at on rows whose terms
- * we did not change, and "which legacy row was last touched" is audit data (the backfill script
- * does the same, for the same reason). Rates are never rewritten. Winding-down rows (ACCEPTED with a
- * future effectiveAt) are included: after this the brand agreement is the only truth for the pair.
+ * Gộp mọi dòng chi nhánh legacy còn sống của (brand, PT) vào thỏa thuận mới: chúng được đánh dấu superseded và từ đó
+ * đường đọc bỏ qua chúng (kể cả khi thỏa thuận sau này bị chấm dứt). Cố ý dùng SQL thô — @updatedAt của Prisma sẽ làm
+ * nhích updated_at của những dòng mà điều khoản không đổi, mà "dòng legacy nào được đụng gần nhất" là dữ liệu audit
+ * (script backfill làm y vậy, cùng lý do). Tỷ lệ không bao giờ bị ghi đè. Các dòng đang thu hẹp (ACCEPTED với
+ * effectiveAt ở tương lai) cũng được gộp: sau đó thỏa thuận brand là sự thật duy nhất cho cặp.
  */
 async function supersedeLegacyRows(tx: Prisma.TransactionClient, brandId: string, ptUserId: string, agreementId: string, now: Date) {
   await tx.$executeRaw`
@@ -362,33 +343,31 @@ async function supersedeLegacyRows(tx: Prisma.TransactionClient, brandId: string
 }
 
 type BrandAgreementRow = GymBrandPtAgreement;
-/** One branch a brand agreement covers, as shown to both parties. */
+/** Một chi nhánh mà thỏa thuận brand bao, như cả hai bên thấy. */
 export interface CoveredBranch {
   id: string;
   name: string;
   city: string | null;
-  /** 'OPEN' | 'TEMPORARILY_CLOSED' | 'PERMANENTLY_CLOSED' — a closed branch is still listed but takes no new contract. */
+  /** 'OPEN' | 'TEMPORARILY_CLOSED' | 'PERMANENTLY_CLOSED' — chi nhánh đóng vẫn được liệt kê nhưng không nhận hợp đồng mới. */
   operationalStatus: string;
 }
 interface BrandContext {
   brand: { id: string; name: string };
-  /** The "representative branch" shown to clients that only know branch-level rows — rule in brandContexts(). */
+  /** "Chi nhánh đại diện" hiển thị cho các client chỉ biết dòng cấp chi nhánh — quy tắc trong brandContexts(). */
   gym: { id: string; name: string; city: string | null };
   /**
-   * Every APPROVED branch of the brand (oldest first). A brand agreement applies to all of them —
-   * including branches opened after it was signed — so this is a list, not a rate per branch: there
-   * is exactly one set of terms. Branches still in review / rejected / suspended are not listed
-   * (they are not publicly visible and cannot take a contract).
+   * Mọi chi nhánh APPROVED của brand (cũ nhất trước). Thỏa thuận brand áp cho tất cả — kể cả chi nhánh mở sau khi ký —
+   * nên đây là một danh sách, không phải tỷ lệ cho từng chi nhánh: chỉ có đúng một bộ điều khoản. Chi nhánh còn đang
+   * duyệt / bị từ chối / bị khóa không được liệt kê (không hiển thị công khai và không nhận hợp đồng).
    */
   coveredBranches: CoveredBranch[];
 }
 
 /**
- * Representative branch of each brand: the EARLIEST-CREATED APPROVED branch, otherwise the
- * earliest-created branch of any status (ties broken by id, so it is stable). The apps in the field
- * render `row.gym.name` and read `row.gymId`, and a brand agreement has no single branch; this keeps
- * both non-null. A brand with no branch at all (all deleted) falls back to the brand's own name with
- * an empty id. One query for any number of brands.
+ * Chi nhánh đại diện của mỗi brand: chi nhánh APPROVED được TẠO SỚM NHẤT, nếu không thì chi nhánh được tạo sớm nhất ở
+ * bất kỳ trạng thái nào (hòa thì xét id, nên ổn định). Các app ngoài thực địa render `row.gym.name` và đọc `row.gymId`,
+ * mà thỏa thuận brand không có một chi nhánh duy nhất; cách này giữ cả hai khác null. Brand không còn chi nhánh nào (đã
+ * xóa hết) thì dùng tên brand với id rỗng. Một truy vấn cho bao nhiêu brand cũng được.
  */
 async function brandContexts(brandIds: string[]): Promise<Map<string, BrandContext>> {
   const out = new Map<string, BrandContext>();
@@ -417,7 +396,7 @@ async function brandContexts(brandIds: string[]): Promise<Map<string, BrandConte
   return out;
 }
 
-/** A brand agreement in the shape every existing client already reads, plus additive fields. */
+/** Thỏa thuận brand ở dạng mà mọi client hiện có đã đọc, cộng thêm các trường bổ sung. */
 function presentBrandAgreement(row: BrandAgreementRow, ctx: BrandContext | undefined) {
   const c = ctx ?? { brand: { id: row.brandId, name: '' }, gym: { id: '', name: '', city: null }, coveredBranches: [] };
   return { ...row, gymId: c.gym.id, gym: c.gym, scope: 'BRAND' as const, brand: c.brand, coveredBranches: c.coveredBranches };
@@ -441,9 +420,8 @@ async function proposeForBrand(
     orderBy: { createdAt: 'desc' },
   });
   if (existing) {
-    // Retire what time has already retired first, so a lapsed offer or a finished notice period
-    // never blocks a new proposal. An ACCEPTED agreement that is merely winding down still blocks
-    // (one ACCEPTED per pair is also enforced by the database).
+    // Kết thúc trước những gì thời gian đã kết thúc, để đề xuất lỡ hạn hay thời gian báo trước đã hết không bao giờ
+    // chặn một đề xuất mới. Thỏa thuận ACCEPTED chỉ đang thu hẹp vẫn chặn (database cũng ép mỗi cặp một ACCEPTED).
     const fresh = await finalizeBrandIfEffective(await expireBrandIfStale(existing));
     if (fresh.status === 'ACCEPTED') {
       throw err(
@@ -476,8 +454,8 @@ async function proposeForBrand(
     });
     return (await presentBrandAgreements([created]))[0];
   } catch (e) {
-    // The partial unique indexes are the backstop the check above cannot close: two concurrent
-    // proposals for the same (brand, PT) can both pass it.
+    // Các unique index một phần là chốt cuối mà phép kiểm ở trên không đóng được: hai đề xuất đồng thời cho cùng
+    // (brand, PT) có thể cùng qua nó.
     if ((e as { code?: string }).code === 'P2002') {
       throw err('Đang có một đề xuất hoặc thoả thuận hợp tác khác với thương hiệu này', 409);
     }
@@ -502,8 +480,7 @@ async function respondToBrandAgreement(
 
   const reload = async () =>
     (await presentBrandAgreements([await prisma.gymBrandPtAgreement.findUniqueOrThrow({ where: { id: fresh.id } })]))[0];
-  // Every write is guarded by "still open", like the ACCEPT claim: a REJECT/COUNTER racing an
-  // ACCEPT must not overwrite it.
+  // Mọi lần ghi đều có điều kiện "còn mở", như bước claim ACCEPT: REJECT/COUNTER đua với ACCEPT không được ghi đè nó.
   const openWhere = { id: fresh.id, status: { in: ['PENDING', 'COUNTERED'] as CollaborationStatus[] } };
   const raced = () => err('Đề xuất đã được xử lý bởi một yêu cầu khác', 409);
 
@@ -527,14 +504,14 @@ async function respondToBrandAgreement(
         if (claimed.count === 0) throw raced();
 
         await supersedeLegacyRows(tx, fresh.brandId, fresh.ptUserId, fresh.id, now);
-        // The pair's disagreement is settled by this very agreement.
+        // Bất đồng của cặp này được giải quyết bởi chính thỏa thuận này.
         await tx.gymPtAgreementConflict.updateMany({
           where: { brandId: fresh.brandId, ptUserId: fresh.ptUserId, status: 'OPEN' },
           data: { status: 'RESOLVED', resolvedAgreementId: fresh.id, resolvedAt: now },
         });
-        // Deliberately NO GymTrainerAffiliation here: the legacy accept upserts an ACTIVE row whose
-        // visibility defaults to PUBLIC, which would list the PT on every public roster the moment a
-        // partnership is made. Whoever wants the PT shown on a branch invites them explicitly.
+        // Cố ý KHÔNG tạo GymTrainerAffiliation ở đây: luồng accept legacy upsert một dòng ACTIVE có visibility mặc định
+        // PUBLIC, sẽ đưa PT lên mọi danh sách công khai ngay khi lập thỏa thuận. Ai muốn PT hiện ở một chi nhánh thì
+        // mời họ rõ ràng.
         return tx.gymBrandPtAgreement.findUniqueOrThrow({ where: { id: fresh.id } });
       });
       logger.info(
@@ -560,7 +537,7 @@ async function respondToBrandAgreement(
 }
 
 async function terminateBrandAgreement(row: BrandAgreementRow, actorUserId: string, requested?: Date) {
-  // A notice period that has just run out makes this a 409 "already TERMINATED", not a second termination.
+  // Thời gian báo trước vừa hết thì việc này là 409 "đã TERMINATED", không phải một lần chấm dứt thứ hai.
   const fresh = await finalizeBrandIfEffective(row);
   if (fresh.status !== 'ACCEPTED') throw err(`Không thể chấm dứt hợp tác ở trạng thái ${fresh.status}`, 409);
   if (fresh.terminationInitiatedAt) throw err('Hợp tác này đã được báo chấm dứt và đang trong thời gian báo trước', 409);
@@ -591,7 +568,7 @@ async function terminateBrandAgreement(row: BrandAgreementRow, actorUserId: stri
 const LEGACY_AT_BRANDED_GYM_MESSAGE =
   'Thoả thuận hợp tác nay được lập cho cả thương hiệu, không còn theo từng chi nhánh — hãy gửi một đề xuất mới cho thương hiệu';
 
-/** An id may name a brand agreement or a legacy branch row (uuids do not collide in practice). */
+/** Một id có thể chỉ một thỏa thuận brand hoặc một dòng chi nhánh legacy (uuid không trùng nhau trong thực tế). */
 async function loadAgreement(id: string, notFoundMessage: string) {
   const brandRow = await prisma.gymBrandPtAgreement.findUnique({ where: { id } });
   if (brandRow) return { kind: 'BRAND' as const, row: brandRow };
@@ -602,11 +579,10 @@ async function loadAgreement(id: string, notFoundMessage: string) {
 
 export const collaborationService = {
   /**
-   * A trainer proposes terms to a gym (or a gym owner proposes to a trainer).
+   * Huấn luyện viên đề xuất điều khoản với một gym (hoặc chủ gym đề xuất với huấn luyện viên).
    *
-   * Only one accepted partnership may exist per pair at a time, and only one live
-   * negotiation — otherwise two offers could be accepted independently and the pair would end
-   * up with two different "current" rate tables.
+   * Mỗi cặp chỉ được một thỏa thuận đã chấp nhận và một cuộc đàm phán đang sống tại một thời điểm — nếu không hai đề
+   * xuất có thể được chấp nhận độc lập và cặp sẽ có hai bảng tỷ lệ "hiện hành" khác nhau.
    */
   async propose(params: {
     gymId: string;
@@ -622,8 +598,8 @@ export const collaborationService = {
 
     const { ptRate, gymRate, platformRate } = parseRates(params.ptRate, params.gymRate, params.platformRate ?? MIN_PLATFORM_RATE);
 
-    // Brand-level write path: a gym that belongs to a brand gets ONE agreement for the whole
-    // brand, never a new branch row. A brandless gym keeps the legacy branch-level flow below.
+    // Đường ghi cấp brand: gym thuộc một brand có MỘT thỏa thuận cho cả brand, không bao giờ thêm dòng chi nhánh mới.
+    // Gym không có brand giữ luồng cấp chi nhánh legacy bên dưới.
     if (gym.brandId) {
       return proposeForBrand(gym.brandId, gym, params, { ptRate, gymRate, platformRate });
     }
@@ -661,10 +637,10 @@ export const collaborationService = {
   },
 
   /**
-   * Answer an open offer: accept it, reject it, or put different numbers on the table.
+   * Trả lời một đề xuất đang mở: chấp nhận, từ chối, hoặc đưa ra con số khác.
    *
-   * The turn check matters. Without it the side that made the offer could "accept" their own
-   * proposal and bind the other party to terms they never agreed to.
+   * Kiểm lượt là quan trọng. Thiếu nó thì bên đưa ra đề xuất có thể "chấp nhận" đề xuất của mình và ràng buộc bên kia
+   * vào điều khoản họ chưa từng đồng ý.
    */
   async respond(params: {
     collaborationId: string;
@@ -676,7 +652,7 @@ export const collaborationService = {
     platformRate?: string;
     note?: string;
   }) {
-    // The id may name a brand agreement (the current model) or a legacy branch-level row.
+    // Id có thể chỉ một thỏa thuận brand (mô hình hiện tại) hoặc một dòng cấp chi nhánh legacy.
     const target = await loadAgreement(params.collaborationId, 'Không tìm thấy đề xuất hợp tác');
     await this.assertParty(
       target.kind === 'BRAND' ? { brandId: target.row.brandId, ptUserId: target.row.ptUserId } : target.row,
@@ -690,9 +666,9 @@ export const collaborationService = {
     assertOpen(fresh);
 
     if (params.action !== 'REJECT') {
-      // Agreements are brand-level now. An open branch-level negotiation at a gym that belongs to a
-      // brand may still be turned down or lapse, but must not become (or stay) a new branch-level
-      // agreement — that would recreate exactly what the brand model replaced.
+      // Thỏa thuận nay ở cấp brand. Một cuộc đàm phán cấp chi nhánh đang mở tại gym thuộc một brand vẫn có thể bị từ
+      // chối hoặc hết hạn, nhưng không được trở thành (hay còn là) thỏa thuận cấp chi nhánh mới — vì như vậy là dựng
+      // lại đúng thứ mô hình brand đã thay thế.
       const gym = await prisma.gym.findUnique({ where: { id: fresh.gymId }, select: { brandId: true } });
       if (gym?.brandId) throw err(LEGACY_AT_BRANDED_GYM_MESSAGE, 409);
     }
@@ -708,16 +684,16 @@ export const collaborationService = {
     if (params.action === 'ACCEPT') {
       try {
         const accepted = await prisma.$transaction(async (tx) => {
-          // Guarded update: two accepts racing must not both land, and nothing may be accepted
-          // out from under a status that has since moved on.
+          // Update có điều kiện: hai lần chấp nhận đua nhau không được cùng thành công, và không gì được chấp nhận lên
+          // trên một status đã chuyển đi.
           const claimed = await tx.gymPtCollaboration.updateMany({
             where: { id: fresh.id, status: { in: ['PENDING', 'COUNTERED'] } },
             data: { status: 'ACCEPTED', acceptedAt: new Date() },
           });
           if (claimed.count === 0) throw err('Đề xuất đã được xử lý bởi một yêu cầu khác', 409);
 
-          // The affiliation is what actually grants the trainer free check-in and floor access;
-          // an accepted collaboration without it would be a rate table nobody can use.
+          // Affiliation mới là thứ thực sự cấp cho huấn luyện viên quyền check-in miễn phí và vào sàn; cộng tác đã chấp
+          // nhận mà thiếu nó chỉ là một bảng tỷ lệ không ai dùng được.
           await tx.gymTrainerAffiliation.upsert({
             where: { gymId_ptId: { gymId: fresh.gymId, ptId: fresh.ptUserId } },
             create: {
@@ -738,11 +714,10 @@ export const collaborationService = {
         );
         return accepted;
       } catch (e) {
-        // The partial unique index (§1.1) is the backstop `propose()`'s existence check can't
-        // fully close: two concurrent proposals for the same pair can both pass that check
-        // and create two open rows before either commits, and then both get accepted here.
-        // The database catches what the app check missed — surface it as the same 409 the
-        // app-level guard above would have given.
+        // Unique index một phần (§1.1) là chốt cuối mà phép kiểm tồn tại của `propose()` không đóng hết: hai đề xuất
+        // đồng thời cho cùng một cặp có thể cùng qua phép kiểm đó và tạo hai dòng mở trước khi bên nào commit, rồi cả
+        // hai đều được chấp nhận ở đây. Database bắt thứ mà kiểm ở tầng app bỏ sót — trả về cùng 409 mà guard tầng app
+        // ở trên sẽ trả.
         if ((e as { code?: string }).code === 'P2002') {
           throw err('Đã có một hợp tác khác được chấp nhận cho cặp PT–phòng gym này', 409);
         }
@@ -750,24 +725,22 @@ export const collaborationService = {
       }
     }
 
-    // COUNTER — new numbers, and the turn passes back (or, past MAX_ROUNDS, the negotiation lapses).
+    // COUNTER — con số mới, và lượt chuyển về bên kia (hoặc quá MAX_ROUNDS thì cuộc đàm phán hết hiệu lực).
     return prisma.gymPtCollaboration.update({ where: { id: fresh.id }, data: planCounter(fresh, params, params.actor) });
   },
 
   /**
-   * End a partnership.
+   * Chấm dứt một thỏa thuận.
    *
-   * Contracts already running keep the rates they were signed with — they are snapshots on
-   * the contract, not lookups into this table (see docs/money-flow.md §12). Only future
-   * contracts lose the arrangement.
+   * Hợp đồng đang chạy giữ tỷ lệ mà chúng được ký — chúng là snapshot trên hợp đồng, không phải tra vào bảng này (xem
+   * docs/money-flow.md §12). Chỉ hợp đồng tương lai mất thỏa thuận.
    */
   /**
-   * Vòng 4 / Phase E3 — `effectiveAt` is optional and defaults to immediate (today's exact
-   * behavior, unchanged for any caller not passing it). Passed a future date instead, this
-   * becomes a notice-period termination: `activeRates()` refuses this row for any NEW
-   * referral/rate lookup starting right now, but `status` stays ACCEPTED (so the affiliation
-   * row is NOT suspended yet — the PT keeps showing as affiliated) until that date arrives,
-   * when `finalizeIfEffective` (called from every read path) finishes the job.
+   * Vòng 4 / Phase E3 — `effectiveAt` tùy chọn và mặc định là ngay lập tức (đúng hành vi hiện tại, không đổi với caller
+   * không truyền). Truyền một ngày tương lai thì đây thành chấm dứt có thời gian báo trước: `activeRates()` từ chối
+   * dòng này cho mọi lần tra giới thiệu/tỷ lệ MỚI bắt đầu từ ngay lúc này, nhưng `status` vẫn ACCEPTED (nên dòng
+   * affiliation CHƯA bị khóa — PT vẫn hiện là đã liên kết) cho tới khi ngày đó tới, khi `finalizeIfEffective` (gọi từ
+   * mọi đường đọc) hoàn tất việc.
    */
   async terminate(collaborationId: string, actor: CollaborationParty, actorUserId: string, effectiveAt?: Date) {
     const target = await loadAgreement(collaborationId, 'Không tìm thấy hợp tác');
@@ -776,21 +749,21 @@ export const collaborationService = {
       actor,
       actorUserId,
     );
-    // A brand agreement ends after a notice period (default BRAND_TERMINATION_NOTICE_DAYS) and
-    // blocks new contracts from the first moment; see terminateBrandAgreement.
+    // Thỏa thuận brand kết thúc sau thời gian báo trước (mặc định BRAND_TERMINATION_NOTICE_DAYS) và chặn hợp đồng mới
+    // ngay từ giây đầu; xem terminateBrandAgreement.
     if (target.kind === 'BRAND') return terminateBrandAgreement(target.row, actorUserId, effectiveAt);
 
-    // Legacy branch row. Its default stays "immediately" (unchanged for every caller): giving it
-    // the brand's 14-day notice would change behaviour for rows nobody asked to migrate. What is
-    // new is only the marker: terminationInitiatedAt, which the brand-aware read path refuses on.
+    // Dòng chi nhánh legacy. Mặc định vẫn là "ngay lập tức" (không đổi với mọi caller): áp 14 ngày báo trước của brand
+    // sẽ đổi hành vi của các dòng chưa ai yêu cầu chuyển. Điểm mới chỉ là dấu terminationInitiatedAt, mà đường đọc nhận
+    // biết brand từ chối dựa vào.
     const row = target.row;
     if (row.status !== 'ACCEPTED') throw err(`Không thể chấm dứt hợp tác ở trạng thái ${row.status}`, 409);
 
     const now = new Date();
     const isFuture = effectiveAt && effectiveAt.getTime() > now.getTime();
     if (isFuture) {
-      // Notice period: leave status ACCEPTED, affiliation untouched — just mark it winding
-      // down. activeRates() above already stops honoring it from this point on regardless.
+      // Có thời gian báo trước: để status ACCEPTED, affiliation không đụng — chỉ đánh dấu đang thu hẹp. activeRates() ở
+      // trên đã ngừng tôn trọng nó kể từ lúc này bất kể thế nào.
       return prisma.gymPtCollaboration.update({
         where: { id: row.id },
         data: { effectiveAt, terminatedBy: actorUserId, terminationInitiatedAt: now },
@@ -808,9 +781,9 @@ export const collaborationService = {
           terminationInitiatedAt: now,
         },
       }),
-      // No INACTIVE value on AffiliationStatus (PENDING/ACTIVE/REJECTED/SUSPENDED) — SUSPENDED
-      // is the closest fit: the trainer no longer checks in free or shares revenue here, but
-      // the row survives so a future re-acceptance has history to build on.
+      // AffiliationStatus (PENDING/ACTIVE/REJECTED/SUSPENDED) không có giá trị INACTIVE — SUSPENDED là gần nhất: huấn
+      // luyện viên không còn check-in miễn phí hay chia doanh thu ở đây, nhưng dòng vẫn còn để lần chấp nhận lại sau
+      // này có lịch sử mà dựa vào.
       prisma.gymTrainerAffiliation.updateMany({
         where: { gymId: row.gymId, ptId: row.ptUserId },
         data: { status: 'SUSPENDED' },
@@ -820,10 +793,10 @@ export const collaborationService = {
   },
 
   /**
-   * Everything either side of a partnership can see: brand agreements AND legacy branch rows
-   * (superseded ones too — they are history; clients can hide them via `supersededByAgreementId`),
-   * newest activity first. Brand items are shaped like legacy ones (see presentBrandAgreement) plus
-   * additive `scope`, `brand`; legacy items get `scope: 'BRANCH'` and `brand` (null for a brandless gym).
+   * Mọi thứ mỗi bên của một thỏa thuận thấy được: thỏa thuận brand VÀ dòng chi nhánh legacy (cả dòng đã bị thay thế —
+   * chúng là lịch sử; client ẩn được qua `supersededByAgreementId`), hoạt động mới nhất trước. Mục brand có dạng như
+   * mục legacy (xem presentBrandAgreement) cộng thêm `scope`, `brand`; mục legacy có `scope: 'BRANCH'` và `brand` (null
+   * với gym không có brand).
    */
   async listFor(params: { ptUserId?: string; ownerId?: string }) {
     const legacyInclude = { gym: { select: { id: true, name: true, city: true, brandId: true } } } as const;
@@ -850,7 +823,7 @@ export const collaborationService = {
       Promise.all(legacyRows.map((r) => expireIfStale(r).then((row) => finalizeIfEffective(row)))),
     ]);
 
-    // One brand lookup serves both the brand items and the `brand` field of legacy items.
+    // Một lần tra brand phục vụ cả các mục brand lẫn trường `brand` của mục legacy.
     const ctx = await brandContexts([
       ...new Set([...brandSettled.map((r) => r.brandId), ...legacySettled.flatMap((r) => (r.gym.brandId ? [r.gym.brandId] : []))]),
     ]);
@@ -864,25 +837,23 @@ export const collaborationService = {
         brand: gym.brandId ? (ctx.get(gym.brandId)?.brand ?? null) : null,
       })),
     ];
-    // B44: every row carries its explicit `lifecycle` (ACTIVE / TERMINATING / ...) next to the unchanged `status`.
+    // B44: mỗi dòng mang `lifecycle` tường minh (ACTIVE / TERMINATING / ...) cạnh `status` không đổi.
     return items.map(withCollaborationLifecycle).sort((x, y) => y.updatedAt.getTime() - x.updatedAt.getTime());
   },
 
   /**
-   * Public: which gyms a trainer may be booked through, for the client's "where do you
-   * train?" picker on the hire-a-PT flow.
+   * Công khai: các gym mà một huấn luyện viên có thể được đặt lịch qua, cho ô chọn "bạn tập ở đâu?" trong luồng thuê PT
+   * của client.
    *
-   * Uses the SAME resolution as activeRates() below (rules: see the comment above
-   * BRAND_AGREEMENT_USABLE): anything this list offers, contract creation must then be able to
-   * resolve a rate table for — it is built from the very same branchAcceptsNewContracts() and
-   * pickAgreement(), just evaluated over many branches at once. One entry per BRANCH: every
-   * eligible branch of each brand the trainer holds a usable brand agreement with (including
-   * branches that never had a legacy row), plus every eligible branch carrying only a usable
-   * legacy row. A branch appears once, under the agreement that actually governs it.
+   * Dùng CÙNG cách phân giải với activeRates() bên dưới (quy tắc: xem comment phía trên BRAND_AGREEMENT_USABLE): thứ gì
+   * danh sách này đưa ra, việc tạo hợp đồng sau đó phải phân giải được một bảng tỷ lệ — nó dựng từ chính
+   * branchAcceptsNewContracts() và pickAgreement(), chỉ là tính trên nhiều chi nhánh một lúc. Mỗi CHI NHÁNH một mục:
+   * mọi chi nhánh đủ điều kiện của mỗi brand mà huấn luyện viên có thỏa thuận brand dùng được (kể cả chi nhánh chưa
+   * từng có dòng legacy), cộng mọi chi nhánh đủ điều kiện chỉ có dòng legacy dùng được. Một chi nhánh chỉ xuất hiện một
+   * lần, dưới thỏa thuận thực sự chi phối nó.
    *
-   * Order (deterministic): governing agreement's acceptedAt newest first (nulls last), then gym
-   * name, then gym id as the final tiebreaker. Queries: 3 fixed, plus one partner lookup per
-   * distinct owner (not per branch).
+   * Thứ tự (xác định): acceptedAt của thỏa thuận chi phối mới nhất trước (null cuối), rồi tên gym, rồi id gym làm tiêu
+   * chí cuối. Số truy vấn: 3 cố định, cộng một lần tra partner cho mỗi chủ khác nhau (không phải mỗi chi nhánh).
    */
   async listAcceptedGymsForPt(ptUserId: string) {
     const [brandAgreements, legacyRows] = await Promise.all([
@@ -902,9 +873,9 @@ export const collaborationService = {
     const legacyByGym = new Map<string, AgreementRow>();
     for (const r of legacyRows) if (!legacyByGym.has(r.gymId)) legacyByGym.set(r.gymId, r);
 
-    // Listing Management B1: this is a PUBLIC route, so it also goes through the one public-visibility rule
-    // (gymPublicWhere). branchAcceptsNewContracts below already implies it today; applying it here keeps the route
-    // correct even if the two ever drift (the picker may be narrower than the rate lookup, never wider).
+    // Listing Management B1: đây là route CÔNG KHAI nên cũng đi qua quy tắc hiển thị công khai duy nhất
+    // (gymPublicWhere). branchAcceptsNewContracts bên dưới hiện đã hàm ý nó; áp dụng ở đây giữ route đúng ngay cả khi
+    // hai thứ lệch nhau (ô chọn có thể hẹp hơn lần tra tỷ lệ, không bao giờ rộng hơn).
     const publicWhere = await gymPublicWhere();
     const candidates = await prisma.gym.findMany({
       where: {
@@ -938,24 +909,22 @@ export const collaborationService = {
 
     return offered.map(({ resolved, gym }) => ({
       collaborationId: resolved.id,
-      // latitude/longitude are additive (null = branch has no pin); user-service uses them for "distance from the client".
+      // latitude/longitude là phần bổ sung (null = chi nhánh chưa ghim vị trí); user-service dùng cho "khoảng cách từ
+      // client".
       gym: { id: gym.id, name: gym.name, city: gym.city, latitude: gym.latitude, longitude: gym.longitude },
       rates: { ptRate: resolved.ptRate, gymRate: resolved.gymRate, platformRate: resolved.platformRate },
     }));
   },
 
   /**
-   * The live rate table for a (branch, trainer) pair, or null when no agreement may take a NEW
-   * contract there. `collaborationId` is the brand agreement's id when `agreementScope` is
-   * 'BRAND', the branch-level collaboration's id when 'BRANCH'. Resolution rules: see the
-   * comment above BRAND_AGREEMENT_USABLE.
+   * Bảng tỷ lệ đang hiệu lực cho một cặp (chi nhánh, huấn luyện viên), hoặc null khi không thỏa thuận nào được nhận hợp
+   * đồng MỚI ở đó. `collaborationId` là id thỏa thuận brand khi `agreementScope` là 'BRAND', id cộng tác cấp chi nhánh
+   * khi là 'BRANCH'. Quy tắc phân giải: xem comment phía trên BRAND_AGREEMENT_USABLE.
    *
-   * Money-flow plan 2.5 — third chokepoint: a gym that is no longer APPROVED, that the owner has
-   * closed, or whose partner is locked must not hand out a rate table for NEW contracts, even if
-   * an agreement is still ACCEPTED. A pending termination (terminate() sets effectiveAt; the
-   * brand flow sets terminationInitiatedAt) blocks NEW lookups the moment it is set, not only once
-   * the effective date arrives. Contracts already signed never come back through here — their
-   * rates are a snapshot.
+   * Money-flow plan 2.5 — chốt chặn thứ ba: gym không còn APPROVED, bị chủ đóng, hoặc partner bị khóa thì không được
+   * đưa bảng tỷ lệ cho hợp đồng MỚI, dù thỏa thuận vẫn ACCEPTED. Chấm dứt đang chờ (terminate() đặt effectiveAt; luồng
+   * brand đặt terminationInitiatedAt) chặn các lần tra MỚI ngay khi được đặt, không phải chỉ khi ngày hiệu lực tới. Hợp
+   * đồng đã ký không bao giờ quay lại đây — tỷ lệ của chúng là snapshot.
    */
   async activeRates(gymId: string, ptUserId: string) {
     const gym = await prisma.gym.findUnique({ where: { id: gymId }, select: RESOLUTION_GYM_SELECT });
@@ -968,7 +937,7 @@ export const collaborationService = {
           orderBy: { acceptedAt: { sort: 'desc', nulls: 'last' } },
         })
       : null;
-    // Only looked up when no brand agreement decides: the brand agreement takes precedence here.
+    // Chỉ tra khi không có thỏa thuận brand quyết định: thỏa thuận brand được ưu tiên ở đây.
     const legacyRow = brandAgreement
       ? null
       : await prisma.gymPtCollaboration.findFirst({
@@ -984,15 +953,15 @@ export const collaborationService = {
       ptRate: resolved.ptRate,
       gymRate: resolved.gymRate,
       agreementScope: resolved.scope,
-      // Phase 3 / P3.1 - additive: the branch's brand (null for a standalone legacy gym).
+      // Phase 3 / P3.1 — bổ sung: brand của chi nhánh (null với gym đơn lẻ legacy).
       brandId: gym.brandId,
     };
   },
 
   /**
-   * Only the trainer named on the row, or the owner of what the row is attached to, may act: the
-   * owner of the BRAND for a brand agreement (`brandId`), the owner of the GYM for a legacy row
-   * (`gymId`). The owner side throws 403 when someone else owns it and 404 when it does not exist.
+   * Chỉ huấn luyện viên có tên trên dòng, hoặc chủ của thứ mà dòng gắn vào, mới được thao tác: chủ BRAND với thỏa thuận
+   * brand (`brandId`), chủ GYM với dòng legacy (`gymId`). Phía chủ ném 403 khi người khác sở hữu và 404 khi không tồn
+   * tại.
    */
   async assertParty(
     row: { gymId: string; ptUserId: string } | { brandId: string; ptUserId: string },

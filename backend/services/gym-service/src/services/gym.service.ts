@@ -25,16 +25,16 @@ function err(message: string, status: number) {
   return Object.assign(new Error(message), { status });
 }
 
-/** The account actually making an operational-status change — see setOperationalStatus. */
+/** Tài khoản thực sự đang đổi trạng thái vận hành — xem setOperationalStatus. */
 export interface OperationalStatusActor {
-  /** The logged-in user (req.user.userId). For a MANAGER this is NOT the owner principal. */
+  /** Người đang đăng nhập (req.user.userId). Với MANAGER đây KHÔNG phải chủ sở hữu (principal). */
   userId: string;
   role: PartnerAccountRole;
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-/** Audit row for an admin action on a branch, right after the change (partnerAuditService.record never throws). */
+/** Dòng audit cho hành động admin trên một chi nhánh, ghi ngay sau thay đổi (partnerAuditService.record không bao giờ ném lỗi). */
 async function auditGymAdminAction(
   gym: { id: string; ownerId: string; brandId: string | null },
   actorUserId: string | undefined,
@@ -50,7 +50,7 @@ async function auditGymAdminAction(
   await partnerAuditService.record({ partnerId, actorUserId, action, metadata: { gymId: gym.id, ...metadata } });
 }
 
-/** GYM_ADMIN_UPDATED: who changed which operational / identity columns of a branch, from what to what, and why. */
+/** GYM_ADMIN_UPDATED: ai đã đổi cột vận hành / định danh nào của chi nhánh, từ gì sang gì, và vì sao. */
 async function auditAdminUpdate(
   tx: Parameters<typeof recordPartnerAudit>[0],
   before: { id: string; ownerId: string; brandId: string | null } & Record<string, any>,
@@ -71,14 +71,14 @@ async function auditAdminUpdate(
   });
 }
 
-/** Legacy `GET /gyms` page size: a Lambda response is capped at 6 MB, and the unpaginated list of ~2.4k branches blew it (HTTP 413 -> 500). */
+/** Kích thước trang của `GET /gyms` cũ: response Lambda bị chặn ở 6 MB, và danh sách ~2.4k chi nhánh không phân trang từng làm vượt (HTTP 413 -> 500). */
 export const LEGACY_LIST_DEFAULT_LIMIT = 50;
 export const LEGACY_LIST_MAX_LIMIT = 100;
 
 /**
- * `?limit=&offset=` of the legacy list. Old app versions send neither, and a public read must never 4xx them, so bad
- * input is clamped, not rejected: a missing / non-integer / < 1 limit -> 50, a limit above 100 -> 100, a missing /
- * non-integer / negative offset -> 0.
+ * `?limit=&offset=` của danh sách cũ. App bản cũ không gửi cả hai, và một route đọc công khai không bao giờ được trả
+ * 4xx cho họ, nên đầu vào xấu bị ép về giá trị hợp lệ chứ không bị từ chối: limit thiếu / không phải số nguyên / < 1 ->
+ * 50, limit > 100 -> 100, offset thiếu / không phải số nguyên / âm -> 0.
  */
 export function parseLegacyListPage(query: { limit?: unknown; offset?: unknown }): { limit: number; offset: number } {
   const int = (v: unknown): number | null => {
@@ -96,7 +96,8 @@ export function parseLegacyListPage(query: { limit?: unknown; offset?: unknown }
 
 export const gymService = {
   async listApproved(page: { limit: number; offset: number } = { limit: LEGACY_LIST_DEFAULT_LIMIT, offset: 0 }) {
-    // Listing Management B1 — one visibility rule (gymPublicWhere: APPROVED + OPEN + owner not hidden). Phase 5 mục 5.1:
+    // Listing Management B1 — one visibility rule (gymPublicWhere: APPROVED + OPEN + owner not hidden). Phase 5 mục
+    // 5.1:
     // tạm khoá/chấm dứt đối tác thì ẩn khỏi trang tìm kiếm công khai, dù `status`/`operationalStatus` riêng của từng
     // chi nhánh không đổi (khách cũ vẫn check-in bình thường — chỉ khách MỚI không tìm thấy để đăng ký).
     // Phân trang ở DB (take/skip) → rating + giá thấp nhất chỉ tính cho đúng trang trả về.
@@ -121,10 +122,11 @@ export const gymService = {
     });
   },
 
-  /** Just the brandId, for anything that only needs to resolve "which brand sells plans at
-   * this gym" (plan.controller.ts's public listing) without paying for the review aggregate
-   * getApprovedById computes. Returns null for a gym with no brand (legacy standalone) or one
-   * that does not exist — the caller treats both the same way: nothing to list. */
+  /**
+   * Chỉ brandId, cho những chỗ chỉ cần biết "brand nào bán gói tại gym này" (danh sách công khai của
+   * plan.controller.ts) mà không phải trả giá cho phần tổng hợp đánh giá của getApprovedById. Trả null cho gym không có
+   * brand (gym đơn lẻ cũ) hoặc không tồn tại — caller xử lý hai trường hợp như nhau: không có gì để liệt kê.
+   */
   async getBrandIdForGym(gymId: string): Promise<string | null> {
     const gym = await gymRepository.findById(gymId);
     return gym?.brandId ?? null;
@@ -141,8 +143,8 @@ export const gymService = {
     ]);
     return {
       ...toPublicGymDto(gym, { brandLogoUrl: logoUrl }),
-      // B43: a temporarily closed branch is still returned here; the client shows "tạm đóng cửa" (+ closureReason and
-      // expectedReopenAt when the owner gave them) and must not offer purchase / check-in. `isOpen` is the one flag to read.
+      // B43: chi nhánh đóng tạm thời vẫn được trả ở đây; client hiện "tạm đóng cửa" (+ closureReason và
+      // expectedReopenAt khi chủ gym có đặt) và không được cho mua / check-in. `isOpen` là cờ duy nhất cần đọc.
       isOpen: gym.operationalStatus === 'OPEN',
       isTemporarilyClosed: gym.operationalStatus === 'TEMPORARILY_CLOSED',
       averageRating: round2(r.averageRating),
@@ -164,16 +166,13 @@ export const gymService = {
   },
 
   /**
-   * One owner, one brand: every gym an owner creates is a branch of THEIR brand. Which brand a
-   * gym joins is entirely server-decided from ownership, never client-supplied (a `brandId` in
-   * the request body is accepted for backward compatibility but ignored) — closing the old
-   * "guess someone else's brandId" concern for good, not just gating it.
+   * Một chủ sở hữu, một brand: mọi gym chủ tạo ra là chi nhánh của brand CỦA HỌ. Gym gia nhập brand nào hoàn toàn do
+   * server quyết định từ quyền sở hữu, không bao giờ do client truyền (`brandId` trong body vẫn được nhận cho tương
+   * thích ngược nhưng bị bỏ qua) — đóng hẳn mối lo "đoán brandId của người khác", không chỉ chặn nó.
    *
-   * The brand itself is NOT auto-created here off the first gym's own name — that produced a
-   * brand named after whatever the owner happened to type as their first branch, never asked.
-   * MyGymsPage now prompts a brand-new owner to name their brand before they ever reach this
-   * call, so by the time createGym runs, a brand is expected to already exist; this throws
-   * rather than improvising one if it somehow doesn't.
+   * Brand KHÔNG được tự tạo ở đây từ tên của gym đầu tiên — cách đó từng tạo brand mang tên bất kỳ thứ gì chủ gym gõ
+   * cho chi nhánh đầu, không ai hỏi. MyGymsPage nay nhắc chủ gym mới đặt tên brand trước khi tới được lời gọi này, nên
+   * khi createGym chạy thì brand được mong đợi đã tồn tại; nếu không có thì ném lỗi chứ không tự ứng biến một cái.
    */
   async createGym(
     ownerId: string,
@@ -188,10 +187,11 @@ export const gymService = {
     if (!brand) {
       throw err('Hãy đặt tên thương hiệu của bạn trước khi tạo phòng gym', 400);
     }
-    // Listing Management B3 (plan 3, 12.8) - quick create. The branch is PENDING_REVIEW and its amenities (catalogue rows + own
-    // proposals) are saved with it in ONE transaction, like the wizard's. New client: >= 1 amenity or 422 AMENITIES_REQUIRED. Old
-    // client (no header): accepted without any when LISTING_LEGACY_CLIENT_COMPAT is on (the branch is labelled legacy_no_amenities,
-    // ACCEPTED event + legacy_client_at in this transaction); refused 422 + REJECTED_422 event when it is off.
+    // Listing Management B3 (plan 3, 12.8) — tạo nhanh. Chi nhánh ở PENDING_REVIEW và tiện ích của nó (dòng catalogue +
+    // đề xuất riêng) được lưu cùng trong MỘT transaction, như wizard. Client mới: >= 1 tiện ích nếu không 422
+    // AMENITIES_REQUIRED. Client cũ (không header): được nhận mà không có tiện ích nào khi LISTING_LEGACY_CLIENT_COMPAT
+    // bật (chi nhánh được gắn nhãn legacy_no_amenities, sự kiện ACCEPTED + legacy_client_at ghi trong transaction này);
+    // bị từ chối 422 + sự kiện REJECTED_422 khi cờ tắt.
     const gymId = randomUUID();
     try {
       return await prisma.$transaction(async (tx) => {
@@ -237,7 +237,7 @@ export const gymService = {
       });
     } catch (e) {
       if ((e as { code?: string })?.code === 'AMENITIES_REQUIRED' && !compat.newClient) {
-        // The branch was never created (rolled back), so the event points at the applicant's partner record when there is one.
+        // Chi nhánh chưa từng được tạo (đã rollback), nên sự kiện trỏ về hồ sơ partner của người nộp nếu có.
         const partnerId = await resolvePartnerId(prisma, { ownerId, brandId: brand.id });
         await recordLegacyRejectedEvent({
           action: 'BRANCH_CREATE_QUICK',
@@ -260,11 +260,10 @@ export const gymService = {
   },
 
   /**
-   * Attaches the same averageRating/reviewCount as the public listing, plus activeMemberCount
-   * (public DTOs never expose this — it's owner-only) — feeds the "Phòng gym của tôi" dashboard
-   * cards. The owner still sees their own raw name/address here (not toPublicGym's
-   * approved-name substitution); only what's PUBLICLY shown is approved-gated, not what the
-   * owner can see about their own gym.
+   * Gắn averageRating/reviewCount giống danh sách công khai, cộng activeMemberCount (DTO công khai không bao giờ lộ —
+   * chỉ dành cho chủ gym) — nuôi các thẻ dashboard "Phòng gym của tôi". Chủ gym vẫn thấy tên/địa chỉ thô của chính họ ở
+   * đây (không phải tên đã duyệt thay thế của toPublicGym); chỉ thứ HIỂN THỊ CÔNG KHAI mới bị chặn theo bản đã duyệt,
+   * không phải thứ chủ thấy về gym của mình.
    */
   async listOwned(ownerId: string) {
     const gyms = await gymRepository.findByOwner(ownerId);
@@ -285,14 +284,12 @@ export const gymService = {
   },
 
   /**
-   * Vòng 4 / Phase C2 — name/address changes only ever move pendingName/pendingAddress
-   * (approvedName/approvedAddress stay untouched until the admin approves them); every other
-   * field here (description/city/phone/email) stays freely editable exactly as before this
-   * phase. GYM_BRANCH_FORM_SPEC.md §51/§79/§89 — the old Phase C4 `brandId` handling (move a
-   * gym to a brand the owner owns, or pass null to detach) has been removed entirely: a
-   * branch permanently belongs to the owner's single brand, there is no "Change Brand" and
-   * no standalone branch. Confirmed with the user before removing this capability, not just
-   * the schema field that gated it at the HTTP layer.
+   * Vòng 4 / Phase C2 — đổi tên/địa chỉ chỉ ghi vào pendingName/pendingAddress (approvedName/approvedAddress giữ nguyên
+   * tới khi admin duyệt); mọi trường khác ở đây (description/city/phone/email) vẫn sửa tự do như trước giai đoạn này.
+   * GYM_BRANCH_FORM_SPEC.md §51/§79/§89 — phần xử lý `brandId` của Phase C4 cũ (chuyển gym sang brand chủ sở hữu, hoặc
+   * truyền null để tách) đã bị gỡ hoàn toàn: chi nhánh thuộc vĩnh viễn brand duy nhất của chủ, không có "Đổi brand" và
+   * không có chi nhánh đơn lẻ. Đã xác nhận với người dùng trước khi gỡ khả năng này, không chỉ trường schema chặn nó ở
+   * tầng HTTP.
    */
   async updateOwnedGym(
     gymId: string,
@@ -306,9 +303,9 @@ export const gymService = {
     const gym = await this.getOwnedGym(gymId, ownerId);
     const patch: Record<string, unknown> = {};
 
-    // Listing Management B3/B4 — description and facilities are part of the PUBLIC LISTING: once a branch has left DRAFT
-    // they change only through a reviewed revision, never by a direct write. The whole request is refused (409
-    // LISTING_REVIEW_REQUIRED) before anything is written. A DRAFT branch (the wizard) is not affected.
+    // Listing Management B3/B4 — description và facilities là một phần của TIN ĐĂNG CÔNG KHAI: khi chi nhánh đã rời
+    // DRAFT chúng chỉ đổi qua bản sửa được duyệt, không bao giờ ghi trực tiếp. Cả request bị từ chối (409
+    // LISTING_REVIEW_REQUIRED) trước khi ghi gì. Chi nhánh DRAFT (wizard) không bị ảnh hưởng.
     if (gym.status !== 'DRAFT' && (data.description !== undefined || data.facilities !== undefined)) {
       throw listingReviewRequiredError();
     }
@@ -317,9 +314,8 @@ export const gymService = {
     if (data.name !== undefined) {
       patch.name = data.name;
       if (data.name !== gym.name) patch.pendingName = data.name;
-      // GYM_MANAGEMENT master spec §60/§62 — editing the field a "Request Changes" note was
-      // about counts as the owner's resubmission; the standing note no longer describes the
-      // current (just-changed) value, so it's cleared here rather than left stale forever.
+      // GYM_MANAGEMENT master spec §60/§62 — sửa đúng trường mà ghi chú "Yêu cầu chỉnh sửa" nói tới được tính là chủ
+      // gym nộp lại; ghi chú đang đứng không còn mô tả giá trị hiện tại (vừa đổi), nên xóa ở đây thay vì để cũ mãi.
       patch.pendingNameNote = null;
     }
     if (data.address !== undefined) {
@@ -336,8 +332,8 @@ export const gymService = {
     if (data.latitude !== undefined) patch.latitude = data.latitude;
     if (data.longitude !== undefined) patch.longitude = data.longitude;
 
-    // Once neither field has a standing note left, the request-changes item is fully resolved
-    // — clear the timestamp so it drops out of the admin "needs review" queue.
+    // Khi không trường nào còn ghi chú đang đứng, mục yêu cầu chỉnh sửa đã xử lý xong hoàn toàn — xóa mốc thời gian để
+    // nó rời hàng đợi "cần xem" của admin.
     const nameNoteGone = patch.pendingNameNote === null;
     const addressNoteGone = patch.pendingAddressNote === null;
     if ((nameNoteGone || gym.pendingNameNote === null) && (addressNoteGone || gym.pendingAddressNote === null)) {
@@ -345,8 +341,8 @@ export const gymService = {
       patch.changesRequestedBy = null;
     }
 
-    // `facilities` is only a mirror of gym_amenities (B4): a DRAFT branch's selection goes to gym_amenities and the
-    // mirror is re-synced; nothing writes the array directly.
+    // `facilities` chỉ là bản phản chiếu của gym_amenities (B4): lựa chọn của chi nhánh DRAFT ghi vào gym_amenities và
+    // bản phản chiếu được đồng bộ lại; không gì ghi trực tiếp vào mảng đó.
     if (data.facilities === undefined) return gymRepository.update(gymId, patch);
     const facilities = data.facilities;
     return prisma.$transaction(async (tx) => {
@@ -358,11 +354,10 @@ export const gymService = {
   },
 
   /**
-   * GYM_MANAGEMENT master spec §60/§62 — "Request Changes" on specific fields (name and/or
-   * address — the only two moderated fields) with a per-field note, instead of a blunt
-   * approve/reject. Deliberately does NOT touch `status`: a first-time PENDING_REVIEW gym
-   * stays PENDING_REVIEW, an already-APPROVED gym reviewing a rename stays APPROVED — never
-   * regresses an approved branch just because a later change needs another look.
+   * GYM_MANAGEMENT master spec §60/§62 — "Yêu cầu chỉnh sửa" trên từng trường (tên và/hoặc địa chỉ — hai trường duy
+   * nhất được kiểm duyệt) kèm ghi chú theo trường, thay vì duyệt/từ chối cứng. Cố ý KHÔNG đụng `status`: gym
+   * PENDING_REVIEW lần đầu vẫn PENDING_REVIEW, gym đã APPROVED đang xem xét đổi tên vẫn APPROVED — không bao giờ làm
+   * lùi chi nhánh đã duyệt chỉ vì một thay đổi sau cần xem lại.
    */
   async requestChanges(gymId: string, adminId: string, notes: { nameNote?: string; addressNote?: string }) {
     const gym = await gymRepository.findById(gymId);
@@ -379,15 +374,13 @@ export const gymService = {
   },
 
   /**
-   * Vòng 4 / Phase C1/C2 — the FIRST time a gym transitions to APPROVED, that same admin
-   * action also performs the gym's first name/address approval (approvedName/approvedAddress
-   * were null until now) AND, if this gym belongs to a brand that has never had a branch
-   * approved before, the brand's first-branch approval too — both mirror C1's rule exactly:
-   * "First approval happens when admin approves the brand's FIRST branch." No new admin action
-   * is needed for either of these first approvals; only a LATER rename needs the dedicated
-   * approveRename actions below. A re-approval (e.g. SUSPENDED -> APPROVED again) does nothing
-   * here since approvedName is already non-null by then — it must not silently wave through a
-   * rename that was never sent through approveRename.
+   * Vòng 4 / Phase C1/C2 — LẦN ĐẦU một gym chuyển sang APPROVED, chính hành động admin đó cũng thực hiện duyệt tên/địa
+   * chỉ lần đầu của gym (approvedName/approvedAddress đến giờ vẫn null) VÀ, nếu gym thuộc một brand chưa từng có chi
+   * nhánh nào được duyệt, cả việc duyệt chi nhánh đầu tiên của brand — cả hai phản chiếu đúng quy tắc của C1: "Lần
+   * duyệt đầu xảy ra khi admin duyệt chi nhánh ĐẦU TIÊN của brand." Không cần hành động admin mới cho hai lần duyệt đầu
+   * này; chỉ lần đổi tên SAU mới cần các hành động approveRename riêng bên dưới. Duyệt lại (vd SUSPENDED -> APPROVED
+   * lần nữa) không làm gì ở đây vì approvedName lúc đó đã khác null — không được lặng lẽ cho qua một lần đổi tên chưa
+   * từng đi qua approveRename.
    */
   async setStatus(gymId: string, status: 'APPROVED' | 'REJECTED' | 'SUSPENDED', actorUserId?: string) {
     const gym = await gymRepository.findById(gymId);
@@ -399,8 +392,8 @@ export const gymService = {
         approvedAddress: gym.pendingAddress ?? gym.address,
         pendingName: null,
         pendingAddress: null,
-        // Approving resolves any standing "Request Changes" note the same way an owner
-        // resubmission would — there's nothing left pending to comment on.
+        // Duyệt cũng giải quyết ghi chú "Yêu cầu chỉnh sửa" đang đứng, như khi chủ gym nộp lại — không còn gì chờ để
+        // góp ý.
         pendingNameNote: null,
         pendingAddressNote: null,
         changesRequestedAt: null,
@@ -416,16 +409,16 @@ export const gymService = {
     }
 
     const updated = await gymRepository.updateStatus(gymId, status);
-    // Listing Management B2 - GYM_ADMIN_STATUS_CHANGED. Written right after the change (best effort: partnerAuditService.record
-    // never throws). Without an acting admin (internal callers / old tests) no audit row is written.
+    // Listing Management B2 — GYM_ADMIN_STATUS_CHANGED. Ghi ngay sau thay đổi (cố gắng hết sức:
+    // partnerAuditService.record không bao giờ ném lỗi). Không có admin thao tác (caller nội bộ / test cũ) thì không
+    // ghi dòng audit.
     await auditGymAdminAction(gym, actorUserId, 'GYM_ADMIN_STATUS_CHANGED', { from: gym.status, to: status });
     return updated;
   },
 
   /**
-   * Vòng 4 / Phase C2 — the dedicated "Duyệt đổi tên/địa chỉ" admin action for an
-   * ALREADY-approved gym's later rename. Promotes whichever of name/address actually has
-   * something pending; leaves the other untouched if only one was changed.
+   * Vòng 4 / Phase C2 — hành động admin riêng "Duyệt đổi tên/địa chỉ" cho lần đổi tên SAU của gym ĐÃ được duyệt. Chuyển
+   * trường nào (tên/địa chỉ) thực sự đang chờ; để nguyên trường kia nếu chỉ một trường thay đổi.
    */
   async approveRename(gymId: string, actorUserId?: string) {
     const gym = await gymRepository.findById(gymId);
@@ -449,13 +442,11 @@ export const gymService = {
   },
 
   /**
-   * "Quản lý gym & owner" — admin editing a branch's own details directly, unlike the owner's
-   * updateOwnedGym above: name/address take effect on BOTH the raw field and
-   * approvedName/approvedAddress in the same write (any pending owner-submitted rename is
-   * discarded — the admin's own edit replaces it, there's no one left to "approve" an admin's
-   * own change against). phone/email/description/city have no approval gate for the owner
-   * either, so they're a plain overwrite here too. No ownerId filter — this operates on any
-   * gym regardless of which owner it belongs to, unlike getOwnedGym/updateOwnedGym.
+   * "Quản lý gym & owner" — admin sửa trực tiếp thông tin chi nhánh, khác updateOwnedGym của chủ gym ở trên: tên/địa
+   * chỉ có hiệu lực trên CẢ trường thô lẫn approvedName/approvedAddress trong cùng một lần ghi (mọi đổi tên chờ duyệt
+   * do chủ gửi bị bỏ — bản sửa của admin thay thế nó, không còn ai để "duyệt" thay đổi của chính admin).
+   * phone/email/description/city cũng không có cổng duyệt với chủ nên ở đây là ghi đè thẳng. Không lọc ownerId — thao
+   * tác trên mọi gym bất kể chủ là ai, khác getOwnedGym/updateOwnedGym.
    */
   async updateGymAsAdmin(
     gymId: string,
@@ -486,10 +477,10 @@ export const gymService = {
       patch.changesRequestedBy = null;
     }
 
-    // Listing Management B2 - `description` is part of the PUBLIC LISTING: for a branch that has left DRAFT it is an ADMIN_DIRECT
-    // revision (reason >= 10 characters stored on it, expectedListingVersion honoured when given, listing_version + 1,
-    // previous_snapshot, mirror sync, LISTING_ADMIN_EDITED audit, a pending revision becomes STALE + a rebased draft). A DRAFT
-    // branch has no listing yet - the wizard owns it - so its description is written directly, as before.
+    // Listing Management B2 — `description` là một phần của TIN ĐĂNG CÔNG KHAI: với chi nhánh đã rời DRAFT nó là một
+    // bản sửa ADMIN_DIRECT (lý do >= 10 ký tự lưu kèm, tôn trọng expectedListingVersion khi có, listing_version + 1,
+    // previous_snapshot, đồng bộ bản phản chiếu, audit LISTING_ADMIN_EDITED, bản sửa đang chờ thành STALE + một bản
+    // nháp rebase). Chi nhánh DRAFT chưa có tin đăng — wizard sở hữu nó — nên description được ghi thẳng như trước.
     const descriptionNow = data.description !== undefined ? data.description.trim() || null : undefined;
     const descriptionChanged = descriptionNow !== undefined && descriptionNow !== ((gym.description ?? '').trim() || null);
     const viaRevision = descriptionChanged && gym.status !== 'DRAFT';
@@ -506,7 +497,7 @@ export const gymService = {
     }
 
     const out = await prisma.$transaction(async (tx) => {
-      // lock order: the listing edit (open revision -> gym) first, then the plain columns
+      // Thứ tự khóa: bản sửa tin đăng (bản sửa đang mở -> gym) trước, rồi mới các cột thường.
       const direct = await directEditTx(tx, ctx.adminId ?? 'system', gymId, {
         description: descriptionNow,
         reason: ctx.reason as string,
@@ -525,22 +516,20 @@ export const gymService = {
   },
 
   /**
-   * Vòng 4 / Phase C3 — the owner's own open/closed switch, independent from admin moderation
-   * `status`. State machine: OPEN -> TEMPORARILY_CLOSED or PERMANENTLY_CLOSED (reason
-   * required); TEMPORARILY_CLOSED -> OPEN (reopen) or PERMANENTLY_CLOSED; PERMANENTLY_CLOSED is
-   * terminal — nothing here transitions out of it (that would need actual admin/manual
-   * intervention, out of this phase's scope).
+   * Vòng 4 / Phase C3 — công tắc mở/đóng của chính chủ gym, độc lập với `status` kiểm duyệt của admin. Máy trạng thái:
+   * OPEN -> TEMPORARILY_CLOSED hoặc PERMANENTLY_CLOSED (bắt buộc lý do); TEMPORARILY_CLOSED -> OPEN (mở lại) hoặc
+   * PERMANENTLY_CLOSED; PERMANENTLY_CLOSED là trạng thái cuối — không gì ở đây chuyển ra khỏi nó (cần admin/can thiệp
+   * thủ công thật sự, ngoài phạm vi giai đoạn này).
    *
-   * Who may do what: a branch MANAGER may close temporarily and reopen the branches in their
-   * scope (the route's requireGymScope); PERMANENTLY_CLOSED is OWNER-only. It is irreversible
-   * and ends the branch's business — memberships left for admin refund review, PT partnerships
-   * that can no longer take a new contract — which is an owner's call, not a branch manager's.
+   * Ai làm được gì: MANAGER của chi nhánh được đóng tạm thời và mở lại các chi nhánh trong phạm vi của mình
+   * (requireGymScope của route); PERMANENTLY_CLOSED chỉ OWNER. Nó không đảo ngược được và chấm dứt hoạt động của chi
+   * nhánh — membership còn lại chờ admin xét hoàn tiền, thỏa thuận PT không nhận được hợp đồng mới — là quyết định của
+   * chủ, không phải của quản lý chi nhánh.
    *
-   * `ownerId` is the owner PRINCIPAL the gym is keyed to (a MANAGER's request carries their
-   * owner's id there), so it cannot answer "who is acting". That is what `actor` is for: the
-   * role rule reads `actor.role`, and `closedBy` is stamped with `actor.userId`. The rule is
-   * enforced here rather than only on the route so no caller can reach the write without it,
-   * and it fails closed — a permanent closure with no actor is refused.
+   * `ownerId` là chủ sở hữu PRINCIPAL mà gym gắn khóa vào (request của MANAGER mang id chủ của họ ở đó), nên không trả
+   * lời được "ai đang thao tác". Đó là việc của `actor`: quy tắc vai trò đọc `actor.role`, và `closedBy` ghi
+   * `actor.userId`. Quy tắc được ép ở đây chứ không chỉ ở route để không caller nào tới được lệnh ghi mà thiếu nó, và
+   * nó fail-closed — đóng vĩnh viễn mà không có actor thì bị từ chối.
    */
   async setOperationalStatus(
     gymId: string,
@@ -571,24 +560,24 @@ export const gymService = {
       }
       return gymRepository.setOperationalStatus(gymId, 'OPEN', {
         closureReason: null,
-        // Cleared with the reason: the pair describes the CURRENT closure, and an open gym has none.
+        // Xóa cùng lý do: cặp này mô tả lần đóng HIỆN TẠI, và gym đang mở thì không có lần đóng nào.
         closedBy: null,
         expectedReopenAt: null,
         reopenedAt: new Date(),
       });
     }
 
-    // TEMPORARILY_CLOSED or PERMANENTLY_CLOSED — both require a reason (the `closureReason`
-    // column exists specifically so an actionable item / admin queue has something to show).
+    // TEMPORARILY_CLOSED hoặc PERMANENTLY_CLOSED — cả hai đều cần lý do (cột `closureReason` có để hàng đợi/mục cần xử
+    // lý của admin có gì để hiện).
     if (!reason?.trim()) throw err('Vui lòng cho biết lý do đóng cửa', 400);
 
     const updated = await gymRepository.setOperationalStatus(gymId, target, {
       closureReason: reason.trim(),
       closedAt: new Date(),
-      // The audit stamp for this closure: who (the acting account, not the owner principal),
-      // alongside when (closedAt) and why (closureReason) on the branch's own row.
+      // Dấu audit cho lần đóng này: ai (tài khoản thao tác, không phải chủ principal), cùng với khi nào (closedAt) và
+      // vì sao (closureReason) trên chính dòng của chi nhánh.
       closedBy: actor?.userId ?? null,
-      // Reopen date is only meaningful for a temporary closure — a permanent one has none.
+      // Ngày mở lại chỉ có nghĩa với đóng tạm thời — đóng vĩnh viễn không có.
       expectedReopenAt: target === 'TEMPORARILY_CLOSED' ? expectedReopenAt ?? null : null,
     });
 
@@ -604,11 +593,10 @@ export const gymService = {
   },
 
   /**
-   * GYM_BRANCH_FORM_SPEC.md, Phase 5 — owner-facing permanent-closure impact summary. Mirrors
-   * partnerService.terminationImpact's own doc comment exactly ("không được để [actor] bấm
-   * [huỷ] mà không biết mình đang ảnh hưởng tới bao nhiêu người"), scoped down from a whole
-   * partner (every gym) to just THIS one branch. Every cross-service call is best-effort —
-   * a slow/erroring payment-service must not block the warning screen from showing at all.
+   * GYM_BRANCH_FORM_SPEC.md, Phase 5 — tóm tắt tác động của việc đóng vĩnh viễn cho chủ gym. Phản chiếu doc của
+   * partnerService.terminationImpact ("không được để [actor] bấm [huỷ] mà không biết mình đang ảnh hưởng tới bao nhiêu
+   * người"), thu hẹp từ cả partner (mọi gym) xuống đúng chi nhánh NÀY. Mọi lời gọi liên service đều cố-gắng-hết-sức —
+   * payment-service chậm/lỗi không được chặn màn cảnh báo hiện ra.
    */
   async closureImpact(gymId: string, ownerId: string) {
     const ownedGym = await this.getOwnedGym(gymId, ownerId); // ownership check — throws if not this owner's gym
@@ -619,9 +607,9 @@ export const gymService = {
 
     const [activeMemberships, activeCollaborations, wallet] = await Promise.all([
       membershipRepository.findActiveByGyms([gymId]),
-      // "Partnerships affected" = live branch-level rows for this branch (a row folded into a brand
-      // agreement is superseded and no longer counts on its own) + ACCEPTED brand agreements of this
-      // branch's brand, each of which covers this branch too.
+      // "Thỏa thuận bị ảnh hưởng" = các dòng cấp chi nhánh còn sống của chi nhánh này (dòng đã gộp vào thỏa thuận brand
+      // là superseded và không tự tính nữa) + các thỏa thuận brand ACCEPTED của brand của chi nhánh, mỗi cái cũng bao
+      // chi nhánh này.
       Promise.all([
         prisma.gymPtCollaboration.count({ where: { gymId, status: 'ACCEPTED', supersededByAgreementId: null } }),
         ownedGym.brandId
@@ -644,15 +632,18 @@ export const gymService = {
     };
   },
 
-  /** Vòng 4 / Phase C — admin's gym-moderation list (there was no admin-facing gym list at
-   * all before this phase; `status` lets the UI default to just the PENDING_REVIEW queue). */
+  /**
+   * Vòng 4 / Phase C — danh sách kiểm duyệt gym của admin (trước giai đoạn này chưa có danh sách gym nào cho admin;
+   * `status` để UI mặc định chỉ hiện hàng đợi PENDING_REVIEW).
+   */
   async listAllForAdmin(status?: 'PENDING_REVIEW' | 'APPROVED' | 'REJECTED' | 'SUSPENDED') {
     return gymRepository.findAllForAdmin(status);
   },
 
-  /** Vòng 4 / Phase C3 — the actionable item for PERMANENTLY_CLOSED gyms: which ones still
-   * have ACTIVE memberships an admin needs to refund (via the existing refundByAdmin, reason
-   * GYM_CLOSED — no new refund logic here, just visibility). */
+  /**
+   * Vòng 4 / Phase C3 — mục cần xử lý cho gym PERMANENTLY_CLOSED: những gym nào còn membership ACTIVE mà admin cần hoàn
+   * tiền (qua refundByAdmin có sẵn, lý do GYM_CLOSED — không có logic hoàn tiền mới ở đây, chỉ là khả năng nhìn thấy).
+   */
   async listPermanentlyClosedNeedingReview() {
     const gyms = await gymRepository.findPermanentlyClosed();
     const withCounts = await Promise.all(

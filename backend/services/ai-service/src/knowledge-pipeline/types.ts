@@ -1,3 +1,5 @@
+// Kiểu dữ liệu của pipeline kiến thức. Vòng đời một tài liệu: CRAWLED -> (CLEANED) -> SCORED -> EMBEDDED; nhánh phụ REVIEW (chờ duyệt tay) và REJECTED.
+// Chủ đề (topic) do scoring.ts gán bằng luật; trustTier của nguồn quyết định điểm tin cậy gốc.
 export type KnowledgeSourceType = "RSS" | "API" | "WEB" | "LOCAL";
 export type KnowledgeDocumentTopic =
   | "TRAINING"

@@ -62,7 +62,7 @@ export default function GymOwnerPlansScreen() {
   const [refusal, setRefusal] = useState<string | null>(null);
 
   const brandsQuery = useQuery({ queryKey: ["owned-brands", uid], queryFn: () => gymService.listOwnedBrands() });
-  // Item 5 (Ngài chốt): a MANAGER may VIEW plans but only the owner creates / stops them (POST/PATCH are requirePartnerOwner).
+  // Item 5 (đã chốt): a MANAGER may VIEW plans but only the owner creates / stops them (POST/PATCH are requirePartnerOwner).
   // Write controls show only when the server's permissions[] lists plan.write — fail-closed (unknown role / old server => read-only).
   const { can } = useStaffPermissions();
   const canWritePlans = can("plan.write");

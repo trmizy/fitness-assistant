@@ -1,7 +1,7 @@
 /**
- * N13A-01/02/03: Vietnamese messages for register / OTP / change-password failures. The web matches on the stable `code`
- * (or status 409), never on the sentence — the backend used to answer "Email already registered" while the page compared
- * against "Email đã đăng ký" (so the "Đăng nhập ngay" action never showed), and weak passwords showed "Validation failed".
+ * N13A-01/02/03: thông báo tiếng Việt cho lỗi đăng ký / OTP / đổi mật khẩu. Web so khớp theo `code` ổn định
+ * (hoặc status 409), không bao giờ theo câu chữ — backend từng trả "Email already registered" trong khi trang so với
+ * "Email đã đăng ký" (nên nút "Đăng nhập ngay" không bao giờ hiện), và mật khẩu yếu hiện "Validation failed".
  */
 import { passwordPolicyError } from "./passwordPolicy";
 
@@ -26,7 +26,7 @@ const CODE_MESSAGE_VI: Record<string, string> = {
   VALIDATION_FAILED: "Dữ liệu chưa hợp lệ. Vui lòng kiểm tra lại thông tin đã nhập.",
 };
 
-/** Older auth-service builds answered these in English with no code; keep mapping them so a half-deployed stack still reads Vietnamese. */
+/** Bản auth-service cũ trả các lỗi này bằng tiếng Anh và không có code; giữ ánh xạ để stack triển khai dở dang vẫn hiển thị tiếng Việt. */
 const LEGACY_TEXT_VI: Array<[RegExp, string]> = [
   [/^email already registered$/i, CODE_MESSAGE_VI.EMAIL_ALREADY_REGISTERED],
   [/^invalid otp$/i, CODE_MESSAGE_VI.OTP_INVALID],
@@ -42,7 +42,7 @@ export function apiErrorCode(error: unknown): string | null {
   return typeof code === "string" ? code : null;
 }
 
-/** register(): the e-mail is already taken (409 or the stable code). */
+/** register(): email đã được dùng (409 hoặc code ổn định). */
 export function isEmailAlreadyRegistered(error: unknown): boolean {
   return apiErrorCode(error) === "EMAIL_ALREADY_REGISTERED" || (error as ApiError)?.response?.status === 409;
 }

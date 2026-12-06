@@ -15,8 +15,8 @@ export const partnerDiligenceController = {
   },
 
   async overviewStats(_req: Request, res: Response) {
-    // Test/seed accounts are left out on the server only (2026-11-08); local stacks keep every row.
-    // (auth unreadable -> [] : partners are still filtered by their own contact email)
+    // Tài khoản test/seed chỉ bị loại ở phía server (2026-11-08); stack local giữ mọi dòng. (không đọc được auth -> []
+    // : partner vẫn được lọc theo email liên hệ của chính nó)
     const data = await partnerDiligenceService.overviewStats(testAccountsBlocked() ? (await fetchTestAccountIds()) ?? [] : null);
     res.json({ success: true, data });
   },

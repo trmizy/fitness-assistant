@@ -1,28 +1,19 @@
 /**
- * Distributed fixed-window counter for Lambda, where concurrent execution
- * environments share nothing in memory. One atomic DynamoDB `UpdateItem` per
- * request does the increment-and-read in a single round trip — there is no
- * separate "read count, add one, write count" sequence anywhere in this file,
- * which is exactly the race a naive counter would have across concurrent
- * invocations (`isolated Lambda instance A` and `B` both reading `count=19`
- * and both writing `count=20`, silently admitting a 21st and 22nd request).
+ * Bộ đếm cửa sổ cố định phân tán cho Lambda, nơi các môi trường thực thi đồng thời không chia sẻ bộ nhớ. Mỗi request chỉ một `UpdateItem`
+ * nguyên tử của DynamoDB thực hiện tăng-và-đọc trong một lượt; không có chuỗi "đọc count, cộng một, ghi count" nào trong file này, đó
+ * chính là race mà một bộ đếm ngây thơ sẽ gặp giữa các lần gọi đồng thời (hai instance Lambda A và B cùng đọc count=19 rồi cùng ghi 20,
+ * lặng lẽ cho qua request thứ 21 và 22).
  *
- * Item shape (table: AI_RATE_LIMIT_TABLE, partition key `key`, no sort key,
- * PAY_PER_REQUEST):
- *   key       — "<bucketName>:<userId>:<windowStart>", see buildRateLimitKey()
- *   count     — Number, this window's request count
- *   expiresAt — Number, Unix epoch seconds, DynamoDB TTL attribute
+ * Dạng item (bảng AI_RATE_LIMIT_TABLE, partition key `key`, không sort key, PAY_PER_REQUEST):
+ *   key       — "<tên bucket>:<userId>:<windowStart>", xem buildRateLimitKey()
+ *   count     — Number, số request của cửa sổ này
+ *   expiresAt — Number, epoch giây, thuộc tính TTL của DynamoDB
  *
- * Only the minimum needed to count requests is stored: no JWT, no prompt or
- * response text, no email/name, no fitness data — `key` embeds a userId, not
- * any of that.
+ * Chỉ lưu tối thiểu để đếm request: không JWT, không prompt hay câu trả lời, không email/tên, không dữ liệu fitness; `key` chỉ chứa userId.
  *
- * TTL and correctness: expiresAt gets a buffer well past the window's own
- * end (see TTL_BUFFER_SECONDS) purely for storage hygiene. Correctness NEVER
- * depends on DynamoDB deleting an item at any particular time — a new window
- * always computes a brand-new `windowStart` and therefore a brand-new item
- * key, so even if the previous window's item is still sitting in the table
- * (TTL sweep can lag by minutes), it is never read or incremented again.
+ * TTL và tính đúng đắn: expiresAt có đệm (TTL_BUFFER_SECONDS) vượt xa hết cửa sổ, chỉ để dọn dữ liệu. Tính đúng KHÔNG BAO GIỜ phụ thuộc
+ * việc DynamoDB xoá item lúc nào: cửa sổ mới luôn có `windowStart` mới nên là item key mới, nên dù item của cửa sổ trước còn trong bảng
+ * (TTL có thể trễ hàng phút) nó không bao giờ được đọc hay tăng lại.
  */
 import {
   DynamoDBClient,
@@ -36,12 +27,13 @@ import {
 import type { RateLimiter, RateLimitParams, RateLimitResult } from "./types";
 import { RateLimitInfrastructureError } from "./types";
 
-/** Extra seconds past the window's own end before the item may be reclaimed
- * by DynamoDB's TTL sweep, which is a best-effort background process (AWS
- * documents it as typically within 48 hours, occasionally slower) — not
- * something the rate limit's correctness leans on either way. */
+/**
+ * Số giây thêm sau khi hết cửa sổ rồi item mới được TTL của DynamoDB thu hồi. TTL là tiến trình nền best-effort (AWS ghi thường trong
+ * 48 giờ, đôi khi chậm hơn); tính đúng của rate limit không dựa vào nó.
+ */
 const TTL_BUFFER_SECONDS = 300;
 
+// Tên bảng từ env AI_RATE_LIMIT_TABLE (mặc định bảng dev).
 export function resolveRateLimitTableName(
   env: NodeJS.ProcessEnv = process.env,
 ): string {
@@ -55,15 +47,14 @@ function resolveRegion(env: NodeJS.ProcessEnv = process.env): string {
 let documentClient: DynamoDBDocumentClient | undefined;
 function getDocumentClient(): DynamoDBDocumentClient {
   if (!documentClient) {
-    // Credentials: SDK default provider chain only (Lambda execution role in
-    // production) — never a static access key.
+    // Credential: chỉ dùng chuỗi provider mặc định của SDK (role thực thi Lambda ở production), không bao giờ access key tĩnh.
     const config: DynamoDBClientConfig = { region: resolveRegion() };
     documentClient = DynamoDBDocumentClient.from(new DynamoDBClient(config));
   }
   return documentClient;
 }
 
-/** Transport seam — tests replace `send` to run fully offline. */
+/** Điểm chèn transport: test thay `send` để chạy hoàn toàn offline. */
 export const dynamoRateLimiterDeps = {
   send(command: UpdateCommand): Promise<{ Attributes?: Record<string, unknown> }> {
     return getDocumentClient().send(command) as never;
@@ -77,6 +68,8 @@ export function buildRateLimitKey(
   return `${key}:${windowStart}`;
 }
 
+// Kiểm tra một request: gộp tạo-nếu-chưa-có, tăng và đặt TTL trong một UpdateItem. Lỗi DynamoDB hoặc kết quả không có count dùng được
+// đều ném RateLimitInfrastructureError (để middleware fail closed), còn vượt giới hạn chỉ là allowed=false.
 export class DynamoDbRateLimiter implements RateLimiter {
   constructor(private readonly tableName: string = resolveRateLimitTableName()) {}
 
@@ -89,9 +82,7 @@ export class DynamoDbRateLimiter implements RateLimiter {
     const input: UpdateCommandInput = {
       TableName: this.tableName,
       Key: { key: itemKey },
-      // Single atomic round trip: create-if-absent AND increment AND
-      // create-if-absent the TTL, all in one UpdateItem — never a separate
-      // GetItem beforehand.
+      // Một lượt nguyên tử: tạo-nếu-chưa-có, tăng, và tạo-nếu-chưa-có TTL, tất cả trong một UpdateItem; không bao giờ GetItem trước.
       UpdateExpression:
         "SET #count = if_not_exists(#count, :zero) + :one, expiresAt = if_not_exists(expiresAt, :expiresAt)",
       ExpressionAttributeNames: { "#count": "count" },

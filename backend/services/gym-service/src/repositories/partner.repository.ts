@@ -74,7 +74,7 @@ export const partnerRepository = {
     return prisma.gymPartnerAccount.findUnique({ where: { id }, include: { partner: true } });
   },
 
-  /** B41 - the partner role of many users at once (admin user list). One row per user (user_id is UNIQUE). */
+  /** B41 — vai trò partner của nhiều user cùng lúc (danh sách user admin). Mỗi user một dòng (user_id là UNIQUE). */
   findAccountsByUserIds(userIds: string[]) {
     return prisma.gymPartnerAccount.findMany({
       where: { userId: { in: userIds } },
@@ -82,7 +82,7 @@ export const partnerRepository = {
     });
   },
 
-  /** Every partner account whose role is NOT OWNER (user id + role). Small by nature: staff invited by an owner. */
+  /** Mọi tài khoản partner có vai trò KHÔNG phải OWNER (user id + vai trò). Nhỏ về bản chất: nhân viên do chủ gym mời. */
   listNonOwnerAccountRoles() {
     return prisma.gymPartnerAccount.findMany({
       where: { role: { not: 'OWNER' } },

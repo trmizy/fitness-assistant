@@ -11,10 +11,8 @@ export async function authMiddleware(
   res: Response,
   next: NextFunction,
 ) {
-  // Security review 2026-09-03 (H1) — fast path: skip the auth-service round-trip entirely
-  // when the gateway already verified this request (see gatewayTrust.ts's own docstring for
-  // the full reasoning). Falls through to the original HTTP-verify below for anything not
-  // carrying a valid gateway secret.
+  // Đường nhanh: bỏ qua lời gọi sang auth-service khi gateway đã xác thực request (có x-gateway-secret đúng,
+  // lý do đầy đủ xem gatewayTrust.ts). Request không mang secret hợp lệ thì rơi xuống bước xác thực qua HTTP bên dưới.
   const verified = readGatewayVerifiedUser(req.headers);
   if (verified) {
     req.user = verified;
@@ -30,9 +28,8 @@ export async function authMiddleware(
     const token = authHeader.substring(7);
     const data = await verifyToken(token);
 
-    // Fail closed: only a verified identity continues. A 2xx answer that carries no user (a malformed or
-    // misbehaving auth-service) is NOT "authenticated" - without this, req.user stayed undefined and the request
-    // went on to the handler.
+    // Fail closed: chỉ danh tính đã xác thực mới đi tiếp. Câu trả lời 2xx mà không có user (auth-service lỗi
+    // hoặc trả sai dạng) KHÔNG phải là đã xác thực; thiếu kiểm tra này thì req.user để undefined mà request vẫn vào handler.
     if (!data?.user?.id) {
       return res.status(401).json({ error: "Invalid or expired token" });
     }
@@ -40,9 +37,9 @@ export async function authMiddleware(
     req.user = data.user;
     return next();
   } catch (error) {
-    // auth-service ANSWERED with a client error (invalid / expired token, disabled account): that is a verdict on
-    // the token, so pass it on. Anything else - unreachable, timeout, DNS, 5xx, Lambda failure - means the token
-    // could not be verified: refuse with 503 (never continue as authenticated).
+    // auth-service TRẢ LỜI bằng lỗi 4xx (token sai/hết hạn, tài khoản bị khoá): đó là phán quyết về token nên chuyển tiếp
+    // (403 giữ 403, còn lại thành 401). Mọi trường hợp khác (không liên lạc được, timeout, DNS, 5xx, Lambda lỗi) nghĩa
+    // là không xác thực được token: từ chối bằng 503, không bao giờ đi tiếp như đã xác thực.
     const status = (error as any)?.response?.status;
     if (typeof status === "number" && status >= 400 && status < 500) {
       const message = (error as any)?.response?.data?.error;

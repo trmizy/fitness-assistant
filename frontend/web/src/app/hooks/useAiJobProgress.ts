@@ -13,6 +13,11 @@ type UseAiJobProgressOptions = {
   onFailed?: (payload: AiJobRealtimePayload) => void;
 };
 
+/**
+ * Theo dõi tiến độ một job tạo kế hoạch AI qua socket realtime: đăng ký phòng của `jobId`, ghi payload
+ * vào cache React Query ["ai-plan-job", jobId] mỗi khi có progress/completed/failed, và khi hoàn tất
+ * thì invalidate ["ai-plans"] để danh sách kế hoạch tải lại. Bỏ qua payload của job khác.
+ */
 export function useAiJobProgress({
   jobId,
   onProgress,

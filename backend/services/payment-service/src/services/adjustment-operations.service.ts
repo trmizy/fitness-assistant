@@ -1,23 +1,22 @@
 /**
- * FH-8 - audited, idempotent adjustment operations (no HTTP route; driven only by scripts/fh8-adjust.ts).
+ * Các thao tác điều chỉnh có kiểm toán, idempotent (không có route HTTP; chỉ chạy qua scripts/fh8-adjust.ts).
  *
- *   PartnerReceivable:            suspend | resume | waive (part or all of the outstanding amount)
- *   ContractUnpaidObligation:     review | release-review | pay-external (with evidence) | waive | resolve (legacy)
- *                                 (status change + event; NO money moves, no wallet credit, no PT debt)
+ *   PartnerReceivable:            suspend | resume | waive (một phần hoặc toàn bộ số còn nợ)
+ *   ContractUnpaidObligation:     review | release-review | pay-external (kèm bằng chứng) | waive | resolve (cũ)
+ *                                 (đổi trạng thái + sự kiện; KHÔNG có tiền di chuyển, không ghi có ví, không có nợ PT)
  *
- * Invariants (each is asserted by fh8-adjustments.integration.test.ts):
- *  - history is never deleted or rewritten: every change appends a row to an append-only event table (a DB trigger also
- *    rejects UPDATE/DELETE on those tables); `recovered` is never touched; nothing is ever marked paid;
- *  - compare-and-set: the operator passes the amount and the payment transaction id they were shown/approved. If the live
- *    row differs the operation is refused (CAS_MISMATCH) and nothing is written;
- *  - idempotent by business key `<OP>:<row id>:<approvalRef>`: running the same approval twice applies once and replays
- *    the second time (REPLAYED); a different approval on an already-adjusted row is refused by the state rules;
- *  - no wallet / ledger_entries / ledger_operations row is written, so the escrow invariant is untouched.
+ * Bất biến (mỗi cái được kiểm bởi fh8-adjustments.integration.test.ts):
+ *  - lịch sử không bao giờ bị xoá hay viết lại: mỗi thay đổi thêm một dòng vào bảng sự kiện chỉ-thêm (trigger DB cũng từ chối UPDATE/DELETE trên các bảng đó);
+ *    `recovered` không bao giờ bị đụng; không có gì được đánh dấu đã trả;
+ *  - compare-and-set: người vận hành truyền số tiền và id giao dịch thanh toán mà họ đã được xem/duyệt. Nếu dòng hiện tại khác thì thao tác bị từ chối
+ *    (CAS_MISMATCH) và không ghi gì;
+ *  - idempotent theo khoá nghiệp vụ `<OP>:<row id>:<approvalRef>`: chạy cùng một lần duyệt hai lần thì áp một lần và lần hai phát lại (REPLAYED); một lần duyệt khác trên dòng đã
+ *    được điều chỉnh bị từ chối bởi luật trạng thái;
+ *  - không ghi dòng wallet / ledger_entries / ledger_operations nào, nên bất biến escrow không bị đụng.
  *
- * Waiving: `waived` is the part of `amount` the platform bears. When recovered + waived >= amount the row is closed
- * (`settledAt` set) exactly like a fully recovered row, but `waived` (and the event) say it was not paid by the partner.
- * NOTE: there is no collector any more. The owner decided (final) that a partner's old debt is never deducted from later earnings, so
- * nothing reads these rows on a money path; suspend / waive here only record the decision (reporting, FH-8 lifecycle).
+ * Waive: `waived` là phần của `amount` mà nền tảng chịu. Khi recovered + waived >= amount thì dòng đóng (`settledAt` được đặt) giống hệt dòng đã thu hồi đủ, nhưng `waived` (và sự kiện) ghi
+ * rằng đối tác không trả. Lưu ý: không còn bộ thu nào nữa. Chủ dự án đã quyết (cuối cùng) rằng nợ cũ của đối tác không bao giờ bị trừ vào thu nhập sau, nên không đường tiền nào đọc các dòng này;
+ * suspend / waive ở đây chỉ ghi nhận quyết định (báo cáo, vòng đời FH-8).
  */
 import { Prisma } from '../generated/prisma';
 import { prisma } from '../repositories/prisma';
@@ -33,7 +32,7 @@ export class AdjustmentError extends Error {
 
 export interface AdjustmentResult {
   outcome: AdjustmentOutcome;
-  /** Idempotency key of the operation. */
+  /** Khoá idempotency của thao tác. */
   key: string;
   before: Record<string, unknown>;
   after: Record<string, unknown>;
@@ -43,7 +42,7 @@ export interface AdjustmentResult {
 const D = (v: Prisma.Decimal.Value) => new Prisma.Decimal(v);
 const money = (v: Prisma.Decimal.Value) => D(v).toFixed(2);
 
-/** Operator-supplied compare-and-set values. `expectedTransactionId` is the literal NONE for rows with no transaction. */
+/** Giá trị compare-and-set do người vận hành cung cấp. `expectedTransactionId` là chữ NONE với dòng không có giao dịch. */
 export interface ReceivableCas {
   receivableId: string;
   expectedAmount: string;
@@ -109,7 +108,7 @@ interface ReceivablePlan {
   after: Record<string, unknown>;
 }
 
-/** Pure decision: what the row would become, or the reason it cannot. */
+/** Quyết định thuần: dòng sẽ thành gì, hoặc lý do không làm được. */
 export function planReceivableChange(
   row: ReceivableRow,
   action: ReceivableAction,
@@ -171,7 +170,7 @@ const KEY_PREFIX: Record<ReceivableAction, string> = {
 
 export interface ReceivableAdjustInput extends ReceivableCas, CommonAudit {
   action: ReceivableAction;
-  /** WAIVE only: the amount to forgive (0 < amount <= outstanding). */
+  /** Chỉ WAIVE: số tiền được bỏ qua (0 < amount <= còn nợ). */
   waiveAmount?: string;
   dryRun: boolean;
 }
@@ -222,7 +221,7 @@ export async function adjustReceivable(input: ReceivableAdjustInput): Promise<Ad
   try {
     return await prisma.$transaction(
       async (tx) => {
-        // Serialise concurrent adjusters (and the collector's write) on this one row.
+        // Tuần tự hoá các bên điều chỉnh đồng thời (và lần ghi của bộ thu) trên đúng dòng này.
         await tx.$queryRaw`SELECT id FROM partner_receivables WHERE id = ${input.receivableId} FOR UPDATE`;
         const done = await replay(tx);
         if (done) return done;
@@ -262,7 +261,7 @@ export async function adjustReceivable(input: ReceivableAdjustInput): Promise<Ad
       { timeout: 20_000, maxWait: 10_000 },
     );
   } catch (e) {
-    // Two runners with the same approval raced past the replay check: the unique key makes the loser a replay.
+    // Hai tiến trình cùng một lần duyệt đua qua bước kiểm phát lại: khoá duy nhất biến bên thua thành một lần phát lại.
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
       const done = await replay(prisma);
       if (done) return done;
@@ -271,30 +270,29 @@ export async function adjustReceivable(input: ReceivableAdjustInput): Promise<Ad
   }
 }
 
-// ───────────────────────────────────────────────────────────── unpaid obligations ──
+// ───────────────────────────────────────────────────────────── nghĩa vụ chưa trả ──
 //
-// Statuses (ContractUnpaidObligationStatus):
-//   OPEN             recorded, nobody has looked at it yet
-//   UNDER_REVIEW     an operator/owner is looking at it (REVIEW / RELEASE_REVIEW move it back and forth; no evidence needed)
-//   APPROVED_FOR_PAYMENT / AWAITING_EVIDENCE / PAID_VERIFIED  the verified manual-payment lifecycle (obligation-payment-lifecycle.service.ts)
-//   RESOLVED_OTHER   settled by another method; the reason is mandatory
-//   WAIVED           the owner decided it is not pursued; the client is NOT paid
-//   PAID_EXTERNALLY  LEGACY (first cut): "evidence recorded, NOT verified". No operation writes it any more; never upgraded.
-//   RESOLVED         LEGACY "handled elsewhere" (kept so old rows and the old command still work; prefer RESOLVED_OTHER)
-// None of these operations credits a wallet, writes a ledger row, or creates a PT debt / PartnerReceivable.
+// Trạng thái (ContractUnpaidObligationStatus):
+//   OPEN             đã ghi nhận, chưa ai xem
+//   UNDER_REVIEW     một người vận hành/chủ đang xem (REVIEW / RELEASE_REVIEW chuyển qua lại; không cần bằng chứng)
+//   APPROVED_FOR_PAYMENT / AWAITING_EVIDENCE / PAID_VERIFIED  vòng đời trả thủ công có xác minh (obligation-payment-lifecycle.service.ts)
+//   RESOLVED_OTHER   được giải quyết bằng cách khác; bắt buộc có lý do
+//   WAIVED           chủ quyết định không truy đòi; client KHÔNG được trả
+//   PAID_EXTERNALLY  CŨ (bản đầu): "đã ghi bằng chứng, CHƯA xác minh". Không thao tác nào ghi nó nữa; không bao giờ được nâng cấp.
+//   RESOLVED         CŨ "đã xử lý ở chỗ khác" (giữ để dòng cũ và lệnh cũ còn chạy; nên dùng RESOLVED_OTHER)
+// Không thao tác nào trong số này ghi có ví, ghi dòng sổ cái, hay tạo nợ PT / PartnerReceivable.
 
 export type ObligationAction = 'RESOLVE' | 'RESOLVE_OTHER' | 'WAIVE' | 'REVIEW' | 'RELEASE_REVIEW';
 
 export interface ObligationAdjustInput {
   obligationId: string;
-  /** CAS: the `unpaid` amount shown to / approved by the owner. */
+  /** CAS: số `unpaid` đã hiện cho / được chủ duyệt. */
   expectedUnpaid: string;
-  /** CAS: the payment transaction id of the obligation. */
+  /** CAS: id giao dịch thanh toán của nghĩa vụ. */
   expectedTransactionId: string;
   /**
-   * RESOLVE_OTHER = settled by another method, the reason (note, at least 10 characters) is mandatory; RESOLVE = LEGACY
-   * "handled outside this tool" (status RESOLVED, kept for old callers); WAIVE = the owner decided it is not pursued;
-   * REVIEW = OPEN -> UNDER_REVIEW; RELEASE_REVIEW = UNDER_REVIEW -> OPEN.
+   * RESOLVE_OTHER = được giải quyết bằng cách khác, lý do (note, ít nhất 10 ký tự) là bắt buộc; RESOLVE = CŨ "xử lý ngoài công cụ này" (status RESOLVED, giữ cho caller cũ);
+   * WAIVE = chủ quyết định không truy đòi; REVIEW = OPEN -> UNDER_REVIEW; RELEASE_REVIEW = UNDER_REVIEW -> OPEN.
    */
   action: ObligationAction;
   note: string;
@@ -303,8 +301,8 @@ export interface ObligationAdjustInput {
   dryRun: boolean;
 }
 
-// Only OPEN / UNDER_REVIEW rows can be decided here: a row with a payment in flight (APPROVED_FOR_PAYMENT / AWAITING_EVIDENCE)
-// must first be verified or cancelled (obligation-payment-lifecycle.service.ts), so it can never be waived or closed under it.
+// Chỉ các dòng OPEN / UNDER_REVIEW được quyết ở đây: dòng đang có khoản thanh toán chạy (APPROVED_FOR_PAYMENT / AWAITING_EVIDENCE) trước hết phải được xác minh hoặc
+// huỷ (obligation-payment-lifecycle.service.ts), để không bao giờ bị waive hay đóng ngay dưới chân khoản đó.
 const ACTION_RULES: Record<
   ObligationAction,
   { from: Array<'OPEN' | 'UNDER_REVIEW'>; to: 'RESOLVED' | 'RESOLVED_OTHER' | 'WAIVED' | 'UNDER_REVIEW' | 'OPEN'; terminal: boolean; minNote: number }
@@ -420,11 +418,10 @@ export async function adjustObligation(input: ObligationAdjustInput): Promise<Ad
   }
 }
 
-// ───────────────────────────────────────────────────────────── paid outside the ledger ──
+// ───────────────────────────────────────────────────────────── đã trả ngoài sổ cái ──
 //
-// "Paid" is no longer a status an operator can set with a typed-in reference. The FH-8 first cut (`payObligationExternally`,
-// status PAID_EXTERNALLY) is REMOVED: the lifecycle approve -> submit evidence -> verify (four-eyes) lives in
-// obligation-payment-lifecycle.service.ts. Rows the first cut already wrote stay PAID_EXTERNALLY = "evidence recorded, NOT
-// verified" and are never upgraded.
+// "Đã trả" không còn là trạng thái mà người vận hành đặt được bằng một mã tham chiếu gõ tay. Bản đầu (`payObligationExternally`, status PAID_EXTERNALLY) đã BỊ GỠ: vòng đời
+// duyệt -> nộp bằng chứng -> xác minh (bốn mắt) nằm ở obligation-payment-lifecycle.service.ts. Các dòng bản đầu đã ghi vẫn là PAID_EXTERNALLY = "đã ghi bằng chứng, CHƯA xác minh"
+// và không bao giờ được nâng cấp.
 
 export const MAX_FUTURE_PAID_ON_MS = 24 * 3600_000;

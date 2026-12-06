@@ -57,34 +57,31 @@ export interface SettlementDeps {
   markFailed: (id: string, error: string) => Promise<unknown>;
   /** Compare-and-set claim (Phase 0). Absent (DI unit tests): markProcessing is used. */
   claim?: (id: string, takeover: boolean) => Promise<ClaimResult>;
-  /** Park the row for a person (CONFLICT / NEEDS_HUMAN). Absent (DI unit tests): markFailed is used. */
+  /** Đặt dòng vào trạng thái chờ người xử lý (CONFLICT / NEEDS_HUMAN). Vắng (unit test DI): dùng markFailed. */
   park?: (id: string, prefix: string, message: string) => Promise<unknown>;
   /**
-   * Flip the row to SETTLED and run `apply` in the same transaction, behind the flip. Absent: markSettled only.
-   * `result`, when given, is payment-service's confirmed answer and is stored on the row in that same transaction
-   * (PT-fault compensations only: it is what the "was the client refunded in full?" view reads, see session-refund-state.ts).
+   * Chuyển dòng sang SETTLED và chạy `apply` trong cùng transaction, sau bước chuyển. Vắng: chỉ markSettled. `result` nếu có là câu trả lời đã xác nhận của payment-service và được lưu trên dòng
+   * trong cùng transaction (chỉ với khoản đền do lỗi PT: đó là thứ view "client đã được hoàn đủ chưa?" đọc, xem session-refund-state.ts).
    */
   settleWith?: (id: string, apply: (tx: Prisma.TransactionClient) => Promise<void>, result?: unknown) => Promise<boolean>;
 }
 
-/** A row stuck PROCESSING longer than this almost certainly means the runner crashed mid-call (read at call time). */
+/** Một dòng kẹt PROCESSING lâu hơn mức này gần như chắc chắn là bên chạy đã sập giữa lời gọi (đọc lúc gọi). */
 export function staleProcessingMs(): number {
   const raw = process.env.SESSION_SETTLEMENT_STALE_PROCESSING_MS;
-  // The longest legitimate runner holds a row for one payment-service call (<= 20 s) plus a few queries, so 2 minutes
-  // (was 10) is already far past "still in flight" - and an ending is blocked (CONTRACT_ENDING) until it is settled.
+  // Bên chạy hợp lệ lâu nhất giữ một dòng trong một lời gọi payment-service (<= 20 giây) cộng vài truy vấn, nên 2 phút (trước là 10) đã vượt xa "vẫn đang chạy";
+  // và một lần kết thúc bị chặn (CONTRACT_ENDING) tới khi dòng đó được tất toán.
   if (raw !== undefined && raw !== "" && Number.isFinite(Number(raw)) && Number(raw) >= 0) return Number(raw);
   return 2 * 60 * 1000;
 }
 
-// ── attempt thresholds (D64-C) ──────────────────────────────────────────────────────────────────────────────────────
-// Starting values, all read at call time from the environment (an invalid / missing value falls back to the default):
-//   SETTLEMENT_WARN_ATTEMPTS  default 8   early warning "[MoneyAttention] ... early warning" from this failed attempt on, BEFORE the cap
-//   SETTLEMENT_MAX_ATTEMPTS   default 12  the cap: a session-level step is parked NEEDS_RECONCILIATION (a human) with an immediate
-//                                         "[MoneyAttention] ... needs a human" alert; an ending keeps being retried (idempotent) but
-//                                         alerts on every attempt from here on
-// The warning is always strictly below the cap (and absent when the cap is 1). With the default 60 s tick and the 60 s -> 1 h
-// back-off (session-settlement-sweep.service.ts), the 8th failed attempt comes about 20 minutes after the first and the 12th about
-// 3 hours after it - a person is told roughly 2.5 hours before the step is parked.
+// ── ngưỡng số lần thử ──────────────────────────────────────────────────────────────────────────────────────────────────
+// Giá trị khởi đầu, đều đọc lúc gọi từ môi trường (giá trị sai / thiếu thì dùng mặc định):
+//   SETTLEMENT_WARN_ATTEMPTS  mặc định 8   cảnh báo sớm "[MoneyAttention] ... early warning" từ lần thất bại này, TRƯỚC mức trần
+//   SETTLEMENT_MAX_ATTEMPTS   mặc định 12  mức trần: bước cấp buổi bị đặt NEEDS_RECONCILIATION (chờ người xử lý) kèm cảnh báo ngay "[MoneyAttention] ... needs a human"; một lần kết thúc vẫn được thử lại
+//                                         (idempotent) nhưng cảnh báo ở mọi lần thử từ đây
+// Cảnh báo luôn thấp hơn mức trần (và vắng khi mức trần là 1). Với tick mặc định 60 giây và back-off 60 giây -> 1 giờ (session-settlement-sweep.service.ts), lần thất bại thứ 8 tới sau lần đầu khoảng 20 phút
+// và lần thứ 12 khoảng 3 giờ: người được báo khoảng 2,5 giờ trước khi bước bị đặt chờ.
 function intFromEnv(name: string, fallback: number, min: number): number {
   const raw = process.env[name];
   const n = raw === undefined || raw.trim() === "" ? NaN : Number(raw);
@@ -97,7 +94,7 @@ export const settlementWarnAttempts = (): number => {
   return Math.min(intFromEnv("SETTLEMENT_WARN_ATTEMPTS", 8, 1), cap - 1);
 };
 
-/** Where a row with `attempts` failed attempts stands: nothing yet / early warning / at or past the cap. */
+/** Dòng có `attempts` lần thất bại đang ở đâu: chưa gì / cảnh báo sớm / tại hoặc quá mức trần. */
 export function settlementAttemptLevel(attempts: number): "OK" | "WARN" | "CAP" {
   if (attempts >= settlementMaxAttempts()) return "CAP";
   const warn = settlementWarnAttempts();
@@ -128,7 +125,7 @@ const defaultSettlementDeps: SettlementDeps = {
     }),
 };
 
-/** The session-level steps that pay the client for a PT fault: their answer carries owed / paid / unpaid. */
+/** Các bước cấp buổi trả tiền cho client vì lỗi PT: câu trả lời của chúng mang owed / paid / unpaid. */
 const PT_FAULT_KINDS: SessionSettlementKind[] = [SessionSettlementKind.PT_NO_SHOW_COMPENSATION, SessionSettlementKind.PT_LATE_ARRIVAL_COMPENSATION];
 
 export interface SettleTrackedParams {
@@ -140,37 +137,35 @@ export interface SettleTrackedParams {
 }
 
 export interface SettleTrackedOptions<R> {
-  /** payment-service's answer -> an error text when it is NOT a valid confirmation (the row then stays FAILED, nothing is applied). */
+  /** Câu trả lời của payment-service -> thông báo lỗi khi nó KHÔNG phải xác nhận hợp lệ (dòng giữ FAILED, không áp dụng gì). */
   validate?: (result: R) => string | null;
   /**
-   * FH-3: a MALFORMED answer (the figures contradict each other, e.g. paid > owed). Unlike `validate` it is not retried - a replay
-   * of the same operation returns the same stored answer - and nothing is applied: the row is parked NEEDS_HUMAN with an alert.
+   * Câu trả lời MÉO MÓ (các con số tự mâu thuẫn, vd paid > owed). Khác `validate`, nó không được thử lại: phát lại cùng thao tác trả cùng câu trả lời đã lưu, và không áp dụng gì;
+   * dòng bị đặt NEEDS_HUMAN kèm cảnh báo.
    */
   validateFatal?: (result: R) => string | null;
-  /** The sub-ledger bookkeeping of the answer; runs in the transaction that flips the row to SETTLED (apply-once). */
+  /** Phần sổ phụ của câu trả lời; chạy trong transaction chuyển dòng sang SETTLED (áp dụng một lần). */
   apply?: (tx: Prisma.TransactionClient, result: R) => Promise<void>;
-  /** A live caller may run a row another runner is processing (default true). The settlement sweep passes false. */
+  /** Bên gọi trực tiếp được chạy dòng mà bên khác đang xử lý (mặc định true). Sweep tất toán truyền false. */
   takeover?: boolean;
 }
 
 export type SettleOutcome<R> =
-  /** `applied` is false when another runner flipped the row (and applied the bookkeeping) first. */
+  /** `applied` là false khi bên chạy khác đã chuyển dòng (và áp dụng sổ phụ) trước. */
   | { state: "SETTLED"; applied: boolean; result: R }
   | { state: "ALREADY_SETTLED" }
-  /** Another runner holds the row right now (only a sweep, or a caller that chose not to take over, sees this). */
+  /** Một bên chạy khác đang giữ dòng (chỉ sweep, hoặc bên gọi chọn không tiếp quản, mới thấy giá trị này). */
   | { state: "IN_FLIGHT" }
   /**
-   * The row is parked for a human (NEEDS_RECONCILIATION / CONFLICT / ENDED_UNSETTLED). `cause` is set when THIS call parked it:
-   * LEDGER_REFUSAL = payment-service refused it (409 IDEMPOTENCY_KEY_CONFLICT / 422 REQUEST_DOES_NOT_MATCH_TRANSACTION, CONFLICT),
-   * MALFORMED_ANSWER = it answered with figures that contradict each other (NEEDS_HUMAN). Nothing was applied.
+   * Dòng bị đặt chờ người xử lý (NEEDS_RECONCILIATION / CONFLICT / ENDED_UNSETTLED). `cause` được đặt khi CHÍNH lần gọi này đặt chờ: LEDGER_REFUSAL = payment-service từ chối
+   * (409 IDEMPOTENCY_KEY_CONFLICT / 422 REQUEST_DOES_NOT_MATCH_TRANSACTION, CONFLICT), MALFORMED_ANSWER = nó trả các con số mâu thuẫn nhau (NEEDS_HUMAN). Không áp dụng gì.
    */
   | { state: "PARKED"; cause?: "LEDGER_REFUSAL" | "MALFORMED_ANSWER" }
   | { state: "FAILED"; error: string };
 
 /**
- * Runs `run` under retry tracking. Never throws - a failure is recorded on the row (visible to the sweep and to anyone
- * querying `session_settlements`) rather than propagated, because by the time most callers reach this point their own
- * business-status change has already committed and cannot be meaningfully rolled back by surfacing an error here.
+ * Chạy `run` dưới cơ chế theo dõi thử lại. Không bao giờ ném lỗi: thất bại được ghi trên dòng (sweep và ai truy vấn `session_settlements` đều thấy) thay vì lan ra,
+ * vì tới lúc phần lớn bên gọi tới điểm này thì thay đổi trạng thái nghiệp vụ của họ đã commit và không rollback được bằng cách báo lỗi ở đây.
  */
 export async function settleTracked<R = void>(
   params: SettleTrackedParams,
@@ -186,8 +181,7 @@ export async function settleTracked<R = void>(
     reason: params.reason ?? null,
   });
 
-  // Already done - a caller re-entering the same high-level operation (a retried HTTP
-  // request, or the sweep picking up a row a live caller just finished) must not run it again.
+  // Đã xong: bên gọi vào lại cùng thao tác cấp cao (một request HTTP được thử lại, hoặc sweep nhặt dòng mà bên gọi trực tiếp vừa xong) không được chạy lại.
   if (row.status === "SETTLED") return { state: "ALREADY_SETTLED" };
 
   if (deps.claim) {
@@ -224,7 +218,7 @@ export async function settleTracked<R = void>(
         async (tx) => {
           if (opts.apply) await opts.apply(tx, result);
         },
-        // The answer of a PT-fault compensation is kept with the row (the refund-state view reads it); a release's answer is not.
+        // Câu trả lời của khoản đền do lỗi PT được giữ cùng dòng (view trạng thái hoàn tiền đọc nó); câu trả lời của một lần giải ngân thì không.
         PT_FAULT_KINDS.includes(params.kind) ? result : undefined,
       );
     } else {
@@ -234,8 +228,7 @@ export async function settleTracked<R = void>(
   } catch (e) {
     const refusal = ledgerRefusalOf(e);
     if (refusal) {
-      // FH-2b: payment-service refused BEFORE writing anything (the key was used for a different request / the request does not
-      // match the payment transaction). Retrying produces the same refusal: park CONFLICT for a human, never retry.
+      // payment-service từ chối TRƯỚC khi ghi gì (khoá đã dùng cho request khác / request không khớp giao dịch thanh toán). Thử lại ra cùng lần từ chối: đặt CONFLICT cho người xử lý, không bao giờ thử lại.
       await parkRow(deps, row.id, CONFLICT_PREFIX, `payment-service refused this request (${refusal.code}): ${refusal.message}`);
       logger.error({
         error: `[MoneyAttention] payment-service refused the request (${refusal.code}) - parked CONFLICT, will not be retried`,
@@ -249,7 +242,7 @@ export async function settleTracked<R = void>(
     }
     const lateOpen = lateOpenRefusalOf(e);
     if (lateOpen) {
-      // D77 final: the ledger refused to settle the session on its own (nothing written). The step WAITS for a person: parked NEEDS_HUMAN, in the reconciliation queue.
+      // Sổ cái từ chối tự tất toán buổi (không ghi gì). Bước CHỜ một người: đặt NEEDS_HUMAN, nằm trong hàng đợi đối soát.
       await parkRow(deps, row.id, NEEDS_RECONCILIATION_PREFIX, `the session cannot be settled automatically (${lateOpen.code}): ${lateOpen.message}`);
       logger.error({
         error: `[MoneyAttention] the ledger will not settle this session on its own (${lateOpen.code}) - parked NEEDS_HUMAN, nothing moved`,
@@ -275,7 +268,7 @@ export async function settleTracked<R = void>(
   }
 }
 
-/** Parks through the dependency when it has one; the DI unit-test deps fall back to a recorded failure. */
+/** Đặt chờ qua dependency nếu có; các dep unit test DI dùng ghi nhận thất bại thay thế. */
 async function parkRow(deps: SettlementDeps, id: string, prefix: string, message: string): Promise<void> {
   if (deps.park) await deps.park(id, prefix, message);
   else await deps.markFailed(id, `${prefix} ${message}`);

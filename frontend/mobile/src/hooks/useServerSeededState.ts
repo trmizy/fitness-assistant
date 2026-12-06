@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 /**
- * Ô nhập được mồi bằng giá trị từ máy chủ, nhưng người dùng sửa được — và khi máy chủ trả giá trị
+ * State cho ô nhập được mồi bằng giá trị từ máy chủ, nhưng người dùng sửa được; và khi máy chủ trả giá trị
  * MỚI (lưu xong, đổi tài khoản, kéo làm mới) thì ô phải nhận giá trị mới đó.
  *
  * Không dùng `useEffect` + `setState`: đó là một vòng render thừa cho mỗi lần dữ liệu về, và React

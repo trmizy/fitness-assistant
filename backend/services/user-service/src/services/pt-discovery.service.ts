@@ -17,6 +17,7 @@ import { availabilityService } from "./availability.service";
 
 installLambdaAdapter();
 const GYM_SERVICE_URL = serviceBaseUrl("GYM", "http://gym-service:3006");
+// Secret nội bộ để gọi gym-service; nếu thiếu env thì dùng giá trị dev mặc định.
 const INTERNAL_SERVICE_SECRET =
   process.env.INTERNAL_SERVICE_SECRET ||
   "dev_internal_service_secret_change_in_production";
@@ -29,11 +30,10 @@ export interface ViewerArea {
 }
 
 /**
- * Gyms the viewer currently holds a live membership at.
+ * Các gym mà người xem đang có gói thành viên còn hiệu lực.
  *
- * Fail-soft: discovery must still work when gym-service is unreachable. The cost of guessing
- * wrong here is a missing badge, not a wrong badge — so an empty set on error is safe, unlike
- * the contract-rate lookup where a wrong answer would misallocate money.
+ * Fail-soft: khám phá vẫn phải chạy khi gym-service không tới được. Đoán sai ở đây chỉ làm thiếu một nhãn, không làm sai nhãn, nên trả tập rỗng khi lỗi là an toàn, khác với tra cứu tỷ lệ doanh thu của hợp đồng
+ * (đáp án sai ở đó sẽ chia sai tiền). Gọi nội bộ bằng x-service-secret, timeout 3 giây.
  */
 export async function viewerGymIds(viewerUserId?: string): Promise<Set<string>> {
   if (!viewerUserId) return new Set();
@@ -53,7 +53,7 @@ export async function viewerGymIds(viewerUserId?: string): Promise<Set<string>> 
   }
 }
 
-/** The viewer's selected province/ward from query parameters, used for matchReason badges. */
+/** Tỉnh / phường người xem đã chọn (từ query), dùng cho nhãn matchReason. */
 function viewerLocation(area?: ViewerArea): { areaProvince: number | null; areaWard: number | null } | null {
   if (area?.areaProvince === undefined && area?.areaWard === undefined) return null;
   return {
@@ -88,8 +88,7 @@ function reasonFor(
 }
 
 /**
- * Attach availableSlotsNext28Days and matchReason for the current page without altering
- * the global SQL ordering. Accepts pre-fetched viewerGymIds so gym-service is queried at most once.
+ * Gắn availableSlotsNext28Days và matchReason cho trang hiện tại mà không đổi thứ tự SQL toàn cục. Nhận viewerGymIds đã lấy trước để gym-service chỉ bị hỏi tối đa một lần.
  */
 export async function enrichForDiscovery(
   profiles: any[],
@@ -118,8 +117,7 @@ export async function enrichForDiscovery(
 
   return profiles.map((p) => ({
     ...p,
-    // Always present, never undefined: the UI branches on the number, and an absent field
-    // would silently read as "no warning needed".
+    // Luôn có, không bao giờ undefined: UI rẽ nhánh theo con số, và trường vắng sẽ bị đọc lặng lẽ thành "không cần cảnh báo".
     availableSlotsNext28Days: Number((slots as any).get?.(p.userId) ?? (slots as any)[p.userId] ?? 0),
     matchReason: reasonFor(p, gymIds, viewer),
   }));

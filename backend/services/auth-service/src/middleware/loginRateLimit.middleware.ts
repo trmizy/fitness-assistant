@@ -1,13 +1,12 @@
 import { Request, Response, NextFunction } from "express";
 
-// Minimal in-memory rate limiter for /auth/login (BUG-021 / TC-SEC-01).
-// - Keyed by ip + email (or ip alone if email missing).
-// - Counts only FAILED attempts (success → decrement). Brute-force protection
-//   triggers on repeated wrong passwords without penalizing real users that log
-//   in normally many times (e.g. multiple tabs, automated test harness).
-// - 5 failed attempts per 15-minute window → 429.
-// - In-memory Map: single-instance MVP. Move to Redis later for multi-instance.
-// Intentionally does NOT pull a new npm dep — keeps package.json untouched.
+// Rate limiter đơn giản trong bộ nhớ cho /auth/login.
+// - Khoá theo ip + email (thiếu email thì chỉ theo ip).
+// - Chỉ đếm lần đăng nhập THẤT BẠI (thành công thì trừ lại). Chặn dò mật khẩu khi sai liên tiếp mà không phạt
+//   người dùng thật đăng nhập bình thường nhiều lần (nhiều tab, bộ test tự động...).
+// - 5 lần thất bại trong cửa sổ 15 phút thì trả 429.
+// - Map trong bộ nhớ: MVP một instance, nhiều instance thì cần chuyển sang Redis.
+// Cố ý không thêm thư viện npm mới nên package.json không đổi.
 
 const WINDOW_MS = 15 * 60 * 1000;
 const MAX_ATTEMPTS = 5;
@@ -28,7 +27,7 @@ export function loginRateLimit(
   res: Response,
   next: NextFunction,
 ) {
-  // Periodic GC so the map can't grow unbounded.
+  // Dọn định kỳ (khi quá 5000 khoá) để Map không phình mãi.
   if (buckets.size > 5000) {
     const now = Date.now();
     for (const [k, v] of buckets) if (v.resetAt < now) buckets.delete(k);
@@ -37,7 +36,7 @@ export function loginRateLimit(
   const now = Date.now();
   const bucket = buckets.get(k);
 
-  // Hard block: already over the limit and window still open.
+  // Chặn cứng: đã quá giới hạn mà cửa sổ còn hiệu lực.
   if (bucket && bucket.resetAt > now && bucket.count >= MAX_ATTEMPTS) {
     const retryAfterSec = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
     res.setHeader("Retry-After", String(retryAfterSec));
@@ -46,9 +45,8 @@ export function loginRateLimit(
     });
   }
 
-  // Pre-emptively count this attempt; we'll roll it back on `finish` if the auth
-  // controller responds with 200 (successful login). This way only FAILED logins
-  // (401 / 403 etc.) accumulate.
+  // Đếm trước lần thử này; khi response kết thúc với status 2xx (đăng nhập thành công) thì trừ lại.
+  // Nhờ vậy chỉ các lần thất bại (401 / 403...) mới cộng dồn.
   if (!bucket || bucket.resetAt <= now) {
     buckets.set(k, { count: 1, resetAt: now + WINDOW_MS });
   } else {
@@ -59,7 +57,7 @@ export function loginRateLimit(
     const after = buckets.get(k);
     if (!after) return;
     if (res.statusCode >= 200 && res.statusCode < 300) {
-      // Success — don't penalize.
+      // Thành công thì không phạt.
       after.count = Math.max(0, after.count - 1);
       if (after.count === 0 && after.resetAt > now) buckets.delete(k);
     }

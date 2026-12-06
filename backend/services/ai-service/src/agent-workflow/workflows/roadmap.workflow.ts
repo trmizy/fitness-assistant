@@ -4,45 +4,15 @@ import { assessTargetWeightSafety } from "../target-weight-safety";
 import { normalizeAgentText } from "../../services/fitness-agent-intent";
 
 /**
- * CREATE_ROADMAP — realized as the existing "CREATE_PLAN_BUNDLE" action
- * (fitness-agent.service.ts::proposePlanBundle/execute). This is a
- * deliberate mapping, not an invented duplicate workflow
- * (docs/conversational-ai-coach-workflow-audit.md: `CREATE_PLAN_BUNDLE` is
- * the only real chat-reachable roadmap-CREATION entry point that exists —
- * there is no separate "roadmap only" creation path in the domain layer to
- * wrap instead). ROADMAP_STATUS/ADVANCE/REBUILD/ARCHIVE (managing an
- * EXISTING roadmap) are separate, already-working intents this workflow
- * does not touch.
+ * CREATE_ROADMAP: được hiện thực bằng action "CREATE_PLAN_BUNDLE" có sẵn (fitness-agent.service.ts::proposePlanBundle/execute). Đây là ánh xạ có chủ đích, không phải workflow trùng bịa ra (docs/conversational-ai-coach-workflow-audit.md: `CREATE_PLAN_BUNDLE` là điểm vào TẠO roadmap duy nhất thật sự tới được từ chat; không có đường tạo "chỉ roadmap" riêng ở tầng miền để bọc thay).
+ * ROADMAP_STATUS/ADVANCE/REBUILD/ARCHIVE (quản lý roadmap ĐÃ CÓ) là các intent riêng đã chạy được, workflow này không đụng tới.
  *
- * Required slots mirror `proposePlanBundle`'s own existing pre-check
- * exactly (fitness-agent.service.ts, the `missing: string[]` block) —
- * goal/age/heightCm/currentWeightKg/gender — plus `targetWeight`, added
- * here as a genuine product-level requirement (not invented: the field is
- * real, `UserProfile.targetWeight`, and `fitness-roadmap.service.ts::
- * generateAiRoadmapDraft` genuinely reads and uses it when present — see
- * docs/conversational-ai-coach-workflow-audit.md §5). `targetWeight` is
- * only REQUIRED when the goal is body-composition-directional
- * (WEIGHT_LOSS/MUSCLE_GAIN) — a MAINTENANCE or ATHLETIC_PERFORMANCE roadmap
- * doesn't need one, and the underlying service itself never hard-requires
- * it (it degrades gracefully to `targetWeightKg: null`), so this pass does
- * not invent a hard requirement the real service doesn't have — it adds a
- * PRODUCT-level one, disclosed here.
+ * Các slot bắt buộc phản chiếu đúng phép kiểm trước có sẵn của chính `proposePlanBundle` (fitness-agent.service.ts, khối `missing: string[]`): goal/age/heightCm/currentWeightKg/gender, cộng `targetWeight`, thêm ở đây như một yêu cầu cấp sản phẩm thật (không bịa: trường có thật, `UserProfile.targetWeight`, và `fitness-roadmap.service.ts::generateAiRoadmapDraft`
+ * thực sự đọc và dùng nó khi có: xem docs/conversational-ai-coach-workflow-audit.md §5). `targetWeight` chỉ BẮT BUỘC khi mục tiêu thiên về thành phần cơ thể (WEIGHT_LOSS/MUSCLE_GAIN): roadmap MAINTENANCE hay ATHLETIC_PERFORMANCE không cần, và bản thân service không bao giờ bắt buộc cứng (nó hạ nhẹ về `targetWeightKg: null`), nên đợt này không bịa một yêu cầu cứng mà service thật không có: nó thêm một yêu cầu cấp SẢN PHẨM, được công bố ở đây.
  *
- * goal/age/heightCm/currentWeight/gender/targetWeight are ALL PROFILE_FACT
- * (not WORKFLOW_ONLY), deliberately: `proposePlanBundle` (the function this
- * workflow gates) independently re-checks these exact fields against the
- * REAL profile via profileExtractor after this workflow resumes, and
- * fitness-service's `generateAiRoadmapDraft` route has no override
- * mechanism for age/height/currentWeight/gender (only targetWeightKg/
- * targetBodyFatPercent/trainingDaysPerWeek — see fitness-roadmap.models.ts).
- * A genuinely-missing field collected via chat but left WORKFLOW_ONLY would
- * never reach the real profile, so `proposePlanBundle`'s post-resume
- * re-check would still see it as missing and silently re-ask — exactly the
- * "never make the user repeat themselves" failure this design avoids. Each
- * of these four is a single unambiguous scalar with an identical name/unit/
- * range in both profile.models.ts and slot-values.ts's parsers — no
- * cross-system convention risk like preferredTrainingDays has (see
- * fitness-agent-tools.ts's agentUpdatableProfileFieldsSchema comment).
+ * goal/age/heightCm/currentWeight/gender/targetWeight đều là PROFILE_FACT (không phải WORKFLOW_ONLY), có chủ đích: `proposePlanBundle` (hàm mà workflow này kiểm soát cổng) tự kiểm lại đúng các trường này với profile THẬT qua profileExtractor sau khi workflow resume, và route `generateAiRoadmapDraft` của fitness-service không có cơ chế ghi đè cho age/height/currentWeight/gender
+ * (chỉ targetWeightKg/targetBodyFatPercent/trainingDaysPerWeek: xem fitness-roadmap.models.ts). Một trường thật sự thiếu, thu qua chat nhưng để WORKFLOW_ONLY, sẽ không bao giờ tới profile thật, nên phép kiểm lại sau resume của `proposePlanBundle` vẫn thấy nó thiếu và lặng lẽ hỏi lại: đúng lỗi "không bao giờ bắt người dùng lặp lại" mà thiết kế này tránh.
+ * Mỗi trường trong bốn cái đó là một giá trị đơn nghĩa với cùng tên/đơn vị/khoảng ở cả profile.models.ts và các parser của slot-values.ts: không có rủi ro lệch quy ước giữa hai hệ như preferredTrainingDays (xem comment agentUpdatableProfileFieldsSchema của fitness-agent-tools.ts).
  */
 
 function profileNumber(ctx: WorkflowContext, key: string): number | undefined {
@@ -74,13 +44,7 @@ const heightSlot: SlotDefinition<number> = {
 };
 const currentWeightSlot: SlotDefinition<number> = {
   key: "currentWeightKg", label: "cân nặng hiện tại", source: "USER_PROFILE", persistence: "PROFILE_FACT", profileField: "currentWeight", required: true,
-  // Real EnterpriseContext field AND real profileSchema field are both
-  // `currentWeight`, not `currentWeightKg` (agentic-fitness.service.ts::
-  // context — `currentWeight: p.currentWeight`; profile.models.ts —
-  // `currentWeight: z.number().positive()`). The slot's own `key` is an
-  // internal workflow identifier only and stays `currentWeightKg` for
-  // clarity/consistency with its unit; `profileField` above carries the
-  // real wire/persistence field name.
+  // Trường EnterpriseContext thật VÀ trường profileSchema thật đều là `currentWeight`, không phải `currentWeightKg` (agentic-fitness.service.ts::context: `currentWeight: p.currentWeight`; profile.models.ts: `currentWeight: z.number().positive()`). `key` của chính slot chỉ là định danh nội bộ của workflow và giữ `currentWeightKg` cho rõ/nhất quán với đơn vị; `profileField` ở trên mang tên trường thật khi truyền/lưu.
   readFromContext: (ctx) => profileNumber(ctx, "currentWeight"),
   parse: parseWeightKg, question: () => "Cân nặng hiện tại của bạn khoảng bao nhiêu kg?", format: (v) => `${v} kg`,
 };
@@ -107,15 +71,8 @@ const targetWeightSlot: SlotDefinition<number> = {
   },
   readFromContext: (ctx) => profileNumber(ctx, "targetWeight"),
   parse: parseTargetWeightKg,
-  // Codex Evaluation #1 HIGH finding — a 30kg target for a 180cm/80kg
-  // profile passed the absolute 25-300kg range check with no contextual
-  // gate. This runs AFTER parse() (which only validates syntax) and is
-  // itself invoked twice by the orchestrator (docs/conversational-ai-coach-
-  // remediation-1.md §14): once when this slot is answered, and again
-  // immediately before the actual profile write using freshly reloaded
-  // context. Skips the check entirely (returns ok:true) when height/
-  // current-weight/goal aren't yet resolvable — never blocks on missing
-  // data, only on data that IS known and contextually unsafe.
+  // Phát hiện HIGH của Codex Evaluation #1: mục tiêu 30kg với profile 180cm/80kg đã qua kiểm khoảng tuyệt đối 25-300kg mà không có cổng ngữ cảnh. Chạy SAU parse() (chỉ kiểm cú pháp) và chính nó được orchestrator gọi hai lần (docs/conversational-ai-coach-remediation-1.md §14): một lần khi slot được trả lời, và lại ngay trước lần ghi profile thật bằng ngữ cảnh vừa nạp lại.
+  // Bỏ qua hoàn toàn phép kiểm (trả ok:true) khi chiều cao/cân nặng hiện tại/mục tiêu chưa resolve được: không bao giờ chặn vì thiếu dữ liệu, chỉ chặn vì dữ liệu ĐÃ biết mà không an toàn theo ngữ cảnh.
   validateContext: (value, ctx) => {
     const heightCm = resolvedHeightCm(ctx);
     const currentWeightKg = resolvedCurrentWeightKg(ctx);
@@ -137,16 +94,8 @@ const targetWeightSlot: SlotDefinition<number> = {
 
 export const createRoadmapSlots: SlotDefinition<any>[] = [goalSlot, ageSlot, heightSlot, currentWeightSlot, genderSlot, targetWeightSlot];
 
-// Codex Evaluation #1 §12/§19 — a rich initiating message ("Tôi muốn giảm
-// mỡ, 25 tuổi, cao 175cm, 80kg, mục tiêu 72kg.") was fully ignored;
-// startWorkflow() only ever consulted EnterpriseContext. Deterministic-
-// first, bounded pattern matching only — never an LLM. Age/height use a
-// specific cue-anchored pattern ("N tuổi", "cao Ncm") rather than "the
-// first number in range" to avoid misreading one field's number as
-// another's (e.g. mistaking "175cm" for an age). Gender is deliberately
-// NOT extracted here — "nam" false-positives inside ordinary phrases like
-// "ở Việt Nam", and gender is not in this workflow's required-minimum
-// extraction set.
+// Codex Evaluation #1 §12/§19: một tin nhắn khởi tạo đầy đủ ("Tôi muốn giảm mỡ, 25 tuổi, cao 175cm, 80kg, mục tiêu 72kg.") từng bị bỏ qua hoàn toàn; startWorkflow() chỉ hỏi EnterpriseContext. Chỉ khớp mẫu xác định-trước, có giới hạn: không bao giờ LLM. Tuổi/chiều cao dùng pattern neo theo dấu hiệu cụ thể ("N tuổi", "cao Ncm") thay vì "số đầu tiên trong khoảng"
+// để tránh đọc số của trường này thành của trường kia (ví dụ nhầm "175cm" là tuổi). Giới tính cố ý KHÔNG được trích ở đây: "nam" dương tính giả trong các cụm thường như "ở Việt Nam", và giới tính không nằm trong bộ trích tối thiểu bắt buộc của workflow này.
 function extractAgeFromMessage(s: string): number | undefined {
   const m = s.match(/(\d{1,3})\s*tuoi/);
   if (!m) return undefined;
@@ -164,22 +113,10 @@ function extractHeightFromMessage(s: string): number | undefined {
   const v = Number(m[1]);
   return v >= 100 && v <= 250 ? v : undefined;
 }
-// Disambiguates "hiện 80kg và muốn xuống 72kg" / "80kg, mục tiêu 72kg" —
-// current-weight and target-weight are the SAME shape (a bare kg number),
-// so plain regex can't tell them apart without looking at surrounding cue
-// words. Only assigns a number when a cue clearly labels it, OR (when
-// exactly two weight-shaped numbers are present and only one carries a
-// cue) by elimination for the other. Never guesses when there is no cue at
-// all — an unlabeled "80, 72" stays fully unresolved, exactly matching the
-// "ambiguous input must never be guessed" rule (docs/conversational-ai-
-// coach-workflow-design.md §Ambiguous value).
-// Deliberately specific phrases only — a bare `\bmuon\b`/`\btarget\b` would
-// also match an EARLIER, unrelated "muốn" in the same message (e.g. "tôi
-// MUỐN tạo lộ trình... MỤC TIÊU 72kg" — the first "muốn" is about the
-// request itself, not the number), which was a real false-positive caught
-// while building this (it misassigned "25" from "25 tuổi" as the target
-// weight because "muốn" appeared ~15 chars earlier in the same sentence).
-// "nang 80kg" / "can nang 80kg" is the most natural way to state the current weight ("nặng 80kg", "cân nặng 80kg").
+// Phân biệt "hiện 80kg và muốn xuống 72kg" / "80kg, mục tiêu 72kg": cân nặng hiện tại và mục tiêu có CÙNG dạng (một số kg trần), nên regex thuần không phân biệt được nếu không nhìn từ khoá xung quanh. Chỉ gán một số khi dấu hiệu gắn nhãn nó rõ ràng, HOẶC (khi có đúng hai số dạng cân nặng và chỉ một cái mang dấu hiệu) bằng loại trừ cho cái còn lại. Không bao giờ đoán khi không có dấu hiệu nào:
+// "80, 72" không nhãn vẫn hoàn toàn chưa resolve, khớp đúng quy tắc "đầu vào mơ hồ không bao giờ được đoán" (docs/conversational-ai-coach-workflow-design.md §Ambiguous value).
+// Cố ý chỉ dùng cụm cụ thể: `\bmuon\b`/`\btarget\b` trần cũng khớp một "muốn" SỚM HƠN, không liên quan trong cùng tin nhắn (ví dụ "tôi MUỐN tạo lộ trình... MỤC TIÊU 72kg": "muốn" đầu là về chính yêu cầu, không phải con số), từng là dương tính giả thật bắt được lúc xây (nó gán nhầm "25" của "25 tuổi" làm cân nặng mục tiêu vì "muốn" xuất hiện ~15 ký tự trước trong cùng câu).
+// "nang 80kg" / "can nang 80kg" là cách tự nhiên nhất để nêu cân nặng hiện tại ("nặng 80kg", "cân nặng 80kg").
 const CURRENT_WEIGHT_CUE_RE = /(hien tai|hien nay|\bhien\b|\bdang\b|can nang hien tai|\bnang\b|\bcan nang\b)/;
 const TARGET_WEIGHT_CUE_RE = /(muc tieu|muon xuong|muon len|muon giam|muon tang|xuong con|len den)/;
 // How far back a cue may sit from its number. "mục tiêu của tôi là 70kg" puts ~20 characters between the two.
@@ -188,17 +125,13 @@ function extractWeightPairFromMessage(s: string): { currentWeightKg?: number; ta
   const weightMatches = [...s.matchAll(/(\d{2,3}(?:[.,]\d)?)(kg|ky|can)?\b/g)]
     .map((m) => ({ value: Number(m[1].replace(",", ".")), index: m.index ?? 0, matchedLength: m[0].length }))
     .filter((m) => Number.isFinite(m.value) && m.value >= 25 && m.value <= 300)
-    // Exclude numbers that are obviously age/height, not weight, even
-    // though they fall in a numerically weight-plausible range (e.g. "25
-    // tuổi", "175cm") — otherwise they pollute the "exactly 2 weight
-    // numbers -> assign the other by elimination" heuristic below.
+    // Loại các số rõ ràng là tuổi/chiều cao, không phải cân nặng, dù chúng nằm trong khoảng hợp lý về số của cân nặng (ví dụ "25 tuổi", "175cm"): nếu không chúng làm nhiễu heuristic "đúng 2 số cân nặng -> gán cái còn lại bằng loại trừ" bên dưới.
     .filter((m) => !/^\s*(tuoi|cm)\b/.test(s.slice(m.index + m.matchedLength, m.index + m.matchedLength + 6)))
-    // The "73" of "1m73" is a height fragment, never a weight.
+    // "73" của "1m73" là mảnh chiều cao, không bao giờ là cân nặng.
     .filter((m) => !/\dm\s*$/.test(s.slice(Math.max(0, m.index - 3), m.index)));
   if (weightMatches.length === 0) return {};
 
-  // A cue only counts when nothing but filler sits between it and the number: it must not reach across another
-  // number ("muc tieu 70kg ... nang 80kg" must not hand 80 the "muc tieu" cue).
+  // Một dấu hiệu chỉ được tính khi giữa nó và con số chỉ có từ đệm: nó không được vượt qua một số khác ("muc tieu 70kg ... nang 80kg" không được trao cho 80 dấu hiệu "muc tieu").
   function cueBefore(index: number, re: RegExp): boolean {
     const before = s.slice(Math.max(0, index - WEIGHT_CUE_WINDOW), index);
     const lastNumber = before.search(/\d(?!.*\d)/);

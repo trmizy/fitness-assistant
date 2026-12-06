@@ -5,25 +5,20 @@ import { trackJob } from "../lifecycle";
 const INTERVAL_MS = Number(process.env.CONTRACT_EXPIRY_SWEEP_INTERVAL_MS ?? 10 * 60 * 1000);
 
 /**
- * P0 cluster A3 — periodically settles contracts that have drifted past their endDate while
- * still ACTIVE.
+ * Định kỳ tất toán các hợp đồng đã quá endDate mà vẫn ACTIVE.
  *
- * Before this job existed, nothing ever called contractService.expireContracts() at all — a
- * contract just sat ACTIVE forever once its endDate passed, and any money still in the three
- * parties' pending buckets for never-booked sessions stayed stuck there permanently (the
- * reconciliation invariant kept holding, since the money was still validly claimed by
- * someone — but nobody could withdraw it, because nothing had released it out of pending).
+ * Trước khi có job này, không nơi nào gọi contractService.expireContracts(): hợp đồng quá endDate cứ nằm ACTIVE mãi, và tiền còn trong ba
+ * bucket pending của các bên cho các buổi chưa từng đặt bị kẹt vĩnh viễn (bất biến đối soát vẫn giữ vì tiền vẫn được ai đó đòi hợp lệ,
+ * nhưng không ai rút được vì không gì giải phóng nó khỏi pending).
  *
- * Mirrors reschedule-expiry.service.ts: same interval shape, same overlap guard. The actual
- * per-contract work (and its own error isolation, so one bad contract does not block the
- * rest of the batch) lives in contractService.expireContracts() — this file is only the
- * timer.
+ * Giống reschedule-expiry.service.ts: cùng dạng interval, cùng cơ chế chống chạy chồng. Việc cho từng hợp đồng (và cách cô lập lỗi để một hợp
+ * đồng xấu không chặn cả lô) nằm trong contractService.expireContracts(); file này chỉ là timer.
  */
 let running = false;
 let paymentDeadlineRunning = false;
 let holdbackRunning = false;
 
-/** Idle release of the PT holdback: the threshold is days, so an hourly pass is plenty. */
+/** Sweep nhặt holdback của PT ở các hợp đồng đã kết thúc: mỗi giờ một lần là đủ. */
 const HOLDBACK_SWEEP_INTERVAL_MS = Number(process.env.CONTRACT_HOLDBACK_SWEEP_INTERVAL_MS ?? 60 * 60 * 1000);
 
 /** Hạn thanh toán (12h) chỉ cần độ chính xác cỡ vài phút — `pay` đã tự từ chối hợp đồng quá hạn
@@ -61,10 +56,9 @@ export function startContractExpirySweepJob(): () => void {
 }
 
 /**
- * Hands the PT the held-back amount on contracts that have had no session for
- * PT_HOLDBACK_IDLE_DAYS (see contractService.releaseIdleHoldbacks for the rule and the
- * per-contract error isolation). Same timer shape and overlap guard as the sweeps above. A no-op
- * while no contract carries a holdback rate, which is the case today.
+ * Gọi contractService.releaseDueHoldbacks(): giải phóng phần PT holdback còn giữ lại ở các hợp đồng ĐÃ KẾT THÚC khi hợp đồng đã được đối soát
+ * (quy tắc và cách cô lập lỗi từng hợp đồng nằm ở đó). Cùng dạng timer và cơ chế chống chạy chồng với các sweep ở trên. Không làm gì khi
+ * không hợp đồng nào mang tỷ lệ holdback, là trường hợp hiện nay.
  */
 export async function runContractHoldbackSweep(): Promise<{ released: number }> {
   if (holdbackRunning) {

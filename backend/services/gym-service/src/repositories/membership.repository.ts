@@ -18,25 +18,23 @@ export const membershipRepository = {
     });
   },
 
-  /** Includes the referral row, when this membership was bought with a referral code. */
+  /** Kèm dòng referral, khi membership này được mua bằng mã giới thiệu. */
   async findByIdWithReferral(id: string) {
     return prisma.gymMembershipContract.findUnique({ where: { id }, include: { referral: true } });
   },
 
   /**
-   * A membership another purchase's uniqueness check must know about, even if it has since
-   * ended — used to enforce "referral codes only apply to a client's FIRST membership at a
-   * gym" (money-flow plan §2.5/A2), which cancelled/expired history still counts against.
+   * Membership mà phép kiểm duy nhất của lần mua khác phải biết tới, kể cả khi nó đã kết thúc — dùng để ép "mã giới
+   * thiệu chỉ áp cho membership ĐẦU TIÊN của client tại một gym" (money-flow plan §2.5/A2), mà lịch sử đã hủy/hết hạn
+   * vẫn được tính.
    */
   async hasEverHadMembershipAt(clientId: string, gymId: string): Promise<boolean> {
-    // Money-flow plan 3.8 / P0 cluster E3: checks paymentTxnId, not the current status.
-    // Checking `status !== 'PENDING_PAYMENT'` used to miss that a never-paid order does not
-    // STAY PENDING_PAYMENT forever — cancelIfPending (the client's own explicit cancel) and
-    // the pending-payment-expiry sweep (P0 E3) both move an order that was NEVER actually
-    // paid for into CANCELLED, the exact status this query already (correctly) treats as "a
-    // real purchase" for a genuinely-activated-then-cancelled membership. paymentTxnId is
-    // only ever set by activateIfPending — a real, confirmed payment — so it stays a reliable
-    // signal regardless of what status a never-paid order eventually lands in.
+    // Money-flow plan 3.8 / P0 cluster E3: kiểm paymentTxnId, không kiểm status hiện tại. Kiểm `status !==
+    // 'PENDING_PAYMENT'` từng bỏ sót việc đơn chưa từng thanh toán không NẰM mãi ở PENDING_PAYMENT — cancelIfPending
+    // (client tự hủy) và sweep hết hạn đơn chờ thanh toán (P0 E3) đều chuyển đơn CHƯA BAO GIỜ được trả tiền sang
+    // CANCELLED, đúng trạng thái mà truy vấn này (đúng) coi là "một lần mua thật" của membership đã kích hoạt rồi hủy.
+    // paymentTxnId chỉ được đặt bởi activateIfPending — một khoản thanh toán thật đã xác nhận — nên nó là tín hiệu đáng
+    // tin bất kể đơn chưa trả cuối cùng rơi vào status nào.
     const count = await prisma.gymMembershipContract.count({
       where: { clientId, gymId, paymentTxnId: { not: null } },
     });
@@ -44,10 +42,9 @@ export const membershipRepository = {
   },
 
   /**
-   * Every OTHER gym where this client currently holds an ACTIVE membership (A4 warning).
-   * `endDate > now` guards against a row that is ACTIVE in the database but has actually
-   * lapsed and simply hasn't been lazily expired by a read yet (the same pattern
-   * `expireIfPastEndDate` exists to fix) — that row must not trigger a false warning.
+   * Mọi gym KHÁC mà client này đang có membership ACTIVE (cảnh báo A4). `endDate > now` chặn dòng ACTIVE trong database
+   * nhưng thực ra đã hết hạn mà chưa được lazy-expire bởi lần đọc nào (cùng mẫu mà `expireIfPastEndDate` sinh ra để
+   * sửa) — dòng đó không được gây cảnh báo sai.
    */
   async findOtherActiveMemberships(clientId: string, excludingGymId: string) {
     return prisma.gymMembershipContract.findMany({
@@ -69,21 +66,20 @@ export const membershipRepository = {
   },
 
   /**
-   * One page of a branch's memberships, newest first (keyset on createdAt + id - stable while rows are inserted, and it
-   * uses the gym_id index). Fetches `limit + 1` rows so the caller knows whether another page exists without a COUNT.
-   * `cursor` is the `{createdAt, id}` of the LAST row of the previous page.
-   * `expiringBefore` keeps memberships whose endDate is still in the future (> now) and <= the given instant - "about to
-   * expire"; it is meant to be combined with status=ACTIVE.
+   * Một trang membership của chi nhánh, mới nhất trước (keyset trên createdAt + id — ổn định khi có dòng được chèn
+   * thêm, và dùng index gym_id). Lấy `limit + 1` dòng để caller biết còn trang nữa không mà không cần COUNT. `cursor`
+   * là `{createdAt, id}` của dòng CUỐI của trang trước. `expiringBefore` giữ membership có endDate còn ở tương lai (>
+   * now) và <= thời điểm cho trước — "sắp hết hạn"; dự định kết hợp với status=ACTIVE.
    */
   async pageForGym(
     gymId: string,
     opts: {
-      /** null = no paging, return every matching row (the pre-pagination behaviour). */
+      /** null = không phân trang, trả mọi dòng khớp (hành vi trước khi có phân trang). */
       limit: number | null;
       cursor?: { createdAt: Date; id: string } | null;
       status?: Prisma.GymMembershipContractWhereInput['status'];
       expiringBefore?: Date | null;
-      /** Member search: keep only these clients (already matched by name). Undefined = no restriction (the normal list). */
+      /** Tìm hội viên: chỉ giữ các client này (đã khớp theo tên). Undefined = không hạn chế (danh sách thường). */
       clientIds?: readonly string[];
     },
     now: Date = new Date(),
@@ -106,9 +102,10 @@ export const membershipRepository = {
   },
 
   /**
-   * Member search step 1: the DISTINCT client ids of one branch's memberships (ids only - no row is loaded), honouring the same status /
-   * expiringBefore filters as pageForGym. Not cursor-bound: the candidate set is the same on every page of a walk. `take: max + 1` (GROUP BY in the
-   * DB) lets the caller see that the branch has more distinct clients than it is willing to send for name matching.
+   * Tìm hội viên bước 1: các client id KHÁC NHAU trong membership của một chi nhánh (chỉ id — không nạp dòng nào), theo
+   * cùng bộ lọc status / expiringBefore với pageForGym. Không gắn cursor: tập ứng viên giống nhau ở mọi trang của một
+   * lượt duyệt. `take: max + 1` (GROUP BY trong DB) cho caller thấy chi nhánh có nhiều client khác nhau hơn mức họ chịu
+   * gửi đi khớp tên.
    */
   async distinctClientIdsForGym(
     gymId: string,
@@ -129,9 +126,9 @@ export const membershipRepository = {
   },
 
   /**
-   * Counts for the owner dashboard, computed by the DB. REAL rows only (same rule as countActiveByGyms).
-   * `active` = a membership that is running right now (ACTIVE, not past endDate, already started - a queued renewal is not
-   * a current member); `expiringSoon` = those of them whose endDate falls within `soonUntil`; `byStatus` = raw status counts.
+   * Số liệu cho dashboard chủ gym, do DB tính. CHỈ dòng THẬT (cùng quy tắc với countActiveByGyms). `active` =
+   * membership đang chạy ngay lúc này (ACTIVE, chưa quá endDate, đã bắt đầu — gia hạn xếp hàng chưa phải hội viên hiện
+   * tại); `expiringSoon` = trong số đó, những cái có endDate trong `soonUntil`; `byStatus` = số đếm thô theo status.
    */
   async statsForGym(gymId: string, now: Date, soonUntil: Date) {
     const running: Prisma.GymMembershipContractWhereInput = {
@@ -159,11 +156,10 @@ export const membershipRepository = {
   },
 
   /**
-   * GYM_MANAGEMENT master spec, Phase 5 (Complaints) — eligibility guard for "Báo cáo vấn
-   * đề": only a client with a REAL membership at this gym that's currently ACTIVE, or EXPIRED
-   * within the last `withinDays` days, may report an issue about it. Deliberately stricter
-   * than the review system's "ever paid, any time" rule (reviewService.submit) — a report
-   * is meant to be timely, not a channel for airing an arbitrarily old grievance.
+   * GYM_MANAGEMENT master spec, Phase 5 (Khiếu nại) — điều kiện cho "Báo cáo vấn đề": chỉ client có membership THẬT tại
+   * gym này đang ACTIVE, hoặc EXPIRED trong `withinDays` ngày gần đây, mới được báo vấn đề về nó. Cố ý chặt hơn quy tắc
+   * "từng trả tiền, bất kỳ lúc nào" của hệ thống đánh giá (reviewService.submit) — báo cáo nhằm kịp thời, không phải
+   * kênh để kể lại một bức xúc cũ tùy ý.
    */
   async hasRecentOrActiveMembership(clientId: string, gymId: string, withinDays: number, dataOrigin: 'REAL' | 'SYNTHETIC' = 'REAL'): Promise<boolean> {
     const cutoff = new Date(Date.now() - withinDays * 24 * 60 * 60 * 1000);
@@ -178,19 +174,19 @@ export const membershipRepository = {
     return count > 0;
   },
 
-  /** Open = PENDING_PAYMENT or ACTIVE (matches the partial unique index). */
+  /** Đang mở = PENDING_PAYMENT hoặc ACTIVE (khớp với unique index một phần). */
   async findOpenByClientAndGym(clientId: string, gymId: string) {
     return prisma.gymMembershipContract.findFirst({
       where: { clientId, gymId, status: { in: ['PENDING_PAYMENT', 'ACTIVE'] } },
     });
   },
 
-  /** An unpaid order of this client at this gym - the only thing that still blocks a new purchase (stacking allows paid ones to queue). */
+  /** Đơn chưa thanh toán của client này tại gym này — thứ duy nhất còn chặn lần mua mới (xếp chồng cho phép các gói đã trả xếp hàng). */
   async findPendingByClientAndGym(clientId: string, gymId: string) {
     return prisma.gymMembershipContract.findFirst({ where: { clientId, gymId, status: 'PENDING_PAYMENT' } });
   },
 
-  /** End of the client's latest still-running paid membership of a brand (current or queued) - where a renewal would start. Null = none. */
+  /** Thời điểm kết thúc của membership đã trả đang chạy muộn nhất của client trong một brand (hiện tại hoặc đang xếp hàng) — nơi một lần gia hạn sẽ bắt đầu. Null = không có. */
   async latestActiveEndForBrand(clientId: string, brandId: string, now: Date = new Date()): Promise<Date | null> {
     const r = await prisma.gymMembershipContract.aggregate({
       where: { clientId, status: 'ACTIVE', plan: { brandId }, endDate: { gt: now } },
@@ -200,17 +196,16 @@ export const membershipRepository = {
   },
 
   /**
-   * How many currently-ACTIVE REAL members each gym has — same groupBy shape as
-   * `reviewRepository.aggregateForGyms`, used for the owner's "Phòng gym của tôi" dashboard.
-   * `endDate > now` mirrors `findOtherActiveMemberships`'s guard: a row can be ACTIVE in the
-   * database but already past its own endDate if nothing has lazily expired it yet.
+   * Mỗi gym có bao nhiêu hội viên THẬT đang ACTIVE — cùng dạng groupBy với `reviewRepository.aggregateForGyms`, dùng
+   * cho dashboard "Phòng gym của tôi" của chủ gym. `endDate > now` phản chiếu guard của `findOtherActiveMemberships`:
+   * dòng có thể ACTIVE trong database nhưng đã qua endDate của chính nó nếu chưa có gì lazy-expire.
    */
   async countActiveByGyms(gymIds: string[]): Promise<Map<string, number>> {
     const map = new Map<string, number>();
     if (gymIds.length === 0) return map;
     const rows = await prisma.gymMembershipContract.groupBy({
       by: ['gymId'],
-      // A stacked renewal that has not begun (startDate in the future) is not a current member yet.
+      // Gia hạn xếp chồng chưa bắt đầu (startDate ở tương lai) chưa phải hội viên hiện tại.
       where: { gymId: { in: gymIds }, status: 'ACTIVE', dataOrigin: 'REAL', endDate: { gt: new Date() }, OR: [{ startDate: null }, { startDate: { lte: new Date() } }] },
       _count: true,
     });
@@ -218,7 +213,7 @@ export const membershipRepository = {
     return map;
   },
 
-  /** Lazy expiration: if this row is ACTIVE but past endDate, flip it to EXPIRED first. */
+  /** Lazy expiration: dòng đang ACTIVE nhưng đã quá endDate thì chuyển sang EXPIRED trước. */
   async expireIfPastEndDate(contract: { id: string; status: string; endDate: Date | null }) {
     if (contract.status === 'ACTIVE' && contract.endDate && contract.endDate < new Date()) {
       return prisma.gymMembershipContract.update({ where: { id: contract.id }, data: { status: 'EXPIRED' } });
@@ -227,21 +222,22 @@ export const membershipRepository = {
   },
 
   /**
-   * Idempotent activation: only flips PENDING_PAYMENT -> ACTIVE; a repeat call is a no-op.
-   * FH-5: the flip is a CONDITIONAL write (where status is still PENDING_PAYMENT), the same guard cancelIfPending uses,
-   * so a concurrent client cancel and this activation can never both "win": `affected` is 1 only for the call that
-   * really made the transition, and the caller must treat affected 0 + a row that is not ACTIVE-by-this-payment as
-   * "not activatable" (payment-service then refunds), never as success.
+   * Kích hoạt idempotent: chỉ chuyển PENDING_PAYMENT -> ACTIVE; gọi lại là no-op. FH-5: việc chuyển là ghi CÓ ĐIỀU KIỆN
+   * (status vẫn là PENDING_PAYMENT), cùng guard với cancelIfPending, nên việc client hủy đồng thời và lần kích hoạt này
+   * không bao giờ cùng "thắng": `affected` chỉ là 1 với lời gọi thực sự làm chuyển trạng thái, và caller phải coi
+   * affected 0 + dòng không phải ACTIVE-bởi-khoản-thanh-toán-này là "không kích hoạt được" (payment-service sẽ hoàn
+   * tiền), không bao giờ là thành công.
    */
   async activateIfPending(id: string, paymentTxnId: string) {
     const contract = await prisma.gymMembershipContract.findUnique({ where: { id }, include: { plan: { select: { brandId: true } } } });
     if (!contract) return { affected: 0, contract: null };
     if (contract.status !== 'PENDING_PAYMENT') return { affected: 0, contract }; // already done / not payable — no-op
 
-    // Stacked renewal ("Gia hạn"): the period starts when the client's latest paid membership of the SAME BRAND ends
-    // (a membership is valid brand-wide), else now. Computed here, at the moment the payment lands, and under a
-    // per-(client, brand) advisory lock, so two activations can never both read the same "latest end" and overlap.
-    // Money is untouched: the price is already in escrow / pending; the payout sweep keys on THIS row's own endDate.
+    // Gia hạn xếp chồng ("Gia hạn"): kỳ bắt đầu khi membership đã trả muộn nhất của client trong CÙNG BRAND kết thúc
+    // (membership có hiệu lực trong cả brand), nếu không thì bây giờ. Tính ở đây, lúc khoản thanh toán tới, và dưới
+    // advisory lock theo (client, brand), nên hai lần kích hoạt không bao giờ cùng đọc một "thời điểm kết thúc muộn
+    // nhất" rồi chồng lên nhau. Tiền không đụng tới: giá đã ở escrow / pending; sweep chi trả dựa vào endDate của CHÍNH
+    // dòng này.
     const flipped = await prisma.$transaction(
       async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`gym-membership-stack:${contract.clientId}:${contract.plan.brandId}`}))`;
@@ -261,18 +257,18 @@ export const membershipRepository = {
     return { affected: flipped.count, contract: await prisma.gymMembershipContract.findUnique({ where: { id } }) };
   },
 
-  /** Cancels an unpaid membership - conditional write (FH-5); a row that is no longer PENDING_PAYMENT is returned untouched. */
+  /** Hủy đơn chưa thanh toán — ghi có điều kiện (FH-5); dòng không còn PENDING_PAYMENT được trả về nguyên vẹn. */
   async cancelIfPending(id: string) {
     await prisma.gymMembershipContract.updateMany({ where: { id, status: 'PENDING_PAYMENT' }, data: { status: 'CANCELLED' } });
     return prisma.gymMembershipContract.findUnique({ where: { id } });
   },
 
-  /** P0 cluster E2 — idempotent: only flips PENDING_PAYMENT -> PENDING_ISSUE. A membership
-   * already PENDING_ISSUE (a retried webhook) or that moved on some other way returns as-is
-   * so the caller can tell whether IT was the one that just made the transition. Records
-   * paymentTxnId here (normally only set on real activation) so a later admin-triggered
-   * manual resolution has the transaction id to refund without needing it passed in again.
-   * Conditional write (FH-5), like activateIfPending. */
+  /**
+   * P0 cluster E2 — idempotent: chỉ chuyển PENDING_PAYMENT -> PENDING_ISSUE. Membership đã PENDING_ISSUE (webhook
+   * retry) hoặc đã chuyển đi cách khác thì trả về nguyên, để caller biết có phải CHÍNH nó vừa làm chuyển trạng thái.
+   * Ghi paymentTxnId ở đây (thường chỉ đặt khi kích hoạt thật) để việc xử lý thủ công của admin sau này có id giao dịch
+   * để hoàn tiền mà không phải truyền lại. Ghi có điều kiện (FH-5), như activateIfPending.
+   */
   async markPendingIssueIfPending(id: string, paymentTxnId: string) {
     const flipped = await prisma.gymMembershipContract.updateMany({
       where: { id, status: 'PENDING_PAYMENT' },
@@ -281,7 +277,7 @@ export const membershipRepository = {
     return { affected: flipped.count, contract: await prisma.gymMembershipContract.findUnique({ where: { id } }) };
   },
 
-  /** The admin queue P0 cluster E2 leaves behind when an auto-refund itself failed. */
+  /** Hàng đợi admin mà P0 cluster E2 để lại khi chính lần tự hoàn tiền thất bại. */
   async listPendingIssues() {
     return prisma.gymMembershipContract.findMany({
       where: { status: 'PENDING_ISSUE' },
@@ -290,7 +286,7 @@ export const membershipRepository = {
     });
   },
 
-  /** Idempotent: only cancels an ACTIVE membership (a repeat call after it's already CANCELLED is a no-op). */
+  /** Idempotent: chỉ hủy membership ACTIVE (gọi lại khi đã CANCELLED là no-op). */
   async cancelAfterRefund(id: string) {
     const contract = await prisma.gymMembershipContract.findUnique({ where: { id } });
     if (!contract) return null;
@@ -299,9 +295,8 @@ export const membershipRepository = {
   },
 
   /**
-   * Client cancels their own ACTIVE membership — no refund (money-flow plan §2.4). Guarded
-   * `updateMany` on the current status so a double-submit only flips the row once; the caller
-   * only proceeds to release money when `affected === 1`.
+   * Client tự hủy membership ACTIVE của mình — không hoàn tiền (money-flow plan §2.4). `updateMany` có điều kiện theo
+   * status hiện tại nên bấm đúp chỉ lật dòng một lần; caller chỉ đi tiếp giải phóng tiền khi `affected === 1`.
    */
   async cancelByClient(id: string): Promise<{ affected: number; contract: any }> {
     const { count } = await prisma.gymMembershipContract.updateMany({
@@ -312,23 +307,23 @@ export const membershipRepository = {
     return { affected: count, contract };
   },
 
-  /** Stamped once the pending-bucket payout has been released — guards against double-release. */
+  /** Đóng dấu một lần khi chi trả từ bucket pending đã được giải phóng — chặn giải phóng hai lần. */
   async markPayoutReleased(id: string) {
     return prisma.gymMembershipContract.update({ where: { id }, data: { payoutReleasedAt: new Date() } });
   },
 
-  /** Money-flow plan 1.7: guards refundByAdmin's referral-clawback step against re-applying
-   * its local `clawedBack` increment on a retry after a later step failed. */
+  /**
+   * Money-flow plan 1.7: chặn bước clawback hoa hồng giới thiệu của refundByAdmin áp lại mức tăng `clawedBack` nội bộ
+   * khi retry sau một bước sau đó lỗi.
+   */
   async markClawbackDone(id: string) {
     return prisma.gymMembershipContract.update({ where: { id }, data: { refundClawbackDone: true } });
   },
 
   /**
-   * ACTIVE memberships past their endDate that nobody has read since (so the usual
-   * read-time lazy-expire in `expireIfPastEndDate` never ran). The payout sweep must expire
-   * these itself — otherwise a membership nobody happens to look at keeps its payout stuck
-   * in pending forever, exactly the "money kẹt vĩnh viễn" failure mode the sweep exists to
-   * prevent.
+   * Membership ACTIVE quá endDate mà chưa ai đọc (nên lazy-expire lúc đọc của `expireIfPastEndDate` chưa chạy). Sweep
+   * chi trả phải tự cho chúng hết hạn — nếu không membership không ai tình cờ nhìn tới sẽ giữ tiền chi trả kẹt ở
+   * pending mãi, đúng kiểu lỗi "money kẹt vĩnh viễn" mà sweep sinh ra để ngăn.
    */
   async expirePastEndDateBatch(limit: number): Promise<number> {
     const due = await prisma.gymMembershipContract.findMany({
@@ -344,8 +339,9 @@ export const membershipRepository = {
     return count;
   },
 
-  /** P0 cluster E3 — PENDING_PAYMENT orders nobody ever paid for and nobody explicitly
-   * cancelled either, older than the given cutoff. */
+  /**
+   * P0 cluster E3 — đơn PENDING_PAYMENT chưa ai trả tiền và cũng chưa ai hủy rõ ràng, cũ hơn mốc cho trước.
+   */
   async findStalePendingPayments(cutoff: Date, limit: number) {
     return prisma.gymMembershipContract.findMany({
       where: { status: 'PENDING_PAYMENT', dataOrigin: 'REAL', createdAt: { lt: cutoff } },
@@ -355,8 +351,8 @@ export const membershipRepository = {
     });
   },
 
-  /** EXPIRED memberships whose gym/platform/referral payout has not yet been released. */
-  /** `excludeIds`: memberships a Gym Case holds (B1) - excluded in the query so a held row never starves the batch. */
+  /** Membership EXPIRED mà khoản chi trả cho gym/nền tảng/PT giới thiệu chưa được giải phóng. */
+  /** `excludeIds`: membership mà một Gym Case đang giữ (B1) — loại ngay trong truy vấn để dòng bị giữ không bao giờ làm đói cả lô. */
   async findExpiredNotReleased(limit: number, excludeIds: string[] = []) {
     return prisma.gymMembershipContract.findMany({
       where: { status: 'EXPIRED', dataOrigin: 'REAL', payoutReleasedAt: null, paymentTxnId: { not: null }, ...(excludeIds.length ? { id: { notIn: excludeIds } } : {}) },

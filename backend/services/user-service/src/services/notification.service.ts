@@ -9,22 +9,11 @@ import { pushDeviceRepository } from "../repositories/push-device.repository";
 import { pushService } from "./push.service";
 import { resolveChatServiceUrl } from "../utils/chat-service-url";
 
-// Resolved per call (utils/chat-service-url.ts): null on Lambda when CHAT_SERVICE_URL is unset -> no realtime push attempted.
-// chat-service's /internal/push-notification validates against
-// INTERNAL_API_SECRET || INTERNAL_SERVICE_SECRET (see its app.ts) - mirror the
-// same precedence here so local dev (where the two are configured to
-// DIFFERENT real values) and Lambda (where only INTERNAL_SERVICE_SECRET is
-// ever set) both land on a value the receiving side actually accepts.
-// BUG FIX (found Phase 13C-A): this used to read ONLY INTERNAL_API_SECRET,
-// which no Lambda here has ever been configured with - every call was
-// silently sending an empty string as the auth header, always rejected by
-// chat-service, always swallowed by the .catch() below.
-// REGRESSION FIX: an earlier pass flipped the precedence to
-// INTERNAL_SERVICE_SECRET || INTERNAL_API_SECRET, which broke this call on
-// local dev (the two are configured to different real values there, and
-// chat-service's receiving side only ever checked INTERNAL_API_SECRET) -
-// INTERNAL_API_SECRET must come first since that's the value both sides
-// agree on everywhere it's actually set.
+// Được xác định mỗi lần gọi (utils/chat-service-url.ts): null trên Lambda khi CHAT_SERVICE_URL chưa đặt -> không thử đẩy realtime.
+// /internal/push-notification của chat-service kiểm theo INTERNAL_API_SECRET || INTERNAL_SERVICE_SECRET (xem app.ts của nó); ở đây dùng cùng thứ tự ưu tiên để dev local (hai biến được cấu hình
+// thành HAI giá trị thật khác nhau) và Lambda (chỉ INTERNAL_SERVICE_SECRET được đặt) đều ra giá trị mà phía nhận chấp nhận.
+// Lịch sử: trước đây chỉ đọc INTERNAL_API_SECRET, mà Lambda nào ở đây cũng không có, nên mọi lời gọi lặng lẽ gửi chuỗi rỗng và luôn bị chat-service từ chối (bị .catch bên dưới nuốt).
+// Một lần sửa sau đảo thứ tự thành INTERNAL_SERVICE_SECRET trước thì làm hỏng dev local (hai giá trị khác nhau, phía nhận chỉ kiểm INTERNAL_API_SECRET): INTERNAL_API_SECRET phải đứng trước vì đó là giá trị mà hai phía thống nhất ở mọi nơi nó được đặt.
 const CHAT_INTERNAL_SECRET =
   process.env.INTERNAL_API_SECRET || process.env.INTERNAL_SERVICE_SECRET || "";
 
@@ -34,9 +23,7 @@ function pushToSocket(payload: {
   notification: any;
 }) {
   if (!CHAT_INTERNAL_SECRET) {
-    // A missing secret is a configuration bug, not "chat-service is down" -
-    // must stay observable and must never be sent as an empty/undefined
-    // auth header (chat-service would just reject it anyway).
+    // Thiếu secret là lỗi cấu hình, không phải "chat-service đang sập": phải còn quan sát được và không bao giờ được gửi với header auth rỗng / undefined (chat-service vẫn sẽ từ chối).
     logger.error(
       "[notification] INTERNAL_SERVICE_SECRET/INTERNAL_API_SECRET not configured - skipping real-time push to chat-service",
     );
@@ -51,9 +38,7 @@ function pushToSocket(payload: {
     })
     .catch((err) => {
       if (err?.response?.status === 401) {
-        // Secret configured but rejected - the shared value is out of sync
-        // between this service and chat-service. A real defect; must stay
-        // observable, never collapsed into the generic "unreachable" case.
+        // Có cấu hình secret nhưng bị từ chối: giá trị dùng chung giữa service này và chat-service bị lệch. Đây là lỗi thật; phải còn quan sát được, không bao giờ gộp vào trường hợp "không tới được" chung.
         logger.error(
           { status: err.response.status },
           "[notification] chat-service rejected internal auth - INTERNAL_SERVICE_SECRET/INTERNAL_API_SECRET may be out of sync",
@@ -67,24 +52,16 @@ function pushToSocket(payload: {
     });
 }
 
-// Roadmap P4.1 "Notifications/reminders" (§27) — "Need preference
-// controls" + "Do not spam". Only the 5 new workout-domain event types
-// are gated; every pre-existing CONTRACT_*/SESSION_* type is
-// deliberately NOT in this map, so create()'s behavior for them is
-// 100% unchanged (no regression risk to code paths this pass never
-// touched). CONTRACT_PAUSED_PT_SUSPENDED / CONTRACT_RESUMED_PT_REINSTATED (a PT
-// suspension opening / lifting) are deliberately absent too: they are direct
-// consequences of the recipient's own contract, like CONTRACT_CANCELLED, so they
-// are always stored and pushed — a client must not be able to opt out of hearing
-// that their paid contract is paused.
+// Chỉ 5 loại sự kiện mới của luồng tập luyện bị chặn theo tuỳ chọn thông báo; mọi loại CONTRACT_*/SESSION_* có từ trước cố ý KHÔNG nằm trong map này, nên create() với chúng không đổi 100% (không rủi ro hồi quy cho các đường code chưa được đụng tới).
+// CONTRACT_PAUSED_PT_SUSPENDED / CONTRACT_RESUMED_PT_REINSTATED (lúc đình chỉ PT bắt đầu / được gỡ) cũng cố ý vắng: chúng là hệ quả trực tiếp của hợp đồng của chính người nhận, như CONTRACT_CANCELLED, nên luôn được lưu và đẩy:
+// client không được tắt việc nghe tin hợp đồng đã trả tiền của mình bị tạm dừng.
 const PREFERENCE_FIELD_BY_EVENT_TYPE: Partial<Record<NotificationEventType, keyof NotificationPreferenceRow>> = {
   WORKOUT_UPCOMING: "workoutUpcomingEnabled",
   WORKOUT_RESCHEDULED: "workoutRescheduledEnabled",
   WORKOUT_UNFINISHED: "workoutUnfinishedEnabled",
   TRAINING_PLAN_UPDATED: "planUpdatedEnabled",
   PT_FEEDBACK_RECEIVED: "ptFeedbackEnabled",
-  // Plan Review: the PT's decision on the client's plan is PT feedback, so it follows the same preference. PLAN_REVIEW_REQUESTED
-  // (what the PT receives) is deliberately NOT gated — like a contract request, the PT must not be able to miss work addressed to them.
+  // Plan Review: quyết định của PT về kế hoạch của client là phản hồi của PT nên theo cùng tuỳ chọn. PLAN_REVIEW_REQUESTED (thứ PT nhận) cố ý KHÔNG bị chặn: như một yêu cầu hợp đồng, PT không được lỡ việc giao cho mình.
   PLAN_REVIEW_DECIDED: "ptFeedbackEnabled",
 };
 
@@ -111,17 +88,16 @@ type NotificationInput = {
   entityType: string;
   entityId: string;
   link?: string;
-  /** Idempotency key from an at-least-once producer: a replay with the same key is a no-op (stored once, pushed once). */
+  /** Khoá idempotency từ producer giao-ít-nhất-một-lần: phát lại cùng khoá là no-op (lưu một lần, đẩy một lần). */
   dedupeKey?: string;
 };
 
-/** Anything that can write a notification row: the shared client or a transaction's. */
+/** Bất cứ thứ gì ghi được dòng thông báo: client dùng chung hoặc client của một transaction. */
 type NotificationDb = { notification: { create: (args: { data: any }) => Promise<any> } };
 
 /**
- * Stores the notification row on `db` and returns it (null when the recipient opted out of the type).
- * NO push, NO socket: callers that must keep the row atomic with a state change pass their transaction
- * client here and push with {@link publishNotification} once it has committed.
+ * Lưu dòng thông báo trên `db` và trả nó (null khi người nhận đã tắt loại này). KHÔNG push, KHÔNG socket: bên gọi cần dòng thông báo nguyên tử với một thay đổi trạng thái truyền transaction client của mình vào đây
+ * và push bằng {@link publishNotification} sau khi nó commit.
  */
 async function storeNotification(db: NotificationDb | null, data: NotificationInput) {
   const preferenceField = PREFERENCE_FIELD_BY_EVENT_TYPE[data.eventType as NotificationEventType];
@@ -129,8 +105,7 @@ async function storeNotification(db: NotificationDb | null, data: NotificationIn
     const pref = await notificationRepository.findPreference(data.userId);
     const enabled = pref ? (pref as any)[preferenceField] : DEFAULT_PREFERENCES[preferenceField];
     if (!enabled) {
-      // Respecting an explicit opt-out is not a failure — the caller
-      // (e.g. a reminder job) should treat this the same as "sent".
+      // Tôn trọng việc người dùng tắt rõ ràng không phải thất bại: bên gọi (vd job nhắc) phải coi nó như "đã gửi".
       return null;
     }
   }
@@ -144,12 +119,9 @@ async function storeNotification(db: NotificationDb | null, data: NotificationIn
     link: data.link,
     ...(data.dedupeKey ? { dedupeKey: data.dedupeKey } : {}),
   };
-  // Callers treat a notification as best-effort and swallow its failure — which is how seven
-  // event types the enum did not have went unsent for months without a trace. Whatever the
-  // caller does with the error, it is logged here first.
+  // Bên gọi coi thông báo là best-effort và nuốt lỗi của nó, nên bảy loại sự kiện mà enum không có từng không được gửi suốt nhiều tháng mà không để lại dấu vết. Bên gọi làm gì với lỗi thì nó cũng được log ở đây trước.
   return (db ? db.notification.create({ data: row }) : notificationRepository.create(row)).catch((error: unknown) => {
-    // A replay of an already stored dedupeKey is success, not failure: nothing new is stored and (returning null) nothing is
-    // pushed a second time. Same "treat as sent" contract as an opted-out recipient.
+    // Phát lại một dedupeKey đã lưu là thành công, không phải thất bại: không lưu thêm gì và (trả null) không đẩy lần hai. Cùng hợp đồng "coi như đã gửi" với người nhận đã tắt.
     if (data.dedupeKey && (error as { code?: string })?.code === "P2002") return null;
     logger.error(
       { eventType: data.eventType, entityType: data.entityType, entityId: data.entityId, message: (error as Error)?.message?.slice(0, 300) },
@@ -159,12 +131,12 @@ async function storeNotification(db: NotificationDb | null, data: NotificationIn
   });
 }
 
-/** Real-time + phone push of an already stored notification. Non-blocking, never throws. */
+/** Đẩy realtime + điện thoại cho một thông báo đã lưu. Không chặn, không bao giờ ném lỗi. */
 function publishNotification(notification: unknown): void {
   if (!notification || typeof notification !== "object") return;
   try {
     pushToSocket({ userId: (notification as any).userId, notification });
-    // Mobile Phase 14.2 — and to the user's phones (non-blocking, never throws).
+    // Cũng đẩy tới điện thoại của user (không chặn, không bao giờ ném lỗi).
     void pushService.sendToUser(notification as any);
   } catch (error) {
     logger.warn({ message: (error as Error)?.message }, "Failed to publish stored notification");
@@ -176,15 +148,14 @@ export const notificationService = {
     const notification = await storeNotification(null, data);
     if (!notification) return null;
 
-    // Push real-time (non-blocking)
+    // Đẩy realtime (không chặn)
     publishNotification(notification);
 
     return notification;
   },
 
   /**
-   * Realtime-only tell to every admin's open session (not stored, same as a new PT application / PT listing submit).
-   * Best-effort and non-blocking: never throws.
+   * Chỉ báo realtime tới mọi phiên đang mở của admin (không lưu, như khi có đơn PT mới / PT gửi listing). Best-effort và không chặn: không bao giờ ném lỗi.
    */
   broadcastToAdmins(data: { id: string; text: string; eventType: string; entityType: string; entityId: string; link?: string }): void {
     pushToSocket({
@@ -194,15 +165,14 @@ export const notificationService = {
   },
 
   /**
-   * The row inside the caller's transaction: it commits or rolls back together with the state change it
-   * announces, so a crash can neither lose the notice of a committed change nor leave a notice for one
-   * that never happened. Push it with {@link publish} once the transaction has committed.
+   * Dòng thông báo bên trong transaction của bên gọi: nó commit hoặc rollback cùng thay đổi trạng thái mà nó báo, nên sập không thể làm mất thông báo của một thay đổi đã commit cũng không để lại thông báo cho thay đổi chưa từng xảy ra.
+   * Đẩy nó bằng {@link publish} sau khi transaction đã commit.
    */
   async createInTx(tx: NotificationDb, data: NotificationInput) {
     return storeNotification(tx, data);
   },
 
-  /** Push of a notification stored by {@link createInTx}; call it after the transaction committed. Never throws. */
+  /** Đẩy một thông báo đã lưu bởi {@link createInTx}; gọi sau khi transaction đã commit. Không bao giờ ném lỗi. */
   publish(notification: unknown): void {
     publishNotification(notification);
   },
@@ -245,7 +215,7 @@ export const notificationService = {
     return notificationRepository.countUnread(userId);
   },
 
-  // Mobile Phase 14.2 — the caller's phone subscribes / unsubscribes (see PushDevice).
+  // Điện thoại của người gọi đăng ký / huỷ đăng ký nhận push (xem PushDevice).
   async registerDevice(userId: string, token: string, platform: string) {
     await pushDeviceRepository.register(token, userId, platform);
   },

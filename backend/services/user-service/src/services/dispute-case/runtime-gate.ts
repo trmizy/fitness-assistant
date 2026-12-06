@@ -1,27 +1,24 @@
 /**
- * DISPUTE RUNTIME GATE - the single rule that decides whether ANY Dispute V2.1 feature flag may be effective in this process.
- * The same file (an identical copy) lives in user-service, payment-service and gym-service, so the three services evaluate one rule.
+ * CỔNG RUNTIME CỦA DISPUTE: quy tắc duy nhất quyết định BẤT KỲ feature flag Dispute V2.1 nào có hiệu lực trong tiến trình này. Cùng file (bản sao y hệt) nằm ở user-service, payment-service và gym-service để ba service đánh giá cùng một quy tắc.
  *
- * Three ways the gate opens, nothing else:
- *   1. TEST   NODE_ENV === "test" AND the service's own test-isolation check passed (user/gym: DB_ISOLATION === "accepted"; payment: DB name ends _test).
- *   2. E2E    the explicitly named isolated environment (infra/compose/docker-compose.e2e-dispute.yml). ALL of these must hold, each one alone is not enough:
+ * Cổng chỉ mở theo ba cách, không gì khác:
+ *   1. TEST   NODE_ENV === "test" VÀ bước kiểm cô lập test của chính service đã qua (user/gym: DB_ISOLATION === "accepted"; payment: tên DB kết thúc _test).
+ *   2. E2E    môi trường cô lập có tên rõ (infra/compose/docker-compose.e2e-dispute.yml). TẤT CẢ phải đúng, một điều kiện không đủ:
  *               a. DISPUTE_RUNTIME_MODE === "e2e-isolated"
- *               b. NODE_ENV is set and is neither "production" nor "test"
- *               c. DISPUTE_E2E_COMPOSE_MARKER === MARKER_VALUE (a second marker only that compose file sets)
- *               d. the database in DATABASE_URL ends "_e2e" AND is listed in DISPUTE_E2E_DB_ALLOWLIST (comma separated, exact names)
- *         Which flags the e2e gate lets through is a fixed list (E2E_PERMITTED_FLAGS) in the caller: T0 and late-open OPEN-L settlement are NEVER permitted there.
- *   3. DEV    the shared dev stack WITH the override file infra/compose/docker-compose.dispute-dev.yml (Ngai approved 09/11/2026). ALL of these must hold:
+ *               b. NODE_ENV được đặt và không phải "production" cũng không phải "test"
+ *               c. DISPUTE_E2E_COMPOSE_MARKER === MARKER_VALUE (marker thứ hai chỉ file compose đó đặt)
+ *               d. DB trong DATABASE_URL kết thúc "_e2e" VÀ có trong DISPUTE_E2E_DB_ALLOWLIST (phân cách bằng dấu phẩy, tên chính xác)
+ *         Cổng e2e cho những cờ nào qua là một danh sách cố định (E2E_PERMITTED_FLAGS) ở bên gọi: T0 và tất toán OPEN-L của late-open KHÔNG BAO GIỜ được phép ở đó.
+ *   3. DEV    stack dev dùng chung KÈM file override infra/compose/docker-compose.dispute-dev.yml. TẤT CẢ phải đúng:
  *               a. DISPUTE_RUNTIME_MODE === "dev-shared"
- *               b. NODE_ENV is set and is neither "production" nor "test"
- *               c. DISPUTE_DEV_COMPOSE_MARKER === DEV_MARKER_VALUE (a marker only the dev override file sets; NOT the e2e marker)
- *               d. the database in DATABASE_URL is one of DEV_DB_ALLOWLIST (exact names) - the 3 shared dev DBs gymcoach_{user,payment,gym} and the 3
- *                  official thesis-defense DBs gymcoach_{user,payment,gym}_official (16/11/2026). A list written in THIS file, never read from the
- *                  environment, so a misconfigured production environment cannot widen it. The peer verdict compares mode:open only (never the
- *                  database name), so user + payment both official agree; a mixed dev/official pair is not told apart by the gate - the compose
- *                  layering (dev.yml + official override + dispute-dev.yml) is what keeps the three services on the same database family.
- *         Which flags the dev gate lets through is a fixed list (DEV_SHARED_PERMITTED_FLAGS) in the caller: T0 and late-open OPEN-L settlement are NEVER permitted there.
- *         Money flags additionally need payment-service to report the same verdict (user-service/payment-peer.ts), exactly as in e2e.
- * Anything else - production, a missing marker, a DB name outside the allowlist, a typo in the mode - is LOCKED. Fail closed; read on every call (no cache).
+ *               b. NODE_ENV được đặt và không phải "production" cũng không phải "test"
+ *               c. DISPUTE_DEV_COMPOSE_MARKER === DEV_MARKER_VALUE (marker chỉ file override dev đặt; KHÔNG phải marker e2e)
+ *               d. DB trong DATABASE_URL nằm trong DEV_DB_ALLOWLIST (tên chính xác): 3 DB dev dùng chung gymcoach_{user,payment,gym} và 3 DB chính thức gymcoach_{user,payment,gym}_official. Danh sách viết ngay trong file này,
+ *                  không bao giờ đọc từ môi trường, nên một môi trường production cấu hình sai không mở rộng được nó. Kết luận của peer chỉ so mode:open (không so tên DB), nên user + payment cùng ở bản official thì khớp;
+ *                  cặp dev / official lẫn nhau không được cổng phân biệt: việc xếp lớp compose (dev.yml + override official + dispute-dev.yml) mới giữ ba service trên cùng một họ DB.
+ *         Cổng dev cho những cờ nào qua là danh sách cố định (DEV_SHARED_PERMITTED_FLAGS) ở bên gọi: T0 và tất toán OPEN-L của late-open KHÔNG BAO GIỜ được phép ở đó.
+ *         Cờ tiền còn cần payment-service báo cùng kết luận (user-service/payment-peer.ts), đúng như ở e2e.
+ * Mọi thứ khác (production, thiếu marker, tên DB ngoài allowlist, gõ sai mode) là KHOÁ. Fail-closed; đọc ở mỗi lần gọi (không cache).
  */
 
 export const RUNTIME_MODE_VAR = "DISPUTE_RUNTIME_MODE";
@@ -34,9 +31,8 @@ export const DEV_MODE = "dev-shared";
 export const DEV_MARKER_VAR = "DISPUTE_DEV_COMPOSE_MARKER";
 export const DEV_MARKER_VALUE = "gymini-dev-dispute-v1";
 /**
- * The shared dev databases (infra/compose/docker-compose.dev.yml) AND the OFFICIAL thesis-defense databases (gymcoach_<svc>_official, seeded by
- * scripts/seed-marketplace/official; Ngai approved 16/11/2026). EXACT names only: no prefix/suffix/regex match, so "gymcoach_user_official2",
- * "gymcoach_user_prod" etc. stay locked. Hard-coded on purpose: NOT configurable by an environment variable.
+ * Các DB dev dùng chung (infra/compose/docker-compose.dev.yml) VÀ các DB CHÍNH THỨC để bảo vệ (gymcoach_<svc>_official, seed bởi scripts/seed-marketplace/official). Chỉ tên CHÍNH XÁC: không khớp tiền tố / hậu tố / regex,
+ * nên "gymcoach_user_official2", "gymcoach_user_prod" ... vẫn bị khoá. Đặt cứng có chủ đích: KHÔNG cấu hình được bằng biến môi trường.
  */
 export const DEV_DB_ALLOWLIST: readonly string[] = Object.freeze([
   "gymcoach_user",
@@ -77,7 +73,7 @@ export function databaseNameOfUrl(url: string | undefined): string {
   }
 }
 
-/** @param testIsolationAccepted the calling service's own test-database check (only consulted when NODE_ENV === "test") */
+/** @param testIsolationAccepted bước kiểm DB test của chính service gọi (chỉ xét khi NODE_ENV === "test") */
 export function evaluateRuntimeGate(env: NodeJS.ProcessEnv, testIsolationAccepted: boolean): GateVerdict {
   const database = databaseNameOfUrl(env.DATABASE_URL);
   if (env.NODE_ENV === "test") {
@@ -106,5 +102,5 @@ export function evaluateRuntimeGate(env: NodeJS.ProcessEnv, testIsolationAccepte
   return { mode: "e2e-isolated", open: true, database };
 }
 
-/** The part of a verdict the services compare with each other (never the database name: each service has its own). */
+/** Phần của một kết luận mà các service so sánh với nhau (không bao giờ tên DB: mỗi service có DB riêng). */
 export const verdictSignature = (v: Pick<GateVerdict, "mode" | "open">): string => `${v.mode}:${v.open ? "open" : "closed"}`;

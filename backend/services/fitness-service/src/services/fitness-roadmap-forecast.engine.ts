@@ -8,28 +8,28 @@ import {
 import { computeFfmi, MAX_SAFE_WEEKLY_RATE_PCT, type FfmiResult } from "./fitness-diagnosis.engine";
 
 /**
- * Gymini Roadmap Projection & Strategy Report Hardening — deterministic
- * phase-by-phase forecast engine. See
- * docs/GYMINI_ROADMAP_PROJECTION_HARDENING_DESIGN.md.
+ * Gymini Roadmap Projection & Strategy Report Hardening — engine dự báo tất
+ * định theo từng phase. Xem docs/GYMINI_ROADMAP_PROJECTION_HARDENING_DESIGN.md.
+ * Đây chỉ là KỊCH BẢN KHÔNG RÀNG BUỘC: không bao giờ ghi đè số đo thực tế
+ * (InBody) và không thay NutritionGoal/TrainingCycle.
  *
- * Two independent responsibilities, deliberately kept in one file since
- * they're both pure/no-I/O/no-AI and always consumed together:
- *   1. deriveStrategyGroups() — context-aware K1/K2/K3 campaign grouping
- *      (§11 of the design doc). Presentation-level only, no persistence.
- *   2. forecastPhaseSequence() — chained body-composition/BMR-TDEE/
- *      nutrition scenario per phase (§9/§10). Every number is either
- *      reused directly from computeInitialNutritionPrescription (the one
- *      authoritative nutrition engine, never reimplemented) or a
- *      conservative, literature-referenced derivation of its own output
- *      — never a competing/independent calculation. Every field name is
- *      prefixed `projected`/`estimated` so it can never be confused with
- *      an authoritative field on TrainingCycle/NutritionGoal/InBody.
+ * Hai trách nhiệm độc lập, cố ý để chung một file vì cùng là hàm thuần,
+ * không I/O, không AI và luôn được dùng cùng nhau:
+ *   1. deriveStrategyGroups() — gom chiến dịch K1/K2/K3 theo ngữ cảnh (§11
+ *      của design doc). Chỉ ở tầng hiển thị, không lưu gì.
+ *   2. forecastPhaseSequence() — kịch bản thành phần cơ thể/BMR-TDEE/dinh
+ *      dưỡng nối chuỗi theo từng phase (§9/§10). Mọi con số hoặc được dùng
+ *      thẳng từ computeInitialNutritionPrescription (engine dinh dưỡng chuẩn
+ *      duy nhất, không viết lại) hoặc là suy ra thận trọng, có dẫn nguồn từ
+ *      chính output của nó — không bao giờ là một phép tính độc lập/cạnh
+ *      tranh. Mọi tên field đều có tiền tố `projected`/`estimated` để không
+ *      thể nhầm với field chuẩn của TrainingCycle/NutritionGoal/InBody.
  *
- * Deliberately named "forecast" in code (not "projection") to avoid
- * colliding with fitness-roadmap.service.ts's existing, unrelated
- * getRoadmapProjection() (reloads a roadmap's current DB state after a
- * mutation) — "projection" stays the right word in the route path, UI
- * copy, and design docs, just not as a code identifier here.
+ * Cố ý đặt tên "forecast" trong code (không phải "projection") để không đụng
+ * getRoadmapProjection() sẵn có của fitness-roadmap.service.ts (tải lại trạng
+ * thái DB hiện tại của roadmap sau một thay đổi, không liên quan) — "projection"
+ * vẫn là từ đúng trong đường dẫn route, nội dung UI và design doc, chỉ không
+ * dùng làm định danh code ở đây.
  */
 
 export type RoadmapPhaseTypeForForecast =
@@ -42,7 +42,7 @@ export type RoadmapPhaseTypeForForecast =
   | "PERFORMANCE"
   | "RECOVERY";
 
-// ── §11: context-aware strategy grouping ────────────────────────────────
+// ── §11: gom chiến dịch theo ngữ cảnh ────────────────────────────────
 
 export type StrategyBucket = "CUT" | "BUILD" | "STABILIZE";
 
@@ -58,35 +58,34 @@ export interface StrategyGroup<P> {
   phases: P[];
 }
 
-/** A PRIMARY phase defines a campaign bucket on its own. A BRIDGE phase
- * (null here) is contextual — its group membership depends on its
- * neighbors, resolved in deriveStrategyGroups(). */
+/** Phase PRIMARY tự xác định một nhóm chiến dịch. Phase BRIDGE (trả null ở
+ * đây) phụ thuộc ngữ cảnh — nó thuộc nhóm nào tùy các phase kề cạnh, được xử
+ * lý trong deriveStrategyGroups(). */
 function primaryBucket(phaseType: RoadmapPhaseTypeForForecast): StrategyBucket | null {
   if (phaseType === "FAT_LOSS" || phaseType === "MINI_CUT") return "CUT";
   if (phaseType === "LEAN_GAIN" || phaseType === "RECOMPOSITION" || phaseType === "PERFORMANCE") return "BUILD";
   return null; // DIET_BREAK, MAINTENANCE, RECOVERY
 }
 
-/** Context-aware K1/K2/K3 campaign grouping — design doc §11. A single
- * forward pass; each run of consecutive BRIDGE phases (DIET_BREAK/
- * MAINTENANCE/RECOVERY) is resolved as one unit by comparing the bucket
- * immediately before the run to the bucket of the next PRIMARY phase
- * after it:
- *   - both known and equal      -> the whole run joins the CURRENT group
- *     (the campaign continues through it, e.g. FAT_LOSS -> DIET_BREAK ->
- *     FAT_LOSS stays one "Giảm mỡ" campaign)
- *   - both known and different  -> the whole run becomes its own
- *     standalone STABILIZE group (a genuine transition, e.g.
- *     FAT_LOSS -> MAINTENANCE -> LEAN_GAIN becomes 3 groups)
- *   - only the previous is known (trailing bridge) -> joins/closes out
- *     the previous group (e.g. MINI_CUT -> MAINTENANCE stays one group)
- *   - only the next is known (leading bridge) -> starts the next group
- *     early (e.g. DIET_BREAK -> FAT_LOSS becomes one group)
- *   - neither known (the whole list is just this run) -> standalone
- *     STABILIZE group (e.g. a lone DIET_BREAK or RECOVERY phase)
- * No RoadmapBlock/RoadmapCampaign table — pure derivation over whatever
- * phase list is already in hand (an AI draft's pre-Save phases, or a
- * persisted RoadmapPhase[] on reopen/ACTIVE view). */
+/** Gom chiến dịch K1/K2/K3 theo ngữ cảnh — design doc §11. Một lượt duyệt
+ * xuôi; mỗi chuỗi phase BRIDGE liên tiếp (DIET_BREAK/MAINTENANCE/RECOVERY) được
+ * xử lý như một khối bằng cách so bucket ngay trước chuỗi với bucket của phase
+ * PRIMARY kế tiếp sau nó:
+ *   - cả hai đã biết và bằng nhau    -> cả chuỗi nhập vào nhóm HIỆN TẠI
+ *     (chiến dịch tiếp tục xuyên qua nó, vd FAT_LOSS -> DIET_BREAK ->
+ *     FAT_LOSS vẫn là một chiến dịch "Giảm mỡ")
+ *   - cả hai đã biết nhưng khác nhau -> cả chuỗi thành một nhóm STABILIZE riêng
+ *     (một bước chuyển tiếp thật, vd FAT_LOSS -> MAINTENANCE -> LEAN_GAIN
+ *     thành 3 nhóm)
+ *   - chỉ biết phía trước (bridge ở cuối) -> nhập vào/khép lại nhóm trước
+ *     (vd MINI_CUT -> MAINTENANCE vẫn một nhóm)
+ *   - chỉ biết phía sau (bridge ở đầu) -> mở nhóm kế tiếp sớm hơn
+ *     (vd DIET_BREAK -> FAT_LOSS thành một nhóm)
+ *   - không biết cả hai (cả danh sách chỉ có chuỗi này) -> nhóm STABILIZE
+ *     riêng (vd chỉ một phase DIET_BREAK hay RECOVERY)
+ * Không có bảng RoadmapBlock/RoadmapCampaign — chỉ là suy ra thuần túy từ danh
+ * sách phase đang có (phase của bản nháp AI trước khi lưu, hoặc RoadmapPhase[]
+ * đã lưu khi mở lại/xem ACTIVE). */
 export function deriveStrategyGroups<P extends { phaseType: RoadmapPhaseTypeForForecast }>(
   phases: P[],
 ): StrategyGroup<P>[] {
@@ -105,7 +104,7 @@ export function deriveStrategyGroups<P extends { phaseType: RoadmapPhaseTypeForF
       continue;
     }
 
-    // Collect the whole run of consecutive bridge phases starting here.
+    // Gom cả chuỗi phase bridge liên tiếp bắt đầu từ đây.
     const bridgeRun: P[] = [];
     let j = i;
     while (j < phases.length && primaryBucket(phases[j].phaseType) === null) {
@@ -122,9 +121,9 @@ export function deriveStrategyGroups<P extends { phaseType: RoadmapPhaseTypeForF
     } else if (prevBucket !== null && nextBucket === null) {
       groups[groups.length - 1].phases.push(...bridgeRun);
     } else {
-      // Either a genuine transition (both known, different) or the
-      // entire list is just this bridge run (both null) — either way, a
-      // standalone STABILIZE block.
+      // Hoặc là một bước chuyển tiếp thật (cả hai đã biết nhưng khác nhau) hoặc cả
+      // danh sách chỉ là chuỗi bridge này — cả hai trường hợp đều là một khối
+      // STABILIZE riêng.
       groups.push({ key: `K${groups.length + 1}`, bucket: "STABILIZE", phases: [...bridgeRun] });
     }
     i = j;
@@ -132,14 +131,13 @@ export function deriveStrategyGroups<P extends { phaseType: RoadmapPhaseTypeForF
   return groups;
 }
 
-// ── §8/§9/§10: phase-by-phase forecast ──────────────────────────────────
+// ── §8/§9/§10: dự báo theo từng phase ──────────────────────────────────
 
-/** design doc §8 — no MINI_CUT/RECOMPOSITION-specific nutrition constant
- * exists anywhere in this codebase; reusing the nearest already-real goal
- * is the conservative, non-fabricating choice. PERFORMANCE maps to
- * ATHLETIC_PERFORMANCE, which computeInitialNutritionPrescription's own
- * `else` branch already treats identically to MAINTENANCE — unchanged
- * existing behavior. */
+/** design doc §8 — trong codebase không có hằng số dinh dưỡng riêng cho
+ * MINI_CUT/RECOMPOSITION; dùng lại mục tiêu thật gần nhất là lựa chọn thận
+ * trọng, không bịa. PERFORMANCE ánh xạ sang ATHLETIC_PERFORMANCE, mà nhánh
+ * `else` của computeInitialNutritionPrescription vốn đã xử lý giống hệt
+ * MAINTENANCE — hành vi hiện có không đổi. */
 export function mapPhaseTypeToNutritionGoal(phaseType: RoadmapPhaseTypeForForecast): Goal {
   switch (phaseType) {
     case "FAT_LOSS":
@@ -158,20 +156,19 @@ export function mapPhaseTypeToNutritionGoal(phaseType: RoadmapPhaseTypeForForeca
   }
 }
 
-// design doc §9 — a commonly-cited approximate energy density of adipose
-// tissue (a first-order simplification of the same Hall et al. dynamic
-// energy-balance model computeInitialNutritionPrescription already cites
-// as evidenceId "hall-2011-dynamic-energy-balance" for the deficit
-// fraction itself).
+// design doc §9 — mật độ năng lượng xấp xỉ thường được trích dẫn của mô mỡ:
+// 1 kg ≈ 7700 kcal (đơn giản hóa bậc một của mô hình cân bằng năng lượng động
+// Hall et al., chính mô hình mà computeInitialNutritionPrescription đã dẫn
+// là evidenceId "hall-2011-dynamic-energy-balance" cho phần trăm thâm hụt).
 const KCAL_PER_KG_TISSUE = 7700;
 
-// design doc §9 — fat/lean partition of a projected weight change.
-// FAT_LOSS/MINI_CUT: most (not all) of a moderate-deficit weight change
-// with adequate protein + resistance training is fat mass (garthe-2011 +
-// issn-protein-2017, both already cited by the nutrition engine for this
-// exact scenario). LEAN_GAIN: a surplus is never 100% lean tissue even
-// in trained lifters (slater-2019, already cited for the surplus
-// fraction itself) — an even split is the conservative default.
+// design doc §9 — chia phần mỡ/nạc của lượng cân nặng thay đổi dự kiến.
+// FAT_LOSS/MINI_CUT: phần lớn (không phải toàn bộ) cân nặng giảm ở mức thâm
+// hụt vừa phải, đủ protein và có tập kháng lực là khối mỡ (0.8 = 80% là mỡ;
+// garthe-2011 + issn-protein-2017, đều đã được engine dinh dưỡng dẫn cho đúng
+// tình huống này). LEAN_GAIN: thặng dư calo không bao giờ 100% thành mô nạc, kể
+// cả người tập có kinh nghiệm (slater-2019, đã dẫn cho phần trăm thặng dư) —
+// chia đôi 50/50 là mặc định thận trọng.
 const FAT_LOSS_FAT_MASS_PARTITION = 0.8;
 const MUSCLE_GAIN_LEAN_MASS_PARTITION = 0.5;
 
@@ -190,34 +187,33 @@ export interface ForecastContext {
   activityLevel: ActivityLevel;
   experienceLevel: ExperienceLevel | null;
   startWeightKg: number;
-  /** null when no body-fat baseline exists — every phase's body-
-   * composition/FFMI fields then stay null (never fabricated). */
+  /** null khi chưa có mốc body-fat — khi đó mọi field thành phần cơ
+     * thể/FFMI của từng phase đều giữ null (không bịa). */
   startBodyFatPct: number | null;
-  /** Real InBody-measured BMR for TODAY's actual state only — never
-   * applied past phase 0, since a future body state was never measured. */
+  /** BMR đo thật bằng InBody cho trạng thái của HÔM NAY — chỉ áp dụng cho
+     * phase đầu (0), vì trạng thái cơ thể tương lai chưa từng được đo. */
   measuredBmr?: number | null;
-  // Adaptive Forecast Reconciliation additions (design doc §8) — feed
-  // computeForecastConfidence(). All optional so existing callers
-  // (Roadmap Projection Hardening's own getPhaseForecast, unchanged)
-  // keep working with confidence simply defaulting to its most
-  // conservative reading (no body-fat source, zero cycle history).
+  // Phần bổ sung của Adaptive Forecast Reconciliation (design doc §8) — cấp
+  // cho computeForecastConfidence(). Tất cả tùy chọn để caller hiện có (chính
+  // getPhaseForecast của Roadmap Projection Hardening, không đổi) vẫn chạy với
+  // độ tin cậy mặc định ở mức thận trọng nhất (không có nguồn body-fat, chưa
+  // có lịch sử cycle).
   bodyFatMethod?: "manual" | "visual_reference" | "inbody" | null;
-  /** ISO date of the InBody entry backing startBodyFatPct — only
-   * meaningful when bodyFatMethod === "inbody". */
+  /** Ngày ISO của bản ghi InBody làm cơ sở cho startBodyFatPct — chỉ có nghĩa
+     * khi bodyFatMethod === "inbody". */
   bodyFatMeasuredAt?: string | null;
   completedCycleCount?: number;
-  /** CycleAssessment.dataQualityScore (0-1) from the most recent
-   * completed cycle, when available — blended into confidence, never
-   * re-derived (design doc §4/§8). */
+  /** CycleAssessment.dataQualityScore (0-1) của cycle hoàn thành gần nhất, nếu
+     * có — được trộn vào độ tin cậy, không tính lại (design doc §4/§8). */
   latestCycleDataQualityScore?: number | null;
-  /** "as of" instant confidence/recency should be measured against —
-   * defaults to now(); callers reconciling HISTORICAL phases pass the
-   * phase's own actualEndAt so recency reads correctly for that point
-   * in time (temporal correctness, design doc §16). */
+  /** Mốc thời gian "tại thời điểm" để đo độ tin cậy/độ mới — mặc định là
+     * hiện tại; caller đối chiếu các phase TRONG QUÁ KHỨ truyền actualEndAt của
+     * chính phase đó để độ mới được đọc đúng cho thời điểm ấy (đúng thời gian,
+     * design doc §16). */
   asOf?: Date;
 }
 
-// ── Adaptive Forecast Reconciliation — confidence & ranges (design doc §7/§8) ──
+// ── Adaptive Forecast Reconciliation — độ tin cậy & khoảng (design doc §7/§8) ──
 
 export type ForecastConfidenceTier = "HIGH" | "MEDIUM" | "LOW";
 
@@ -233,15 +229,21 @@ export interface ForecastRange {
   high: number;
 }
 
+// InBody cũ hơn 90 ngày thì coi là "cũ" khi tính độ tin cậy.
 const STALE_INBODY_DAYS = 90;
 
-/** Deterministic, reused-inputs-only forecast confidence (design doc §8).
- * Never an AI confidence score — every input is something the product
- * already computes elsewhere (InBody recency/method, completed cycle
- * count, CycleAssessment.dataQualityScore). Computed ONCE per forecast
- * call (not per phase) — per-phase degradation for farther phases is
- * applied separately via applyDistanceCap(), a simple discrete tier
- * cap rather than a fabricated numeric widening formula. */
+/** Độ tin cậy của forecast, tất định, chỉ dùng đầu vào có sẵn (design doc §8).
+ * Không phải điểm tin cậy của AI — mọi đầu vào đều là thứ sản phẩm đã tính ở
+ * nơi khác (độ mới/phương pháp của InBody, số cycle đã hoàn thành,
+ * CycleAssessment.dataQualityScore). Tính MỘT LẦN cho mỗi lần gọi forecast
+ * (không theo phase) — phase càng xa càng bị hạ bậc riêng qua
+ * applyDistanceCap(), một mức trần rời rạc đơn giản chứ không phải công thức
+ * nới rộng bịa ra.
+ * Cách tính: điểm nguồn body-fat (InBody mới 1.0, InBody cũ 0.6, nhập tay 0.4,
+ * ảnh tham chiếu 0.25, không có 0.1) cộng điều chỉnh theo lịch sử cycle (0 cycle
+ * -0.2, 1 cycle -0.1, từ 2 cycle trở lên 0), kẹp trong [0,1]; nếu có
+ * dataQualityScore thì lấy trung bình với nó. Bậc: >= 0.7 HIGH, >= 0.4 MEDIUM,
+ * còn lại LOW. */
 export function computeForecastConfidence(context: ForecastContext): ForecastConfidence {
   const reasonCodes: string[] = [];
   const asOf = context.asOf ?? new Date();
@@ -302,12 +304,11 @@ export function computeForecastConfidence(context: ForecastContext): ForecastCon
 
 const TIER_ORDER: ForecastConfidenceTier[] = ["LOW", "MEDIUM", "HIGH"];
 
-/** Never lets a farther-future phase appear MORE confident than a
- * nearer one — design doc §7/§27's "near-term narrower/higher
- * confidence, far-future wider/lower" via a simple, defensible,
- * discrete cap (not a fabricated numeric formula). phasePosition is
- * 0-based position within the sequence being forecast (0 = the very
- * next phase). */
+/** Không bao giờ để phase xa trong tương lai trông tin cậy HƠN phase gần hơn —
+ * ý "gần thì hẹp/tin cậy cao, xa thì rộng/thấp" của design doc §7/§27, thực
+ * hiện bằng một mức trần rời rạc đơn giản, có thể bảo vệ (không phải công thức
+ * số bịa ra). phasePosition là vị trí tính từ 0 trong chuỗi đang dự báo (0 =
+ * phase ngay kế tiếp): phase 0 trần HIGH, phase 1 trần MEDIUM, còn lại LOW. */
 function applyDistanceCap(base: ForecastConfidenceTier, phasePosition: number): ForecastConfidenceTier {
   const cap: ForecastConfidenceTier = phasePosition === 0 ? "HIGH" : phasePosition === 1 ? "MEDIUM" : "LOW";
   const baseIdx = TIER_ORDER.indexOf(base);
@@ -315,14 +316,14 @@ function applyDistanceCap(base: ForecastConfidenceTier, phasePosition: number): 
   return TIER_ORDER[Math.min(baseIdx, capIdx)];
 }
 
+// Nửa độ rộng của khoảng = biên độ thay đổi dự kiến × tỉ lệ này (theo bậc tin cậy); có sàn tối thiểu riêng (xem computeForecastRange).
 const RANGE_WIDTH_PCT: Record<ForecastConfidenceTier, number> = { HIGH: 0.02, MEDIUM: 0.04, LOW: 0.08 };
 const MIN_RANGE_HALF_WIDTH_KG = 0.2;
 
-/** A categorical uncertainty band tied to confidence tier — explicitly
- * NOT a statistical confidence interval (design doc §7: no defensible
- * per-distance statistical model exists in this codebase, so this is
- * presented as an illustrative range, never fake precision). low <=
- * expected <= high always, by construction. */
+/** Dải bất định theo bậc tin cậy — rõ ràng KHÔNG phải khoảng tin cậy thống
+ * kê (design doc §7: codebase không có mô hình thống kê theo khoảng cách nào
+ * đủ vững, nên đây chỉ là khoảng minh họa, không giả vờ chính xác). Luôn đảm
+ * bảo low <= expected <= high. */
 function computeForecastRange(expected: number, deltaMagnitude: number, tier: ForecastConfidenceTier, decimals: number): ForecastRange {
   const halfWidth = Math.max(Math.abs(deltaMagnitude) * RANGE_WIDTH_PCT[tier], decimals === 1 ? MIN_RANGE_HALF_WIDTH_KG : 0.3);
   return {
@@ -353,14 +354,13 @@ export interface PhaseForecastResult {
   projectedStartFfmi: FfmiResult | null;
   projectedEndFfmi: FfmiResult | null;
 
-  /** Additive uncertainty bands around the point estimates above — see
-   * computeForecastRange's own doc comment for why these are explicitly
-   * categorical, not statistical confidence intervals. */
+  /** Dải bất định bổ sung quanh các ước lượng điểm ở trên — xem doc của
+     * computeForecastRange về lý do đây là dải theo bậc chứ không phải khoảng
+     * tin cậy thống kê. */
   projectedEndWeightRangeKg: ForecastRange;
   projectedEndBodyFatPctRange: ForecastRange | null;
-  /** Confidence for THIS phase specifically — distance-capped from the
-   * sequence's base confidence (design doc §7/§27), never higher than a
-   * nearer phase's own confidence. */
+  /** Độ tin cậy riêng cho phase NÀY — bị hạ theo khoảng cách từ độ tin cậy cơ
+     * sở của cả chuỗi (design doc §7/§27), không bao giờ cao hơn phase gần hơn. */
   confidence: ForecastConfidence;
 
   estimatedStartBmr: number;
@@ -369,13 +369,12 @@ export interface PhaseForecastResult {
   estimatedEndTdee: number;
   bmrFormula: "inbody_measured" | "mifflin_st_jeor";
 
-  /** The phase's actionable nutrition target — computed from its own
-   * START state, the number relevant the moment the phase begins. */
+  /** Mục tiêu dinh dưỡng thực thi được của phase — tính từ trạng thái BẮT ĐẦU
+     * của chính nó, con số có ý nghĩa ngay khi phase bắt đầu. */
   projectedCalories: number;
   projectedDeficitOrSurplusKcal: number;
-  /** Signed, relative to that phase's own start TDEE — negative for a
-   * deficit, positive for a surplus, null when TDEE is 0 (never happens
-   * in practice, guarded defensively). */
+  /** Có dấu, tương đối so với TDEE đầu phase — âm là thâm hụt, dương là
+     * thặng dư, null khi TDEE bằng 0 (thực tế không xảy ra, chỉ chặn phòng thủ). */
   projectedDeficitOrSurplusPercent: number | null;
   projectedMacros: PhaseForecastMacro;
 
@@ -394,11 +393,11 @@ function durationWeeksBetween(startIso: string, endIso: string): number {
   return Math.max(1, Math.round((end - start) / (7 * 86_400_000)));
 }
 
-/** Chains a phase sequence's projected body state / BMR-TDEE / nutrition
- * scenario forward — design doc §9/§10/§12. Phase N's start state is
- * ALWAYS phase N-1's projected end state (never re-derived from the
- * original starting point). Zero AI, zero DB write, zero persistence —
- * pure function over already-real inputs. */
+/** Nối chuỗi trạng thái cơ thể / BMR-TDEE / kịch bản dinh dưỡng dự kiến của
+ * một dãy phase — design doc §9/§10/§12. Trạng thái bắt đầu của phase N LUÔN là
+ * trạng thái kết thúc dự kiến của phase N-1 (không bao giờ tính lại từ điểm
+ * xuất phát ban đầu). Không AI, không ghi DB, không lưu — hàm thuần trên các
+ * đầu vào thật. */
 export function forecastPhaseSequence(
   context: ForecastContext,
   phases: PhaseForecastPhaseInput[],
@@ -428,6 +427,9 @@ export function forecastPhaseSequence(
 
     const assumptions: string[] = [];
     let totalDeltaKg = 0;
+    // Phase giảm mỡ/tăng nạc: số kg đổi mỗi tuần = (thâm hụt hoặc thặng dư kcal/ngày × 7) / 7700, rồi bị kẹp theo
+    // tốc độ an toàn tối đa (MAX_SAFE_WEEKLY_RATE_PCT × cân nặng đầu phase); tổng đổi = số kg/tuần × số tuần.
+    // Các loại phase khác giữ cân nặng ổn định (RECOMPOSITION cũng vậy vì chưa đủ mô hình tách mỡ/cơ).
     if (phase.phaseType === "FAT_LOSS" || phase.phaseType === "MINI_CUT" || phase.phaseType === "LEAN_GAIN") {
       const direction = phase.phaseType === "LEAN_GAIN" ? "gain" : "loss";
       const rawWeeklyDeltaKg = (startPrescription.deficitOrSurplusKcal * 7) / KCAL_PER_KG_TISSUE;
@@ -450,6 +452,8 @@ export function forecastPhaseSequence(
 
     const endWeightKg = roundTo(startWeightKg + totalDeltaKg, 1);
 
+    // Body-fat cuối phase: tách tổng kg đổi thành phần mỡ theo tỉ lệ ở trên, rồi chia khối mỡ cuối phase cho cân nặng cuối phase.
+    // Không có body-fat đầu phase thì để null (không bịa).
     let endBodyFatPct: number | null = null;
     if (startBodyFatPct != null) {
       if (totalDeltaKg !== 0) {

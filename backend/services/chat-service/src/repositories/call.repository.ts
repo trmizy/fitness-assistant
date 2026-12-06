@@ -14,8 +14,8 @@ export const callRepository = {
     prisma.callSession.create({
       data: {
         ...data,
-        // Prisma v5 requires explicit null (not undefined) for optional relation scalars;
-        // undefined triggers a "Argument `conversation` is missing" validation error.
+        // Prisma v5 đòi null tường minh (không phải undefined) cho scalar quan hệ tuỳ chọn;
+        // undefined gây lỗi validation "Argument `conversation` is missing".
         conversationId: data.conversationId ?? null,
       },
     }),
@@ -29,9 +29,9 @@ export const callRepository = {
     }),
 
   /**
-   * First-accept-wins: moves the call RINGING -> ACCEPTED only if it is still ringing for this callee, in ONE
-   * conditional update, so two tabs accepting at the same instant cannot both win (N13H-06). Returns the updated
-   * row for the winner and null for the loser.
+   * Ai nhận trước thắng: chuyển cuộc gọi RINGING -> ACCEPTED chỉ khi nó còn đổ chuông cho callee này, trong MỘT
+   * lệnh cập nhật có điều kiện, nên hai tab nhận cùng lúc không thể cùng thắng. Trả về dòng đã cập nhật cho người
+   * thắng và null cho người thua.
    */
   claimRinging: async (id: string, calleeId: string, at: Date = new Date()) => {
     const won = await prisma.callSession.updateMany({
@@ -43,11 +43,10 @@ export const callRepository = {
   },
 
   /**
-   * A participant's peer connection reached "connected". The FIRST report stamps `startedAt`
-   * (the duration shown in the call-log message is measured from here); later reports — the
-   * other side's, or a renegotiation after an open-room rejoin — only lift the status back to
-   * ACTIVE and never move `startedAt`. Conditional updates, so two simultaneous reports can't
-   * both win. Terminal rows (ENDED, MISSED, …) are never touched.
+   * Kết nối peer của một bên đã "connected". Báo ĐẦU TIÊN ghi `startedAt` (thời lượng hiện trong tin nhắn nhật ký
+   * cuộc gọi tính từ đây); các báo sau (của phía kia, hoặc đàm phán lại sau khi vào lại phòng mở) chỉ đưa trạng thái
+   * về ACTIVE và không dời `startedAt`. Dùng cập nhật có điều kiện nên hai báo đồng thời không thể cùng thắng.
+   * Dòng đã ở trạng thái cuối (ENDED, MISSED, ...) không bao giờ bị đụng tới.
    */
   markConnected: async (id: string, at: Date = new Date()) => {
     const first = await prisma.callSession.updateMany({
@@ -63,8 +62,8 @@ export const callRepository = {
   },
 
   /**
-   * Mobile E2 — the CHAT call still ringing for this callee, if any (newest first). A phone that
-   * was woken by the "đang gọi" push connects after the ring went out; it asks for this.
+   * Cuộc gọi CHAT còn đang đổ chuông cho callee này, nếu có (mới nhất trước). Điện thoại được đánh thức bởi push
+   * "đang gọi" kết nối sau khi chuông đã phát ra; nó hỏi hàm này.
    */
   findRingingChatCallForCallee: (calleeId: string, since: Date) =>
     prisma.callSession.findFirst({
@@ -72,7 +71,7 @@ export const callRepository = {
       orderBy: { createdAt: "desc" },
     }),
 
-  /** Find any non-terminal call for a user (as caller or callee) */
+  /** Tìm cuộc gọi chưa kết thúc bất kỳ của một user (là người gọi hoặc người nhận) */
   findActiveCallForUser: (userId: string) =>
     prisma.callSession.findFirst({
       where: {
@@ -83,7 +82,7 @@ export const callRepository = {
       },
     }),
 
-  /** Find call history for a conversation */
+  /** Lịch sử cuộc gọi của một cuộc trò chuyện */
   findByConversationId: (conversationId: string, take = 50) =>
     prisma.callSession.findMany({
       where: { conversationId },
@@ -91,7 +90,7 @@ export const callRepository = {
       take,
     }),
 
-  /** Find active/ringing call for a coaching session (for session-linked auto-join) */
+  /** Cuộc gọi đang hoạt động/đổ chuông của một buổi tập (để tự vào khi gọi từ buổi tập) */
   findActiveByCoachingSession: (coachingSessionId: string) =>
     prisma.callSession.findFirst({
       where: {
