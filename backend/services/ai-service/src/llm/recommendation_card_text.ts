@@ -54,3 +54,18 @@ export function localizeHistoryNote<T extends HistoryLike>(history: T): T {
   const note = HISTORY_NOTE_VI[norm(history.note)] ?? (/[ăâđêôơưáàảãạéèẻẽẹíìỉĩịóòỏõọúùủũụýỳỷỹỵ]/i.test(history.note) ? history.note : "");
   return { ...history, note };
 }
+
+type DayCoverageLike = { matched: number; requested: number } | undefined;
+
+/** "Chỉ khớp 2/3 ngày bạn chọn." for a PT that covers only some of the requested days; null when it covers all (or the coverage is unknown). */
+export function partialDaysLabel(coverage: DayCoverageLike): string | null {
+  if (!coverage || !(coverage.requested > 0) || coverage.matched >= coverage.requested) return null;
+  return `Chỉ khớp ${coverage.matched}/${coverage.requested} ngày bạn chọn.`;
+}
+
+/** Sentence for the chat answer when NO listed PT covers every requested day (user-service returns partial matches only in that case). */
+export function partialDaysAnswerNote(candidates: ReadonlyArray<{ dayCoverage?: DayCoverageLike }> | undefined): string | null {
+  const list = candidates ?? [];
+  if (!list.length || !list.every(c => partialDaysLabel(c.dayCoverage) !== null)) return null;
+  return "Hiện chưa có PT nào có lịch trống đủ tất cả các ngày bạn chọn; các PT dưới đây chỉ khớp một phần số ngày (ghi rõ trên từng thẻ).";
+}

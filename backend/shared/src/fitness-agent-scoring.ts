@@ -14,10 +14,12 @@ export const FITNESS_SCORING = {
   // comment. Bumped because the numeric meaning of a candidate's `total`
   // for a cold-start PT changed (no longer penalized as if evidence were
   // negative), not because the weights themselves changed.
-  version: "compatibility-v2", similarityVersion: "journey-distance-v1",
+  version: "compatibility-v3", similarityVersion: "journey-distance-v1",
   weights: { goal: 30, schedule: 25, budget: 20, reputation: 10, evidence: 15, proximity: 15 },
-  // Proximity: full score within `fullKm`, decaying linearly to 0 at `zeroKm`.
-  proximity: { fullKm: 5, zeroKm: 30 },
+  // Proximity: full score within `fullKm`, decaying linearly to 0 at `zeroKm`. v3 (2026-12-07): 1/15 km (was 5/30) so a PT 5 km away no longer
+  // ties a PT in the client's own area; and when the client NAMED a place (placeText/wardCode) proximity weighs `statedPlaceProximityWeight`.
+  proximity: { fullKm: 1, zeroKm: 15 },
+  statedPlaceProximityWeight: 30,
   distance: { weight: 0.30, frequency: 0.25, duration: 0.15, session: 0.15, bodyFat: 0.15 },
   minimumCohort: 5, maximumCohort: 20,
 } as const;
@@ -29,7 +31,7 @@ export const GOAL_SPECIALTIES: Record<string, string[]> = {
   MAINTENANCE: ["Sức bền", "General Fitness", "GENERAL_FITNESS", "HIIT", "Functional Training"],
   ATHLETIC_PERFORMANCE: ["Powerlifting", "Thể thao thành tích", "Sports Performance", "STRENGTH", "Functional Training"],
 };
-/** 1 within `fullKm`, linear decay to 0 at `zeroKm` (defaults 5 / 30 km). */
+/** 1 within `fullKm`, linear decay to 0 at `zeroKm` (defaults 1 / 15 km). */
 export function proximityScore(distanceKm: number, config = FITNESS_SCORING): number {
   const { fullKm, zeroKm } = config.proximity;
   if (!Number.isFinite(distanceKm) || distanceKm < 0) return 0;
@@ -106,9 +108,11 @@ export function scorePT(candidate: PTCandidate, preferences: AgentPreferences, c
   if (hasEvidence) {
     components.evidence = Math.min(1, candidate.history.count / config.maximumCohort);
   }
+  const weights: Record<keyof typeof config.weights, number> = { ...config.weights };
+  if (preferences.placeText || preferences.wardCode) weights.proximity = config.statedPlaceProximityWeight;
   const totalWeight = Object.keys(components)
-    .reduce((sum, key) => sum + config.weights[key as keyof typeof config.weights], 0);
-  const total = Object.entries(components).reduce((sum, [key, value]) => sum + value * config.weights[key as keyof typeof config.weights], 0);
+    .reduce((sum, key) => sum + weights[key as keyof typeof config.weights], 0);
+  const total = Object.entries(components).reduce((sum, [key, value]) => sum + value * weights[key as keyof typeof config.weights], 0);
   return { total: Math.round(100 * total / totalWeight), scoringVersion: config.version, components };
 }
 

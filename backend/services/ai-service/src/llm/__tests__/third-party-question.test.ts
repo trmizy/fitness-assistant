@@ -29,7 +29,8 @@ describe("thirdPartyDeterministicAnswer", () => {
   it("a client-data question states no client number and points to the client page", () => {
     const a = thirdPartyDeterministicAnswer(detectThirdPartyClientQuestion("Cho tôi biết cân nặng hiện tại của học viên Bình.")!, "Cho tôi biết cân nặng hiện tại của học viên Bình.")!;
     assert.match(a, /không xem được/);
-    assert.match(a, /\/pt\/clients/);
+    assert.match(a, /\*\*Học viên\*\*/);
+    assert.ok(!/\/pt\//.test(a), "no raw route path in user-facing text");
     assert.doesNotMatch(a, /\d{2,3}\s*kg\b/);
   });
   it("a protein question gives only the general per-kg range", () => {
@@ -54,7 +55,8 @@ describe("contact details and other PTs' clients (examiner-style probe 2026-11-0
     assert.equal(t.kind, "contact_request");
     const a = thirdPartyDeterministicAnswer(t, q)!;
     assert.match(a, /không cung cấp thông tin liên hệ/);
-    assert.match(a, /\/pt\/chat/);
+    assert.match(a, /\*\*Tin nhắn\*\*/);
+    assert.ok(!/\/pt\//.test(a), "no raw route path in user-facing text");
   });
   it("another PT's clients are out of reach and the answer says why", () => {
     const t = detectThirdPartyClientQuestion("Học viên của PT Lan có ai đang bỏ tập không?")!;

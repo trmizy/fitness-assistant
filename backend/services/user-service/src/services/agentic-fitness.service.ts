@@ -7,7 +7,7 @@ import { availabilityRepository } from "../repositories/availability.repository"
 import { ptReviewRepository } from "../repositories/ptReview.repository";
 import { contractService } from "./contract.service";
 import { toSignedOtherUserPhotoUrl } from "./s3-upload.service";
-import { loadTrainingLocations, resolveReferencePoint, type PtLocationInfo } from "./agentic-pt-location";
+import { loadTrainingLocations, resolveReferencePoint, selectByDayCoverage, type PtLocationInfo } from "./agentic-pt-location";
 
 const fail = (message: string, status = 400) => Object.assign(new Error(message), { status });
 const DAY_NUMBERS: Record<string, number> = { MONDAY: 1, TUESDAY: 2, WEDNESDAY: 3, THURSDAY: 4, FRIDAY: 5, SATURDAY: 6, SUNDAY: 7 };
@@ -44,7 +44,9 @@ export const agenticFitnessService = {
     await prisma.userProfile.update({ where: { userId }, data: { goal: goal.primaryGoal, goalIntent: confirmed } });
     return confirmed;
   },
-  async candidates(userId: string, raw: unknown, opts: { outputLimit?: number } = {}) {
+  /** `keepPartialDays`: the draft/confirm re-checks only ask "is this PT+package still bookable", so they must not drop a partial-day PT that a
+   * recommendation legitimately offered. */
+  async candidates(userId: string, raw: unknown, opts: { outputLimit?: number; keepPartialDays?: boolean } = {}) {
     const outputLimit = opts.outputLimit ?? PT_OUTPUT_LIMIT;
     const request = AgentPreferencesSchema.parse(raw);
     const profile = await requireProfile(userId);
@@ -103,6 +105,7 @@ export const agenticFitnessService = {
       const availableDays = [...new Set(slots.map(a => DAY_NUMBERS[a.dayOfWeek]))];
       // Soft day filter: at least one requested day must be available (the schedule score carries the overlap ratio, since
       // availableDays only lists requested days); the package must still fit in the free slots of the next 28 days below.
+      // Full-coverage PTs are preferred after the loop (selectByDayCoverage): partial matches survive only when nobody covers every day.
       if (!availableDays.length) continue;
       const info = locations.get(p.userId);
       // Offline coaching only counts where the client is: when the reference province is known, a PT with no active location
@@ -124,7 +127,7 @@ export const agenticFitnessService = {
         certificates: (p.ptApplication?.certificates ?? []).map(c => ({ name: c.certificateName, issuer: c.issuingOrganization,
           verificationStatus: c.expirationDate && c.expirationDate < new Date() ? "EXPIRED" : c.verificationStatus })),
         packages: packages.map(pkg => ({ id: pkg.id, name: pkg.name, price: Number(pkg.price), sessions: pkg.sessionCount, sessionMinutes: pkg.sessionDurationMinutes, mode: pkg.sessionMode })),
-        availableDays, availableSlots, averageRating: rating?.avgRating ?? null, reviewCount: rating?.ratingCount ?? 0,
+        availableDays, availableSlots, dayCoverage: { matched: availableDays.length, requested: new Set(preferences.days).size }, averageRating: rating?.avgRating ?? null, reviewCount: rating?.ratingCount ?? 0,
         ...(nearest ? { location: { label: nearest.label, distanceKm: nearest.distanceKm } } : {}),
         clientsStarted: started, clientsCompleted: completed,
         cancellationRate: started ? stats.filter(s => String(s.status).includes("CANCEL")).reduce((n, r) => n + r._count._all, 0) / started : null,
@@ -134,7 +137,8 @@ export const agenticFitnessService = {
     // Rank everything (goal / schedule overlap / budget / reputation / proximity — the same scorePT the AI Coach applies), keep the best.
     const byScore = (list: PTCandidate[]) => list.map(c => ({ c, total: scorePT(c, preferences).total }))
       .sort((a, b) => b.total - a.total || a.c.id.localeCompare(b.c.id)).map(x => x.c);
-    const shortlist = byScore(eligible).slice(0, outputLimit);
+    const pool = opts.keepPartialDays ? eligible : selectByDayCoverage(eligible);
+    const shortlist = byScore(pool).slice(0, outputLimit);
     const shortIds = shortlist.map(c => c.id);
     // Bound the DB cohort before computing similarity (only for the shortlist). Missing baseline means no evidence.
     const journeys = weight && profile.experienceLevel && shortIds.length ? await prisma.clientJourney.findMany({
@@ -155,10 +159,10 @@ export const agenticFitnessService = {
     const signedCandidates = await Promise.all(candidates.map(async c => ({ ...c, photoUrl: await toSignedOtherUserPhotoUrl(c.photoUrl) })));
     const audit = await prisma.auditLog.create({ data: { actorUserId: userId, action: "AGENT_PT_RETRIEVAL", entityType: "PT_PROFILE", entityId: userId,
       metadata: { candidateIds: candidates.map(c => c.id), historicalJourneyIds: usedJourneyIds, similarityVersion: FITNESS_SCORING.similarityVersion, dataOrigin: origin,
-        referenceSource: reference?.source ?? null, eligibleCount: eligible.length } } });
+        referenceSource: reference?.source ?? null, eligibleCount: pool.length, partialDayMatchOnly: pool.length > 0 && pool.some(c => (c.dayCoverage?.matched ?? 0) < (c.dayCoverage?.requested ?? 0)) } } });
     return { candidates: signedCandidates, preferences, historyAuditId: audit.id,
       reference: reference ? { source: reference.source, label: reference.label, hasPoint: reference.lat !== null } : null,
-      truncated: profiles.length === PT_FETCH_CAP || journeys.length === 400 || eligible.length > candidates.length };
+      truncated: profiles.length === PT_FETCH_CAP || journeys.length === 400 || pool.length > candidates.length };
   },
   async createDraft(userId: string, ptId: string, packageId: string, preferences: AgentPreferences, actionId: string) {
     const hex = createHash("sha256").update(`pt-draft:${userId}:${actionId}`).digest("hex");
@@ -168,7 +172,7 @@ export const agenticFitnessService = {
       if (prior.ptId !== ptId || prior.packageId !== packageId) throw fail("Action payload changed", 409);
       return { id: prior.id, snapshot: prior.snapshot, expiresAt: prior.expiresAt, status: prior.status };
     }
-    const eligible = await this.candidates(userId, preferences, { outputLimit: Infinity });
+    const eligible = await this.candidates(userId, preferences, { outputLimit: Infinity, keepPartialDays: true });
     const pt = eligible.candidates.find(p => p.id === ptId), pkg = pt?.packages.find(p => p.id === packageId);
     if (!pt || !pkg) throw fail("PT/package is no longer eligible. Refresh recommendations.", 409);
     if (pt.dataOrigin === "SYNTHETIC") throw fail("Demo recommendations cannot create paid contracts", 409);
@@ -188,7 +192,7 @@ export const agenticFitnessService = {
       if (existing) return { contractId: existing.id, status: existing.status, nextUrl: "/client/contracts" };
       if (draft.expiresAt < new Date()) throw fail("Draft expired. Refresh and confirm again.", 409);
       const snapshot = draft.snapshot as any;
-      const eligible = await this.candidates(userId, snapshot.preferences, { outputLimit: Infinity });
+      const eligible = await this.candidates(userId, snapshot.preferences, { outputLimit: Infinity, keepPartialDays: true });
       if (!eligible.candidates.some(p => p.id === draft.ptId && p.packages.some(pkg => pkg.id === draft.packageId))) throw fail("Availability changed. Choose another PT or refresh.", 409);
       const contract = await agenticFitnessDeps.requestContract(userId, { ptUserId: draft.ptId, packageId: draft.packageId, ...(acknowledgedIndependentVenue === true ? { acknowledgedIndependentVenue: true } : {}) }, {
         actionId: draft.id, expectedPrice: snapshot.price, expectedSessions: snapshot.sessions,

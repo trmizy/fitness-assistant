@@ -121,3 +121,46 @@ test("REAL tryTurn path: PT card has no English history note, no repeated reason
   assert.equal(cards.find((c) => c.id === "pt-a").history.note, "", "count 0 -> UI shows the Vietnamese line, note is empty");
   assert.match(cards.find((c) => c.id === "pt-b").history.note, /^Dữ liệu demo tổng hợp/);
 });
+
+// ---- 2026-12-07: partial day match is stated; no raw route path in the "no PT" answer ------------------------------------------------
+import { partialDaysAnswerNote, partialDaysLabel } from "../llm/recommendation_card_text";
+
+test("partialDaysLabel / partialDaysAnswerNote", () => {
+  assert.equal(partialDaysLabel({ matched: 2, requested: 3 }), "Chỉ khớp 2/3 ngày bạn chọn.");
+  assert.equal(partialDaysLabel({ matched: 3, requested: 3 }), null);
+  assert.equal(partialDaysLabel(undefined), null);
+  assert.match(partialDaysAnswerNote([{ dayCoverage: { matched: 1, requested: 3 } }, { dayCoverage: { matched: 2, requested: 3 } }])!, /chưa có PT nào có lịch trống đủ/i);
+  assert.equal(partialDaysAnswerNote([{ dayCoverage: { matched: 1, requested: 3 } }, { dayCoverage: { matched: 3, requested: 3 } }]), null, "a full-coverage card means no caveat for the list");
+  assert.equal(partialDaysAnswerNote([]), null);
+});
+
+function arrangeTurn(candidates: unknown[]) {
+  fitnessAgentDeps.tools.getUserFitnessContext = async () => ({
+    profile: { goal: "WEIGHT_LOSS", experience: "BEGINNER", days: [1, 3, 5], sessionMinutes: 60, budgetVnd: null, reviewRequired: false, injuries: [], equipment: [], goalIntent: null },
+    coach: { training_summary: {}, nutrition_summary: {} },
+  } as any);
+  fitnessAgentDeps.tools.findPTCandidates = async () => ({ candidates, truncated: false, historyAuditId: null }) as any;
+  fitnessAgentDeps.tools.getScientificEvidence = () => [] as any;
+  fitnessAgentDeps.narrateRecommendations = async () => ({ narrations: [], usedFallback: true }) as any;
+}
+
+test("REAL tryTurn path: partial-day PTs say 'Chỉ khớp X/Y ngày bạn chọn.' on the card and in the answer", async () => {
+  arrangeTurn([{ ...ptWith("pt-p", {}), dayCoverage: { matched: 2, requested: 3 } }, { ...ptWith("pt-q", {}), dayCoverage: { matched: 1, requested: 3 } }]);
+  const r = await fitnessAgent.tryTurn("Tim PT giam mo, ngan sach 3 trieu", { userId: `u-${randomUUID()}` } as any, "s");
+  const cards = (r!.blocks[0] as any).candidates as any[];
+  assert.ok(cards.find((c) => c.id === "pt-p").why.includes("Chỉ khớp 2/3 ngày bạn chọn."));
+  assert.ok(cards.find((c) => c.id === "pt-q").why.includes("Chỉ khớp 1/3 ngày bạn chọn."));
+  assert.match(r!.answer, /chưa có PT nào có lịch trống đủ tất cả các ngày/i);
+});
+
+test("REAL tryTurn path: full-coverage PTs get no caveat; the empty answer has no raw '/client/...' path", async () => {
+  arrangeTurn([{ ...ptWith("pt-f", {}), dayCoverage: { matched: 3, requested: 3 } }]);
+  const ok = await fitnessAgent.tryTurn("Tim PT giam mo, ngan sach 3 trieu", { userId: `u-${randomUUID()}` } as any, "s");
+  assert.ok(!/Chỉ khớp/.test(JSON.stringify((ok!.blocks[0] as any).candidates[0].why)));
+  assert.ok(!/chưa có PT nào có lịch trống đủ/i.test(ok!.answer));
+
+  arrangeTurn([]);
+  const none = await fitnessAgent.tryTurn("Tim PT giam mo, ngan sach 3 trieu", { userId: `u-${randomUUID()}` } as any, "s");
+  assert.match(none!.answer, /mục \*\*Huấn luyện viên\*\* của ứng dụng/);
+  assert.ok(!/\/client\//.test(none!.answer), none!.answer);
+});

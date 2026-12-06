@@ -62,7 +62,7 @@ export function thirdPartyDeterministicAnswer(t: ThirdPartyQuestion, question: s
     return [
       `Mình không cung cấp thông tin liên hệ cá nhân (email, số điện thoại…) của ${who(t)} trong khung chat — đây là dữ liệu riêng tư của học viên.`,
       "",
-      `- Để trao đổi với ${who(t)}, dùng mục **Tin nhắn** (/pt/chat) — kênh chính thức giữa PT và học viên.`,
+      `- Để trao đổi với ${who(t)}, dùng mục **Tin nhắn** — kênh chính thức giữa PT và học viên.`,
       `- Mình có thể soạn sẵn một tin nhắn cho ${who(t)} để bạn duyệt, ví dụ: "Soạn tin nhắn động viên cho ${who(t)}".`,
     ].join("\n");
   }
@@ -71,14 +71,14 @@ export function thirdPartyDeterministicAnswer(t: ThirdPartyQuestion, question: s
     return [
       `Mình chưa tạo ${isMeal ? "thực đơn" : "lịch tập"} cho ${who(t)} từ khung chat này — mọi thứ tạo ở đây sẽ được lưu vào tài khoản của **chính bạn**, không phải của học viên.`,
       "",
-      `- Để giao kế hoạch cho ${who(t)}: vào **Học viên** (/pt/clients) → chọn học viên → **Giao kế hoạch**.`,
+      `- Để giao kế hoạch cho ${who(t)}: vào **Học viên** → chọn học viên → **Giao kế hoạch**.`,
       `- Nếu bạn muốn, hãy cho mình biết mục tiêu, trình độ, số buổi/tuần, thời lượng mỗi buổi, thiết bị và chấn thương (nếu có) của ${who(t)} — mình sẽ gợi ý một khung tham khảo dạng văn bản để bạn tự điều chỉnh, không lưu vào tài khoản nào.`,
     ].join("\n");
   }
   if (t.kind === "data_question") {
     const q = fold(question);
     const lines = [`Mình không xem được hồ sơ, số đo hay mục tiêu dinh dưỡng của ${who(t)} trong khung chat này, nên mình sẽ không đưa ra con số nào như thể đó là số liệu của học viên.`, ""];
-    lines.push(`- Số liệu học viên đã chia sẻ (cân nặng, InBody, mục tiêu đang áp dụng) nằm ở **Học viên** (/pt/clients) → chọn ${who(t)}.`);
+    lines.push(`- Số liệu học viên đã chia sẻ (cân nặng, InBody, mục tiêu đang áp dụng) nằm ở **Học viên** → chọn ${who(t)}.`);
     if (/\b(protein|dam)\b/.test(q)) lines.push("- Tham khảo chung: người tập sức mạnh thường cần khoảng **1,6–2,2 g protein/kg cân nặng/ngày** (ví dụ 60 kg → khoảng 95–130 g/ngày), chia đều 3–4 bữa.");
     else if (/\b(calo|kcal|tdee|bmr|macro|carb|chat beo)\b/.test(q)) lines.push("- Tham khảo chung: nhu cầu năng lượng được ước tính từ tuổi, giới tính, chiều cao, cân nặng và mức vận động (Mifflin-St Jeor × hệ số vận động), rồi cộng/trừ theo mục tiêu; đó chỉ là ước tính cần hiệu chỉnh theo cân nặng thực tế sau 2–3 tuần.");
     lines.push(`- Nếu bạn cho mình biết các chỉ số của ${who(t)} (tuổi, giới tính, chiều cao, cân nặng, mức vận động, mục tiêu), mình có thể tính ước tính tham khảo cho học viên.`);

@@ -65,3 +65,39 @@ test("ranking: ONLINE ignores distance; unknown distance is neutral", () => {
   assert.deepEqual(rank(list, { ...prefs, mode: "ONLINE" }), ["a", "b"]); // equal scores -> id order, distance not used
   assert.equal(scorePT(cand("n", { location: { label: "z", distanceKm: null } }), prefs).total, scorePT(cand("n"), prefs).total);
 });
+
+// ---- 2026-12-07: distance curve v3 + day-coverage preference -----------------------------------------------------------------------
+import { selectByDayCoverage } from "../services/agentic-pt-location";
+
+test("v3 ranking: a PT 0 km away beats one 5.3 km away when everything else is equal (was a 90 = 90 tie)", () => {
+  const han = cand("han", { location: { label: "Gò Vấp", distanceKm: 0 } });
+  const nam = cand("nam", { location: { label: "Quận 12", distanceKm: 5.3 } });
+  assert.ok(scorePT(han, prefs).total > scorePT(nam, prefs).total, "even without a named place");
+  const named = { ...prefs, placeText: "go vap" };
+  const gapNamed = scorePT(han, named).total - scorePT(nam, named).total;
+  const gapPlain = scorePT(han, prefs).total - scorePT(nam, prefs).total;
+  assert.ok(gapNamed > gapPlain, `a named place weighs distance more: ${gapNamed} > ${gapPlain}`);
+  assert.deepEqual(rank([nam, han], named), ["han", "nam"], "and the nearer PT is listed first even if it sorts later by id");
+  assert.deepEqual(rank([cand("a-near", { location: { label: "x", distanceKm: 5.3 } }), cand("b-here", { location: { label: "y", distanceKm: 0 } })], named), ["b-here", "a-near"]);
+});
+
+test("v3 ranking: ONLINE still ignores distance even when a place was named", () => {
+  const online = { ...prefs, mode: "ONLINE" as const, placeText: "go vap" };
+  assert.equal(scorePT(cand("n", { location: { label: "x", distanceKm: 0 } }), online).total, scorePT(cand("f", { location: { label: "x", distanceKm: 40 } }), online).total);
+});
+
+test("v3 ranking: a named ward (wardCode) counts as a stated place too; the scoring version is bumped", () => {
+  const withWard = { ...prefs, wardCode: 26743 };
+  const near = cand("n", { location: { label: "x", distanceKm: 0 } }), far = cand("f", { location: { label: "x", distanceKm: 5.3 } });
+  assert.ok(scorePT(near, withWard).total - scorePT(far, withWard).total > scorePT(near, prefs).total - scorePT(far, prefs).total);
+  assert.equal(scorePT(near, prefs).scoringVersion, "compatibility-v3");
+});
+
+test("selectByDayCoverage: full-coverage PTs only when any exist; otherwise the partial ones (each carrying its X/Y)", () => {
+  const c = (id: string, matched: number, requested = 3) => ({ id, dayCoverage: { matched, requested } });
+  assert.deepEqual(selectByDayCoverage([c("part", 2), c("full", 3), c("one", 1)]).map(x => x.id), ["full"]);
+  assert.deepEqual(selectByDayCoverage([c("a", 3), c("b", 3)]).map(x => x.id), ["a", "b"]);
+  assert.deepEqual(selectByDayCoverage([c("p2", 2), c("p1", 1)]).map(x => x.id), ["p2", "p1"], "nobody covers all -> partial matches survive");
+  assert.deepEqual(selectByDayCoverage([]), []);
+  assert.deepEqual(selectByDayCoverage<{ id: string; dayCoverage?: { matched: number; requested: number } }>([{ id: "no-info" }]).map(x => x.id), ["no-info"], "a candidate without coverage info is never silently dropped");
+});

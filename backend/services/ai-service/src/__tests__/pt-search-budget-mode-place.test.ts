@@ -107,20 +107,21 @@ const pt = (over: Partial<PTCandidate> = {}): PTCandidate => ({
 });
 const prefs: AgentPreferences = { goal: "WEIGHT_LOSS", days: [1, 3, 5], budgetVnd: 2_000_000, demo: false };
 
-test("proximityScore: full within 5 km, linear decay, zero at 30 km", () => {
+test("proximityScore: full within 1 km, linear decay, zero at 15 km (v3, 2026-12-07)", () => {
   assert.equal(proximityScore(0), 1);
-  assert.equal(proximityScore(5), 1);
-  assert.equal(proximityScore(17.5), 0.5);
-  assert.equal(proximityScore(30), 0);
+  assert.equal(proximityScore(1), 1);
+  assert.equal(proximityScore(8), 0.5);
+  assert.equal(proximityScore(15), 0);
   assert.equal(proximityScore(80), 0);
   assert.equal(FITNESS_SCORING.weights.proximity, 15);
+  assert.equal(FITNESS_SCORING.statedPlaceProximityWeight, 30);
 });
 
 test("scorePT: a nearer PT outranks a farther one; no distance / ONLINE leaves the score exactly as before", () => {
   const near = scorePT(pt({ location: { label: "Gò Vấp", distanceKm: 2 } }), { ...prefs });
   const far = scorePT(pt({ location: { label: "Quận 9", distanceKm: 25 } }), { ...prefs });
   assert.ok(near.total > far.total, `${near.total} > ${far.total}`);
-  assert.equal(near.components.proximity, 1);
+  assert.equal(near.components.proximity, 1 - 1 / 14, "2 km is just past the 1 km full-score radius (v3)");
   const none = scorePT(pt(), { ...prefs });
   assert.equal(none.components.proximity, undefined);
   assert.equal(scorePT(pt({ location: { label: "x", distanceKm: null } }), { ...prefs }).total, none.total);

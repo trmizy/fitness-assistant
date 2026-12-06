@@ -44,7 +44,7 @@ import { inputParser } from "../llm/input_parser";
 import { recommendationEngine } from "../llm/recommendation_engine";
 import { narrateRecommendations, extractGoalIntentGrounding } from "../llm/recommendation_narrator";
 import { narrateProgramRecommendations } from "../llm/program_recommendation_narrator";
-import { dedupeCertificates, localizeHistoryNote, uniqueStrings } from "../llm/recommendation_card_text";
+import { dedupeCertificates, localizeHistoryNote, partialDaysAnswerNote, partialDaysLabel, uniqueStrings } from "../llm/recommendation_card_text";
 import { runWorkflowTurn, registerWorkflow, RESUME_SENTINEL } from "../agent-workflow/orchestrator";
 import { workflowStateRepository } from "../agent-workflow/workflow-state.repository";
 import { createRoadmapWorkflow } from "../agent-workflow/workflows/roadmap.workflow";
@@ -873,10 +873,10 @@ async function buildAndPersistRecommendation(
         certificates: dedupeCertificates(pt.certificates),
         history,
         // summary thường chính là strengths[0] (câu "Mức phù hợp tổng thể…") → uniqueStrings để thẻ không hiện hai lần.
-        why: uniqueStrings(narration ? [narration.summary, ...narration.strengths] : [
+        why: uniqueStrings([partialDaysLabel(pt.dayCoverage), ...(narration ? [narration.summary, ...narration.strengths] : [
           "Chuyên môn phù hợp mục tiêu đã chọn", "Có lịch trống và gói trong giới hạn ngân sách",
           history.note,
-        ]),
+        ])]),
         narration,
       };
     });
@@ -943,9 +943,10 @@ async function buildAndPersistRecommendation(
     candidateIds: candidates.map(c => c.id), scoringVersion: effectiveKind === "PT" ? FITNESS_SCORING.version : PROGRAM_SCORING_V2.version,
     similarityVersion: FITNESS_SCORING.similarityVersion, evidenceIds: evidence.map(e => e.id), historicalJourneyIds: [], result: block as any,
   } });
+  const partialNote = partialDaysAnswerNote(block.candidates as Array<{ dayCoverage?: { matched: number; requested: number } }>);
   return { answer: candidates.length
-    ? "Đây là các lựa chọn phù hợp từ dữ liệu Gymini. Mức phù hợp là điểm phù hợp, không phải xác suất thành công. Mở từng thẻ để xem lý do và nguồn bằng chứng."
-    : "Chưa có lựa chọn phù hợp với đúng các điều kiện hiện tại. Bạn có thể nới ngân sách, đổi lịch hoặc hình thức tập rồi thử lại, hoặc xem toàn bộ huấn luyện viên tại mục **Huấn luyện viên** của ứng dụng (/client/coaches) để tự so sánh.", blocks: [block] };
+    ? `Đây là các lựa chọn phù hợp từ dữ liệu Gymini.${partialNote ? ` ${partialNote}` : ""} Mức phù hợp là điểm phù hợp, không phải xác suất thành công. Mở từng thẻ để xem lý do và nguồn bằng chứng.`
+    : "Chưa có lựa chọn phù hợp với đúng các điều kiện hiện tại. Bạn có thể nới ngân sách, đổi lịch hoặc hình thức tập rồi thử lại, hoặc xem toàn bộ huấn luyện viên tại mục **Huấn luyện viên** của ứng dụng để tự so sánh.", blocks: [block] };
 }
 
 export const fitnessAgent = {

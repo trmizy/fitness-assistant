@@ -43,6 +43,8 @@ export interface PTCandidate {
   certificates: Array<{ name: string; issuer: string; verificationStatus: string }>;
   packages: Array<{ id: string; name: string; price: number; sessions: number; sessionMinutes: number; mode: string }>;
   availableDays: number[]; availableSlots: number;
+  /** How many of the requested training days this PT covers (set by user-service). matched < requested => only a partial schedule match. */
+  dayCoverage?: { matched: number; requested: number };
   /** Nearest ACTIVE training location of the PT (ward/district label) and its distance from the client's reference point.
    * Absent for a PT that only sells ONLINE packages. distanceKm is null when no reference point is known. */
   location?: { label: string; distanceKm: number | null };
