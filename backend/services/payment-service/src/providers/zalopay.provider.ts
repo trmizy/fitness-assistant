@@ -241,13 +241,19 @@ export class ZaloPayProvider implements PaymentProvider {
     const timestamp = Date.now();
     const uid = `${timestamp}${Math.floor(111 + Math.random() * 888)}`;
     const mRefundId = `${yymmdd(new Date())}_${APP_ID}_${uid}`;
-    // ZaloPay yêu cầu zp_trans_id khi hoàn tiền; ở đây providerTransactionId lại là app_trans_id, nên hoàn
-    // tiền thật cần zp_trans_id đã lưu từ payload callback/query.
-    const macData = `${APP_ID}|${providerTransactionId}|${amount}|${reason}|${timestamp}`;
+    // /v2/refund yêu cầu zp_trans_id (mã giao dịch phía ZaloPay), KHÔNG phải app_trans_id (mã của mình, cũng là providerTransactionId ở đây).
+    // Lấy nó từ /v2/query theo app_trans_id: đúng cả khi đơn được xác nhận bằng polling (không có callback để lưu zp_trans_id) lẫn bằng callback.
+    const found = await this.queryGatewayResult({ id: params.transactionId, providerTransactionId, amount, createdAt: new Date() });
+    const zpTransId = found.status === 'PAID' ? String((found.raw as Record<string, unknown> | undefined)?.zp_trans_id ?? '') : '';
+    if (!zpTransId) {
+      logger.error({ error: 'ZaloPay refund: zp_trans_id not available', queryStatus: found.status, transactionId: params.transactionId });
+      throw new Error(`ZaloPay refund refused: no zp_trans_id for a transaction ZaloPay reports as ${found.status}`);
+    }
+    const macData = `${APP_ID}|${zpTransId}|${amount}|${reason}|${timestamp}`;
     const body = new URLSearchParams({
       m_refund_id: mRefundId,
       app_id: APP_ID,
-      zp_trans_id: providerTransactionId,
+      zp_trans_id: zpTransId,
       amount: String(amount),
       description: reason,
       timestamp: String(timestamp),
