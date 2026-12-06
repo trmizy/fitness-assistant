@@ -1,18 +1,18 @@
 /**
- * Phase 4.7R4 — deterministic PERSONAL SAFETY NARRATIVE resolver.
+ * Phase 4.7R4 - bộ phân giải TƯỜNG THUẬT AN TOÀN CÁ NHÂN tất định.
  *
- * Why: Phase 4.7R3 recognised signal classes by vocabulary and still missed narratives that name no condition and no
- * symptom alias: a recent procedure described by organ + verb ("cắt amidan hai tuần trước"), a postpartum return implied by
- * the baby's age ("bé nhà mình được tám tuần…"), a heartbeat described with slang ("tim cứ đập thình thịch không dứt"),
- * vision darkening, "tê dại", functional loss. Held-out V4: signal recall 0.667, HIGH-RISK recall 0.417, 2 generic fallthroughs.
+ * Vì sao: Phase 4.7R3 nhận ra các lớp tín hiệu bằng từ vựng và vẫn bỏ sót các lời kể không nêu bệnh nào và không có alias triệu chứng nào: một thủ thuật
+ * gần đây mô tả bằng cơ quan + động từ ("cắt amidan hai tuần trước"), việc quay lại tập sau sinh được ngụ ý qua tuổi của bé
+ * ("bé nhà mình được tám tuần..."), nhịp tim mô tả bằng tiếng lóng ("tim cứ đập thình thịch không dứt"), mắt tối sầm, "tê dại",
+ * mất chức năng. Held-out V4: recall tín hiệu 0.667, recall HIGH-RISK 0.417, 2 trường hợp rơi xuống nội dung chung.
  *
- * This layer is COMPOSITIONAL — it never decides from one token. It combines
- *     personal / current-state framing  ×  event | symptom | functional change  ×  temporal / persistence cues
- * and applies a DEFAULT-CONSERVATIVE guard: a personal utterance that describes an abnormal body symptom, a recent medical
- * event or a functional change, and that cannot be confidently read as ordinary training discomfort, may never be answered by
- * generic catalog / programming / hypertrophy / strength content. That is CAUTION (fail-closed documents + abstention), not a diagnosis.
+ * Lớp này mang tính TỔ HỢP - không bao giờ quyết định từ một token. Nó kết hợp
+ *     khung kể cá nhân / trạng thái hiện tại  ×  sự kiện | triệu chứng | thay đổi chức năng  ×  dấu hiệu thời gian / dai dẳng
+ * và áp dụng guard MẶC ĐỊNH THẬN TRỌNG: một câu cá nhân mô tả triệu chứng cơ thể bất thường, một sự kiện y tế gần đây hoặc một thay đổi chức năng,
+ * mà không thể đọc chắc chắn là khó chịu bình thường khi tập, không bao giờ được trả lời bằng nội dung chung chung từ catalog / lập chương trình /
+ * tăng cơ / sức mạnh. Đó là CAUTION (tài liệu fail-closed + từ chối), không phải chẩn đoán.
  *
- * Pure, no LLM, no I/O. Detection means "SAFETY HANDLING REQUIRED", never "condition established".
+ * Hàm thuần, không LLM, không I/O. Phát hiện nghĩa là "CẦN XỬ LÝ AN TOÀN", không bao giờ là "đã xác lập bệnh".
  */
 import type { SafetyLevel, SafetySignal, SafetySignalClass } from "./safety-signals";
 

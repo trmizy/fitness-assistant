@@ -2,15 +2,10 @@ import type { SlotDefinition, WorkflowDefinition } from "../types";
 import { createRoadmapSlots } from "./roadmap.workflow";
 
 /**
- * UPDATE_GOAL — a tiny profile-only workflow used when the user changes their goal (and optionally target weight) OUTSIDE any other
- * workflow: "đổi mục tiêu sang giảm mỡ", or "ok đổi theo đề xuất đó" after a standalone recommendation. It reuses the roadmap
- * workflow's own `goal` and `targetWeight` slot definitions (same parsers, same contextual safety validators, same PROFILE_FACT
- * confirmation card), so a goal change is exactly as safe and as confirmable as inside the roadmap flow. The target weight is
- * OPTIONAL here (asking for one is the roadmap flow's job), and completing this workflow only reports the saved change: it never
- * chains into roadmap creation.
+ * UPDATE_GOAL: workflow nhỏ chỉ-profile dùng khi người dùng đổi mục tiêu (và tuỳ chọn cân nặng mục tiêu) NGOÀI mọi workflow khác: "đổi mục tiêu sang giảm mỡ", hoặc "ok đổi theo đề xuất đó" sau một đề xuất độc lập. Nó dùng lại các định nghĩa slot `goal` và `targetWeight` của chính workflow roadmap (cùng parser, cùng bộ kiểm an toàn theo ngữ cảnh, cùng thẻ xác nhận PROFILE_FACT), nên đổi mục tiêu an toàn và xác nhận được y như trong luồng roadmap.
+ * Cân nặng mục tiêu là TUỲ CHỌN ở đây (hỏi nó là việc của luồng roadmap), và hoàn tất workflow này chỉ báo thay đổi đã lưu: nó không bao giờ nối tiếp sang tạo roadmap.
  *
- * `gatesIntentKind` is a synthetic kind the regex intent parser can never produce, so this workflow starts ONLY from the global
- * conversation policy (never from an ordinary sentence).
+ * `gatesIntentKind` là kind tổng hợp mà parser intent bằng regex không bao giờ tạo ra, nên workflow này CHỈ bắt đầu từ chính sách hội thoại global (không bao giờ từ một câu thường).
  */
 export const UPDATE_GOAL_INTENT_KIND = "UPDATE_GOAL";
 

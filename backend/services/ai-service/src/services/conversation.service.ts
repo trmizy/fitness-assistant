@@ -13,7 +13,7 @@ import { ApiError, LlmGenerationError } from "../errors/api-error";
 import { parseWorkoutAdjustment, resolveExercisesPerDay } from "./revision/workout-adjustment-constraints";
 import { isCleanDayLabel } from "./revision/vietnamese-text-guard";
 
-// Quick-workout exercise schema, simpler than the full multi-week plan.
+// Schema bài tập của workout nhanh, đơn giản hơn plan nhiều tuần đầy đủ.
 const QuickExerciseSchema = z.object({
   name: z.string().min(1).max(200),
   sets: z.number().int().min(1).max(10),
@@ -57,9 +57,8 @@ function parseExercisesFromLlm(rawAnswer: string): QuickExercise[] {
 }
 
 /**
- * Business identity of ONE adjust request (what an Idempotency-Key is bound to): the authenticated user, the plan, the version the caller saw,
- * the explicit structured parameters, and the CANONICAL meaning of the text (whitespace/case-insensitive text + what the parser extracts from it).
- * It is computed from the REQUEST only — never from the plan content at retry time — so a retry made after the plan moved on still matches.
+ * Danh tính nghiệp vụ của MỘT yêu cầu chỉnh (cái mà Idempotency-Key gắn vào): người dùng đã xác thực, plan, version người gọi đã thấy, các tham số có cấu trúc tường minh, và NGHĨA CHUẨN của chữ (không phân biệt khoảng trắng/hoa thường + cái mà parser trích ra từ nó).
+ * Được tính chỉ từ REQUEST, không bao giờ từ nội dung plan lúc thử lại, nên một lần thử lại sau khi plan đã sang bản khác vẫn khớp.
  */
 export function adjustmentActionFingerprint(p: { userId: string; planId: string; adjustments: string; expectedVersion?: number; daysPerWeek?: number; exercisesPerDay?: number }): string {
   const text = String(p.adjustments ?? "").normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim();
@@ -129,7 +128,7 @@ Return ONLY a JSON array of exercises. No markdown, no explanation.
       exercisesPerDay?: number;
       trainingLocation?: string;
       equipmentPreference?: string;
-      /** Stable identity of the logical request (retries reuse it). Omit for a one-off operation. */
+      /** Danh tính ổn định của request logic (thử lại dùng lại nó). Bỏ qua cho thao tác một lần. */
       idempotencyKey?: string;
     },
   ) {
@@ -179,13 +178,11 @@ Return ONLY a JSON array of exercises. No markdown, no explanation.
   },
 
   /**
-   * Idempotent replay of an adjust request. A key is bound to ONE business action (see adjustmentActionFingerprint):
-   *  - same key + same action  -> the ORIGINAL operation is returned with its REAL status — a FAILED one stays FAILED (it is never silently
-   *    restarted; a new attempt needs a new key), a finished one stays finished even though the plan has since moved to a newer version;
-   *  - same key + different action (user, plan, expectedVersion, parameters or meaning of the text) -> 409 IDEMPOTENCY_KEY_CONFLICT;
-   *  - an operation still IN FLIGHT on an unchanged plan is not answered here: the normal path re-publishes it if its message was lost.
-   * Returns null when there is nothing to replay. Runs BEFORE any plan-content judgement, swap resolution or LLM health probe: those look at the
-   * CURRENT plan, which a successful first request has already changed.
+   * Phát lại idempotent một yêu cầu chỉnh. Một key gắn với MỘT hành động nghiệp vụ (xem adjustmentActionFingerprint):
+   *  - cùng key + cùng hành động -> trả operation GỐC với status THẬT: một cái FAILED vẫn FAILED (không bao giờ lặng lẽ khởi động lại; lần thử mới cần key mới), một cái đã xong vẫn xong dù plan đã sang version mới hơn;
+   *  - cùng key + hành động khác (người dùng, plan, expectedVersion, tham số hoặc nghĩa của chữ) -> 409 IDEMPOTENCY_KEY_CONFLICT;
+   *  - operation còn ĐANG CHẠY trên plan không đổi không được trả lời ở đây: đường thường xếp hàng lại nó nếu message bị mất.
+   * Trả null khi không có gì để phát lại. Chạy TRƯỚC mọi đánh giá nội dung plan, resolve yêu cầu đổi hay thăm dò sức khoẻ LLM: chúng nhìn plan HIỆN TẠI, mà request đầu thành công đã làm đổi.
    */
   async findAdjustmentReplay(params: {
     userId: string; planId: string; currentVersion: number; idempotencyKey?: string;
@@ -195,13 +192,12 @@ Return ONLY a JSON array of exercises. No markdown, no explanation.
     const prior = await findRevisionOperationByKey(params.userId, params.idempotencyKey);
     if (!prior) return null;
     const conflict = () => new ApiError("IDEMPOTENCY_KEY_CONFLICT", "This idempotency key was already used with different input.", 409);
-    // Still RESERVING (a double tap whose first request has not been admitted yet): no target and no payload to compare — the generic path answers it
-    // (the operation fingerprint rejects a different payload; the same one is "already being processed").
+    // Vẫn đang RESERVING (bấm đúp mà request đầu chưa được nhận): chưa có target và payload để so: đường chung trả lời (fingerprint của operation từ chối payload khác; cùng payload là "đang được xử lý").
     if (!prior.targetId) return null;
     if (prior.targetId !== params.planId) throw conflict();
     const pc = (prior.payload as any)?.planCreate ?? {};
     const mine = adjustmentActionFingerprint({ userId: params.userId, planId: params.planId, adjustments: params.adjustments, expectedVersion: params.expectedVersion, daysPerWeek: params.daysPerWeek, exercisesPerDay: params.exercisesPerDay });
-    // Operations created before the fingerprint existed only carry the text.
+    // Operation tạo trước khi có fingerprint chỉ mang text.
     const same = pc.actionFingerprint ? pc.actionFingerprint === mine : String(pc.adjustments ?? "") === String(params.adjustments ?? "");
     if (!same) throw conflict();
     const base = Number(pc.baseVersion);
@@ -223,7 +219,7 @@ Return ONLY a JSON array of exercises. No markdown, no explanation.
     idempotencyKey?: string;
     /** Resolved "đổi X thành Y" (plan.controller resolveExerciseSwap). */
     swap?: { fromNames: string[]; toExerciseId?: string; toName?: string };
-    /** Optimistic concurrency token: the version the caller saw. */
+    /** Token đồng thời lạc quan: version mà người gọi đã thấy. */
     expectedVersion?: number;
   }) {
     const original = await conversationRepository.findPlanById(
@@ -254,24 +250,23 @@ Return ONLY a JSON array of exercises. No markdown, no explanation.
     if ((original as any).archivedAt) {
       throw new ApiError("VALIDATION_ERROR", "Kế hoạch này đã được ẩn và không thể điều chỉnh", 409);
     }
-    // RETRY of a request that already reached the server (client timed out / gateway cut the response): answered from the operation it created.
+    // THỬ LẠI một request đã tới server (client timeout / gateway cắt response): trả lời từ operation mà nó đã tạo.
     const replay = await this.findAdjustmentReplay({
       userId: params.userId, planId: original.id, currentVersion: original.version, idempotencyKey: params.idempotencyKey,
       adjustments: params.adjustments, expectedVersion: params.expectedVersion, daysPerWeek: params.daysPerWeek, exercisesPerDay: params.exercisesPerDay,
     });
     if (replay) return replay;
-    // A plan that is listed on the marketplace is a moderated product whose buyers read this very row: it is never edited in place.
+    // Plan đang được đăng trên marketplace là sản phẩm đã kiểm duyệt mà người mua đọc đúng dòng này: không bao giờ sửa tại chỗ.
     const listed = await conversationRepository.countActiveListings(original.id);
     if (listed > 0) {
       throw new ApiError("VALIDATION_ERROR", "Kế hoạch này đang được đăng trên chợ nên không thể điều chỉnh tại chỗ. Hãy gỡ bản đăng hoặc tạo bản sao rồi điều chỉnh.", 409);
     }
-    // Optimistic concurrency: the caller adjusted the version it SAW. A newer one means someone/something already revised the plan.
+    // Đồng thời lạc quan: người gọi chỉnh version mà họ ĐÃ THẤY. Version mới hơn nghĩa là ai/cái gì đó đã sửa plan.
     if (params.expectedVersion !== undefined && params.expectedVersion !== original.version) {
       throw new ApiError("VERSION_CONFLICT", `Kế hoạch đã được cập nhật (phiên bản ${original.version}, bạn đang xem ${params.expectedVersion}). Hãy tải lại rồi điều chỉnh bản mới nhất.`, 409);
     }
     const idempotencyKey = params.idempotencyKey ?? `auto:${randomUUID()}`;
-    // One revision at a time per plan: a second request while one is still running would only race the first to the same base version
-    // (the commit would reject it anyway, after a paid model call). The SAME request retried (same key) is not "another" revision.
+    // Mỗi lúc chỉ một revision cho mỗi plan: request thứ hai khi cái đầu còn chạy chỉ đua với cái đầu về cùng version gốc (commit sẽ từ chối nó, sau một lần gọi model tính phí). CÙNG request được thử lại (cùng key) không phải revision "khác".
     const inFlight = await findActiveRevisionOperation(original.id);
     if (inFlight && inFlight.idempotencyKey !== idempotencyKey) {
       throw new ApiError("REVISION_IN_PROGRESS", "Kế hoạch này đang được AI điều chỉnh. Hãy đợi bản điều chỉnh hiện tại hoàn tất rồi thử lại.", 409);
@@ -294,9 +289,9 @@ Return ONLY a JSON array of exercises. No markdown, no explanation.
     const resolved = resolveExercisesPerDay({ explicit: params.exercisesPerDay, parsed: parsedText, current: currentPerDay || 4 });
     if (!resolved.ok) throw new ApiError(resolved.code === "AMBIGUOUS" ? "NEEDS_CLARIFICATION" : "VALIDATION_ERROR", resolved.message, 422);
     const exercisesPerDay = resolved.target;
-    // The plan being adjusted, so the model EDITS it instead of generating an unrelated new one (adjust eval 2026-11-11).
+    // Plan đang chỉnh, để model SỬA nó thay vì sinh cái mới không liên quan (eval adjust 2026-11-11).
     const previousPlan = schedule.slice(0, 7).map((d) => ({
-      // an already corrupted stored label (real Nova Pro output, 2026-11-20) must not be fed back into the next prompt: it only gets worse
+      // nhãn đã lưu bị hỏng (đầu ra Nova Pro thật, 2026-11-20) không được đưa lại vào prompt kế: nó chỉ tệ thêm
       goal: isCleanDayLabel(d.goal) ? String(d.goal).slice(0, 80) : "",
       cardio: d.cardio ? String(d.cardio).slice(0, 120) : undefined,
       exercises: (d.exercises ?? []).slice(0, 10).map((e) => ({
@@ -304,8 +299,7 @@ Return ONLY a JSON array of exercises. No markdown, no explanation.
       })),
     }));
 
-    // The operation row IS the revision job; its target is the EXISTING plan (stable id) — no WorkoutPlan row is created, the plan stays
-    // COMPLETED and usable while the revision runs, and a failure leaves it exactly as it was.
+    // Dòng operation CHÍNH LÀ job revision; đích của nó là plan HIỆN CÓ (id ổn định): không tạo dòng WorkoutPlan nào, plan vẫn COMPLETED và dùng được trong lúc revision chạy, và lỗi để nó nguyên như cũ.
     const op = await submitGeneration({
       actorUserId: params.userId,
       kind: "PLAN_ADJUSTMENT",
@@ -315,7 +309,7 @@ Return ONLY a JSON array of exercises. No markdown, no explanation.
         originalPlanId: params.originalPlanId,
         baseVersion: original.version,
         adjustments: params.adjustments,
-        // The business identity of this request (bound to the Idempotency-Key). baseVersion above is the RECORD of what it was applied to.
+        // Danh tính nghiệp vụ của request này (gắn với Idempotency-Key). baseVersion ở trên là BẢN GHI của cái mà nó được áp lên.
         actionFingerprint: adjustmentActionFingerprint({ userId: params.userId, planId: original.id, adjustments: params.adjustments, expectedVersion: params.expectedVersion, daysPerWeek: params.daysPerWeek, exercisesPerDay: params.exercisesPerDay }),
       },
       job: {
@@ -336,7 +330,7 @@ Return ONLY a JSON array of exercises. No markdown, no explanation.
       { planId: op.planId, baseVersion: original.version, targetVersion: newVersion, exercisesPerDay, source: resolved.source, operationId: op.operationId, reused: op.reused },
       "Plan revision queued (in place)",
     );
-    // Backward compatible: jobId/planId/version/status are what existing pollers read; planId is now the SAME id as the request's.
+    // Tương thích ngược: jobId/planId/version/status là cái các poller hiện có đọc; planId nay là CÙNG id với của request.
     return {
       planId: op.planId,
       jobId: op.jobId ?? op.operationId,
@@ -348,7 +342,7 @@ Return ONLY a JSON array of exercises. No markdown, no explanation.
     };
   },
 
-  // Nutrition plan queueing.
+  // Xếp hàng nutrition plan.
 
   async queueNutritionPlanGeneration(params: {
     userId: string;
@@ -363,7 +357,7 @@ Return ONLY a JSON array of exercises. No markdown, no explanation.
     restrictions?: string[];
     excludedFoodKeys?: string[];
     notes?: string;
-    // Extended
+    // Mở rộng
     weightKg?: number;
     heightCm?: number;
     age?: number;

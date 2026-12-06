@@ -1,19 +1,16 @@
 /**
- * Deterministic nutrition calculation + validation engine.
+ * Engine tính toán + kiểm tra dinh dưỡng tất định.
  *
- * Root-cause context: the AI chat's nutrition answers were previously
- * produced either by (a) a hard-coded "no saved meal plan" template
- * (nutrition_context.ts) or (b) an LLM asked to do its own arithmetic with
- * no server-side check. Neither path validated that a stored/quoted target
- * (e.g. "3000 kcal | 150g protein | 200g carb | 65g fat") actually adds up
- * (150*4 + 200*4 + 65*9 = 1985 kcal, not 3000), and neither resolved a
- * conflict between the profile's cached weight and a weight the user just
- * typed in the current message.
+ * Bối cảnh nguyên nhân gốc: câu trả lời dinh dưỡng của AI chat trước đây được tạo hoặc bởi (a) template cứng
+ * "chưa có thực đơn đã lưu" (nutrition_context.ts) hoặc (b) một LLM bị yêu cầu tự làm phép tính mà
+ * không có kiểm tra phía server. Không đường nào kiểm tra rằng một mục tiêu đã lưu/được trích
+ * (vd "3000 kcal | 150g protein | 200g carb | 65g fat") thực sự cộng lại đúng
+ * (150*4 + 200*4 + 65*9 = 1985 kcal, không phải 3000), và cũng không đường nào giải quyết
+ * xung đột giữa cân nặng cache trong profile và cân nặng người dùng vừa gõ ở tin nhắn hiện tại.
  *
- * This module is the single source of truth for that arithmetic — the LLM
- * is only ever allowed to explain a result computed here, never invent its
- * own. Every exported function is pure (no I/O), so it is fully unit
- * testable without a running LLM/DB.
+ * Module này là nguồn sự thật duy nhất cho phép tính đó - LLM chỉ được giải thích kết quả tính ở đây,
+ * không bao giờ được tự bịa. Mọi hàm xuất ra đều thuần (không I/O), nên test đơn vị được hoàn toàn
+ * mà không cần LLM/DB đang chạy.
  */
 
 // ── Atwater conversion ───────────────────────────────────────────────────
@@ -36,10 +33,9 @@ export function computeMacroCalories(
   );
 }
 
-// PRODUCT_HEURISTIC: 50 kcal absolute tolerance mirrors the existing
-// meal-plan-validator.ts convention used for the training-cycle
-// mealPlanDraft flow — roughly one typical gram-rounding slip, not a
-// clinically-derived number.
+// PRODUCT_HEURISTIC: dung sai tuyệt đối 50 kcal phản chiếu quy ước của meal-plan-validator.ts
+// dùng cho luồng mealPlanDraft của training-cycle - xấp xỉ một lỗi làm tròn gram điển hình,
+// không phải con số suy ra từ lâm sàng.
 export const MACRO_CALORIE_TOLERANCE_KCAL = 50;
 
 export interface MacroCalorieCheck {
@@ -49,8 +45,8 @@ export interface MacroCalorieCheck {
   consistent: boolean;
 }
 
-/** Checks whether protein/carb/fat grams (Atwater 4/4/9) actually sum to
- * the stated calorie target, within MACRO_CALORIE_TOLERANCE_KCAL. */
+/** Kiểm tra gram protein/carb/fat (Atwater 4/4/9) có thực sự cộng ra
+ * mục tiêu calo đã nêu hay không, trong dung sai MACRO_CALORIE_TOLERANCE_KCAL. */
 export function checkMacroCalorieConsistency(
   statedCalories: number,
   proteinG: number,
@@ -68,16 +64,15 @@ export function checkMacroCalorieConsistency(
   };
 }
 
-// ── Claimed-macro extraction (bug report Q3: "Đánh giá 3000 kcal, 150g
+// ── Trích macro người dùng nêu (bug report Q3: "Đánh giá 3000 kcal, 150g
 // protein, 200g carb, 65g fat") ───────────────────────────────────────────
-// Previously, a user quoting a NEW set of numbers to be checked (not a
-// stored NutritionGoal) had no deterministic check at all — the LLM would
-// have to do the Atwater arithmetic itself, which is exactly the kind of
-// math this codebase's own principle says must never be delegated to the
-// model. This extracts any {calories, protein, carbs, fat} numbers stated
-// together in a single message so the orchestrator can run them through
-// checkMacroCalorieConsistency() BEFORE the LLM call and inject the real
-// result as ground truth.
+// Trước đây, khi người dùng nêu một bộ số MỚI cần kiểm (không phải NutritionGoal
+// đã lưu) thì không có kiểm tra tất định nào - LLM phải tự làm phép tính
+// Atwater, đúng loại phép tính mà nguyên tắc của codebase này nói không bao giờ được
+// giao cho model. Hàm này trích mọi bộ số {calories, protein, carbs, fat} được nêu
+// cùng nhau trong một tin nhắn để orchestrator đưa chúng qua
+// checkMacroCalorieConsistency() TRƯỚC lời gọi LLM và đưa kết quả thật
+// vào làm sự thật nền.
 
 export interface ClaimedMacros {
   calories?: number;
@@ -99,9 +94,9 @@ export function extractClaimedMacros(message: string): ClaimedMacros | undefined
     carbG: carbMatch ? Number(carbMatch[1]) : undefined,
     fatG: fatMatch ? Number(fatMatch[1]) : undefined,
   };
-  // Only meaningful once we have the calorie figure AND at least two of the
-  // three macros — a single stray number (e.g. "500g rice") is not a claim
-  // worth validating.
+  // Chỉ có ý nghĩa khi có số calo VÀ ít nhất hai trong ba
+  // macro - một con số lạc lõng đơn lẻ (vd "500g rice") không phải một khẳng định
+  // đáng kiểm.
   const macroCount = [result.proteinG, result.carbG, result.fatG].filter(
     (v) => v != null,
   ).length;
@@ -109,7 +104,7 @@ export function extractClaimedMacros(message: string): ClaimedMacros | undefined
   return result;
 }
 
-// ── Weight conflict resolution (Part 3 precedence rules) ────────────────
+// ── Giải quyết xung đột cân nặng (quy tắc ưu tiên Part 3) ──────────
 
 export type WeightSource =
   | "message_stated"
@@ -121,23 +116,22 @@ export type WeightSource =
 export interface WeightResolution {
   weightKg?: number;
   source: WeightSource;
-  /** True when the value used differs from another known value for this
-   * user (e.g. user just said 76kg, latest InBody says 73.2kg). The
-   * response layer must surface this explicitly, never silently pick one. */
+  /** True khi giá trị được dùng khác một giá trị khác đã biết của
+   * người dùng này (vd vừa nói 76kg, InBody mới nhất là 73.2kg). Tầng
+   * trả lời phải nêu điều này tường minh, không bao giờ âm thầm chọn một giá trị. */
   conflict: boolean;
   conflictNote?: string;
-  /** The value(s) that were NOT used, for transparency in the answer. */
+  /** Các giá trị KHÔNG được dùng, để minh bạch trong câu trả lời. */
   alternateWeightKg?: number;
   alternateSource?: WeightSource;
 }
 
 /**
- * Extracts a weight (kg) the user explicitly stated in the CURRENT message,
- * e.g. "tôi nặng 76kg", "76 kg", "cân nặng hiện tại 76kg", "weight 76kg".
- * Deliberately conservative: only fires on an explicit number directly
- * adjacent to "kg" or a weight-word ("nặng"/"cân nặng"/"weight") — a bare
- * number elsewhere in the message (reps, sets, dates) must never be
- * misread as a body weight.
+ * Trích cân nặng (kg) mà người dùng nêu rõ trong tin nhắn HIỆN TẠI,
+ * vd "tôi nặng 76kg", "76 kg", "cân nặng hiện tại 76kg", "weight 76kg".
+ * Cố ý thận trọng: chỉ kích hoạt khi có một con số rõ ràng ngay cạnh
+ * "kg" hoặc từ chỉ cân nặng ("nặng"/"cân nặng"/"weight") - một số trần
+ * ở chỗ khác trong tin nhắn (rep, set, ngày) không bao giờ được đọc nhầm là cân nặng cơ thể.
  */
 export function extractStatedWeightKg(message: string): number | undefined {
   const q = message
@@ -156,17 +150,17 @@ export function extractStatedWeightKg(message: string): number | undefined {
     const m = q.match(p);
     if (m) {
       const value = Number(m[1].replace(",", "."));
-      // Sane adult bodyweight bounds — guards against misreading an
-      // unrelated number (e.g. "76kg tạ" isn't a real case, but a stray
-      // "500kg" or "1kg" typo should not silently become "the" weight).
+      // Giới hạn cân nặng người lớn hợp lý - chống đọc nhầm một
+      // con số không liên quan (vd "76kg tạ" không phải trường hợp thật, nhưng một
+      // "500kg" hay "1kg" gõ nhầm không được âm thầm thành cân nặng "chính thức").
       if (Number.isFinite(value) && value >= 25 && value <= 300) return value;
     }
   }
   return undefined;
 }
 
-/** Explicit "ignore saved data, use the number I just gave you" override
- * phrasing — Part 3's "bỏ qua dữ liệu đã lưu" requirement. */
+/** Cách nói ghi đè tường minh "bỏ qua dữ liệu đã lưu, dùng số tôi vừa đưa" -
+ * yêu cầu "bỏ qua dữ liệu đã lưu" của Part 3. */
 export function requestsIgnoreSavedData(message: string): boolean {
   const q = message
     .toLowerCase()
@@ -179,33 +173,33 @@ export function requestsIgnoreSavedData(message: string): boolean {
 }
 
 export interface WeightInputs {
-  /** From the CURRENT message text. */
+  /** Từ văn bản tin nhắn HIỆN TẠI. */
   messageStatedWeightKg?: number;
-  /** Whether the user explicitly asked to override saved data with the
-   * message-stated value. */
+  /** Người dùng có yêu cầu tường minh ghi đè dữ liệu đã lưu bằng
+   * giá trị nêu trong tin nhắn hay không. */
   ignoreSavedData?: boolean;
-  /** Latest real measurement (InBody), with its own timestamp. */
+  /** Số đo thật mới nhất (InBody), kèm timestamp của chính nó. */
   latestMeasurement?: { weightKg?: number; measuredAt?: string };
-  /** Denormalized "current" cache on the profile (may lag the latest
-   * measurement, or be the only value available for accounts with no
-   * InBody history at all). */
+  /** Cache "hiện tại" phi chuẩn hoá trên profile (có thể trễ so với số đo
+   * mới nhất, hoặc là giá trị duy nhất có cho các tài khoản chưa có lịch sử
+   * InBody). */
   profileCurrentWeightKg?: number;
 }
 
 /**
- * Resolves which weight value to use per Part 3's precedence:
- *   1. Explicit value in the current message
- *   2. (conversation-confirmed value — not resolved here; the orchestrator
- *      layer folds any prior-turn confirmation into messageStatedWeightKg
- *      before calling this, since that requires chat-history access this
- *      pure function intentionally does not take)
- *   3. Latest measurement (InBody) with a timestamp
- *   4. Profile cache
- *   5. none — caller must ask
- * Never silently picks a value when message and measurement disagree by a
- * clinically-meaningful amount — it flags the conflict for the response
- * layer to state explicitly, while still returning a usable value so the
- * assistant can proceed (per the spec's own worked example).
+ * Quyết định dùng giá trị cân nặng nào theo thứ tự ưu tiên của Part 3:
+ *   1. Giá trị tường minh trong tin nhắn hiện tại
+ *   2. (giá trị đã xác nhận trong hội thoại - không giải quyết ở đây; tầng orchestrator
+ *      gộp mọi xác nhận ở lượt trước vào messageStatedWeightKg trước
+ *      khi gọi hàm này, vì việc đó cần truy cập lịch sử chat mà hàm thuần
+ *      này cố ý không nhận)
+ *   3. Số đo mới nhất (InBody) có timestamp
+ *   4. Cache của profile
+ *   5. không có - caller phải hỏi
+ * Không bao giờ âm thầm chọn một giá trị khi tin nhắn và số đo lệch nhau
+ * một mức có ý nghĩa lâm sàng - nó gắn cờ xung đột để tầng trả lời nêu tường minh,
+ * trong khi vẫn trả một giá trị dùng được để trợ lý có thể tiếp tục
+ * (theo ví dụ minh hoạ trong chính spec).
  */
 export function resolveWeightForCalculation(
   inputs: WeightInputs,
@@ -218,8 +212,8 @@ export function resolveWeightForCalculation(
   } = inputs;
   const measurementKg = latestMeasurement?.weightKg;
 
-  // PRODUCT_HEURISTIC: >1.5kg difference is treated as a "real" conflict
-  // worth surfacing (not float noise / same-day re-weigh variance).
+  // PRODUCT_HEURISTIC: chênh > 1.5kg được coi là xung đột "thật"
+  // đáng nêu (không phải nhiễu số lẻ / chênh lệch cân lại trong ngày).
   const CONFLICT_THRESHOLD_KG = 1.5;
 
   if (messageStatedWeightKg != null) {
@@ -253,16 +247,16 @@ export function resolveWeightForCalculation(
   return { source: "none", conflict: false };
 }
 
-// ── Protein g/kg evaluation (Part 5) ─────────────────────────────────────
+// ── Đánh giá protein g/kg (Part 5) ─────────────────────────────────
 
-// SCIENTIFIC_EVIDENCE: 1.4-2.0 g/kg/day range for physically active adults
-// — Jäger et al. 2017 (ISSN Position Stand: Protein and Exercise), PMID
-// 28642676, DOI 10.1186/s12970-017-0177-8. 1.6 g/kg is a commonly-cited
-// practical starting point WITHIN that range, not a separate threshold.
+// SCIENTIFIC_EVIDENCE: khoảng 1.4-2.0 g/kg/ngày cho người lớn vận động
+// - Jäger et al. 2017 (ISSN Position Stand: Protein and Exercise), PMID
+// 28642676, DOI 10.1186/s12970-017-0177-8. 1.6 g/kg là điểm khởi đầu thực tế
+// hay được trích NẰM TRONG khoảng đó, không phải một ngưỡng riêng.
 export const PROTEIN_EVIDENCE_RANGE_G_PER_KG = { floor: 1.4, ceiling: 2.0 };
 export const PROTEIN_PRACTICAL_STARTING_POINT_G_PER_KG = 1.6;
-// PRODUCT_HEURISTIC: above this, flag as "very high" — worth a diversity/
-// medical-review note — not itself a hard safety limit for a healthy adult.
+// PRODUCT_HEURISTIC: trên mức này thì gắn cờ "rất cao" - đáng có ghi chú về sự đa dạng/
+// xem xét y khoa - không tự nó là giới hạn an toàn cứng cho người lớn khoẻ mạnh.
 export const PROTEIN_VERY_HIGH_G_PER_KG = 2.5;
 
 export type ProteinIntakeTier =
@@ -302,12 +296,12 @@ export function evaluateProteinIntake(
   return { proteinG, weightKg, gPerKg: rounded, tier, note };
 }
 
-// ── Bulk-surplus sanity check (Part 4 muscle-gain surplus rule) ─────────
+// ── Kiểm tra hợp lý mức thặng dư tăng cân (quy tắc thặng dư tăng cơ Part 4) ─
 
-// PRODUCT_HEURISTIC: conservative default surplus band for muscle gain.
-// Evidence does not establish one single optimal surplus (Slater et al.
-// 2019; Helms et al. 2023 "small vs large surplus") — this is a starting
-// point to individualize from, not a prescription.
+// PRODUCT_HEURISTIC: dải thặng dư mặc định thận trọng cho tăng cơ.
+// Bằng chứng không xác lập một mức thặng dư tối ưu duy nhất (Slater et al.
+// 2019; Helms et al. 2023 "small vs large surplus") - đây là điểm
+// khởi đầu để cá nhân hoá, không phải đơn thuốc.
 export const CONSERVATIVE_SURPLUS_PCT = { min: 0.05, max: 0.15 };
 export const LARGE_SURPLUS_WARNING_PCT = 0.2;
 
@@ -332,18 +326,17 @@ export function evaluateCalorieSurplus(
   return { surplusPct: Math.round(surplusPct * 1000) / 1000, isLarge, note };
 }
 
-// ── Deterministic calorie/TDEE estimation (Part 4) ──────────────────────
-//
-// Root-cause gap: no function anywhere in the codebase computed a BMR/TDEE
-// estimate — a CALORIE_ESTIMATION-type question ("mình cần bao nhiêu calo
-// một ngày?") had nothing to inject as ground truth, so the LLM was left to
-// do the arithmetic itself (or, worse, invent a number), exactly what this
-// module's own file-level doc comment says must never happen. This is the
-// single source of truth for that estimate: it NEVER guesses a missing
-// input — checkCalorieEstimationInputs() must report `complete: true`
-// before estimateTdee() is called, and the orchestrator is expected to ask
-// the user for exactly the fields checkCalorieEstimationInputs() lists
-// rather than falling back to an assumed default.
+// ── Ước lượng calo/TDEE tất định (Part 4) ──────────────────────────
+
+// Lỗ hổng gốc: không hàm nào trong codebase tính ước lượng BMR/TDEE -
+// một câu hỏi kiểu CALORIE_ESTIMATION ("mình cần bao nhiêu calo
+// một ngày?") không có gì để đưa vào làm sự thật nền, nên LLM phải
+// tự làm phép tính (hoặc tệ hơn, tự bịa con số), đúng điều mà doc comment
+// cấp file của module này nói không bao giờ được xảy ra. Đây là nguồn sự thật duy nhất cho ước lượng đó:
+// nó KHÔNG BAO GIỜ đoán một đầu vào còn thiếu - checkCalorieEstimationInputs() phải báo
+// `complete: true` trước khi estimateTdee() được gọi, và orchestrator được kỳ vọng hỏi
+// người dùng đúng các trường mà checkCalorieEstimationInputs() liệt kê
+// thay vì rơi về một mặc định giả định.
 
 export type BiologicalSexForBmr = "male" | "female";
 
@@ -354,11 +347,10 @@ export type ActivityLevel =
   | "active"
   | "very_active";
 
-// SCIENTIFIC_EVIDENCE: standard TDEE activity multipliers built on top of
-// Mifflin-St Jeor BMR — the same bands used throughout the sports-nutrition
-// literature (e.g. summarized in the ACSM/AND/DC 2016 joint position
-// stand). These are broad multiplier BANDS, not individually validated —
-// hence estimateTdee() always returns a range, never a single number.
+// SCIENTIFIC_EVIDENCE: hệ số hoạt động TDEE chuẩn xây trên BMR
+// Mifflin-St Jeor - các dải dùng khắp y văn dinh dưỡng thể thao
+// (vd tóm tắt trong joint position stand ACSM/AND/DC 2016). Đây là các DẢI hệ số rộng, chưa được
+// kiểm chứng riêng cho từng cá nhân - vì vậy estimateTdee() luôn trả một khoảng, không phải một con số.
 export const ACTIVITY_MULTIPLIERS: Record<ActivityLevel, number> = {
   sedentary: 1.2,
   light: 1.375,
@@ -373,10 +365,10 @@ export interface CalorieEstimationInputs {
   age?: number;
   sex?: BiologicalSexForBmr;
   activityLevel?: ActivityLevel;
-  /** Optional context this module does not require to compute a number,
-   * but the response layer should still ask about when entirely absent —
-   * a calorie target without a stated goal/training context is easy to
-   * misapply (see APPLICABILITY note below). */
+  /** Ngữ cảnh tuỳ chọn mà module này không cần để tính ra số,
+   * nhưng tầng trả lời vẫn nên hỏi khi hoàn toàn vắng mặt -
+   * một mục tiêu calo không có mục tiêu/ngữ cảnh tập luyện nêu ra dễ
+   * bị áp dụng sai (xem ghi chú APPLICABILITY bên dưới). */
   goal?: "maintain" | "muscle_gain" | "fat_loss";
   trainingDaysPerWeek?: number;
 }
@@ -403,8 +395,8 @@ const MISSING_FIELD_LABEL_VI: Record<RequiredCalorieCalcField, string> = {
 export interface CalorieInputsCheck {
   complete: boolean;
   missingFields: RequiredCalorieCalcField[];
-  /** Ready-to-inject Vietnamese prompt asking for exactly what's missing —
-   * Part 4's "ask for missing data rather than guessing" requirement. */
+  /** Prompt tiếng Việt sẵn sàng đưa vào, hỏi đúng thứ còn thiếu -
+   * yêu cầu "hỏi dữ liệu thiếu thay vì đoán" của Part 4. */
   missingFieldsPromptVi?: string;
 }
 
@@ -427,16 +419,14 @@ export function checkCalorieEstimationInputs(
 
 export const MIFFLIN_ST_JEOR_FORMULA_VERSION = "Mifflin-St Jeor (1990)";
 
-// PRODUCT_HEURISTIC: ±10% band around the point estimate — Mifflin-St Jeor
-// is the most accurate of the common predictive equations in validation
-// studies but still has meaningful individual error, so this is presented
-// as a starting range to calibrate from with real intake/weight-trend data
-// (Part 4's "prefer 2-4 week real-data calibration when available"), not a
-// precise number. Real-data calibration itself (deriving TDEE from a
-// user's actual logged intake + weight-trend history) is NOT implemented
-// in this pass — it needs a materially larger data pipeline than a single
-// pure function can provide, and is explicitly called out as deferred
-// rather than silently left out.
+// PRODUCT_HEURISTIC: dải ±10% quanh ước lượng điểm - Mifflin-St Jeor
+// là chính xác nhất trong các phương trình dự đoán phổ biến theo các nghiên cứu kiểm chứng nhưng
+// vẫn có sai số cá nhân đáng kể, nên nó được trình bày như một khoảng khởi đầu để hiệu chỉnh bằng dữ liệu
+// lượng ăn/xu hướng cân nặng thật (khuyến nghị "ưu tiên hiệu chỉnh 2-4 tuần bằng dữ liệu thật khi có" của Part 4), không phải một
+// con số chính xác. Việc hiệu chỉnh bằng dữ liệu thật (suy ra TDEE từ
+// lượng ăn đã ghi + lịch sử xu hướng cân nặng thực tế của người dùng) CHƯA được triển khai
+// trong đợt này - cần một pipeline dữ liệu lớn hơn nhiều so với một hàm thuần đơn lẻ, và được ghi rõ là hoãn
+// thay vì âm thầm bị bỏ.
 const TDEE_RANGE_BAND_PCT = 0.1;
 
 export interface TdeeEstimate {
@@ -446,23 +436,22 @@ export interface TdeeEstimate {
   tdeeRangeHighKcal: number;
   activityMultiplier: number;
   formulaVersion: string;
-  /** Populated when the inputs fall outside Mifflin-St Jeor's validated
-   * adult population (Part 4: "never blindly applied to children/
-   * pregnancy/athletes/medical conditions") — the caller must surface this
-   * as a real caveat, not silently apply the number anyway. Age/pregnancy/
-   * medical-condition screening for MINORS and pregnancy is primarily
-   * safety_guard.ts's job (it can refuse/redirect before this is ever
-   * called); this flag is a second, narrower layer specifically about the
-   * formula's own validated population and is not a substitute for that
-   * triage. */
+  /** Được điền khi đầu vào nằm ngoài quần thể người lớn đã được
+   * kiểm chứng của Mifflin-St Jeor (Part 4: "không bao giờ áp dụng mù quáng cho trẻ em/
+   * thai kỳ/vận động viên/bệnh lý") - caller phải nêu điều này như một lưu ý thật,
+   * không được âm thầm áp dụng con số. Việc sàng lọc tuổi/thai kỳ/
+   * bệnh lý cho trẻ VỊ THÀNH NIÊN và thai kỳ chủ yếu là việc của
+   * safety_guard.ts (nó có thể từ chối/chuyển hướng trước khi hàm này được
+   * gọi); cờ này là lớp thứ hai, hẹp hơn, riêng về quần thể đã kiểm chứng
+   * của chính công thức và không thay thế việc phân loại đó. */
   applicabilityWarnings: string[];
 }
 
 /**
- * Computes a Mifflin-St Jeor BMR + activity-scaled TDEE estimate, as a
- * range rather than a single number. Callers MUST call
- * checkCalorieEstimationInputs() first and only call this once `complete`
- * is true — this function does not itself guess a missing field.
+ * Tính BMR Mifflin-St Jeor + TDEE điều chỉnh theo hoạt động, dưới dạng một
+ * khoảng chứ không phải một con số. Caller PHẢI gọi
+ * checkCalorieEstimationInputs() trước và chỉ gọi hàm này khi `complete`
+ * là true - hàm này không tự đoán trường còn thiếu.
  */
 export function estimateTdee(
   inputs: Required<
@@ -470,17 +459,16 @@ export function estimateTdee(
   >,
 ): TdeeEstimate {
   const { weightKg, heightCm, age, sex, activityLevel } = inputs;
-  // Mifflin-St Jeor (1990): men = 10w + 6.25h - 5a + 5; women = ... - 161.
+  // Mifflin-St Jeor (1990): nam = 10w + 6.25h - 5a + 5; nữ = ... - 161.
   const sexConstant = sex === "male" ? 5 : -161;
   const bmrKcal = 10 * weightKg + 6.25 * heightCm - 5 * age + sexConstant;
   const activityMultiplier = ACTIVITY_MULTIPLIERS[activityLevel];
   const tdeeKcal = bmrKcal * activityMultiplier;
 
   const applicabilityWarnings: string[] = [];
-  // PRODUCT_HEURISTIC: Mifflin-St Jeor was derived and validated on
-  // generally-healthy adults — under-18, very advanced age, and very high
-  // training volumes are all populations the original validation doesn't
-  // cover well.
+  // PRODUCT_HEURISTIC: Mifflin-St Jeor được xây dựng và kiểm chứng trên
+  // người lớn nhìn chung khoẻ mạnh - dưới 18 tuổi, tuổi rất cao và khối lượng
+  // tập rất lớn đều là các quần thể mà kiểm chứng gốc không phủ tốt.
   if (age < 18) {
     applicabilityWarnings.push(
       "Công thức Mifflin-St Jeor được xây dựng cho người trưởng thành — với người dưới 18 tuổi, nhu cầu năng lượng nên được đánh giá bởi bác sĩ nhi khoa/chuyên gia dinh dưỡng, số ước tính này chỉ mang tính tham khảo rất thô.",
@@ -508,11 +496,11 @@ export function estimateTdee(
   };
 }
 
-/** Detects a calorie/TDEE/BMR estimation question — "mình cần bao nhiêu
+/** Phát hiện câu hỏi ước lượng calo/TDEE/BMR - "mình cần bao nhiêu
  * calo một ngày?", "TDEE của mình là bao nhiêu?", "how many calories do I
- * need?". Deliberately narrow (a specific ask for a personal calorie
- * NUMBER), not a general nutrition-knowledge question about calories in
- * the abstract — those stay on the GENERAL_NUTRITION_QA path. */
+ * need?". Cố ý hẹp (một yêu cầu cụ thể về CON SỐ calo cá nhân), không phải
+ * câu hỏi kiến thức dinh dưỡng chung về calo nói chung - những câu đó
+ * ở lại đường GENERAL_NUTRITION_QA. */
 export function hasCalorieEstimationSignal(message: string): boolean {
   const q = message
     .toLowerCase()
@@ -537,19 +525,19 @@ export function hasCalorieEstimationSignal(message: string): boolean {
   return [...viPatterns, ...enPatterns].some((p) => p.test(q));
 }
 
-/** Maps the AI-service UserProfile's gender/activityLevel enums to this
- * engine's Mifflin-St Jeor inputs. Returns undefined for a field this
- * engine cannot map confidently — the caller must then treat it as
- * missing (ask, never guess), rather than silently picking a default. */
+/** Ánh xạ enum gender/activityLevel của UserProfile (AI-service) sang
+ * đầu vào Mifflin-St Jeor của engine này. Trả undefined cho trường mà engine
+ * này không ánh xạ chắc chắn được - caller khi đó phải coi nó là
+ * thiếu (hỏi, không bao giờ đoán), thay vì âm thầm chọn mặc định. */
 export function mapGenderToBiologicalSex(
   gender: "MALE" | "FEMALE" | "OTHER" | undefined,
 ): BiologicalSexForBmr | undefined {
   if (gender === "MALE") return "male";
   if (gender === "FEMALE") return "female";
-  // "OTHER" and undefined are both left unmapped — Mifflin-St Jeor only
-  // has a validated binary-sex constant, so this must be asked for
-  // explicitly (framed as "which formula constant applies"), never
-  // defaulted/guessed for a real "OTHER" answer.
+  // "OTHER" và undefined đều để không ánh xạ - Mifflin-St Jeor chỉ
+  // có hằng số giới tính nhị phân đã kiểm chứng, nên phải hỏi
+  // tường minh (đặt khung "hằng số công thức nào áp dụng"), không bao giờ
+  // mặc định/đoán cho một câu trả lời "OTHER" thật.
   return undefined;
 }
 

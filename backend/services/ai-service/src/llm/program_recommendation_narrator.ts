@@ -12,12 +12,10 @@ import {
 const ENABLE_PROGRAM_RECOMMENDATION_NARRATION =
   process.env.ENABLE_PROGRAM_RECOMMENDATION_NARRATION !== "false";
 
-// .strict() on both levels — same defense-in-depth as the PT Narrator's
-// ClaimSelectionSchema (docs/recommendation-claim-catalog-design.md): an
-// LLM response smuggling an extra free-form field (e.g. a "summary" string
-// alongside selectedClaimIds) fails the whole batch's Zod parse rather than
-// being silently accepted, so `callLlmJson` falls back to the deterministic
-// default selection and the injected text never reaches a candidate.
+// .strict() ở cả hai cấp - cùng phòng thủ nhiều lớp với ClaimSelectionSchema của PT Narrator
+// (docs/recommendation-claim-catalog-design.md): một phản hồi LLM lén thêm trường tự do (vd chuỗi "summary"
+// bên cạnh selectedClaimIds) làm hỏng cả phép parse Zod của lô, thay vì được chấp nhận âm thầm, nên `callLlmJson` rơi về
+// lựa chọn mặc định tất định và văn bản bị tiêm vào không bao giờ tới ứng viên.
 const ProgramClaimSelectionSchema = z.object({
   selections: z.array(z.object({
     candidateId: z.string().min(1),
@@ -82,7 +80,7 @@ export async function narrateProgramRecommendations(
     if (!selected.length) usedFallback = true;
     narrations.push(renderProgramNarrationFromClaims(candidate.program.id, catalog, finalIds));
   }
-  // R1.1 telemetry (no prompt, no answer text, no user data).
+  // Telemetry R1.1 (không prompt, không văn bản câu trả lời, không dữ liệu người dùng).
   logger.info({ callPurpose: "RECOMMENDATION_NARRATION", kind: "program", model: LLM_MODEL, timeoutMs: NARRATION_BUDGET.timeoutMs, attempts: NARRATION_BUDGET.attempts, latencyMs: Date.now() - narrationStarted, outcome: result ? "ok" : "failed", fallbackUsed: usedFallback, candidateCount: candidates.length }, "narration_result");
   return { narrations, usedFallback };
 }

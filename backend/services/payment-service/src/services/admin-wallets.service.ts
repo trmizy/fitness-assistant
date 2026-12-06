@@ -1,12 +1,10 @@
 /**
- * Admin wallet explorer (G-09 wallet list + detail, G-10 entry `kind`) - READ ONLY.
+ * Trình khám phá ví cho admin (danh sách + chi tiết ví, `kind` của dòng sổ) - CHỈ ĐỌC.
  *
- * Every row that leaves this file goes through an explicit-whitelist mapper; a Prisma row is never spread.
- * `WalletLedgerEntry.description` is NEVER returned: it is a free-form internal English string ("... - refund (contract
- * could not be activated)") that can carry ids. The stable `kind` below replaces it.
+ * Mọi dòng rời file này đều qua một mapper whitelist tường minh; không bao giờ spread một dòng Prisma. `WalletLedgerEntry.description` KHÔNG BAO GIỜ được trả: nó là chuỗi tiếng Anh nội bộ tự do
+ * ("... - refund (contract could not be activated)") có thể mang id. `kind` ổn định dưới đây thay cho nó.
  *
- * Money is the decimal STRING exactly as stored (Decimal.toFixed(2): every wallet / ledger column is Decimal(14,2)).
- * Platform wallets keep their fixed internal ownerId ("ESCROW" / "REVENUE") in the API; the web app labels them.
+ * Tiền là chuỗi thập phân đúng như đã lưu (Decimal.toFixed(2): mọi cột ví / sổ cái là Decimal(14,2)). Ví nền tảng giữ ownerId nội bộ cố định ("ESCROW" / "REVENUE") trong API; app web tự gắn nhãn.
  */
 import { z } from 'zod';
 import { Prisma, WalletOwnerType } from '../generated/prisma';
@@ -32,7 +30,7 @@ const intInRange = (min: number, max: number, fallback: number) =>
 export const adminWalletsQuerySchema = z
   .object({
     ownerType: z.nativeEnum(WalletOwnerType).optional(),
-    /** Exact match (never a LIKE scan). Platform wallets: "ESCROW" / "REVENUE". */
+    /** Khớp chính xác (không bao giờ quét LIKE). Ví nền tảng: "ESCROW" / "REVENUE". */
     ownerId: z.string().trim().min(1).max(128).optional(),
     limit: intInRange(1, 100, 25),
     offset: intInRange(0, 100000, 0),
@@ -54,14 +52,13 @@ export type AdminWalletDetailQuery = z.output<typeof adminWalletDetailQuerySchem
 export { isUuid };
 
 // ---------------------------------------------------------------------------------------------------------------------
-// G-10: entry kind
+// Loại dòng sổ (kind)
 // ---------------------------------------------------------------------------------------------------------------------
 
 /**
- * Stable classification of a ledger entry, derived WITHOUT a schema change from the PaymentTransaction it is linked to
- * (`WalletLedgerEntry.transactionId` is a hard FK):
+ * Phân loại ổn định của một dòng sổ cái, suy ra KHÔNG đổi schema từ PaymentTransaction mà nó liên kết (`WalletLedgerEntry.transactionId` là khoá ngoại cứng):
  *
- *   transaction.refundOfTransactionId != null   -> "REFUND"   (a refund row, whatever its purpose says)
+ *   transaction.refundOfTransactionId != null   -> "REFUND"   (một dòng hoàn tiền, bất kể purpose ghi gì)
  *   transaction.purpose = REFUND                -> "REFUND"
  *   transaction.purpose = GYM_MEMBERSHIP        -> "GYM_MEMBERSHIP"
  *   transaction.purpose = PT_CONTRACT           -> "PT_CONTRACT"
@@ -70,10 +67,9 @@ export { isUuid };
  *   transaction.purpose = TRAINING_PACKAGE_PURCHASE      -> "TRAINING_PACKAGE_PURCHASE"
  *   transaction.purpose = PERSONALIZED_SERVICE_PURCHASE  -> "PERSONALIZED_SERVICE_PURCHASE"
  *   transaction.purpose = WITHDRAWAL            -> "WITHDRAWAL"
- *   anything else (a purpose added later)       -> "OTHER"
+ *   bất cứ thứ gì khác (purpose thêm sau)       -> "OTHER"
  *
- * It says WHICH business flow produced the entry, not what happened inside the flow (release, holdback, clawback...):
- * the `entryType` + `bucket` pair already say how the money moved. It is presentation data only; nothing reads it.
+ * Nó nói luồng nghiệp vụ NÀO sinh ra dòng sổ, không nói chuyện gì xảy ra bên trong luồng (release, holdback, clawback...): cặp `entryType` + `bucket` đã cho biết tiền di chuyển thế nào. Chỉ là dữ liệu trình bày; không gì đọc nó.
  */
 export type WalletEntryKind =
   | 'REFUND'
@@ -104,7 +100,7 @@ export function walletEntryKind(txn: { purpose: string; refundOfTransactionId: s
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// DTOs
+// DTO
 // ---------------------------------------------------------------------------------------------------------------------
 
 const money = (d: Prisma.Decimal): string => d.toFixed(2);
@@ -165,7 +161,7 @@ export interface AdminWalletDetail {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Reads
+// Các truy vấn đọc
 // ---------------------------------------------------------------------------------------------------------------------
 
 async function list(q: AdminWalletsQuery) {
@@ -186,7 +182,7 @@ async function list(q: AdminWalletsQuery) {
   };
 }
 
-/** `null` when the wallet does not exist. */
+/** `null` khi ví không tồn tại. */
 async function detail(id: string, q: AdminWalletDetailQuery): Promise<AdminWalletDetail | null> {
   const wallet = await prisma.wallet.findUnique({ where: { id } });
   if (!wallet) return null;
@@ -216,5 +212,5 @@ async function detail(id: string, q: AdminWalletDetailQuery): Promise<AdminWalle
   };
 }
 
-/** Object (not bare functions) so route tests can replace a method without touching the database. */
+/** Là object (không phải các hàm rời) để test route thay được một method mà không đụng database. */
 export const adminWalletsService = { list, detail };

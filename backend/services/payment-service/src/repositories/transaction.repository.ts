@@ -2,8 +2,8 @@ import { Prisma } from '../generated/prisma';
 import { prisma } from './prisma';
 
 /**
- * Two transactions of one provider carry the same providerTransactionId. The gateway's reference is the only key a
- * callback brings back, so which of them it pays for cannot be told - nothing may be settled on a guess.
+ * Hai giao dịch của cùng một provider mang cùng providerTransactionId. Mã tham chiếu của cổng là khoá duy nhất mà callback mang về, nên không phân biệt được callback trả cho giao dịch nào:
+ * không được settle gì dựa trên phỏng đoán.
  */
 export class AmbiguousProviderReferenceError extends Error {
   constructor(public readonly provider: unknown, public readonly providerTransactionId: string) {
@@ -26,16 +26,12 @@ export const transactionRepository = {
   },
 
   /**
-   * Scoped by BOTH provider and providerTransactionId — a webhook claiming to be
-   * from provider X must only ever be able to match a transaction that was
-   * actually created under provider X. Without the provider filter, a webhook
-   * event from one provider (e.g. a forged ZaloPay event) could match — and
-   * fraudulently complete — a real transaction created under a different
-   * provider (e.g. VNPAY) if the attacker knows/guesses its providerTransactionId.
+   * Khoanh theo CẢ provider lẫn providerTransactionId: webhook tự nhận là của provider X chỉ được khớp một giao dịch thật sự tạo dưới provider X. Thiếu bộ lọc provider, một event của
+   * provider này (ví dụ event ZaloPay giả) có thể khớp và hoàn tất gian lận một giao dịch thật tạo dưới provider khác (ví dụ VNPAY) nếu kẻ tấn công biết/đoán được providerTransactionId của nó.
    */
   async findByProviderTransactionId(providerTransactionId: string, provider: Prisma.PaymentTransactionWhereInput['provider']) {
-    // The column has no unique index (a migration on live payment data is not worth it for a key every provider here
-    // builds from a uuid or a random suffix), so uniqueness is enforced on read: two rows is an error, never "the first".
+    // Cột này không có unique index (không đáng chạy migration trên dữ liệu thanh toán thật cho một khoá mà mọi provider ở đây dựng từ uuid hoặc hậu tố ngẫu nhiên), nên tính duy nhất được
+    // bảo đảm lúc đọc: hai dòng là lỗi, không bao giờ là "dòng đầu tiên".
     const rows = await prisma.paymentTransaction.findMany({ where: { providerTransactionId, provider }, take: 2 });
     if (rows.length > 1) throw new AmbiguousProviderReferenceError(provider, providerTransactionId);
     return rows[0] ?? null;
@@ -64,7 +60,7 @@ export const transactionRepository = {
     `;
   },
 
-  /** GYM_MEMBERSHIP / PT_CONTRACT wallet-transfers that are PAID but not yet activated downstream. */
+  /** Các giao dịch chuyển ví GYM_MEMBERSHIP / PT_CONTRACT đã PAID nhưng chưa được kích hoạt ở service phía sau. */
   async findPendingActivation(maxRetries = 10) {
     return prisma.paymentTransaction.findMany({
       where: {
@@ -77,7 +73,7 @@ export const transactionRepository = {
     });
   },
 
-  /** REFUND transactions that are PAID but the downstream entity hasn't been cancelled yet. */
+  /** Các giao dịch REFUND đã PAID nhưng entity phía sau chưa bị huỷ. */
   async findPendingRefundCancellation(maxRetries = 10) {
     return prisma.paymentTransaction.findMany({
       where: {
@@ -102,12 +98,9 @@ export const transactionRepository = {
   },
 
   /**
-   * Every still-open purchase (not a wallet top-up — that flow is gone), regardless of age.
-   * A checkout is created with status PENDING and never moves to PROCESSING anywhere in this
-   * codebase (only the old wallet-topup path used PROCESSING) — filtering on PROCESSING alone
-   * would never match a real purchase. Fed to webhook.service.pollAndSettle every
-   * reconciliation cycle so a gateway with no reachable IPN (ZaloPay on this
-   * deployment) still gets confirmed before findStaleProcessing's timeout sweeps it to FAILED.
+   * Mọi khoản mua còn mở (không phải nạp ví, luồng đó đã bỏ), bất kể tuổi. Checkout được tạo ở PENDING và không bao giờ chuyển sang PROCESSING ở đâu trong code (chỉ luồng nạp ví cũ dùng PROCESSING),
+   * nên lọc riêng PROCESSING sẽ không bao giờ khớp một khoản mua thật. Đưa cho webhook.service.pollAndSettle mỗi chu kỳ đối soát để cổng không có IPN truy cập được (ZaloPay ở deployment này) vẫn được
+   * xác nhận trước khi sweep timeout của findStaleProcessing chuyển nó sang FAILED.
    */
   async findProcessingNonTopup() {
     return prisma.paymentTransaction.findMany({
@@ -117,19 +110,14 @@ export const transactionRepository = {
   },
 
   /**
-   * Transactions stuck open past their timeout window (split by purpose — see
-   * reconciliation.service.ts). PENDING is included alongside PROCESSING: a direct-to-gateway
-   * checkout is created as PENDING and never moves to PROCESSING, so filtering on PROCESSING
-   * alone left every abandoned non-topup purchase PENDING forever instead of eventually
-   * timing out to FAILED.
+   * Giao dịch kẹt mở quá cửa sổ timeout (tách theo purpose, xem reconciliation.service.ts). PENDING được tính cùng với PROCESSING: checkout trả thẳng cổng được tạo ở PENDING và không bao giờ sang PROCESSING,
+   * nên lọc riêng PROCESSING để mọi khoản mua không-nạp-ví bị bỏ dở nằm PENDING mãi thay vì cuối cùng timeout sang FAILED.
    */
   async findStaleProcessing(purposeFilter: 'topup' | 'non-topup', staleMinutes: number) {
     const clause = purposeFilter === 'topup' ? Prisma.sql`"purpose" = 'WALLET_TOPUP'` : Prisma.sql`"purpose" != 'WALLET_TOPUP'`;
-    // N13F-02: a withdrawal's payout transaction is created PENDING at approve() and stays PENDING until markPaid. For a large
-    // withdrawal (four-eyes) that wait is legitimate - one admin approved, the second has not paid yet - so the sweep must not
-    // mark it FAILED (the page then showed FAILED, and it flipped to PAID when admin 2 paid). It is only "stale" once its
-    // withdrawal request is terminal (REJECTED / PAID); a request still PENDING or APPROVED is waiting on a person, not stuck.
-    // The payout transaction's key is `WITHDRAWAL:<request id>` (withdrawal.service.ts getOrCreatePayoutTransaction).
+    // Giao dịch chi của một khoản rút được tạo PENDING lúc approve() và giữ PENDING đến markPaid. Với khoản rút lớn (bốn mắt) việc chờ đó là hợp lệ (một admin đã duyệt, admin thứ hai chưa chi), nên sweep không được
+    // đánh dấu nó FAILED (trang từng hiện FAILED rồi lật sang PAID khi admin 2 chi). Nó chỉ "quá hạn" khi yêu cầu rút của nó đã ở trạng thái cuối (REJECTED / PAID); yêu cầu còn PENDING hoặc APPROVED đang chờ
+    // một người, không phải bị kẹt. Khoá của giao dịch chi là `WITHDRAWAL:<request id>` (withdrawal.service.ts getOrCreatePayoutTransaction).
     const awaitingAdmin = Prisma.sql`NOT ("purpose" = 'WITHDRAWAL' AND "idempotency_key" IN (
           SELECT 'WITHDRAWAL:' || w.id FROM withdrawal_requests w WHERE w.status IN ('PENDING', 'APPROVED')
         ))`;
@@ -142,7 +130,7 @@ export const transactionRepository = {
     `);
   },
 
-  /** FAILED only from a still-open state — never downgrades PAID/REFUNDED/CANCELLED. True if it moved. */
+  /** FAILED chỉ từ trạng thái còn mở, không bao giờ hạ PAID/REFUNDED/CANCELLED. True nếu đã chuyển. */
   async markFailedIfOpen(id: string) {
     const { count } = await prisma.paymentTransaction.updateMany({
       where: { id, status: { in: ['PENDING', 'PROCESSING'] } },
@@ -159,8 +147,7 @@ export const transactionRepository = {
     return prisma.platformCommission.findFirst({ where: { paymentTransactionId } });
   },
 
-  /** Admin transaction list — most recent first, capped so the endpoint can't
-   * be used to dump the entire table in one request. */
+  /** Danh sách giao dịch cho admin, mới nhất trước, có trần để endpoint không bị dùng để kéo cả bảng trong một request. */
   async findRecent(limit: number) {
     return prisma.paymentTransaction.findMany({
       orderBy: { createdAt: 'desc' },
@@ -169,9 +156,7 @@ export const transactionRepository = {
   },
 
   /**
-   * Transactions a payment gateway reported a different amount for than their price
-   * (metadata.gatewayDiscrepancy, written by gateway-amount.ts#recordGatewayDiscrepancy). These were NOT
-   * settled — they wait here for a human to refund or reconcile the cash at the gateway.
+   * Các giao dịch mà cổng báo số tiền khác giá (metadata.gatewayDiscrepancy, ghi bởi gateway-amount.ts#recordGatewayDiscrepancy). Chúng KHÔNG được settle: chờ ở đây cho người hoàn tiền hoặc đối soát tiền mặt ở cổng.
    */
   async findWithGatewayDiscrepancy(limit: number) {
     const rows = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
@@ -187,7 +172,7 @@ export const transactionRepository = {
     });
   },
 
-  /** Admin commission list — most recent first, same cap rationale as findRecent. */
+  /** Danh sách hoa hồng cho admin, mới nhất trước, cùng lý do về trần như findRecent. */
   async findRecentCommissions(limit: number) {
     return prisma.platformCommission.findMany({
       orderBy: { createdAt: 'desc' },

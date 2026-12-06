@@ -3,22 +3,21 @@ import type { UserRole } from "../../context/AppContext";
 import { notificationRoute } from "../notifications/notifications";
 
 /**
- * Phase 14.2 — the pure half of a tapped push notification.
+ * Phase 14.2: nửa thuần (không phụ thuộc native) của việc xử lý khi người dùng bấm vào push.
  *
- * The server (user-service push.service.ts) puts routing hints in the FCM `data` block as
- * strings: the notification's id, the user it was written for, and the same `link` /
- * `entityType` the in-app list already routes by.
+ * Server (user-service push.service.ts) đặt gợi ý điều hướng trong khối `data` của FCM dưới dạng chuỗi:
+ * id thông báo, user mà thông báo viết cho, và cùng `link` / `entityType` mà danh sách trong app đã dùng để điều hướng.
  */
 export type PushData = {
   notificationId: string | null;
   userId: string | null;
   link: string | null;
   entityType: string | null;
-  /** The id of that entity (the contract / session the notice is about) — the tap opens exactly it. */
+  /** Id của thực thể đó (hợp đồng / buổi tập mà thông báo nói tới); bấm vào sẽ mở đúng nó. */
   entityId: string | null;
-  /** What happened ("CONTRACT_REQUESTED", …) — says which lists the push has made stale. */
+  /** Chuyện gì đã xảy ra ("CONTRACT_REQUESTED", …); cho biết push làm những danh sách nào đã cũ. */
   eventType: string | null;
-  /** E2/E3 — chat-service's realtime nudges (no notifications row): "CALL" | "CHAT", else null. */
+  /** E2/E3: tín hiệu realtime của chat-service (không có dòng trong bảng notifications): "CALL" | "CHAT", còn lại null. */
   kind: "CALL" | "CHAT" | null;
   callSessionId: string | null;
 };
@@ -42,28 +41,26 @@ export function readPushData(raw: unknown): PushData {
 const CONVERSATION_LINK = /^\/client\/messages\/[A-Za-z0-9_-]+$/;
 
 /**
- * A call or chat push is about the conversation, which the app already shows live while it is
- * open (the ringing overlay, the message list) — so no banner on top of it then. In the
- * background the system draws these itself; this handler only runs in the foreground.
+ * Push của cuộc gọi hoặc chat nói về hội thoại, mà app đã hiển thị trực tiếp khi đang mở (overlay đổ chuông,
+ * danh sách tin nhắn), nên khi đó không hiện thêm banner. Ở nền, hệ thống tự vẽ chúng; handler này chỉ chạy ở foreground.
  */
 export function showsWhileOpen(data: PushData): boolean {
   return data.kind === null;
 }
 
 /**
- * A push is only acted on for the account it was written for. The token row moves to whoever
- * signs in next, but a notification already on its way — or still sitting in the shade — may
- * belong to the previous account: it must neither pop up nor open anything for the new one.
+ * Push chỉ được xử lý cho đúng tài khoản mà nó viết cho. Dòng token chuyển sang người đăng nhập kế tiếp, nhưng
+ * một thông báo đang trên đường tới, hoặc còn nằm trên thanh trạng thái, có thể thuộc tài khoản trước: nó không
+ * được hiện lên hay mở gì cho tài khoản mới (chống rò thông báo khi đổi tài khoản).
  */
 export function isForCurrentUser(data: PushData, currentUserId: string | null | undefined): boolean {
   return !!data.userId && !!currentUserId && data.userId === currentUserId;
 }
 
 /**
- * Where a tap goes. A client (or a PT on a client-side link — a PT is also a client) lands where
- * the in-app list would send them, else on the list itself; every other workspace lands on its
- * home, since only the client list has per-notification routes today. The route still passes
- * through that workspace's RequireRole guard like any other navigation.
+ * Bấm vào push thì đi đâu. Client (hoặc PT với link phía client, vì PT cũng là client) tới nơi danh sách trong app
+ * sẽ đưa họ tới, không thì tới chính danh sách; các workspace khác tới trang chủ của mình, vì hiện chỉ danh sách
+ * của client có route cho từng thông báo. Route vẫn đi qua guard RequireRole của workspace như mọi điều hướng khác.
  */
 export function pushTapRoute(
   data: PushData,
@@ -71,19 +68,19 @@ export function pushTapRoute(
   role: UserRole | null | undefined,
 ): string | null {
   if (!role || !isForCurrentUser(data, currentUserId)) return null;
-  // Listing Management (M1): a PT's listing decision opens that PT's "Tin đăng" screen. Only a PT has one;
-  // anyone else falls through to their own home like every other workspace-specific link.
+  // Listing Management (M1): quyết định về tin đăng của PT mở màn "Tin đăng" của PT đó. Chỉ PT mới có màn này;
+  // vai trò khác rơi xuống trang chủ của mình như mọi link riêng của workspace khác.
   if (!data.kind && role === "pt") {
     const own = notificationRoute({ link: data.link, entityType: data.entityType, entityId: data.entityId });
     if (own?.startsWith("/pt/")) return own;
   }
-  // Listing Management (M2): the same for a Gym Owner — their listing decisions open "Tin đăng & tiện ích" on that branch.
+  // Listing Management (M2): tương tự với chủ gym, quyết định về tin đăng mở "Tin đăng & tiện ích" của chi nhánh đó.
   if (!data.kind && role === "gym_owner") {
     const own = notificationRoute({ link: data.link, entityType: data.entityType, entityId: data.entityId });
     if (own?.startsWith("/gym-owner/")) return own;
   }
-  // E2/E3: straight to the conversation (a PT chats from the client-side screen too). An incoming
-  // call needs no route of its own — the overlay rings over whatever screen this opens (call:sync).
+  // E2/E3: đi thẳng tới hội thoại (PT cũng chat từ màn phía client). Cuộc gọi đến không cần route riêng;
+  // overlay đổ chuông phủ lên màn nào được mở ở đây (call:sync).
   if (data.kind) {
     if ((role === "client" || role === "pt") && data.link && CONVERSATION_LINK.test(data.link)) return data.link;
     return ROLE_HOME[role];
@@ -91,25 +88,25 @@ export function pushTapRoute(
   const clientSide = role === "client" || (role === "pt" && (data.link ?? "").startsWith("/client"));
   if (clientSide) {
     const route = notificationRoute({ link: data.link, entityType: data.entityType, entityId: data.entityId });
-    // A /pt/... target is for the PT workspace (handled above); a plain client has no such screen.
+    // Đích /pt/... dành cho workspace PT (đã xử lý ở trên); client thường không có màn đó.
     return route && !route.startsWith("/pt/") && !route.startsWith("/gym-owner/") ? route : "/client/notifications";
   }
   return ROLE_HOME[role];
 }
 
-/** The part of a presented notification the call tidy-up needs (a subset of expo's NotificationContent). */
+/** Phần của thông báo đang hiển thị mà việc dọn thông báo cuộc gọi cần (tập con của NotificationContent của expo). */
 export type PresentedNotice = { identifier: string; body?: string | null; data?: unknown };
 
 const MISSED_NOTICE = /nhỡ/i;
 
 /**
- * NE-08 — which "Đang gọi…" notices in the shade are stale.
+ * NE-08: những thông báo "Đang gọi…" nào trên thanh trạng thái đã cũ.
  *
- * With `endedCallSessionId` only that call's notice goes (it was answered, rejected, cancelled or
- * ended). Without it, every call notice except the live one (`activeCallSessionId`) goes — used
- * when the app comes to the foreground, because calls that ended while the app was closed never
- * reached it as a socket event. The "Cuộc gọi … nhỡ" notice shares the ringing notice's tag and
- * is a record the user wants to keep, so it is never returned.
+ * Có `endedCallSessionId` thì chỉ thông báo của cuộc gọi đó bị xoá (đã nhận, từ chối, huỷ hoặc kết thúc).
+ * Không có thì mọi thông báo cuộc gọi trừ cuộc đang diễn ra (`activeCallSessionId`) bị xoá; dùng khi app lên
+ * foreground, vì cuộc gọi kết thúc lúc app đóng không bao giờ tới app dưới dạng sự kiện socket. Thông báo
+ * "Cuộc gọi … nhỡ" dùng chung tag với thông báo đổ chuông và là bản ghi người dùng muốn giữ, nên không bao giờ
+ * nằm trong kết quả.
  */
 export function staleCallNoticeIds(
   shown: PresentedNotice[],

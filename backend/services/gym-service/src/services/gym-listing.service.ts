@@ -1,23 +1,23 @@
 /**
- * Branch listing management - the OWNER side of the revision workflow (plan §1 B7/B8, §12.13). Same state machine as
- * the PT listing (user-service pt-listing.service.ts):
+ * Quản lý tin đăng chi nhánh — phía CHỦ GYM của quy trình revision (plan §1 B7/B8, §12.13). Cùng máy trạng thái với tin
+ * đăng PT (pt-listing.service.ts của user-service):
  *
- *            (no open revision)
- *                  | createDraft  (copy of the published listing, or of a closed revision <= 30 days old)
+ *            (chưa có revision đang mở)
+ *                  | createDraft  (bản sao tin đăng đã xuất bản, hoặc của một revision đã đóng <= 30 ngày)
  *                  v
  *      +--> DRAFT ---- saveDraft (draft_version + 1, optimistic) ----+
  *      |      |   \--- discard --> WITHDRAWN
  *      |      | submit (expectedDraftVersion, base_version == listing_version)
  *      |      v
- *      |   PENDING --- withdraw --> WITHDRAWN + a new DRAFT copy (parent_revision_id)
- *      |      |        approve / reject / request-changes / (admin edit -> STALE): gym-listing-apply.service.ts
+ *      |   PENDING --- withdraw --> WITHDRAWN + một bản sao DRAFT mới (parent_revision_id)
+ *      |      |        approve / reject / request-changes / (admin sửa -> STALE): gym-listing-apply.service.ts
  *
- * Every transition is a conditional UPDATE on the OLD status (`updateMany ... where status = X`), so two requests
- * racing for the same transition produce exactly one winner and one 409 - never a double submit or double approve.
- * A closed revision is immutable history (a Postgres trigger refuses to change or delete it).
+ * Mỗi lần chuyển trạng thái là một UPDATE có điều kiện trên status CŨ (`updateMany ... where status = X`), nên hai
+ * request đua nhau cho cùng một lần chuyển chỉ có đúng một bên thắng và một 409 — không bao giờ nộp đôi hay duyệt đôi.
+ * Revision đã đóng là lịch sử bất biến (trigger Postgres từ chối sửa hay xóa nó).
  *
- * The caller's identity is ALWAYS the token's owner principal; `requireOwnedListingGym` answers 404 for a branch that
- * is not theirs (a branch id cannot be probed). Only the OWNER reaches these (route guard requirePartnerOwner).
+ * Danh tính người gọi LUÔN là chủ sở hữu principal trong token; `requireOwnedListingGym` trả 404 cho chi nhánh không
+ * phải của họ (không dò được id chi nhánh). Chỉ OWNER tới được đây (guard route requirePartnerOwner).
  */
 import { Prisma } from '../generated/prisma';
 import { prisma } from '../repositories/prisma';
@@ -62,7 +62,7 @@ async function currentVersion(gymId: string, db: Db = prisma): Promise<number> {
   return g?.listingVersion ?? 0;
 }
 
-/** Why a conditional UPDATE found nothing to update: tell the caller which race it lost. */
+/** Vì sao một UPDATE có điều kiện không tìm thấy gì để cập nhật: cho caller biết họ thua race nào. */
 async function explainLostRace(gymId: string, revisionId: string, expected: { draftVersion?: number; baseVersion?: number }): Promise<never> {
   const now = await prisma.gymListingRevision.findFirst({ where: { id: revisionId, gymId } });
   const lv = await currentVersion(gymId);
@@ -81,7 +81,7 @@ async function explainLostRace(gymId: string, revisionId: string, expected: { dr
   throw conflictWithRevision(409, 'REVISION_CONFLICT', 'Không thể thực hiện thao tác lúc này. Vui lòng thử lại.', now, lv);
 }
 
-/** Names, categories and status of the amenities / proposals a set of payloads mentions (so a client can label the ids). */
+/** Tên, nhóm và trạng thái của các tiện ích / đề xuất mà một tập payload nhắc tới (để client gắn nhãn cho các id). */
 export async function describeRefs(db: Db, ownerId: string, payloads: GymListingPayload[]) {
   const amenityIds = [...new Set(payloads.flatMap((p) => p.amenityIds))];
   const proposalIds = [...new Set(payloads.flatMap((p) => p.proposalIds))];
@@ -111,7 +111,7 @@ export async function describeRefs(db: Db, ownerId: string, payloads: GymListing
   };
 }
 
-/** The preview of an open revision for its OWNER or for an ADMIN (plan B14). Presigned links only inside this response. */
+/** Bản xem trước của revision đang mở cho CHỦ GYM hoặc ADMIN (plan B14). Link presigned chỉ nằm trong response này. */
 export async function buildPreview(
   rev: { id: string; gymId: string; status: string; source: string; payload: unknown; systemAdjustments: unknown },
   viewer: 'OWNER' | 'ADMIN',
@@ -159,8 +159,8 @@ export const gymListingService = {
         photos: published.photos.map((p) => ({ id: p.id, url: `/media/gym-photos/${p.id}`, isCover: p.isCover, sortOrder: p.sortOrder })),
       },
       openRevision: open ? toOwnerRevisionDto(open, published.listingVersion) : null,
-      // Every photo the owner can put in a revision (STAGED = uploaded, not public; PUBLISHED = public now), with a URL
-      // that works for the viewer: a short presigned link for STAGED ones, the stable /media link for public ones.
+      // Mọi ảnh chủ gym có thể đưa vào revision (STAGED = đã tải, chưa công khai; PUBLISHED = đang công khai), kèm URL
+      // dùng được cho người xem: link presigned ngắn hạn cho ảnh STAGED, link /media ổn định cho ảnh công khai.
       photos: await Promise.all(photos.map(toPhotoView)),
       amenities: refs.amenities,
       proposals: refs.proposals,
@@ -186,8 +186,8 @@ export const gymListingService = {
         source = parseStoredPayload(src.payload);
         parentRevisionId = src.id;
       }
-      // Always filtered: a copy of the published listing drops DISABLED amenities (AMENITY_DISABLED_REMOVED), a copy of
-      // a closed revision also drops photos that are gone - a draft never points at a dead id.
+      // Luôn được lọc: bản sao của tin đăng đã xuất bản bỏ tiện ích DISABLED (AMENITY_DISABLED_REMOVED), bản sao của
+      // revision đã đóng còn bỏ ảnh đã mất — bản nháp không bao giờ trỏ vào id đã chết.
       const filtered = await filterPayloadForDraft(tx, gym, source);
       const id = await insertDraft(tx, { gymId, payload: filtered.payload, baseVersion: published.listingVersion, parentRevisionId, adjustments: filtered.adjustments });
       if (!id) {
@@ -238,7 +238,7 @@ export const gymListingService = {
     if (open.baseVersion !== published.listingVersion) {
       throw conflictWithRevision(409, 'LISTING_STALE', 'Tin đăng công khai đã thay đổi từ khi bạn bắt đầu sửa. Hãy cập nhật bản nháp theo bản mới.', open, published.listingVersion);
     }
-    // A rare race (an amenity disabled between the last save and now) is a 409 with the list, not a 422 (plan §12.3).
+    // Race hiếm (một tiện ích bị tắt giữa lần lưu cuối và bây giờ) là 409 kèm danh sách, không phải 422 (plan §12.3).
     const payload = await validateRefs(prisma, gym, parseStoredPayload(open.payload), { disabledStatus: 409 });
     if (payload.amenityIds.length + payload.proposalIds.length === 0) {
       throw new ListingError(422, 'AMENITIES_REQUIRED', 'Tin đăng phải có ít nhất một tiện ích (hoặc một đề xuất tiện ích) trước khi gửi duyệt.');
@@ -267,12 +267,13 @@ export const gymListingService = {
       return tx.gymListingRevision.findUniqueOrThrow({ where: { id: open.id } });
     }, TX);
     if (!rev) return explainLostRace(gymId, open.id, { draftVersion: body.expectedDraftVersion, baseVersion: published.listingVersion });
-    // After commit, best-effort, not awaited: the admins' realtime tell must never fail or slow the submit.
+    // Sau commit, cố gắng hết sức, không await: thông báo realtime cho admin không bao giờ được làm lỗi hay chậm lần
+    // nộp.
     void notifyAdminsListingSubmitted(rev, gym.approvedName ?? gym.name);
     return { revision: toOwnerRevisionDto(rev, published.listingVersion) };
   },
 
-  /** POST /owner/gyms/:id/listing/withdraw - PENDING -> WITHDRAWN, and a fresh DRAFT with the same content. */
+  /** POST /owner/gyms/:id/listing/withdraw — PENDING -> WITHDRAWN, và một DRAFT mới cùng nội dung. */
   async withdraw(gymId: string, ownerId: string) {
     return prisma.$transaction(async (tx) => {
       const gym = await requireOwnedListingGym(tx, gymId, ownerId);
@@ -299,7 +300,7 @@ export const gymListingService = {
     }, TX);
   },
 
-  /** POST /owner/gyms/:id/listing/discard - DRAFT -> WITHDRAWN. */
+  /** POST /owner/gyms/:id/listing/discard — DRAFT -> WITHDRAWN. */
   async discard(gymId: string, ownerId: string) {
     await requireOwnedListingGym(prisma, gymId, ownerId);
     const open = await findOpen(gymId);
@@ -313,7 +314,7 @@ export const gymListingService = {
     return { discardedRevisionId: open.id };
   },
 
-  /** POST /owner/gyms/:id/listing/rebase - keep the owner's edits, move the base to the current public version. */
+  /** POST /owner/gyms/:id/listing/rebase — giữ các chỉnh sửa của chủ gym, chuyển điểm gốc sang phiên bản công khai hiện tại. */
   async rebase(gymId: string, ownerId: string, body: { expectedDraftVersion?: number }) {
     return prisma.$transaction(async (tx) => {
       const gym = await requireOwnedListingGym(tx, gymId, ownerId);
@@ -343,7 +344,7 @@ export const gymListingService = {
     }, TX);
   },
 
-  /** GET /owner/gyms/:id/listing/preview - the open revision, rendered like the public listing (owner only). */
+  /** GET /owner/gyms/:id/listing/preview — revision đang mở, hiển thị như tin đăng công khai (chỉ chủ gym). */
   async preview(gymId: string, ownerId: string) {
     await requireOwnedListingGym(prisma, gymId, ownerId);
     const open = await findOpen(gymId);

@@ -1,13 +1,13 @@
 import { isAccessTokenExpiringSoon } from "./token";
 
 /**
- * CALL-01 — chat-service keeps the access token it was handed at the socket handshake. That token dies ~15 min later,
- * while the page keeps refreshing its own copy over REST, so a long-lived socket made every call fail with "Phiên đăng
- * nhập đã hết hạn". The server now asks the client for a live token (`auth:request_token`, when a call needs one and
- * when the held one expires) and re-verifies the answer with auth-service.
+ * CALL-01: chat-service giữ access token được đưa lúc handshake socket. Token đó hết hạn sau khoảng 15 phút, trong khi
+ * client vẫn refresh bản của mình qua REST, nên socket sống lâu làm mọi cuộc gọi lỗi "Phiên đăng nhập đã hết hạn".
+ * Giờ server chủ động xin token mới (`auth:request_token`, khi một cuộc gọi cần và khi token đang giữ hết hạn) và
+ * xác minh lại câu trả lời với auth-service.
  *
- * The answer is only ever a token that is good for a while: if the refresh could not produce one (offline, session
- * gone) the answer is empty and the server decides — never a stale token, which the server would treat as a refusal.
+ * Câu trả lời chỉ là token còn hạn đủ lâu: nếu refresh không tạo được token (offline, phiên đã mất) thì trả rỗng
+ * để server tự quyết, tuyệt đối không gửi token cũ vì server sẽ coi đó là bị từ chối.
  */
 export type TokenAck = (answer: { token?: string }) => void;
 

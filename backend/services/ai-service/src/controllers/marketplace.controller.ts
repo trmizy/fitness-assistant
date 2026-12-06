@@ -3,6 +3,7 @@ import { z } from "zod";
 import { marketplaceService } from "../services/marketplace.service";
 import { formatSuccessResponse, ApiError } from "../errors/api-error";
 
+// Schema body cho các route marketplace; Zod lỗi được đổi thành ApiError VALIDATION_ERROR 400 trong từng handler.
 const publishSchema = z.object({
   sourcePlanId: z.string().uuid(),
   title: z.string().min(3).max(120),
@@ -28,7 +29,7 @@ const COMPLAINT_TAG_VALUES = [
 const submitReviewSchema = z.object({
   rating: z.number().int().min(1).max(5),
   comment: z.string().max(1000).optional(),
-  // Phase 8 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — all optional.
+  // Phase 8 của docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md: tất cả đều tuỳ chọn.
   goalFit: z.number().int().min(1).max(5).optional(),
   difficultyFit: z.enum(["too_easy", "just_right", "too_hard"]).optional(),
   enjoyment: z.number().int().min(1).max(5).optional(),
@@ -62,8 +63,7 @@ const adoptPlanSchema = z.object({
   repeatWeeks: z.number().int().min(1).max(52).optional(),
   selectedWeekdays: z.array(z.number().int().min(0).max(6)).min(1).max(7),
   replaceExisting: z.boolean().optional(),
-  // Phase 8 follow-up: lets the adopter trim/adjust exercises before import
-  // instead of always getting a rigid, unchangeable copy of the listing.
+  // Phase 8 follow-up: cho người adopt bớt/chỉnh bài tập trước khi import, thay vì luôn nhận bản sao cứng của listing.
   customizedWeeklySchedule: z
     .array(
       z.object({
@@ -82,6 +82,8 @@ const createPackageSchema = z.object({
   durationWeeks: z.number().int().positive().optional(),
 });
 
+// Controller marketplace: lấy danh tính từ `req.context.userId` (không bao giờ từ body) và chuyển cho
+// marketplaceService; kiểm tra quyền sở hữu/trạng thái nằm ở service. Route admin được requireRole(ADMIN) chặn ở tầng routes.
 export const marketplaceController = {
   async publish(req: Request, res: Response, next: NextFunction) {
     try {
@@ -173,7 +175,7 @@ export const marketplaceController = {
     }
   },
 
-  // ── Phase 8: versioning ──────────────────────────────────────────────────
+  // Phase 8: versioning
   async republish(req: Request, res: Response, next: NextFunction) {
     try {
       const body = republishSchema.parse(req.body);
@@ -201,7 +203,7 @@ export const marketplaceController = {
     }
   },
 
-  // ── Phase 8: adopt ───────────────────────────────────────────────────────
+  // Phase 8: adopt
   async adopt(req: Request, res: Response, next: NextFunction) {
     try {
       const body = adoptPlanSchema.parse(req.body);
@@ -215,7 +217,7 @@ export const marketplaceController = {
     }
   },
 
-  // ── Selling packages ─────────────────────────────────────────────────────
+  // Bán gói tập (TrainingPackage)
   async createPackage(req: Request, res: Response, next: NextFunction) {
     try {
       const body = createPackageSchema.parse(req.body);
@@ -293,7 +295,7 @@ export const marketplaceController = {
     }
   },
 
-  // ── Phase 8: AI improvement suggestions (advisory only) ──────────────────
+  // Phase 8: gợi ý cải thiện bằng AI (chỉ mang tính tham khảo)
   async generateImprovementSuggestions(req: Request, res: Response, next: NextFunction) {
     try {
       const result = await marketplaceService.generateImprovementSuggestions(req.context.userId, req.params.id);
@@ -312,7 +314,7 @@ export const marketplaceController = {
     }
   },
 
-  // ── Admin ────────────────────────────────────────────────────────────────
+  // Admin
   async listForModeration(req: Request, res: Response, next: NextFunction) {
     try {
       const status = typeof req.query.status === "string" ? req.query.status : undefined;

@@ -1,12 +1,12 @@
 /**
- * A4 (05/11/2026) - REPLACING an approved Case decision that has had NO effect at all (design Q3 section 2). Nothing else can be replaced here.
+ * THAY THẾ một quyết định của Case đã được duyệt mà CHƯA có tác động nào. Không gì khác được thay ở đây.
  *
- * What it is: propose (admin A) -> approve (admin B != A, neither a party of the contract) | reject (admin B). While it is PENDING the executor answers 409 REPLACEMENT_PENDING.
- * Approving it sends the Case back to FINDING_RECORDED (CAS on the case version, under the case row lock) so the normal path - new proposal, four-eyes approval, D-NEW-12, execute - makes the NEW decision.
- * What it is NOT: it never updates or deletes the old approval (append-only; the old decision is only EXCLUDED from "the current decision" by the replacement row), never moves money, never touches
- * the session, the quota, a settlement row or the ledger. If ANY effect of the old decision is found - a session already ruled, a money step, a ledger operation under the session's keys, an execution
- * that is not BLOCKED, the case already EXECUTING / BUSINESS_DONE / NEEDS_HUMAN - it is refused 409 DECISION_HAS_EFFECT; if the ledger cannot be read it is refused 503 (fail-closed). Refusals write nothing.
- * Identity comes from the token only. Every mutation is gated by DISPUTE_CASE_DECISION_REPLACEMENT_ENABLED (fail-closed flag, OFF outside test). History: dispute_case_events (append-only).
+ * Nó là gì: đề xuất (admin A) -> duyệt (admin B != A, đều không phải bên của hợp đồng) | từ chối (admin B). Khi còn PENDING thì executor trả 409 REPLACEMENT_PENDING.
+ * Duyệt nó đưa Case về FINDING_RECORDED (CAS theo version của hồ sơ, dưới khoá dòng hồ sơ) để đường thường (đề xuất mới, duyệt bốn mắt, D-NEW-12, thực thi) tạo quyết định MỚI.
+ * Nó KHÔNG là gì: không bao giờ sửa hay xoá lần duyệt cũ (chỉ ghi thêm; quyết định cũ chỉ bị LOẠI khỏi "quyết định hiện hành" bởi dòng thay thế), không bao giờ di chuyển tiền, không đụng buổi, hạn mức, dòng tất toán hay sổ cái.
+ * Nếu thấy BẤT KỲ tác động nào của quyết định cũ (một buổi đã được phán, một bước tiền, một thao tác sổ cái dưới khoá của buổi, một lần thực thi không phải BLOCKED, hồ sơ đã EXECUTING / BUSINESS_DONE / NEEDS_HUMAN)
+ * thì từ chối 409 DECISION_HAS_EFFECT; không đọc được sổ cái thì từ chối 503 (fail-closed). Từ chối không ghi gì.
+ * Danh tính chỉ lấy từ token. Mọi thao tác ghi bị chặn bởi DISPUTE_CASE_DECISION_REPLACEMENT_ENABLED (cờ fail-closed, TẮT ngoài test). Lịch sử: dispute_case_events (chỉ ghi thêm).
  */
 import { createHash } from "node:crypto";
 import { Prisma } from "../../generated/prisma";
@@ -42,22 +42,22 @@ function assertAdmin(a: Actor) {
 }
 const isParty = (userId: string, c: { clientUserId: string; ptUserId: string }) => userId === c.clientUserId || userId === c.ptUserId;
 
-/** The decision the executor must use: the newest APPROVED approval of the case that has NOT been replaced by an approved replacement. */
+/** Quyết định mà executor phải dùng: lần duyệt APPROVED mới nhất của hồ sơ CHƯA bị một lần thay thế đã duyệt thay đi. */
 export async function currentApprovalWhere(db: Db, caseId: string) {
   const replaced = (await db.disputeCaseDecisionReplacement.findMany({ where: { caseId, approvedAt: { not: null } }, select: { oldApprovalId: true } })).map((r) => r.oldApprovalId);
   return { result: "APPROVED" as const, proposal: { caseId }, ...(replaced.length ? { id: { notIn: replaced } } : {}) };
 }
 
-/** True while an undecided replacement exists for the case (read it under the case row lock to be ordered against an executor start). */
+/** True khi còn một lần thay thế chưa được quyết cho hồ sơ (đọc dưới khoá dòng hồ sơ để có thứ tự so với lúc executor bắt đầu). */
 export async function hasPendingReplacement(db: Db, caseId: string): Promise<boolean> {
   return (await db.disputeCaseDecisionReplacement.count({ where: { caseId, approvedAt: null, rejectedAt: null } })) > 0;
 }
 
-// ── "no effect" checks ──────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── các kiểm tra "chưa có tác động" ──
 
 type CaseRow = NonNullable<Awaited<ReturnType<typeof prisma.disputeCase.findUnique>>>;
 
-/** DB-visible facts (callable inside the case-locked transaction). Throws 409 DECISION_HAS_EFFECT listing every effect found. */
+/** Dữ kiện thấy được trong DB (gọi được trong transaction có khoá hồ sơ). Ném 409 DECISION_HAS_EFFECT liệt kê mọi tác động tìm thấy. */
 export async function dbChecks(db: Db, c: CaseRow, approvalId: string) {
   const effects: string[] = [];
   if (c.status !== "DECISION_APPROVED") effects.push(`case status is ${c.status}`);
@@ -88,7 +88,7 @@ export async function dbChecks(db: Db, c: CaseRow, approvalId: string) {
   };
 }
 
-/** The ledger must hold NOTHING under the session's money keys. Unreadable = refuse (fail-closed). */
+/** Sổ cái không được giữ GÌ dưới các khoá tiền của buổi. Không đọc được = từ chối (fail-closed). */
 async function ledgerChecks(sessionId: string) {
   const found: string[] = [];
   for (const k of moneyKeys(sessionId)) {
@@ -139,7 +139,7 @@ const viewOf = (r: Replacement) => ({
 const UNIQUE_LIVE = "dcdr_one_live_per_case";
 
 export const decisionReplacementService = {
-  /** Read: the replacements of a case (newest first) with the checks that proved "no effect". Open even when the flag is off. */
+  /** Đọc: các lần thay thế của một hồ sơ (mới nhất trước) kèm các kiểm tra đã chứng minh "chưa có tác động". Vẫn mở khi cờ tắt. */
   async list(actor: Actor, caseId: string) {
     assertAdmin(actor);
     if (!UUID_RE.test(caseId)) throw err(404, "CASE_NOT_FOUND", "Không tìm thấy hồ sơ khiếu nại");
@@ -226,7 +226,7 @@ export const decisionReplacementService = {
           data: { approvedBy: actor.id, approvedAt: new Date(), approvalReason: b.reason, checksAtApproval: toJson({ ...db, ...ledger }) },
         });
         if (stamped.count !== 1) throw err(409, "REPLACEMENT_ALREADY_DECIDED", "Đề xuất thay thế này đã được quyết định");
-        // CAS on the case: still the approved decision, nothing executed, same version -> back to FINDING_RECORDED for a NEW proposal. The old approval row is NOT touched.
+        // CAS trên hồ sơ: vẫn là quyết định đã duyệt, chưa thực thi gì, cùng version -> về FINDING_RECORDED cho một đề xuất MỚI. Dòng duyệt cũ KHÔNG bị đụng.
         const moved = await tx.disputeCase.updateMany({
           where: { id: caseId, version: c.version, status: "DECISION_APPROVED", execStatus: { in: ["NOT_STARTED", "EXEC_BLOCKED"] } },
           data: { status: "FINDING_RECORDED", execStatus: "NOT_STARTED", execDecisionId: null, version: { increment: 1 } },

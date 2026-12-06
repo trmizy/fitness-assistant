@@ -1,21 +1,18 @@
 /**
- * FH-9 (owner decision, final) - the admin decision on a reserve kept in a contract's HOLDBACK.
+ * Quyết định của admin về một khoản dự trữ giữ trong HOLDBACK của hợp đồng (quyết định cuối cùng của chủ dự án).
  *
- * A reserve is a durable review item (pt_holdback_reviews) written by the ending of a contract that held money back for its PT. Nothing is
- * ever paid to the client out of the hold automatically: not because the PT cancelled, was banned or restricted, or the client complained.
- * An authorised admin decides, here, under the approved terms:
+ * Khoản dự trữ là một mục xem xét bền vững (pt_holdback_reviews) do lần kết thúc của hợp đồng có giữ tiền cho PT ghi ra. Không bao giờ tự động trả gì cho client từ tiền giữ: dù PT
+ * huỷ, bị cấm hay bị hạn chế, hay client khiếu nại. Một admin có thẩm quyền quyết ở đây, theo điều khoản đã duyệt:
  *
- *   VERIFIED      the PT is responsible for `verifiedAmount` (0 < verifiedAmount <= the reserve, the PT-borne part only): that exact amount is paid
- *                 to the client out of THIS contract's HOLDBACK (ledger operation `HOLDBACK_FAULT_COMP:<contractRef>:<approvalRef>`), the rest of the
- *                 reserve goes back to the PT's AVAILABLE. For an OPEN_OBLIGATION reserve the obligation is reduced by the same amount in the same
- *                 transaction (never paid twice: once from pending / outside, once from the hold).
- *   NOT_VERIFIED  the PT is not responsible: the whole reserve goes back to the PT.
+ *   VERIFIED      PT chịu trách nhiệm `verifiedAmount` (0 < verifiedAmount <= khoản dự trữ, chỉ phần PT gánh): đúng số đó được trả cho client từ HOLDBACK của CHÍNH hợp đồng này
+ *                 (thao tác sổ cái `HOLDBACK_FAULT_COMP:<contractRef>:<approvalRef>`), phần còn lại của khoản dự trữ về AVAILABLE của PT. Với dự trữ OPEN_OBLIGATION, nghĩa vụ
+ *                 được giảm cùng số đó trong cùng transaction (không bao giờ trả hai lần: một lần từ pending / bên ngoài, một lần từ tiền giữ).
+ *   NOT_VERIFIED  PT không chịu trách nhiệm: toàn bộ khoản dự trữ về PT.
  *
- * Guards: dry-run by default (the CLI); compare-and-set on the reserve and the transaction the operator was shown; four-eyes (the person who
- * decides and the person who approves differ); idempotent per approval reference (a retry replays, a different reference on a decided review
- * is refused); the money only ever moves inside ONE contract (the review's own payment transaction): no other contract's hold, no AVAILABLE,
- * no platform money, no PartnerReceivable; a shortfall (the hold holds less than the verified amount) is recorded as an OPEN obligation
- * (D48) and never fronted. Every decision appends an event (append-only table).
+ * Các chốt: mặc định chạy thử (CLI); compare-and-set trên khoản dự trữ và giao dịch mà người vận hành đã xem; bốn mắt (người quyết và người duyệt khác nhau); idempotent theo mã tham chiếu
+ * duyệt (retry phát lại, mã khác trên review đã quyết bị từ chối); tiền chỉ di chuyển trong MỘT hợp đồng (giao dịch thanh toán của chính review): không đụng tiền giữ của hợp đồng khác,
+ * không AVAILABLE, không tiền nền tảng, không PartnerReceivable; phần thiếu (tiền giữ ít hơn số đã xác minh) được ghi thành nghĩa vụ OPEN và không bao giờ bị ứng trước. Mỗi quyết định
+ * thêm một sự kiện (bảng chỉ-thêm).
  */
 import { Prisma } from '../generated/prisma';
 import { prisma } from '../repositories/prisma';
@@ -28,10 +25,10 @@ import { getUserInternal } from '../clients/auth-service.client';
 import { postServiceJson } from '../clients/service-lambda.client';
 
 /**
- * E6 / F3 (Ngài, 05/11/2026) - what a holdback decision must verify OUTSIDE this database:
- *   verifyAdmin     the decider and the approver are REAL, active ADMIN accounts (auth-service), identified by user id - not free names;
- *   assertNoOpenCase the contract of the review has no UNFINISHED dispute Case (user-service, read-only): a reserve is not decided behind an open Case.
- * Both fail CLOSED: an unreachable service refuses the decision. A mutable object so a test can stub the two network calls; production code never reassigns it.
+ * Những gì quyết định holdback phải xác minh NGOÀI database này:
+ *   verifyAdmin     người quyết và người duyệt là tài khoản ADMIN THẬT, đang hoạt động (auth-service), nhận diện theo user id chứ không phải tên tự do;
+ *   assertNoOpenCase hợp đồng của review không có Case tranh chấp CHƯA XONG (user-service, chỉ đọc): khoản dự trữ không được quyết sau lưng một Case đang mở.
+ * Cả hai đều fail CLOSED: service không liên lạc được thì từ chối quyết định. Là đối tượng mutable để test thay được hai lời gọi mạng; code production không bao giờ gán lại nó.
  */
 export const holdbackGuards = {
   async verifyAdmin(userId: string, who: string): Promise<void> {
@@ -67,18 +64,18 @@ export type HoldbackDecision = 'VERIFIED' | 'NOT_VERIFIED';
 
 export interface HoldbackReviewDecisionInput {
   reviewId: string;
-  /** CAS: the reserve the operator was shown. */
+  /** CAS: khoản dự trữ mà người vận hành đã xem. */
   expectedReserve: string;
-  /** CAS: the payment transaction the operator was shown. */
+  /** CAS: giao dịch thanh toán mà người vận hành đã xem. */
   expectedTransactionId: string;
   decision: HoldbackDecision;
-  /** VERIFIED only: what the PT is responsible for (the PT-borne part), 0 < n <= reserve. */
+  /** Chỉ VERIFIED: số mà PT chịu trách nhiệm (phần PT gánh), 0 < n <= khoản dự trữ. */
   verifiedAmount?: string;
-  /** Why (at least 10 characters): what was checked and found. */
+  /** Lý do (ít nhất 10 ký tự): đã kiểm tra gì và thấy gì. */
   note: string;
-  /** Who decides. */
+  /** Ai quyết. */
   actor: string;
-  /** A DIFFERENT person who approves (four-eyes). */
+  /** Một người KHÁC duyệt (bốn mắt). */
   approvedBy: string;
   approvalRef: string;
   dryRun: boolean;
@@ -90,11 +87,11 @@ export interface HoldbackReviewDecisionResult {
   reviewId: string;
   status: string;
   reserve: string;
-  /** Paid to the client out of the hold. */
+  /** Số trả cho client từ tiền giữ. */
   paidToClient: string;
-  /** Returned to the PT's AVAILABLE. */
+  /** Số trả lại AVAILABLE của PT. */
   releasedToPt: string;
-  /** VERIFIED but the hold held less than the amount: the unpaid remainder (an OPEN obligation, never fronted). */
+  /** VERIFIED nhưng tiền giữ ít hơn số tiền: phần còn chưa trả (nghĩa vụ OPEN, không bao giờ bị ứng trước). */
   shortfall: string;
   obligationId?: string;
 }
@@ -121,7 +118,7 @@ export async function decideHoldbackReview(input: HoldbackReviewDecisionInput): 
   if (actor.toLowerCase() === approvedBy.toLowerCase()) {
     throw new AdjustmentError('FOUR_EYES', 'The person who decides and the person who approves must be different.');
   }
-  // E6 / F3: two distinct ADMIN user ids verified with auth-service (fail-closed), before anything else is read or written
+  // Hai user id ADMIN khác nhau được xác minh với auth-service (fail-closed), trước khi đọc hay ghi bất cứ gì khác
   await holdbackGuards.verifyAdmin(actor, 'decider');
   await holdbackGuards.verifyAdmin(approvedBy, 'approver');
   if (input.decision !== 'VERIFIED' && input.decision !== 'NOT_VERIFIED') throw new AdjustmentError('INVALID_INPUT', 'decision must be VERIFIED or NOT_VERIFIED.');
@@ -158,7 +155,7 @@ export async function decideHoldbackReview(input: HoldbackReviewDecisionInput): 
     return { outcome: 'DRY_RUN', key, reviewId: review.id, status: input.decision === 'VERIFIED' ? (verified.equals(reserve) ? 'SETTLED_VERIFIED' : 'SETTLED_PARTIAL') : 'NOT_VERIFIED', reserve: money(reserve), paidToClient: money(plannedPaid), releasedToPt: money(plannedRelease), shortfall: '0.00' };
   }
 
-  // The PT wallet is the one that holds this contract's HOLDBACK (the ledger is the authority); the client is the payer of the payment.
+  // Ví PT là ví giữ HOLDBACK của hợp đồng này (sổ cái là căn cứ); client là người trả của khoản thanh toán.
   const meta = (review.transaction.metadata ?? {}) as { parties?: { ptUserId?: string; clientUserId?: string } };
   const txn = await prisma.paymentTransaction.findUniqueOrThrow({ where: { id: review.transactionId }, select: { payerId: true, ptId: true } });
   const holdRow = await prisma.walletLedgerEntry.findFirst({ where: { transactionId: review.transactionId, bucket: 'HOLDBACK' }, select: { walletId: true } });
@@ -176,7 +173,7 @@ export async function decideHoldbackReview(input: HoldbackReviewDecisionInput): 
   try {
     return await walletService.withWallets([ptWallet.id, clientWallet.id], review.transactionId, (ops) =>
       withIdempotentLedgerOp(ops, key, opMeta, async () => {
-        // Under the wallet locks: re-read the review. A concurrent decision / the sweep that already closed it leaves nothing to do.
+        // Dưới các khoá ví: đọc lại review. Một quyết định đồng thời / sweep đã đóng nó thì không còn gì để làm.
         const cur = await ops.tx.ptHoldbackReview.findUniqueOrThrow({ where: { id: review.id } });
         if (cur.status !== 'OPEN') throw new AdjustmentError('ALREADY_DECIDED', `This review is already ${cur.status}; nothing to decide.`);
         const held = await ptHeld(ops, ptWallet.id, review.transactionId);
@@ -187,7 +184,7 @@ export async function decideHoldbackReview(input: HoldbackReviewDecisionInput): 
         if (verified.greaterThan(0)) {
           paid = Prisma.Decimal.min(verified, held);
           if (cur.kind === 'OPEN_OBLIGATION' && cur.relatedRef) {
-            // The obligation is reduced by exactly what is paid from the hold, in this same transaction: no double counting.
+            // Nghĩa vụ được giảm đúng bằng số trả từ tiền giữ, trong cùng transaction: không đếm đôi.
             const ob = await ops.tx.contractUnpaidObligation.findUnique({ where: { id: cur.relatedRef } });
             if (!ob || !(OBLIGATION_STILL_OWED as readonly string[]).includes(ob.status)) throw new AdjustmentError('OBLIGATION_NOT_OWED', 'The related obligation is no longer owed.');
             if (ob.status !== 'OPEN' && ob.status !== 'UNDER_REVIEW') throw new AdjustmentError('PAYMENT_IN_FLIGHT', 'A manual payment of the related obligation is in flight; it must be verified or cancelled first (never paid twice).');
@@ -214,7 +211,7 @@ export async function decideHoldbackReview(input: HoldbackReviewDecisionInput): 
             obligationId = await recordObligation(ops, { key: `${key}#SHORT`, transactionId: review.transactionId, contractRef, kind: 'REFUND_SHORT', party: 'CLIENT', owed: verified, paid, reason: `holdback review ${cur.id}: the contract's hold held less than the verified amount` });
           }
         }
-        // The rest of the reserve goes back to the PT (never more than is still held).
+        // Phần còn lại của khoản dự trữ về PT (không bao giờ nhiều hơn số còn đang giữ).
         const heldNow = await ptHeld(ops, ptWallet.id, review.transactionId);
         const released = await releaseHeldToAvailable(ops, ptWallet.id, review.transactionId, `${contractRef} holdback review`, Prisma.Decimal.min(reserve.minus(verified), heldNow));
         const status = input.decision === 'NOT_VERIFIED' ? 'NOT_VERIFIED' : paid.equals(reserve) ? 'SETTLED_VERIFIED' : 'SETTLED_PARTIAL';
@@ -241,7 +238,7 @@ export async function decideHoldbackReview(input: HoldbackReviewDecisionInput): 
   }
 }
 
-/** Reviews to show an admin: still OPEN, oldest deadline first; `overdue` when the deadline has passed. */
+/** Các review hiển thị cho admin: còn OPEN, hạn gần nhất trước; `overdue` khi đã quá hạn. */
 export async function listOpenHoldbackReviews(limit = 100): Promise<Array<{ id: string; transactionId: string; kind: string; reserve: string; reason: string; relatedRef: string | null; reviewBy: string; overdue: boolean; handler: string | null }>> {
   const rows = await prisma.ptHoldbackReview.findMany({ where: { status: 'OPEN' }, orderBy: [{ reviewBy: 'asc' }, { id: 'asc' }], take: limit });
   const now = Date.now();

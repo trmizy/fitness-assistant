@@ -12,6 +12,7 @@ function readJobId(payload: JobPayload): string | null {
     : null;
 }
 
+// Đăng ký/huỷ đăng ký nhận cập nhật của một job AI (vào/rời room theo jobId). Không kiểm tra quyền sở hữu job ở đây.
 export function registerAiHandlers(_io: Server, socket: Socket) {
   socket.on(CLIENT_EVENTS.aiPlanSubscribe, async (payload: JobPayload) => {
     const jobId = readJobId(payload);

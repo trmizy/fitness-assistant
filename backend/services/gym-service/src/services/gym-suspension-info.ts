@@ -1,17 +1,17 @@
 import { prisma } from '../repositories/prisma';
 
 /**
- * N15C-08 — what the branch's OWNER / MANAGER sees about an admin suspension: the reason the admin typed and when. The reason
- * lives only on the PartnerAuditLog row written by gymAdminLifecycleService (action GYM_ADMIN_STATUS_CHANGED, metadata.lifecycleAction
- * SUSPEND); the gyms table has no such column, so it is read here (no schema change). A suspension made before that audit row
- * existed has no row -> reason null (the UI then shows the status without a reason).
+ * N15C-08 — điều CHỦ / QUẢN LÝ của chi nhánh thấy về một lần admin khóa: lý do admin đã gõ và thời điểm. Lý do chỉ nằm
+ * trên dòng PartnerAuditLog do gymAdminLifecycleService ghi (action GYM_ADMIN_STATUS_CHANGED, metadata.lifecycleAction
+ * SUSPEND); bảng gyms không có cột như vậy nên đọc ở đây (không đổi schema). Lần khóa trước khi có dòng audit đó thì
+ * không có dòng -> lý do null (UI hiện trạng thái không kèm lý do).
  */
 export interface AdminSuspensionInfo {
   reason: string | null;
   at: string;
 }
 
-/** gymId -> latest SUSPEND of that branch. Pass only branches whose status is SUSPENDED (a later LIFT_SUSPENSION makes the old row irrelevant). */
+/** gymId -> lần SUSPEND mới nhất của chi nhánh đó. Chỉ truyền các chi nhánh đang SUSPENDED (một LIFT_SUSPENSION sau đó làm dòng cũ không còn liên quan). */
 export async function adminSuspensionInfoFor(gymIds: string[]): Promise<Map<string, AdminSuspensionInfo>> {
   const out = new Map<string, AdminSuspensionInfo>();
   if (gymIds.length === 0) return out;

@@ -1,56 +1,41 @@
 import { publicWebOrigin } from "./publicWebOrigin";
 
-// Any http(s)://localhost:<port> or 127.0.0.1:<port> is allowed outright —
-// covers Vite (5173), the gateway itself (3000), and Expo's web
-// dev server (8081 by default, but the port can change across SDK versions/
-// config) without needing to hardcode every port. Native app requests
-// (Expo Go, iOS/Android) send no Origin header at all — `cors`/`socket.io`
-// both call this with `origin === undefined` in that case, which must be
-// allowed too (mobile-app-friendly, not a bug to "fix").
+// Mọi http(s)://localhost:<port> hoặc 127.0.0.1:<port> đều được cho qua: gồm Vite (5173), chính gateway
+// (3000) và web dev server của Expo (mặc định 8081 nhưng có thể đổi theo SDK/cấu hình), khỏi hardcode từng
+// cổng. Request từ app native (Expo Go, iOS/Android) không gửi Origin; `cors`/`socket.io` gọi hàm này với
+// `origin === undefined`, trường hợp đó cũng phải được cho qua (chủ đích cho mobile, không phải lỗi).
 const LOCALHOST_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
-// Bare "localhost" with NO port. A real browser always has a port in dev (localhost:5173), so this
-// only matches the fixed `Origin: http://localhost` that the Expo app sets by hand on checkout
-// requests (frontend/mobile/src/services/api.ts MOBILE_CHECKOUT) — and the same shape on legacy
-// capacitor:// / ionic:// webview origins, which an old CORS_ORIGIN entry could still let through.
+// "localhost" trần, KHÔNG có cổng. Trình duyệt thật ở dev luôn có cổng (localhost:5173), nên mẫu này chỉ
+// khớp `Origin: http://localhost` cố định mà app Expo tự đặt ở các request checkout
+// (frontend/mobile/src/services/api.ts MOBILE_CHECKOUT), và cùng dạng với origin webview cũ
+// capacitor:// / ionic:// mà một mục CORS_ORIGIN cũ vẫn có thể cho lọt.
 const PORTLESS_LOCALHOST_ORIGIN_RE = /^(https?|capacitor|ionic):\/\/localhost\/?$/i;
 
-// A phone/tablet on the same WiFi, or a desktop browser opened via the LAN IP instead of
-// "localhost", reaches this stack at http://<private-ip>:5173 — and that IP is a DHCP
-// lease that changes on its own schedule, not on the developer's. Hardcoding one snapshot
-// of it into CORS_ORIGIN (what this used to require) breaks the moment the lease renews,
-// exactly the same recurring failure already fixed for VNPAY_RETURN_URL/FRONTEND_URL
-// (see payment-service's return-URL fix) — confirmed reproducing here too: a real login
-// from http://192.168.1.2:5173 got a 500 "Not allowed by CORS" from this gateway while
-// CORS_ORIGIN still held yesterday's LAN IP, with no code change needed to fix it except
-// this. Matching on the RFC1918 private ranges (same trust boundary as localhost: only
-// something already inside this network could ever present one of these as its real page
-// origin) removes the need to keep that value in sync by hand at all.
+// Điện thoại/máy tính bảng cùng WiFi, hoặc trình duyệt desktop mở bằng IP LAN thay vì "localhost", vào
+// stack ở http://<ip-private>:5173, mà IP đó là DHCP tự đổi khi hết hạn. Ghi cứng một IP vào CORS_ORIGIN
+// (cách cũ) sẽ hỏng ngay khi IP đổi, cùng kiểu lỗi đã sửa ở VNPAY_RETURN_URL/FRONTEND_URL. Đã gặp thật:
+// đăng nhập từ http://192.168.1.2:5173 bị 500 "Not allowed by CORS" khi CORS_ORIGIN còn IP của hôm trước.
+// Khớp theo dải IP private RFC1918 (cùng ranh giới tin cậy với localhost: chỉ máy trong mạng nội bộ mới
+// có origin kiểu này) nên không phải đồng bộ giá trị đó bằng tay nữa.
 const PRIVATE_LAN_ORIGIN_RE =
   /^https?:\/\/(192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d+)?$/;
 
-// VS Code Dev Tunnels / port forwarding serves the frontend at
-// https://<tunnel-id>-<port>.<region>.devtunnels.ms — the tunnel id and
-// region change per session/user, so match the stable Microsoft-owned
-// domain suffix rather than any one hostname.
+// VS Code Dev Tunnels / port forwarding phục vụ frontend ở
+// https://<tunnel-id>-<port>.<region>.devtunnels.ms; tunnel id và region đổi theo phiên/người dùng nên
+// khớp theo đuôi domain cố định của Microsoft thay vì từng hostname.
 //
-// NOTE this middleware still runs (and can still reject) even when the frontend proxies
-// same-origin through Vite (frontend/web/vite.config.ts): the browser itself doesn't
-// enforce CORS for that case (it never sees a cross-origin request), but the browser
-// still SENDS its real Origin header on the request, Vite's proxy forwards it unchanged
-// (`changeOrigin` there only rewrites the outgoing Host header, not Origin), and THIS
-// gateway validates whatever Origin arrives regardless of how the request reached it.
-// Confirmed directly: a same-origin, Vite-proxied login from http://192.168.1.2:5173
-// still got a 500 "Not allowed by CORS" from here, because the Origin header on that
-// proxied request was still "http://192.168.1.2:5173" and nothing above matched it yet
-// (before PRIVATE_LAN_ORIGIN_RE existed). So every one of these patterns is live for the
-// primary dev setup too, not just for someone bypassing the proxy with an absolute
-// VITE_API_URL — that case just makes it additionally visible as a real browser-side
-// CORS block on top of this gateway's own rejection.
-// Real hostnames have 2+ dot-separated labels before the domain itself,
-// e.g. "abc123-5173.asse.devtunnels.ms" (tunnel id + region) — allow any
-// number of labels, not just one.
+// Lưu ý: kiểm tra này vẫn chạy (và vẫn có thể từ chối) kể cả khi frontend proxy cùng origin qua Vite
+// (frontend/web/vite.config.ts). Khi đó trình duyệt không áp CORS (không thấy request khác origin), nhưng
+// vẫn gửi header Origin thật, proxy Vite chuyển tiếp nguyên vẹn (`changeOrigin` chỉ đổi Host, không đổi
+// Origin), và gateway kiểm tra Origin nào đến, bất kể request tới bằng đường nào. Đã gặp thật: đăng nhập
+// qua proxy Vite từ http://192.168.1.2:5173 vẫn bị 500 "Not allowed by CORS" (lúc đó chưa có
+// PRIVATE_LAN_ORIGIN_RE). Nên các mẫu ở đây áp dụng cả cho cách chạy dev chính, không chỉ khi bỏ qua proxy
+// bằng VITE_API_URL tuyệt đối.
+// Hostname thật có từ 2 nhãn trở lên trước domain, vd "abc123-5173.asse.devtunnels.ms"
+// (tunnel id + region); cho phép số nhãn bất kỳ, không chỉ một.
 const DEV_TUNNEL_ORIGIN_RE = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.devtunnels\.ms$/i;
 
+// Danh sách origin cấu hình tay trong CORS_ORIGIN (ngăn cách bằng dấu phẩy)
 function envOrigins(): string[] {
   return (process.env.CORS_ORIGIN || "")
     .split(",")
@@ -58,6 +43,7 @@ function envOrigins(): string[] {
     .filter(Boolean);
 }
 
+// Chính sách CORS chung cho cả Express và Socket.IO. Không có Origin (app native, curl, gọi giữa các service) thì cho qua.
 export function isAllowedOrigin(origin: string | undefined): boolean {
   if (!origin) return true; // native mobile clients, curl, server-to-server
   // Tunnel web công khai hiện tại (utils/publicWebOrigin.ts) — khớp CHÍNH XÁC, không mở cả *.trycloudflare.com.
@@ -79,17 +65,16 @@ export function emailLinkOrigin(origin: string | undefined, host?: string): stri
 }
 
 /**
- * The web origin that emailed links (password reset, partner invites) may point at — or null.
+ * Web origin mà link trong email (đặt lại mật khẩu, lời mời đối tác) được phép trỏ tới, hoặc null.
  *
- * Only a PRESENT Origin that passes the same trust policy as CORS qualifies. `isAllowedOrigin`
- * deliberately lets a missing Origin through (native apps, curl); that must not qualify here,
- * because there is no web page to send anyone back to — callers fall back to FRONTEND_URL.
+ * Chỉ Origin CÓ MẶT và qua cùng chính sách tin cậy với CORS mới được tính. `isAllowedOrigin` cố ý cho
+ * qua Origin thiếu (app native, curl); ở đây không được, vì không có trang web nào để đưa người dùng
+ * quay lại; nơi gọi sẽ dùng FRONTEND_URL.
  *
- * Why this and not x-public-base-url: that header's host comes from X-Forwarded-Host, which any
- * caller can set, so a link built from it can be steered to an attacker's domain (password-reset
- * poisoning). An Origin can be forged too, but it only passes here if it is an origin this stack
- * already trusts — the worst a forger achieves is a link to a legitimate host. It still follows the
- * machine's current LAN address or tunnel, which a static FRONTEND_URL cannot.
+ * Vì sao không dùng x-public-base-url: host của header đó lấy từ X-Forwarded-Host mà ai cũng đặt được,
+ * nên link dựng từ nó có thể bị lái về domain kẻ tấn công (password-reset poisoning). Origin cũng giả
+ * được, nhưng chỉ qua đây nếu là origin stack đã tin sẵn, nên kẻ giả nhiều nhất chỉ tạo được link về
+ * một host hợp lệ. Cách này vẫn theo kịp IP LAN hoặc tunnel hiện tại, thứ FRONTEND_URL cố định không làm được.
  */
 export function trustedWebOrigin(origin: string | undefined): string | null {
   if (!origin || origin === "null") return null;

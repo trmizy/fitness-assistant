@@ -14,7 +14,7 @@ function err(message: string, status: number, code?: string) {
   return Object.assign(new Error(message), { status, ...(code ? { code } : {}) });
 }
 
-/** F7 (Dispute V2.1 contract): enum values are checked here and answer 400, never a Prisma 500. */
+/** F7 (hợp đồng Dispute V2.1): giá trị enum được kiểm ở đây và trả 400, không bao giờ là 500 từ Prisma. */
 function assertOneOf<T extends string>(value: unknown, allowed: readonly T[], what: string): T {
   if (typeof value !== 'string' || !(allowed as readonly string[]).includes(value)) {
     throw err(`${what} không hợp lệ (chấp nhận: ${allowed.join(', ')})`, 400, 'INVALID_INPUT');
@@ -22,8 +22,10 @@ function assertOneOf<T extends string>(value: unknown, allowed: readonly T[], wh
   return value as T;
 }
 
-/** GYM_MANAGEMENT master spec, Phase 5 — "chỉ hội viên có gói còn hiệu lực hoặc vừa hết
- * hạn trong 30 ngày" (confirmed with the user). */
+/**
+ * GYM_MANAGEMENT master spec, Phase 5 — "chỉ hội viên có gói còn hiệu lực hoặc vừa hết hạn trong 30 ngày" (đã xác nhận
+ * với người dùng).
+ */
 const ELIGIBILITY_WINDOW_DAYS = 30;
 const MAX_PHOTOS = 5;
 
@@ -34,8 +36,8 @@ async function resolvePartnerId(ownerId: string): Promise<string | null> {
 
 export const complaintService = {
   /**
-   * The client's own "Báo cáo vấn đề" submission — always source MEMBER_REPORT, always
-   * carries a reporterUserId (see schema.prisma's doc comment: "no anonymous complaints").
+   * Lần gửi "Báo cáo vấn đề" của chính client — luôn có source MEMBER_REPORT, luôn mang reporterUserId (xem doc của
+   * schema.prisma: "không có khiếu nại ẩn danh").
    */
   async submitAsMember(
     gymId: string,
@@ -74,11 +76,10 @@ export const complaintService = {
   },
 
   /**
-   * Admin's own manual entry — for anything they learned through another channel (phone
-   * call, email, a partner disclosing it themselves). `source` is the admin's own
-   * categorization of how they learned of it; never 'MEMBER_REPORT' here in practice (that
-   * value is reserved for the client's own endpoint) but not technically blocked, since an
-   * admin transcribing a member's phone call IS a member report by origin.
+   * Mục nhập thủ công của chính admin — cho mọi thứ họ biết qua kênh khác (điện thoại, email, partner tự khai).
+   * `source` là cách admin tự phân loại họ biết bằng cách nào; thực tế không bao giờ là 'MEMBER_REPORT' ở đây (giá trị
+   * đó dành cho endpoint của chính client) nhưng không bị chặn về mặt kỹ thuật, vì admin chép lại cuộc gọi của một hội
+   * viên VỐN LÀ báo cáo của hội viên theo nguồn gốc.
    */
   async createByAdmin(
     adminId: string,
@@ -124,8 +125,9 @@ export const complaintService = {
   },
 
   /**
-   * R-18: the H1 queue with OPTIONAL paging. No limit / offset = the old behaviour (everything, same array). `limit` 1..200 and `offset` >= 0 are validated
-   * (400 INVALID_INPUT). The array stays in `data`; the total comes beside it, so an old client that ignores `meta` keeps working.
+   * R-18: hàng đợi H1 với phân trang TÙY CHỌN. Không có limit / offset = hành vi cũ (tất cả, cùng một mảng). `limit`
+   * 1..200 và `offset` >= 0 được kiểm (400 INVALID_INPUT). Mảng vẫn nằm trong `data`; tổng số đi kèm bên cạnh, nên
+   * client cũ bỏ qua `meta` vẫn chạy.
    */
   async queuePaged(status: ComplaintStatus | undefined, rawLimit: unknown, rawOffset: unknown) {
     if (status !== undefined) assertOneOf(status, COMPLAINT_STATUSES, 'Trạng thái');
@@ -156,17 +158,17 @@ export const complaintService = {
   },
 
   /**
-   * The only status-changing action after creation, besides assignment. RESOLVED requires
-   * an `adminResponse` — "khách... xem phản hồi của admin" only works if there's always one
-   * to show once resolved. Notifies the reporter (if any) on RESOLVED — best-effort, never
-   * blocks the resolution itself if the notification call fails (see userClient.notifyUser).
+   * Hành động đổi trạng thái duy nhất sau khi tạo, ngoài việc gán. RESOLVED cần một `adminResponse` — "khách... xem
+   * phản hồi của admin" chỉ chạy nếu luôn có một cái để hiện khi đã giải quyết. Thông báo cho người báo cáo (nếu có)
+   * khi RESOLVED — cố gắng hết sức, không bao giờ chặn chính việc giải quyết nếu lời gọi thông báo lỗi (xem
+   * userClient.notifyUser).
    */
   async updateStatus(id: string, actorAdminId: string, data: { status: ComplaintStatus; adminResponse?: string }) {
     assertOneOf(data.status, COMPLAINT_STATUSES, 'Trạng thái');
     const complaint = await this.getById(id);
     if (complaint.status === 'RESOLVED') throw err('Khiếu nại này đã được xử lý xong', 409);
-    // Dispute V2.1 Slice 3: once a complaint has a Case, it can only be RESOLVED through the Case (four eyes + executor), never by this direct route.
-    // A case that was REJECTED at intake (not accepted) hands the complaint back to this old flow.
+    // Dispute V2.1 Slice 3: khi khiếu nại đã có Case, nó chỉ RESOLVED được qua Case (bốn mắt + bên thực thi), không bao
+    // giờ qua route trực tiếp này. Case bị REJECTED ở bước tiếp nhận (không nhận) thì trả khiếu nại về luồng cũ này.
     if (data.status === 'RESOLVED' && (await prisma.gymComplaintCase.findFirst({ where: { complaintId: id, status: { not: 'REJECTED_INTAKE' } }, select: { id: true } }))) {
       throw err('Khiếu nại này đang có hồ sơ xử lý nên chỉ được kết thúc qua hồ sơ', 409, 'CASE_REQUIRED');
     }

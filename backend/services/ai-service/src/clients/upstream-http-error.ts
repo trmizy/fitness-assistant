@@ -1,11 +1,10 @@
 import { AxiosError } from "axios";
 
 /**
- * requestService (service-lambda.client.ts) throws an AxiosError over HTTP (local), but on AWS (Lambda invoke) it
- * throws a plain Error shaped like one: `err.response.status/data` (lambda-http.client.ts throwForLambdaHttpError).
- * Checking only `instanceof AxiosError` sent every downstream 4xx on AWS to next(err) -> a generic 500 "An unexpected
- * error occurred" (2026-12-01: fitness-service's 409 on AI-plan save). Returns the same status/data as before for a
- * real AxiosError (500 when it has no response), and null for anything that is not an upstream HTTP error.
+ * requestService (service-lambda.client.ts) ném AxiosError qua HTTP (local), nhưng trên AWS (Lambda invoke) nó ném một Error thường có dạng giống thế:
+ * `err.response.status/data` (throwForLambdaHttpError của lambda-http.client.ts). Chỉ kiểm `instanceof AxiosError` từng làm mọi 4xx từ service hạ nguồn trên AWS rơi vào
+ * next(err) -> lỗi 500 chung "An unexpected error occurred" (2026-12-01: 409 của fitness-service khi lưu AI plan). Với AxiosError thật trả cùng status/data như trước
+ * (500 khi không có response), và null với mọi thứ không phải lỗi HTTP từ upstream.
  */
 export function upstreamHttpError(err: unknown): { status: number; data: any } | null {
   if (err instanceof AxiosError) return { status: err.response?.status || 500, data: err.response?.data };

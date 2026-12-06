@@ -58,7 +58,7 @@ export async function applyGymApprovalTx(tx: Tx, gymId: string) {
   const firstApproval = wasNeverPublic(gym.status);
   if (firstApproval) await publishStagedGymPhotosTx(tx, gymId);
 
-  // The first approval IS listing v1 (same rule as a PT's approved application); a re-approval from SUSPENDED changes nothing.
+  // Lần duyệt đầu LÀ tin đăng v1 (cùng quy tắc với hồ sơ đã duyệt của PT); duyệt lại từ SUSPENDED không đổi gì.
   return tx.gym.update({
     where: { id: gymId },
     data: { status: 'APPROVED', ...(firstApproval && gym.listingVersion === 0 ? { listingVersion: 1, listingPublishedAt: new Date() } : {}) },

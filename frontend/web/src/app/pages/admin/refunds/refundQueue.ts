@@ -6,7 +6,7 @@
  * returns ONLY orders in status REFUND_REQUESTED, oldest `refundRequestedAt` first, NO pagination and NO cap — so
  * the count is exact. It returns no status filter and no history, so there are no status chips. The refundable
  * ceiling / already-refunded figures exist only per order (`refund-calculation`), so no list total of "money to
- * refund" is computed (Ngài 28/10: refund totals stay out of the overview).
+ * refund" is computed (chốt 28/10: refund totals stay out of the overview).
  *
  * Membership refunds have NO list endpoint at all (gym-service only has `POST /admin/gym-memberships/:id/refund`),
  * and no endpoint reads a membership by id — the amount is computed by the server at refund time and can never be

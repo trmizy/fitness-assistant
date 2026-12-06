@@ -1,32 +1,20 @@
 /**
- * Per-user rate limiting for ai-service's directly-Bedrock-calling,
- * end-user-reachable routes — restores the protection the old Express
- * gateway's `aiAskRateLimiter` gave for `/ai/ask` and `/ai/ask/stream`, now
- * that traffic can reach this service's Lambda directly (API Gateway → AI
- * Lambda → Bedrock), with no gateway process in between to hold that state.
+ * Rate limit theo từng người dùng cho các route của ai-service gọi thẳng Bedrock mà người dùng cuối
+ * truy cập được. Khôi phục lớp bảo vệ mà `aiAskRateLimiter` của Express gateway cũ từng làm cho `/ai/ask`
+ * và `/ai/ask/stream`, vì nay traffic có thể vào thẳng Lambda này (API Gateway → AI Lambda → Bedrock),
+ * không còn tiến trình gateway giữ trạng thái đếm.
  *
- * MUST be mounted after `requireAuth` on every route it protects.
- * `req.context.userId` is only trustworthy once requireAuth has run — it is
- * either the subject of a Bearer JWT this service verified itself against
- * auth-service, or an `x-user-id` claim accepted only because the caller
- * separately proved knowledge of INTERNAL_SERVICE_SECRET (see
- * auth.middleware.ts's own doc comment on that trust model). This file never
- * reads `x-user-id` / `x-user-role` itself — only `req.context`, already
- * resolved by requireAuth — so a request that fails auth never reaches here,
- * and a browser cannot obtain a second quota by sending a different
- * `x-user-id` header: with no valid Bearer token and no internal token, that
- * request is already rejected 401 upstream; with a valid Bearer token, the
- * key is the verified subject regardless of what any header claims.
+ * PHẢI mount SAU `requireAuth` trên mọi route dùng nó. `req.context.userId` chỉ đáng tin sau requireAuth:
+ * hoặc là subject của Bearer JWT mà service đã tự xác minh với auth-service, hoặc là `x-user-id` chỉ được
+ * nhận vì caller chứng minh INTERNAL_SERVICE_SECRET (xem doc trong auth.middleware.ts). File này không
+ * đọc `x-user-id` / `x-user-role`, chỉ đọc `req.context`; vì vậy request không qua được auth sẽ không
+ * tới đây và trình duyệt không thể xin thêm quota bằng cách đổi header `x-user-id`.
  *
- * Fail-closed on infrastructure error (§7 of the rate-limit spec this
- * implements): every route this middleware protects calls a billed Bedrock
- * model if the request is allowed through. If RATE_LIMIT_PROVIDER=dynamodb
- * is configured but the limiter cannot be evaluated (DynamoDB unreachable,
- * permission error, malformed response), the safe default is to refuse the
- * request with a sanitized 503 — never to silently fall back to "allow",
- * which would mean an infrastructure outage turns into unlimited Bedrock
- * spend. The `memory` and `off` providers have no such failure mode to
- * handle (see their own files).
+ * Fail closed khi hạ tầng lỗi (mục 7 của spec rate limit): mọi route dùng middleware này sẽ gọi model
+ * Bedrock tính phí nếu được cho qua. Nếu RATE_LIMIT_PROVIDER=dynamodb mà limiter không đánh giá được
+ * (DynamoDB không tới được, lỗi quyền, response sai dạng) thì từ chối request bằng 503 đã làm sạch,
+ * không bao giờ mặc định cho qua, vì như vậy sự cố hạ tầng sẽ thành chi phí Bedrock không giới hạn.
+ * Provider `memory` và `off` không có kiểu lỗi này (xem file của từng provider).
  */
 import { Request, Response, NextFunction, RequestHandler } from "express";
 import { logger } from "@gym-coach/shared";
@@ -35,19 +23,21 @@ import { RateLimitInfrastructureError } from "../services/rate-limit/types";
 import { getRateLimiter, resolveRateLimitProvider } from "../services/rate-limit/provider";
 
 export interface RateLimitOptions {
-  /** Bucket name, prefixed onto the key — distinct routes/tiers never share
-   * a counter even for the same user (e.g. "ai-ask" vs "ai-expensive"). */
+  /**
+   * Tên bucket, gắn làm tiền tố của key: các route/tier khác nhau không bao giờ dùng chung bộ đếm
+   * dù cùng một người dùng (ví dụ "ai-ask" và "ai-expensive").
+   */
   name: string;
   max: number;
   windowSeconds: number;
 }
 
 /**
- * The limiter core as a throwing function, so a DOMAIN COMMAND (e.g. the queue*Generation commands)
- * can admit a billable operation with the same bucket, key (`<name>:<verifiedUserId>`), fixed-window
- * semantics and fail-closed behavior as the route middleware below. Throws RateLimitedError (429),
- * RateLimitUnavailableError (503) or ApiError 401; resolves when the operation is admitted.
- * `userId` must come from req.context / a verified identity, never a request body.
+ * Lõi limiter dạng hàm ném lỗi, để một domain command (ví dụ các lệnh queue*Generation) kiểm tra
+ * được một thao tác tốn phí với cùng bucket, cùng key (`<name>:<userId đã xác minh>`), cùng fixed-window
+ * và cùng hành vi fail-closed như middleware của route bên dưới. Ném RateLimitedError (429),
+ * RateLimitUnavailableError (503) hoặc ApiError 401; trả về bình thường nghĩa là thao tác được cho qua.
+ * `userId` phải lấy từ req.context / danh tính đã xác minh, không bao giờ từ body request.
  */
 export async function consumeRateLimit(
   options: RateLimitOptions,
@@ -57,8 +47,7 @@ export async function consumeRateLimit(
   if (provider === "off") return;
 
   if (!userId) {
-    // Refusing outright (rather than silently allowing) keeps a future routing mistake from ever
-    // granting an unmetered, unlimited quota.
+    // Từ chối hẳn (thay vì lặng lẽ cho qua) để một lỗi routing sau này không vô tình cấp quota không đo đếm.
     throw new ApiError("UNAUTHORIZED", "Rate limiting requires an authenticated identity", 401);
   }
 
@@ -81,14 +70,15 @@ export async function consumeRateLimit(
         { err: err.message, name: options.name, userId },
         "[rate-limit] limiter unavailable — failing closed for a Bedrock-calling route",
       );
-      // Deliberately RateLimitUnavailableError, not the underlying err — its message never reaches
-      // the client (no DynamoDB table name, region, or AWS error text in the response body).
+      // Cố ý ném RateLimitUnavailableError thay vì lỗi gốc: message gốc không bao giờ tới client (không lộ tên
+      // bảng DynamoDB, region hay text lỗi AWS trong body).
       throw new RateLimitUnavailableError();
     }
     throw err;
   }
 }
 
+// Middleware cho route: gọi consumeRateLimit, gắn Retry-After khi bị 429, rồi chuyển lỗi cho error handler.
 export function createRateLimiter(options: RateLimitOptions): RequestHandler {
   return async function rateLimitMiddleware(
     req: Request,

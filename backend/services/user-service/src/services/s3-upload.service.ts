@@ -66,9 +66,9 @@ export const UPLOAD_STORAGE_NOT_CONFIGURED = "UPLOAD_STORAGE_NOT_CONFIGURED";
 function getUploadBucket(): string {
   const bucket = process.env[UPLOAD_BUCKET_ENV];
   if (!bucket) {
-    // B07: a deployment without an upload bucket is "service unavailable", not an internal error, and the
-    // machine code lets a client fall back (mobile falls back to the multipart route). The English
-    // "... is not configured" text is kept: the mobile fallback still matches on it.
+    // Môi trường không có bucket upload là "dịch vụ không khả dụng" (503), không phải lỗi nội bộ, và mã máy đọc được cho phép client
+    // chuyển sang cách khác (mobile chuyển sang route multipart). Giữ nguyên câu tiếng Anh "... is not configured" vì
+    // đường dự phòng của mobile vẫn khớp theo chuỗi này.
     throw {
       status: 503,
       code: UPLOAD_STORAGE_NOT_CONFIGURED,
@@ -78,6 +78,7 @@ function getUploadBucket(): string {
   return bucket;
 }
 
+// Từ chối key S3 rỗng, bắt đầu bằng "/", chứa "\" hoặc có đoạn rỗng/"."/".." (chống path traversal).
 export function assertSafeS3Key(key: string): void {
   if (
     !key ||
@@ -107,6 +108,7 @@ export function keyFromS3Ref(ref: string): string {
   return key;
 }
 
+// Key phải an toàn và nằm dưới "<prefix>/"; dùng để kiểm một key có thuộc về user (prefix chứa userId) hay không.
 export function isKeyWithinPrefix(key: string, prefix: string): boolean {
   try {
     assertSafeS3Key(key);
@@ -116,6 +118,7 @@ export function isKeyWithinPrefix(key: string, prefix: string): boolean {
   }
 }
 
+// Link PUT presigned (client upload thẳng lên S3); hết hạn sau DEFAULT_PRESIGN_EXPIRY_SECONDS (300 giây) nếu không truyền.
 export async function createPresignedPutObject(params: {
   key: string;
   contentType: string;
@@ -173,6 +176,7 @@ export async function deletePrivateObject(key: string): Promise<void> {
   );
 }
 
+// Cấp link upload ảnh đại diện: chỉ jpeg/png/webp, key nằm dưới profile-photos/<userId>/, tối đa 5 MB (maxBytes trả cho client, không được S3 ép ở link).
 export async function createProfilePhotoUploadUrl(
   userId: string,
   contentType: string,
@@ -220,13 +224,12 @@ export async function toSignedProfilePhotoUrl(
 }
 
 /**
- * Same as toSignedProfilePhotoUrl, for a photo that belongs to ANOTHER user inside a list/detail response.
- * Differences (deliberate, so one odd stored value can never break or leak through someone else's response):
- *  - an `s3://` ref that is not under `profile-photos/` (or is malformed) becomes null - never signed and never
- *    echoed back as a raw storage reference;
- *  - a signing failure (e.g. the bucket env is missing) becomes null instead of throwing and failing the whole list;
- *  - legacy `/uploads/...` paths and http(s) URLs pass through unchanged.
- * Presigning (getSignedUrl) is a local HMAC computation: no S3 round trip, so batching it is cheap.
+ * Giống toSignedProfilePhotoUrl, dùng cho ảnh của user KHÁC nằm trong response danh sách/chi tiết.
+ * Khác biệt có chủ đích (để một giá trị lưu bất thường không làm hỏng hay làm lộ dữ liệu trong response của người khác):
+ *  - ref `s3://` không nằm dưới `profile-photos/` (hoặc sai dạng) thành null: không ký và không trả nguyên ref lưu trữ thô;
+ *  - ký thất bại (vd thiếu biến env bucket) thành null thay vì ném lỗi làm hỏng cả danh sách;
+ *  - đường dẫn cũ `/uploads/...` và URL http(s) giữ nguyên.
+ * Presign (getSignedUrl) chỉ là phép tính HMAC cục bộ, không gọi S3 nên ký hàng loạt rất rẻ.
  */
 export async function toSignedOtherUserPhotoUrl(
   photoUrl: string | null | undefined,
@@ -242,6 +245,7 @@ export async function toSignedOtherUserPhotoUrl(
   }
 }
 
+// Cấp link upload giấy tờ ứng tuyển PT: chỉ jpeg/png/pdf, key nằm dưới pt-applications/<userId>/, tối đa 10 MB (maxBytes chỉ báo cho client).
 export async function createPtApplicationDocumentUploadUrl(
   userId: string,
   contentType: string,
@@ -270,6 +274,7 @@ export async function createPtApplicationDocumentUploadUrl(
   };
 }
 
+// True nếu key nằm dưới pt-applications/<userId>/ của chính user này (chặn dùng key của người khác).
 export function isOwnPtApplicationDocumentKey(
   userId: string,
   key: string,

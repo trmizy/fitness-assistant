@@ -5,13 +5,15 @@ import { resolvePartnerId } from './gym-listing.helpers';
 import { lifecycleRecipients } from './gym-lifecycle-notify';
 
 /**
- * SECURITY_BUSINESS_HANDOFF item 6 (Ngài approved): when front-desk staff request a check-in EXCEPTION
- * (assistedCheckinService.requestException) the branch's OWNER and the MANAGERS scoped to that branch get one in-app (bell) notice each,
- * so the request is decided before it expires at the end of the day. The requester is never notified about their own request.
+ * SECURITY_BUSINESS_HANDOFF mục 6 (chủ dự án duyệt): khi nhân viên quầy lễ tân xin một NGOẠI LỆ check-in
+ * (assistedCheckinService.requestException), CHỦ của chi nhánh và các QUẢN LÝ được gán chi nhánh đó mỗi người nhận một
+ * thông báo (chuông) trong app, để yêu cầu được quyết trước khi hết hạn cuối ngày. Người xin không bao giờ được báo về
+ * yêu cầu của chính mình.
  *
- * Same path as the lifecycle / listing notices (gym-service -> user-service `/internal/notifications`, entity GYM_BRANCH). Best-effort, called
- * AFTER the exception row and its audit event are written: nothing in here ever throws, so a failed notification can never fail or undo the request.
- * The text is generic on purpose (no member name / reason): the bell is a pointer to the front-desk page, where the approver sees the details.
+ * Cùng đường với thông báo vòng đời / tin đăng (gym-service -> user-service `/internal/notifications`, entity
+ * GYM_BRANCH). Cố gắng hết sức, gọi SAU khi dòng ngoại lệ và sự kiện audit đã ghi: không gì ở đây ném lỗi, nên thông
+ * báo lỗi không bao giờ làm hỏng hay hoàn tác yêu cầu. Nội dung cố ý chung chung (không tên hội viên / lý do): chuông
+ * chỉ là con trỏ tới trang quầy lễ tân, nơi người duyệt thấy chi tiết.
  */
 export const CHECKIN_EXCEPTION_REQUESTED_EVENT = 'GYM_CHECKIN_EXCEPTION_REQUESTED';
 
@@ -19,7 +21,7 @@ export function checkinExceptionNoticeText(gymName: string): string {
   return `Chi nhánh ${gymName} có một yêu cầu ngoại lệ check-in đang chờ duyệt. Hãy duyệt hoặc từ chối trong ngày — yêu cầu tự hết hạn khi hết ngày.`;
 }
 
-/** Owner + scoped managers of the branch, minus the requester (four-eyes: someone else decides). */
+/** Chủ + quản lý được gán chi nhánh, trừ người xin (bốn mắt: người khác quyết định). */
 export function exceptionApprovers(recipients: readonly string[], requesterUserId: string): string[] {
   return recipients.filter((id) => id !== requesterUserId);
 }

@@ -31,10 +31,15 @@ function writeCachedTranslation(key: string, value: string) {
   try {
     localStorage.setItem(key, value);
   } catch {
-    // Storage can be full or unavailable in private browsing; memory cache still works.
+    // Storage có thể đầy hoặc không dùng được ở chế độ riêng tư; cache trong bộ nhớ vẫn hoạt động.
   }
 }
 
+/**
+ * Dịch tự động một đoạn văn theo ngôn ngữ UI hiện tại (qua translationService). Kết quả được cache hai
+ * lớp: Map trong bộ nhớ và localStorage (khoá gồm ngôn ngữ nguồn/đích + nguyên văn), nên không gọi API
+ * lại cho cùng một đoạn. Cache này chỉ chứa bản dịch văn bản, không gắn với người dùng.
+ */
 export function useAutoTranslate(
   sourceText: string,
   sourceLang: AppLanguage = "vi",

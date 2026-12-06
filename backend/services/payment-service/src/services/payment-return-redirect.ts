@@ -5,11 +5,8 @@ const FRONTEND_URL = process.env.FRONTEND_URL ?? 'http://localhost:5173';
 export type ReturnUiStatus = 'success' | 'failed' | 'invalid' | 'pending';
 
 /**
- * Where the payer's browser goes after a gateway checkout, shared by the VNPay and ZaloPay return bridges:
- * the app's own deep link if the checkout started on mobile (platform is persisted on the transaction at
- * create time, since the original request is long gone), the web result page (on the payer's real origin,
- * `returnBaseUrl`) otherwise. `status` is display-only: both destinations re-ask the server via
- * POST /me/payments/:id/sync before showing anything.
+ * Trình duyệt người trả đi đâu sau checkout ở cổng, dùng chung cho cầu return của VNPay và ZaloPay: deep link của app nếu checkout bắt đầu từ mobile (platform được lưu trên giao dịch lúc tạo vì request gốc
+ * đã mất), còn lại là trang kết quả web (ở origin thật của người trả, `returnBaseUrl`). `status` chỉ để hiển thị: cả hai đích đều hỏi lại server qua POST /me/payments/:id/sync trước khi hiện gì.
  */
 export async function buildResultRedirect(txnId: string, uiStatus: ReturnUiStatus): Promise<string> {
   const txn = txnId ? await transactionRepository.findById(txnId).catch(() => null) : null;
@@ -23,7 +20,7 @@ export async function buildResultRedirect(txnId: string, uiStatus: ReturnUiStatu
 }
 
 export const MOBILE_DEEP_LINK_PREFIX = 'fitnessassistant://';
-/** Android applicationId of the Expo app (frontend/mobile/app.json android.package). */
+/** applicationId Android của app Expo (frontend/mobile/app.json android.package). */
 const ANDROID_PACKAGE = process.env.MOBILE_ANDROID_PACKAGE ?? 'vn.fitnessassistant.app';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -38,11 +35,9 @@ const PAGE_TEXT: Record<ReturnUiStatus, { title: string; body: string }> = {
 };
 
 /**
- * Mobile only. ZaloPay's page redirects on its own (no user gesture), and Chrome Custom Tabs refuse to hand such a
- * chain over to an external app scheme (tab left blank). So the bridge answers 200 with this tiny page: a real
- * tap on "Quay lại ứng dụng" (Android intent URL; plain deep link for iOS/other) is a user gesture and always works.
- * `txnId` must be a UUID, otherwise it is dropped (empty, pending) — nothing from the query is reflected raw.
- * `status` is display-only and comes from OUR DB; the app re-syncs before showing anything.
+ * Chỉ mobile. Trang của ZaloPay tự redirect (không có thao tác người dùng), và Chrome Custom Tabs từ chối trao một chuỗi như vậy cho scheme của app ngoài (tab để trắng). Nên cầu trả 200 với một trang nhỏ này:
+ * một lần chạm thật vào "Quay lại ứng dụng" (URL intent Android; deep link thường cho iOS/khác) là thao tác người dùng và luôn chạy được. `txnId` phải là UUID, nếu không bị bỏ (rỗng, pending): không có gì từ query
+ * được phản chiếu thô. `status` chỉ để hiển thị và đến từ DB CỦA MÌNH; app sync lại trước khi hiện gì.
  */
 export function renderMobileReturnPage(rawTxnId: string, uiStatus: ReturnUiStatus, nonce: string): string {
   const txnId = UUID_RE.test(rawTxnId) ? rawTxnId : '';
@@ -72,7 +67,7 @@ export function renderMobileReturnPage(rawTxnId: string, uiStatus: ReturnUiStatu
 </body></html>`;
 }
 
-/** Display status derived from OUR OWN stored transaction state (never from anything the gateway put in the URL). */
+/** Trạng thái hiển thị suy từ trạng thái giao dịch ĐÃ LƯU của chính mình (không bao giờ từ thứ cổng đặt trong URL). */
 export function uiStatusFromDbStatus(status: string | null | undefined): ReturnUiStatus {
   if (status === 'PAID' || status === 'REFUNDED') return 'success';
   if (status === 'FAILED' || status === 'CANCELLED') return 'failed';

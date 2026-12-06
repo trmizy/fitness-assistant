@@ -1,3 +1,5 @@
+// Service thống kê tập luyện: tổng quan, streak, heatmap cơ/hoạt động, biểu đồ tiến bộ theo bài. Chỉ đọc; "buổi hoàn thành" luôn tính theo
+// WorkoutSchedule.status === "COMPLETED" (cùng định nghĩa với adherence của training cycle), còn volume lấy từ các dòng WorkoutSet thật.
 import { workoutRepository } from "../repositories/workout.repository";
 import { nutritionRepository } from "../repositories/nutrition.repository";
 import { prisma } from "../repositories/prisma";
@@ -14,9 +16,9 @@ import { workoutService } from "./workout.service";
 
 const STREAK_LOOKBACK_DAYS = 400;
 
-/** Strict YYYY-MM-DD -> UTC-midnight Date, or null if not that exact
- * shape. Deliberately never delegates to `new Date(str)` for a date-only
- * string — see muscle-heatmap's own module doc comment on why. */
+/** Chuỗi YYYY-MM-DD nghiêm ngặt -> Date UTC-midnight, hoặc null nếu không đúng
+ * dạng đó. Cố ý không bao giờ giao cho `new Date(str)` với chuỗi chỉ-ngày — xem doc
+ * module của muscle-heatmap về lý do. */
 function parseDateOnlyUtc(value: string | undefined): Date | null {
   if (!value) return null;
   const match = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -25,12 +27,11 @@ function parseDateOnlyUtc(value: string | undefined): Date | null {
   return new Date(Date.UTC(Number(y), Number(m) - 1, Number(d)));
 }
 
-// Consecutive calendar days (per Asia/Ho_Chi_Minh), ending today or
-// yesterday, that have at least one COMPLETED WorkoutSchedule. Today itself
-// doesn't have to be completed yet for the streak to still count (a user
-// mid-day, not yet trained today, shouldn't see their real streak reset to
-// 0) — but any actual gap day breaks it. Replaces a previous hardcoded
-// "0 ngày" placeholder that was never computed from real data at all.
+// Các ngày lịch liên tiếp (theo Asia/Ho_Chi_Minh), kết thúc ở hôm nay hoặc hôm
+// qua, có ít nhất một WorkoutSchedule COMPLETED. Chính hôm nay chưa cần hoàn thành thì
+// streak vẫn được tính (người dùng giữa ngày, chưa tập hôm nay, không nên thấy streak
+// thật bị đặt về 0) — nhưng mọi ngày hổng thật đều làm đứt chuỗi. Thay cho placeholder
+// "0 ngày" hard-code trước đây vốn không bao giờ được tính từ dữ liệu thật.
 async function computeCurrentStreakDays(
   userId: string,
   now: Date,
@@ -60,10 +61,9 @@ export const statsService = {
     const startDate = new Date();
     startDate.setDate(startDate.getDate() - days);
 
-    // duration/exercise-count totals still come from raw Workout rows —
-    // these aren't part of the "completed sessions" count that had to match
-    // the cycle report's definition, and nothing else derives a conflicting
-    // number from them.
+    // các tổng thời lượng/số bài tập vẫn lấy từ các dòng Workout thô — chúng không
+    // thuộc số "buổi hoàn thành" vốn phải khớp định nghĩa của báo cáo cycle, và không có
+    // gì khác suy ra con số mâu thuẫn từ chúng.
     const workouts = await workoutRepository.findForStats(userId, startDate);
     type WorkoutStat = {
       duration?: number | null;
@@ -79,18 +79,17 @@ export const statsService = {
       0,
     );
 
-    // "Completed sessions" uses the same canonical definition as the
-    // training-cycle/adherence code (WorkoutSchedule.status === "COMPLETED"),
-    // not a raw Workout-row count — see countCompletedSchedules' doc comment.
+    // "Buổi hoàn thành" dùng cùng định nghĩa chuẩn với code training-cycle/adherence
+    // (WorkoutSchedule.status === "COMPLETED"), không phải số dòng Workout thô — xem doc
+    // của countCompletedSchedules.
     const totalWorkouts = await workoutRepository.countCompletedSchedules(
       userId,
       startDate,
       now,
     );
 
-    // weeklyWorkouts is the field the frontend's "Tuần này" tile reads; it
-    // was previously undefined (always rendered as a hardcoded 0/N) because
-    // no backend field existed for it at all.
+    // weeklyWorkouts là field mà ô "Tuần này" của frontend đọc; trước đây nó là
+    // undefined (luôn hiển thị 0/N hard-code) vì backend không có field nào cho nó.
     const { start: weekStart, end: weekEnd } = currentWeekRange(now);
     const weeklyWorkouts = await workoutRepository.countCompletedSchedules(
       userId,
@@ -144,13 +143,12 @@ export const statsService = {
   },
 
   /**
-   * Roadmap P3.1 "Muscle heatmap" (docs/features/MUSCLE_HEATMAP_IMPACT_ANALYSIS.md).
-   * `range`: "7d" | "30d" | "cycle" (the user's real ACTIVE TrainingCycle
-   * window, up to today) | "custom" (explicit from/to). Scoring/weighting
-   * logic itself lives in the pure, unit-tested muscle-heatmap.util.ts —
-   * this function only resolves the date window and does the real DB
-   * joins.
-   */
+     * Roadmap P3.1 "Muscle heatmap" (docs/features/MUSCLE_HEATMAP_IMPACT_ANALYSIS.md).
+     * `range`: "7d" | "30d" | "cycle" (cửa sổ TrainingCycle ACTIVE thật của người dùng,
+     * tới hôm nay) | "custom" (from/to tường minh). Logic chấm điểm/trọng số nằm trong
+     * muscle-heatmap.util.ts thuần, có unit test — hàm này chỉ xác định cửa sổ ngày và
+     * thực hiện các phép join DB thật.
+     */
   async getMuscleHeatmap(
     userId: string,
     params: { range: "7d" | "30d" | "cycle" | "custom"; from?: string; to?: string },
@@ -178,9 +176,9 @@ export const statsService = {
         to = today;
       }
     } else {
-      // "custom" — parsed the same timezone-safe way every other date in
-      // this codebase is (never new Date(dateOnlyString) — see this
-      // session's own real bug history on that exact parsing mistake).
+      // "custom" — parse theo cùng cách an toàn múi giờ như mọi ngày khác trong
+      // codebase (không bao giờ new Date(dateOnlyString) — xem lịch sử lỗi thật của
+      // chính phiên này về đúng lỗi parse đó).
       const parsedFrom = parseDateOnlyUtc(params.from);
       const parsedTo = parseDateOnlyUtc(params.to);
       if (!parsedFrom || !parsedTo) throw { status: 400, message: "custom range requires valid from/to (YYYY-MM-DD)" };
@@ -192,10 +190,9 @@ export const statsService = {
       return { range: params.range, from: scheduledDateLabel(from), to: scheduledDateLabel(to), noActiveCycle: true, muscles: [] };
     }
 
-    // Real completed WORKING sets (never WARMUP) in the window, grouped
-    // by exercise — the null-inclusive OR is deliberate: Prisma's `not`
-    // on a nullable column is not guaranteed obvious, so this is written
-    // explicitly rather than trusted implicitly.
+    // Các set WORKING (không bao giờ WARMUP) đã hoàn thành thật trong cửa sổ, gom theo
+    // bài tập — OR có bao gồm null là có chủ ý: `not` của Prisma trên cột nullable không
+    // hiển nhiên, nên viết tường minh thay vì tin ngầm.
     const sets = await prisma.workoutSet.findMany({
       where: {
         completed: true,
@@ -248,10 +245,10 @@ export const statsService = {
   },
 
   /**
-   * Roadmap P3.2 "Activity heatmap" (docs/features/ACTIVITY_HEATMAP_IMPACT_ANALYSIS.md).
-   * Returns every calendar day in [from, to] with its classified state
-   * (or null for a future day — see classifyDayState's own doc comment).
-   */
+     * Roadmap P3.2 "Activity heatmap" (docs/features/ACTIVITY_HEATMAP_IMPACT_ANALYSIS.md).
+     * Trả mọi ngày lịch trong [from, to] cùng trạng thái đã phân loại
+     * (hoặc null cho ngày tương lai — xem doc của classifyDayState).
+     */
   async getActivityHeatmap(userId: string, from: Date, to: Date) {
     const todayLabel = scheduledDateLabel(todayAsScheduleDate());
 
@@ -289,11 +286,10 @@ export const statsService = {
   },
 
   /**
-   * Roadmap P3.2 "Activity heatmap" — click-through day detail. Reuses
-   * workoutService.getSessionSummary UNCHANGED for real PR data (the
-   * exact same logic the end-of-session completion screen already
-   * uses) — never a second, possibly-divergent PR implementation.
-   */
+     * Roadmap P3.2 "Activity heatmap" — chi tiết ngày khi bấm vào. Dùng lại NGUYÊN
+     * workoutService.getSessionSummary cho dữ liệu PR thật (đúng logic mà màn hoàn thành
+     * cuối buổi đã dùng) — không bao giờ một cách cài PR thứ hai có thể lệch.
+     */
   async getActivityDayDetail(userId: string, dateLabel: string) {
     const parsed = parseDateOnlyUtc(dateLabel);
     if (!parsed) throw { status: 400, message: "date must be YYYY-MM-DD" };
@@ -323,21 +319,16 @@ export const statsService = {
       return { date: dateLabel, state, workout: null, volumeKg: null, durationMinutes: null, prs: [], rpeAverage: null, rirAverage: null, notes: schedule.notes ?? null };
     }
 
-    // Volume/RPE/RIR computed directly from real per-set WorkoutSet rows
-    // — NOT from getSessionSummary's own totalVolumeKg, which sums
-    // WorkoutExercise's coarse weight/reps/sets AGGREGATE fields (a
-    // single flat value per exercise, assuming every set was identical).
-    // Real finding while writing this feature's own integration test: a
-    // workout logged set-by-set (this app's actual, current logging UX
-    // — see roadmap's own P1.1 Smart Set-by-Set Prefill) never
-    // necessarily populates those coarse aggregate fields at all, so
-    // getSessionSummary's volume undercounts (in this test's case, all
-    // the way to 0) for exactly the genuinely-varying-per-set data this
-    // whole feature exists to visualize accurately. Summing real
-    // WorkoutSet rows directly is both more precise AND already this
-    // codebase's own established "set-by-set is the source of truth"
-    // convention (recomputeScheduleProgress, this session's own P2
-    // import commit path, etc.) — not a new pattern invented here.
+    // Volume/RPE/RIR tính trực tiếp từ các dòng WorkoutSet thật theo từng set — KHÔNG
+    // từ totalVolumeKg của getSessionSummary, vốn cộng các field TỔNG THỂ thô
+    // weight/reps/sets của WorkoutExercise (một giá trị phẳng cho mỗi bài, giả định mọi set
+    // giống nhau). Phát hiện thật khi viết integration test của tính năng này: một workout
+    // log theo từng set (UX log hiện tại thật của app — xem P1.1 Smart Set-by-Set Prefill
+    // của roadmap) không nhất thiết điền các field tổng đó, nên volume của getSessionSummary
+    // bị đếm thiếu (ở test này xuống tận 0) đúng với dữ liệu thay đổi theo từng set mà cả
+    // tính năng này tồn tại để trực quan hóa chính xác. Cộng thẳng các dòng WorkoutSet vừa
+    // chính xác hơn VỪA là quy ước "set-by-set là nguồn sự thật" đã có của codebase
+    // (recomputeScheduleProgress, đường commit import P2...) — không phải mẫu mới bịa ra.
     const sets = await prisma.workoutSet.findMany({
       where: { completed: true, workoutExercise: { workoutId: workout.id } },
       select: { weight: true, reps: true, rpe: true, rir: true },
@@ -348,16 +339,15 @@ export const statsService = {
     const rirValues = sets.map((s) => s.rir).filter((v): v is number => v != null);
     const average = (values: number[]) => (values.length ? Math.round((values.reduce((a, b) => a + b, 0) / values.length) * 10) / 10 : null);
 
-    // PRs are still reused UNCHANGED from getSessionSummary — that
-    // comparison (best single set vs prior best, by e1RM) is correct
-    // regardless of the aggregate-fields limitation above, since it only
-    // ever needs one best set, not a sum.
+    // PR vẫn dùng lại NGUYÊN từ getSessionSummary — phép so đó (set đơn tốt nhất so với
+    // tốt nhất trước đó, theo e1RM) đúng bất kể hạn chế của field tổng ở trên, vì nó chỉ
+    // cần một set tốt nhất, không cần một tổng.
     let prs: any[] = [];
     try {
       const summary = await workoutService.getSessionSummary(userId, workout.id);
       prs = (summary as any)?.prs ?? [];
     } catch {
-      // Never blocks the rest of the detail if the summary itself fails.
+      // Không bao giờ chặn phần còn lại của chi tiết nếu bản thân phần tóm tắt lỗi.
     }
 
     return {
@@ -374,22 +364,19 @@ export const statsService = {
   },
 
   /**
-   * Roadmap P3.3 "Exercise progress charts" (§ 23,
-   * docs/features/EXERCISE_PROGRESS_CHARTS_IMPACT_ANALYSIS.md). One data
-   * point per real session (workout) this user has logged completed sets
-   * for this exercise, ordered oldest-to-newest. Every field is computed
-   * directly from real `WorkoutSet` rows via the pure
-   * `computeSessionProgressPoint` — see that util's own doc comment for
-   * why mode-gating ("do not graph weight where not meaningful") is left
-   * to the frontend rather than done here.
-   *
-   * Visibility follows the same rule `import.service.ts`'s catalog
-   * lookup already uses for "exercises this user may reference": a
-   * public `SYSTEM` exercise, or a `USER_CUSTOM` exercise owned by this
-   * user. A `USER_CUSTOM` exercise owned by someone else 404s — same
-   * "not found" response as a genuinely nonexistent id, never leaking
-   * that a private exercise exists.
-   */
+     * Roadmap P3.3 "Exercise progress charts" (§ 23,
+     * docs/features/EXERCISE_PROGRESS_CHARTS_IMPACT_ANALYSIS.md). Một điểm dữ liệu cho mỗi
+     * buổi (workout) thật mà người dùng này đã log các set hoàn thành cho bài này, sắp từ cũ
+     * đến mới. Mọi field tính trực tiếp từ các dòng `WorkoutSet` thật qua hàm thuần
+     * `computeSessionProgressPoint` — xem doc của util đó về lý do việc chặn theo chế độ
+     * ("không vẽ tạ ở nơi không có nghĩa") để cho frontend chứ không làm ở đây.
+     *
+     * Khả năng nhìn thấy theo cùng quy tắc mà tra cứu catalog của `import.service.ts` đã dùng
+     * cho "bài tập người dùng này được tham chiếu": một bài `SYSTEM` công khai, hoặc một bài
+     * `USER_CUSTOM` do người dùng này sở hữu. Một bài `USER_CUSTOM` của người khác trả 404 —
+     * cùng phản hồi "không tìm thấy" như một id không tồn tại, không bao giờ làm lộ sự tồn
+     * tại của bài riêng tư.
+     */
   async getExerciseProgress(
     userId: string,
     exerciseId: string,
@@ -435,11 +422,10 @@ export const statsService = {
       },
     });
 
-    // A single workout can carry more than one WorkoutExercise row for the
-    // same exercise (e.g. logged again later in the same session) —
-    // grouped by workoutId so every real completed set for this exercise
-    // this session feeds one combined session point, never split into two
-    // artificial "sessions" on the same real date.
+    // Một workout có thể mang nhiều dòng WorkoutExercise cho cùng một bài (vd log lại
+    // sau trong cùng buổi) — gom theo workoutId để mọi set hoàn thành thật của bài này
+    // trong buổi đó tạo thành một điểm buổi gộp, không bao giờ bị tách thành hai "buổi"
+    // giả trên cùng một ngày thật.
     const setsByWorkoutId = new Map<string, { date: Date; sets: CompletedSetInput[] }>();
     for (const we of workoutExercises) {
       const entry = setsByWorkoutId.get(we.workoutId) ?? { date: we.workout.date, sets: [] };

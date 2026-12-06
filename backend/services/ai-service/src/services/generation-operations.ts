@@ -8,31 +8,24 @@ import { positiveIntEnv } from "../utils/env-int";
 import { leaseStorage, registerFencedRunner, StaleLeaseError, type LeaseContext } from "./generation-lease-context";
 
 /**
- * Durable idempotent coordination for paid AI generation (V-T012.2 / V-T012.2.1).
+ * Điều phối idempotent bền vững cho việc sinh AI tính phí (V-T012.2 / V-T012.2.1).
  *
- * Identity: one row per logical request (UNIQUE actor+key). `epoch` is the immutable identity of one CHARGED
- * execution of that request; reopening a FAILED row starts epoch+1 with a new target plan. Queue messages carry
- * {operationId, epoch, planId, kind, actorUserId}; the worker claim refuses any message that does not match the
- * stored canonical execution, so a delayed message from an older execution can never act on a newer one.
- * The user-visible reference is the operationId (stored as Plan.jobId at plan creation); it is NOT the transport
- * message id, so there is no job-id attachment step that can fail.
+ * Danh tính: một dòng cho mỗi request logic (UNIQUE actor+key). `epoch` là danh tính bất biến của một lần THỰC THI ĐÃ TÍNH PHÍ của request đó; mở lại một dòng FAILED bắt đầu epoch+1 với plan đích mới. Message hàng đợi mang {operationId, epoch, planId, kind, actorUserId}; việc claim của worker từ chối mọi message không khớp
+ * với lần thực thi chuẩn đã lưu, nên message trễ của lần thực thi cũ không bao giờ tác động lên lần mới. Tham chiếu hiển thị cho người dùng là operationId (lưu thành Plan.jobId lúc tạo plan); nó KHÔNG phải id message của transport, nên không có bước gắn job-id nào có thể lỗi.
  *
- * Submit ordering (every step is re-runnable from the durable row):
- *   1 createReserving  unique (actor,key) + reservation token, BEFORE any charge
- *   2 admit quota      ai-expensive; refused => the reservation (matching token) is deleted, nothing is executable
- *   3 markAdmitted     CAS on (epoch, reservation token): stores target plan id + outbox payload
- *   4 ensure plan row  create-if-absent by pre-assigned id, jobId = operationId
- *   5 publish          message carries the execution binding; recordPublish stores the transport id (any status)
- * Quota (DynamoDB/memory) and Postgres cannot commit atomically: a crash between 2 and 3 can lose one allowance
- * unit per attempted admission (fail-closed). A retry of an ADMITTED-or-later execution never charges again.
+ * Thứ tự submit (mọi bước chạy lại được từ dòng bền vững):
+ *   1 createReserving  unique (actor,key) + token đặt chỗ, TRƯỚC mọi khoản tính phí
+ *   2 admit quota      ai-expensive; bị từ chối => đặt chỗ (khớp token) bị xoá, không có gì thực thi được
+ *   3 markAdmitted     CAS trên (epoch, token đặt chỗ): lưu id plan đích + payload outbox
+ *   4 ensure plan row  tạo-nếu-chưa-có theo id cấp sẵn, jobId = operationId
+ *   5 publish          message mang ràng buộc thực thi; recordPublish lưu id transport (mọi status)
+ * Quota (DynamoDB/memory) và Postgres không commit nguyên tử cùng nhau: crash giữa 2 và 3 có thể mất một đơn vị hạn mức cho mỗi lần admit được thử (fail-closed). Thử lại một lần thực thi đã ADMITTED trở đi không bao giờ tính phí lại.
  */
 
 export type OperationKind = "WORKOUT_PLAN" | "NUTRITION_PLAN" | "PLAN_ADJUSTMENT";
 
 /**
- * A PLAN_ADJUSTMENT operation does NOT create a plan row: its target is the EXISTING WorkoutPlan (stable id) and the operation row itself is
- * the revision job. The plan stays COMPLETED and fully usable while the revision runs; success = a committed workout_plan_revisions row
- * for this operation, failure = operation FAILED with the plan untouched (same content, same version).
+ * Một operation PLAN_ADJUSTMENT KHÔNG tạo dòng plan: đích của nó là WorkoutPlan HIỆN CÓ (id ổn định) và chính dòng operation là job revision. Plan vẫn COMPLETED và dùng được đầy đủ trong lúc revision chạy; thành công = có một dòng workout_plan_revisions đã commit cho operation này, thất bại = operation FAILED với plan không đụng (cùng nội dung, cùng version).
  */
 export const REVISION_TARGET = "WORKOUT_PLAN_REVISION";
 export const isRevisionTarget = (targetType: string | null | undefined) => targetType === REVISION_TARGET;
@@ -61,7 +54,7 @@ export interface OperationRow {
   updatedAt: Date;
 }
 
-/** Binding carried by every queue message; validated against the stored canonical execution at claim time. */
+/** Ràng buộc mà mọi message hàng đợi mang; được kiểm với lần thực thi chuẩn đã lưu lúc claim. */
 export interface ExecutionBinding { operationId: string; epoch: number; planId: string; kind: string; actorUserId: string }
 
 export type ClaimResult =
@@ -76,63 +69,54 @@ export type ClaimResult =
 export interface RecoveryCutoffs { reservingBefore: Date; admittedBefore: Date; publishedBefore: Date }
 
 /**
- * Every method is ONE atomic conditional write (compare-and-set), or, for runFenced, one short transaction that
- * first takes the operation row lock under the ownership predicate. The Prisma store maps these to
- * create/updateMany/$transaction.
+ * Mỗi method là MỘT lần ghi có điều kiện nguyên tử (compare-and-set), hoặc, với runFenced, một transaction ngắn lấy khoá dòng operation dưới điều kiện sở hữu trước. Store Prisma ánh xạ chúng sang create/updateMany/$transaction.
  */
 export interface OperationStore {
   createReserving(input: { actorUserId: string; subjectUserId: string | null; kind: string; idempotencyKey: string; fingerprint: string; reservationToken: string; now: Date }): Promise<{ row: OperationRow; created: boolean }>;
   get(id: string): Promise<OperationRow | null>;
   deleteIfReserving(id: string, epoch: number, reservationToken: string): Promise<boolean>;
-  /** CAS on (RESERVING, updatedAt unchanged): installs a new reservation token. */
+  /** CAS trên (RESERVING, updatedAt không đổi): cài một token đặt chỗ mới. */
   takeOverReserving(id: string, seenUpdatedAt: Date, newToken: string, now: Date): Promise<boolean>;
-  /** FAILED -> RESERVING, epoch+1, clears target/payload/lease/attempt/publishCount. Returns the reopened row. */
+  /** FAILED -> RESERVING, epoch+1, xoá target/payload/lease/attempt/publishCount. Trả dòng đã mở lại. */
   reopenFailed(id: string, newToken: string, fingerprint: string, now: Date): Promise<OperationRow | null>;
   markAdmitted(id: string, epoch: number, reservationToken: string, data: { targetType: string; targetId: string; payload: unknown }, now: Date): Promise<boolean>;
-  /** Records the transport id (first writer wins) and moves ADMITTED->PUBLISHED; valid in any post-reservation status. Never counts. */
+  /** Ghi id transport (người ghi đầu thắng) và chuyển ADMITTED->PUBLISHED; hợp lệ ở mọi status sau đặt chỗ. Không bao giờ tính vào ngân sách. */
   recordPublish(id: string, epoch: number, messageId: string, now: Date): Promise<void>;
   /**
-   * THE durable publication budget, one contract for every state (ADMITTED initial/retry, PUBLISHED and RUNNING recovery):
-   * a compare-and-set on the publish_count the caller observed, valid only while it is below `max`, executed BEFORE the
-   * message is sent. Exactly one of several concurrent claimants wins each increment, so the bound holds under
-   * concurrency. A claimed attempt is never refunded (an ambiguous queue outcome still counts).
+   * NGÂN SÁCH publish bền vững, một hợp đồng cho mọi trạng thái (ADMITTED lần đầu/thử lại, PUBLISHED và RUNNING khôi phục): một compare-and-set trên publish_count mà người gọi đã quan sát, chỉ hợp lệ khi còn dưới `max`, thực hiện TRƯỚC khi message được gửi. Đúng một trong nhiều bên claim đồng thời thắng mỗi lần tăng, nên giới hạn đúng dưới đồng thời.
+   * Một lần thử đã claim không bao giờ được hoàn lại (kết quả hàng đợi mơ hồ vẫn tính).
    */
   claimPublish(id: string, epoch: number, expectedCount: number, max: number, now: Date): Promise<boolean>;
   claim(binding: ExecutionBinding, token: string, leaseMs: number, maxAttempts: number, now: Date): Promise<ClaimResult>;
-  /** Atomic: take the row lock under the ownership predicate (renewing the lease), then run `fn` in the same transaction. */
+  /** Nguyên tử: lấy khoá dòng dưới điều kiện sở hữu (gia hạn lease), rồi chạy `fn` trong cùng transaction. */
   runFenced<T>(ctx: LeaseContext, planId: string, leaseMs: number, now: Date, fn: (db: any) => Promise<T>): Promise<T>;
   renew(ctx: LeaseContext, leaseMs: number, now: Date): Promise<boolean>;
   finish(ctx: LeaseContext, status: "COMPLETED" | "FAILED", error: string | null, now: Date): Promise<boolean>;
   release(ctx: LeaseContext, error: string | null, now: Date): Promise<boolean>;
   /**
-   * ATOMIC terminal transition of a stranded execution (ADMITTED/PUBLISHED, or RUNNING with an expired lease), under the
-   * operation-row lock: plan COMPLETED -> operation COMPLETED; otherwise the target plan is set FAILED and the operation
-   * FAILED in the SAME transaction (both or neither). A failing plan write rolls the operation back, so it stays
-   * recoverable. Returns null when the execution is not (or no longer) eligible for this epoch.
+   * Chuyển trạng thái kết thúc NGUYÊN TỬ cho một lần thực thi bị kẹt (ADMITTED/PUBLISHED, hoặc RUNNING với lease đã hết hạn), dưới khoá dòng operation: plan COMPLETED -> operation COMPLETED; không thì plan đích được đặt FAILED và operation FAILED trong CÙNG transaction (cả hai hoặc không cái nào).
+   * Lần ghi plan lỗi làm operation rollback, nên nó vẫn khôi phục được. Trả null khi lần thực thi không (hoặc không còn) đủ điều kiện cho epoch này.
    */
   settleStranded(id: string, epoch: number, reason: string, now: Date): Promise<"COMPLETED" | "FAILED" | null>;
   /**
-   * Reconciliation of rows left inconsistent by a past partial write: operation FAILED but target plan still
-   * QUEUED/PROCESSING. Re-checks under the row lock and fails the plan. Bounded: a repaired row never matches again.
+   * Đối soát các dòng bị lần ghi một phần trong quá khứ để lại không nhất quán: operation FAILED mà plan đích vẫn QUEUED/PROCESSING. Kiểm lại dưới khoá dòng và đặt plan FAILED. Có giới hạn: dòng đã sửa không khớp lại.
    */
   repairFailedTarget(id: string, epoch: number): Promise<boolean>;
   listInconsistentTerminal(limit: number, since: Date): Promise<Array<{ id: string; epoch: number }>>;
   listRecoverable(cutoffs: RecoveryCutoffs, now: Date, limit: number): Promise<OperationRow[]>;
   /**
-   * Durable auto-save intent (R222-04). The intent is derived, not duplicated: a COMPLETED NUTRITION_PLAN operation whose
-   * job asked for autoSaveOnComplete and that has no acknowledgement yet. The acknowledgement and the attempt counter live in
-   * the operation payload (no schema change).
-   * ackAutoSave: idempotent; valid for this epoch while RUNNING (the executing worker) or COMPLETED (recovery).
+   * Ý định auto-save bền vững (R222-04). Ý định được suy ra, không nhân đôi: một operation NUTRITION_PLAN COMPLETED mà job yêu cầu autoSaveOnComplete và chưa có xác nhận. Xác nhận và bộ đếm lần thử nằm trong payload operation (không đổi schema).
+   * ackAutoSave: idempotent; hợp lệ cho epoch này khi RUNNING (worker đang thực thi) hoặc COMPLETED (khôi phục).
    */
   ackAutoSave(id: string, epoch: number, now: Date): Promise<boolean>;
-  /** Atomic bounded claim of one replay attempt: only while COMPLETED, unacknowledged and attempts < max. */
+  /** Claim nguyên tử có giới hạn cho một lần phát lại: chỉ khi COMPLETED, chưa xác nhận và số lần thử < max. */
   claimAutoSaveAttempt(id: string, epoch: number, maxAttempts: number, now: Date): Promise<boolean>;
   listPendingAutoSave(since: Date, maxAttempts: number, limit: number): Promise<OperationRow[]>;
 }
 
 const isUniqueViolation = (e: unknown) => (e as { code?: string })?.code === "P2002";
 
-/** NOT VERIFIED against a real database in this environment (no isolated Postgres). Mirrors the in-memory test store. */
+/** CHƯA kiểm chứng với database thật trong môi trường này (không có Postgres cô lập). Phản chiếu store in-memory dùng cho test. */
 export const prismaOperationStore: OperationStore = {
   async createReserving({ actorUserId, subjectUserId, kind, idempotencyKey, fingerprint, reservationToken, now }) {
     try {
@@ -207,10 +191,7 @@ export const prismaOperationStore: OperationStore = {
     return { kind: "IN_FLIGHT", row };
   },
   async runFenced(ctx, planId, leaseMs, now, fn) {
-    // One short transaction: the UPDATE below takes the row lock under the ownership predicate (including that the plan
-    // being written is THIS execution's target) and holds it until commit, so a concurrent claim/takeover/settle of
-    // this operation blocks, then re-evaluates its predicate against the renewed lease and loses. Never wrap model
-    // inference in `fn`.
+    // Một transaction ngắn: UPDATE bên dưới lấy khoá dòng dưới điều kiện sở hữu (gồm cả việc plan đang ghi là đích của CHÍNH lần thực thi này) và giữ tới commit, nên claim/takeover/settle đồng thời của operation này bị chặn, rồi đánh giá lại điều kiện với lease đã gia hạn và thua. Không bao giờ bọc suy luận model trong `fn`.
     return prisma.$transaction(
       async (tx) => {
         const r = await tx.aiGenerationOperation.updateMany({
@@ -247,7 +228,7 @@ export const prismaOperationStore: OperationStore = {
   async settleStranded(id, epoch, reason, now) {
     return prisma.$transaction(
       async (tx) => {
-        // SELECT ... FOR UPDATE: the same row lock every fenced worker write and every claim contends on.
+        // SELECT ... FOR UPDATE: cùng khoá dòng mà mọi lần ghi có rào của worker và mọi claim cạnh tranh.
         const locked = await tx.$queryRaw<Array<{ status: string; targetType: string | null; targetId: string | null; leaseExpiresAt: Date | null }>>`
           SELECT "status", "target_type" AS "targetType", "target_id" AS "targetId", "lease_expires_at" AS "leaseExpiresAt"
           FROM "ai_generation_operations" WHERE "id" = ${id} AND "epoch" = ${epoch} FOR UPDATE`;
@@ -257,7 +238,7 @@ export const prismaOperationStore: OperationStore = {
         if (!eligible) return null;
         const done = { leaseOwner: null, leaseExpiresAt: null, completedAt: now, updatedAt: now };
         if (isRevisionTarget(op.targetType)) {
-          // Revision job: the plan row is never touched. Applied revision => COMPLETED, otherwise FAILED (plan keeps its content and version).
+          // Job revision: dòng plan không bao giờ bị đụng. Revision đã áp => COMPLETED, không thì FAILED (plan giữ nội dung và version).
           const applied = await tx.workoutPlanRevision.findUnique({ where: { operationId: id }, select: { id: true } });
           if (applied) { await tx.aiGenerationOperation.update({ where: { id }, data: { status: "COMPLETED", lastError: null, ...done } }); return "COMPLETED" as const; }
           await tx.aiGenerationOperation.update({ where: { id }, data: { status: "FAILED", lastError: reason, ...done } });
@@ -351,7 +332,7 @@ export const prismaOperationStore: OperationStore = {
 
 const intEnv = (name: string, fallback: number, opts: { allowZero?: boolean } = {}) => positiveIntEnv(name, fallback, opts);
 
-/** Dependency seam: tests inject an in-memory OperationStore, a fake clock and a fake publisher. */
+/** Điểm chèn phụ thuộc: test đưa vào OperationStore in-memory, đồng hồ giả và publisher giả. */
 export const generationOpsDeps = {
   store: prismaOperationStore as OperationStore,
   now: () => new Date(),
@@ -363,14 +344,14 @@ export const generationOpsDeps = {
   reservingTimeoutMs: () => intEnv("AI_GENERATION_RESERVING_TIMEOUT_SECONDS", 60) * 1000,
   admittedStaleMs: () => intEnv("AI_GENERATION_ADMITTED_STALE_SECONDS", 60) * 1000,
   publishedStaleMs: () => intEnv("AI_GENERATION_PUBLISHED_STALE_SECONDS", 900) * 1000,
-  /** Replays a missed auto-save of a COMPLETED nutrition execution; true = saved/acknowledged downstream (idempotent). */
+  /** Phát lại một auto-save bị lỡ của lần thực thi nutrition COMPLETED; true = đã lưu/xác nhận ở phía sau (idempotent). */
   autoSave: (async (op: OperationRow) => {
     const { replayCompletedNutritionAutoSave } = await import("./nutrition.processor"); // lazy: the processor imports this module
     return replayCompletedNutritionAutoSave(op);
   }) as (op: OperationRow) => Promise<boolean>,
   autoSaveMaxAttempts: () => intEnv("AI_AUTOSAVE_MAX_ATTEMPTS", 5, { allowZero: true }),
   autoSaveWindowMs: () => intEnv("AI_AUTOSAVE_REPLAY_WINDOW_HOURS", 72) * 3600_000,
-  /** Minimum wait since the previous claimed attempt before another publication attempt (exponential, capped at 5 min). */
+  /** Thời gian chờ tối thiểu kể từ lần thử đã claim trước tới lần publish kế (luỹ thừa, trần 5 phút). */
   publishBackoffMs: (attemptsSoFar: number) => (attemptsSoFar <= 0 ? 0 : Math.min(5_000 * 2 ** (attemptsSoFar - 1), 300_000)),
 };
 
@@ -398,19 +379,19 @@ const TASK_BY_KIND: Record<OperationKind, AiTaskName> = {
 };
 
 export interface SubmitGenerationInput {
-  /** Verified authenticated actor (quota owner). Never taken from a request body. */
+  /** Actor đã xác thực và xác minh (chủ quota). Không bao giờ lấy từ body request. */
   actorUserId: string;
-  /** Resource owner when different from the actor (e.g. a PT acting for a client); fingerprinted and stored. */
+  /** Chủ tài nguyên khi khác actor (ví dụ PT thao tác cho client); được fingerprint và lưu. */
   subjectUserId?: string | null;
   kind: OperationKind;
-  /** Stable identity of the logical request; the same key by the same actor is the same operation. */
+  /** Danh tính ổn định của request logic; cùng key của cùng actor là cùng operation. */
   idempotencyKey: string;
-  /** Plan-row creation arguments (kind-specific, JSON-serialisable; stored for crash recovery). */
+  /** Tham số tạo dòng plan (theo kind, JSON-serialisable; lưu để khôi phục sau crash). */
   planCreate: Record<string, unknown>;
-  /** Job data WITHOUT planId/operationId/epoch (added at publication). */
+  /** Dữ liệu job KHÔNG gồm planId/operationId/epoch (được thêm lúc publish). */
   job: Record<string, unknown>;
 }
-/** `jobId` is the stable operation reference (== Plan.jobId), never a transport message id. */
+/** `jobId` là tham chiếu operation ổn định (== Plan.jobId), không bao giờ là id message của transport. */
 export interface SubmitGenerationResult { operationId: string; planId: string; jobId: string; epoch: number; reused: boolean }
 
 async function ensurePlanRow(row: OperationRow): Promise<void> {
@@ -442,9 +423,7 @@ function bindingOf(row: OperationRow): ExecutionBinding {
 }
 
 /**
- * BullMQ custom job id for one execution. BullMQ 5.66.5 rejects ':' (and pure integers) in custom ids; a UUID operation
- * id plus "-e<epoch>" is accepted, deterministic across retries, distinct per epoch and unambiguous (a UUID has a fixed
- * length, so "<uuid>-e<n>" cannot collide with another operation). Only a transport detail: status never parses it.
+ * Job id tuỳ biến của BullMQ cho một lần thực thi. BullMQ 5.66.5 từ chối ':' (và số nguyên thuần) trong id tuỳ biến; id operation UUID cộng "-e<epoch>" được chấp nhận, xác định qua các lần thử lại, khác nhau theo epoch và không mơ hồ (UUID có độ dài cố định nên "<uuid>-e<n>" không thể trùng operation khác). Chỉ là chi tiết transport: status không bao giờ parse nó.
  */
 export const transportJobId = (operationId: string, epoch: number) => `${operationId}-e${epoch}`;
 
@@ -463,16 +442,15 @@ async function publish(row: OperationRow): Promise<string> {
   }
 }
 
-/** Runs the remaining steps for an execution, or reports an already-advanced one. Safe to call repeatedly. */
+/** Chạy các bước còn lại của một lần thực thi, hoặc báo lần thực thi đã tiến xa. An toàn khi gọi lặp. */
 async function advance(row: OperationRow, reused: boolean): Promise<SubmitGenerationResult> {
   const d = generationOpsDeps;
   const result = (): SubmitGenerationResult => ({ operationId: row.id, planId: row.targetId!, jobId: row.id, epoch: row.epoch, reused });
   if (row.status === "RESERVING" || row.status === "FAILED") return result();
-  // Plan row + stable reference are (re)asserted in every advanced state: idempotent and cheap.
+  // Dòng plan + tham chiếu ổn định được khẳng định (lại) ở mọi trạng thái đã tiến: idempotent và rẻ.
   await ensurePlanRow(row).catch((err) => { if (row.status === "ADMITTED") throw err; logger.warn({ err: (err as Error).message, operationId: row.id }, "[generation] plan reference repair failed"); });
   if (row.status !== "ADMITTED") return result();
-  // Budget first, then send: every attempt (initial, retry after a failed or ambiguous send, recovery) is counted durably
-  // BEFORE the external call and never refunded.
+  // Ngân sách trước, rồi mới gửi: mọi lần thử (đầu tiên, thử lại sau gửi lỗi hoặc mơ hồ, khôi phục) được đếm bền vững TRƯỚC lời gọi bên ngoài và không bao giờ hoàn lại.
   const attempt = await claimAndPublish(row, "ADMITTED");
   if (attempt === "ADVANCED") {
     const fresh = await d.store.get(row.id);
@@ -482,10 +460,7 @@ async function advance(row: OperationRow, reused: boolean): Promise<SubmitGenera
 }
 
 /**
- * Claims one publication attempt atomically, then publishes. Returns "PUBLISHED" after a send, "ADVANCED" when another
- * runner won the claim or the row moved on, or throws 503 when the attempt is backed off or the budget is exhausted
- * (an exhausted ADMITTED/PUBLISHED execution is settled FAILED together with its plan: recoverable by retrying the same
- * request, which starts a new charged epoch, or by an explicit new request).
+ * Claim nguyên tử một lần thử publish, rồi publish. Trả "PUBLISHED" sau khi gửi, "ADVANCED" khi bên runner khác thắng claim hoặc dòng đã tiến, hoặc ném 503 khi lần thử bị backoff hoặc ngân sách cạn (một lần thực thi ADMITTED/PUBLISHED đã cạn được chuyển FAILED cùng plan của nó: khôi phục bằng cách thử lại cùng request, bắt đầu một epoch tính phí mới, hoặc bằng một request mới tường minh).
  */
 async function claimAndPublish(row: OperationRow, from: "ADMITTED" | "PUBLISHED" | "RUNNING"): Promise<"PUBLISHED" | "ADVANCED"> {
   const d = generationOpsDeps;
@@ -511,15 +486,13 @@ async function resolveExisting(id: string, fingerprint: string): Promise<SubmitG
   return advance(row, true);
 }
 
-/** A revision that has not moved for this long (lost message, dead worker, recovery not running) no longer blocks the plan. */
+/** Một revision không tiến triển chừng này thời gian (mất message, worker chết, khôi phục không chạy) không còn chặn plan. */
 const revisionStaleMs = () => intEnv("AI_REVISION_STALE_SECONDS", 900) * 1000;
 
 /**
- * ATOMIC admission of an in-place revision: the partial unique index `ai_generation_operations_one_active_revision_per_plan` allows ONE operation
- * in ADMITTED/PUBLISHED/RUNNING per plan, so of two concurrent requests (different keys, same plan) exactly one reaches `markAdmitted` successfully;
- * the other gets a unique violation HERE — before anything is published, so no queue message and no model call exist for it — and its own
- * reservation row is deleted. A blocker that is stuck (no progress for `revisionStaleMs`) is settled FAILED first so the plan is never locked forever.
- * (The rejected request has already passed the quota gate: one rate-limit unit is spent on a refused request in this rare race.)
+ * ADMIT NGUYÊN TỬ một revision tại chỗ: chỉ mục unique một phần `ai_generation_operations_one_active_revision_per_plan` cho phép MỘT operation ở ADMITTED/PUBLISHED/RUNNING cho mỗi plan, nên trong hai request đồng thời (khác key, cùng plan) đúng một cái tới `markAdmitted` thành công; cái kia gặp vi phạm unique Ở ĐÂY
+ * (trước khi publish gì, nên không có message hàng đợi hay lời gọi model nào cho nó) và dòng đặt chỗ của chính nó bị xoá. Bên chặn bị kẹt (không tiến triển trong `revisionStaleMs`) được chuyển FAILED trước để plan không bao giờ bị khoá vĩnh viễn.
+ * (Request bị từ chối đã qua cổng quota: một đơn vị rate limit bị tiêu cho request bị từ chối trong cuộc đua hiếm này.)
  */
 async function admitRevision(row: OperationRow, token: string, admission: { targetType: string; targetId: string; payload: unknown }): Promise<boolean> {
   const d = generationOpsDeps;
@@ -552,15 +525,12 @@ export async function submitGeneration(input: SubmitGenerationInput): Promise<Su
   let row = created0.row;
 
   if (!created0.created) {
-    // The key is bound immutably to the ORIGINAL actor (row lookup is per actor), kind, subject and payload fingerprint, and
-    // that is checked in EVERY state, FAILED included, before any reopen decision. A changed intent needs a new key.
+    // Key được gắn bất biến với actor GỐC (tra dòng theo actor), kind, subject và fingerprint payload, và được kiểm ở MỌI trạng thái, kể cả FAILED, trước mọi quyết định mở lại. Ý định đã đổi cần key mới.
     if (row.fingerprint !== fingerprint || row.kind !== input.kind || (row.subjectUserId ?? null) !== (input.subjectUserId ?? null)) {
       throw new ApiError("IDEMPOTENCY_KEY_CONFLICT", "This idempotency key was already used with different input.", 409);
     }
     if (row.status === "FAILED") {
-      // A failed execution retried under the SAME key AND SAME payload is a NEW charged execution (documented policy, not
-      // exactly-once billing): epoch+1 and a fresh target; kind/subject/ownership stay as originally bound. Any delayed
-      // message of the old epoch is refused at claim time.
+      // Một lần thực thi lỗi được thử lại dưới CÙNG key VÀ CÙNG payload là một lần thực thi MỚI bị tính phí (chính sách đã tài liệu hoá, không phải exactly-once billing): epoch+1 và đích mới; kind/subject/quyền sở hữu giữ như đã gắn lúc đầu. Mọi message trễ của epoch cũ bị từ chối lúc claim.
       const reopened = await d.store.reopenFailed(row.id, token, fingerprint, d.now());
       if (!reopened) return resolveExisting(row.id, fingerprint);
       row = reopened;
@@ -580,7 +550,7 @@ export async function submitGeneration(input: SubmitGenerationInput): Promise<Su
     throw err;
   }
   const isRevision = input.kind === "PLAN_ADJUSTMENT";
-  // A revision targets the EXISTING plan id (stable identity); every other kind gets a fresh pre-assigned plan id.
+  // Revision nhắm vào id plan HIỆN CÓ (danh tính ổn định); mọi kind khác nhận một id plan mới cấp sẵn.
   const planId = isRevision ? String((input.planCreate as any)?.originalPlanId ?? "") : randomUUID();
   if (isRevision && !planId) { await d.store.deleteIfReserving(row.id, row.epoch, token).catch(() => undefined); throw new ApiError("VALIDATION_ERROR", "A revision needs the id of the plan to revise.", 400); }
   const admission = { targetType: isRevision ? REVISION_TARGET : input.kind === "NUTRITION_PLAN" ? "NUTRITION_PLAN" : "WORKOUT_PLAN", targetId: planId, payload: { planCreate: input.planCreate, job: input.job } };
@@ -591,12 +561,12 @@ export async function submitGeneration(input: SubmitGenerationInput): Promise<Su
   return advance((await d.store.get(row.id))!, false);
 }
 
-// ── Recovery ───────────────────────────────────────────────────────────────
+// Khôi phục
 
 async function planStatusOf(row: OperationRow): Promise<string | null> {
   if (!row.targetId) return null;
   if (isRevisionTarget(row.targetType)) {
-    // The durable fact of success for a revision is its committed history row (idempotent per operation).
+    // Sự thật bền vững của thành công với một revision là dòng lịch sử đã commit của nó (idempotent theo operation).
     if (await conversationRepository.findRevisionByOperation(row.id)) return "COMPLETED";
     return (await conversationRepository.findPlanById(row.targetId)) ? "PROCESSING" : null;
   }
@@ -609,15 +579,14 @@ async function planStatusOf(row: OperationRow): Promise<string | null> {
 export interface RecoverySummary { reservationsCleared: number; republished: number; completedOrphans: number; failed: number; reconciled: number; autoSaved: number; errors: number }
 
 /**
- * Bounded, idempotent recovery of stranded executions. Safe to run concurrently with live traffic and with itself:
- * every action is a compare-and-set on (operation, epoch, status/lease). Rules:
- *   RESERVING stale          -> delete (token CAS); never charged past this point, nothing executable existed
- *   ADMITTED stale           -> ensure plan + republish the SAME execution
- *   PUBLISHED stale / RUNNING lease expired:
- *       plan COMPLETED       -> finalize operation COMPLETED without any model call
- *       publishes < max      -> republish the SAME execution (the claim dedupes duplicates)
- *       otherwise            -> operation FAILED and the plan marked FAILED (observable)
- * Wire it to a scheduler (jobs-lambda "ai-generation-recovery"); no schedule is created by this change.
+ * Khôi phục có giới hạn, idempotent cho các lần thực thi bị kẹt. An toàn khi chạy đồng thời với lưu lượng thật và với chính nó: mọi hành động là compare-and-set trên (operation, epoch, status/lease). Luật:
+ *   RESERVING cũ            -> xoá (CAS token); không bao giờ bị tính phí tới đây, không có gì thực thi được
+ *   ADMITTED cũ             -> bảo đảm plan + publish lại CÙNG lần thực thi
+ *   PUBLISHED cũ / RUNNING lease hết hạn:
+ *       plan COMPLETED       -> chốt operation COMPLETED mà không gọi model
+ *       publish < max        -> publish lại CÙNG lần thực thi (claim chống trùng)
+ *       còn lại              -> operation FAILED và plan đánh dấu FAILED (quan sát được)
+ * Nối vào bộ lập lịch (jobs-lambda "ai-generation-recovery"); thay đổi này không tạo lịch nào.
  */
 export async function recoverPendingGenerations(opts: { limit?: number } = {}): Promise<RecoverySummary> {
   const d = generationOpsDeps;
@@ -634,12 +603,12 @@ export async function recoverPendingGenerations(opts: { limit?: number } = {}): 
         if (row.reservationToken && (await d.store.deleteIfReserving(row.id, row.epoch, row.reservationToken))) s.reservationsCleared++;
       } else if (row.status === "ADMITTED") {
         await advance(row, true);
-        // count only a publication THIS runner actually made (a lost claim publishes nothing)
+        // chỉ đếm lần publish mà runner NÀY thật sự làm (claim thua thì không publish gì)
         if (((await d.store.get(row.id))?.publishCount ?? row.publishCount) > row.publishCount) s.republished++;
       } else if (row.status === "PUBLISHED" || row.status === "RUNNING") {
         const finished = (await planStatusOf(row)) === "COMPLETED";
         if (!finished && row.attempt < d.maxAttempts() && row.publishCount < d.maxPublishes()) {
-          // Strict bound: the publication budget is claimed atomically BEFORE sending, so concurrent runners cannot exceed it.
+          // Giới hạn chặt: ngân sách publish được claim nguyên tử TRƯỚC khi gửi, nên các runner đồng thời không vượt được.
           if ((await claimAndPublish(row, row.status)) === "PUBLISHED") s.republished++;
         } else {
           const outcome = await d.store.settleStranded(row.id, row.epoch, finished ? "finalized" : "recovery exhausted", now);
@@ -648,7 +617,7 @@ export async function recoverPendingGenerations(opts: { limit?: number } = {}): 
         }
       }
     } catch (err) {
-      // An exhausted publication budget settles the row FAILED and then raises 503: that is a terminal outcome, not a step error.
+      // Ngân sách publish cạn thì chuyển dòng FAILED rồi ném 503: đó là kết quả kết thúc, không phải lỗi của bước.
       if ((err as { statusCode?: number })?.statusCode === 503 && (await d.store.get(row.id).catch(() => null))?.status === "FAILED") {
         s.failed++;
         continue;
@@ -657,9 +626,7 @@ export async function recoverPendingGenerations(opts: { limit?: number } = {}): 
       logger.warn({ err: (err as Error).message, operationId: row.id }, "[generation] recovery step failed; will be retried on the next run");
     }
   }
-  // Durable auto-save intent (R222-04): COMPLETED nutrition executions whose bootstrap save was never acknowledged (worker died or
-  // lost its lease between plan completion and the save, or fitness-service was unavailable). Bounded by an attempt counter
-  // claimed atomically before the call, a replay window and the batch limit; the downstream save is idempotent.
+  // Ý định auto-save bền vững (R222-04): các lần thực thi nutrition COMPLETED mà lần lưu bootstrap chưa bao giờ được xác nhận (worker chết hoặc mất lease giữa lúc plan xong và lúc lưu, hoặc fitness-service không khả dụng). Giới hạn bởi bộ đếm lần thử claim nguyên tử trước lời gọi, cửa sổ phát lại và giới hạn lô; lần lưu phía sau là idempotent.
   try {
     const pending = await d.store.listPendingAutoSave(new Date(now.getTime() - d.autoSaveWindowMs()), d.autoSaveMaxAttempts(), opts.limit ?? 25);
     for (const row of pending) {
@@ -678,8 +645,7 @@ export async function recoverPendingGenerations(opts: { limit?: number } = {}): 
     s.errors++;
     logger.warn({ err: (err as Error).message }, "[generation] auto-save replay scan failed");
   }
-  // Reconcile terminal rows a past partial write left inconsistent (operation FAILED, plan still active). Bounded by a
-  // 30-day window and by construction: a repaired row no longer matches.
+  // Đối soát các dòng kết thúc mà một lần ghi một phần trong quá khứ để lại không nhất quán (operation FAILED, plan vẫn đang hoạt động). Có giới hạn bởi cửa sổ 30 ngày và theo cấu trúc: dòng đã sửa không khớp nữa.
   try {
     const bad = await d.store.listInconsistentTerminal(opts.limit ?? 25, new Date(now.getTime() - 30 * 24 * 3600_000));
     for (const b of bad) {
@@ -692,7 +658,7 @@ export async function recoverPendingGenerations(opts: { limit?: number } = {}): 
   return s;
 }
 
-// ── Worker side ─────────────────────────────────────────────────────────────
+// Phía worker
 
 registerFencedRunner(
   (ctx, planId, fn) => generationOpsDeps.store.runFenced(ctx, planId, generationOpsDeps.leaseMs(), generationOpsDeps.now(), fn),
@@ -705,14 +671,11 @@ function bindingFromJob(data: any): ExecutionBinding | null {
 }
 
 /**
- * Wraps a queue processor.
- *  - Messages with no operationId are pre-change (legacy) messages: they run unwrapped, which is safe because their
- *    plan rows are never targets of an operation. Set AI_GENERATION_REQUIRE_OPERATION=true once the queue is
- *    drained to reject them instead (cutoff).
- *  - Messages with an operationId must carry the full execution binding and match the stored canonical execution.
- *  - Atomic claim before any model call; finished executions are acknowledged without work; a live lease is a
- *    retryable error; a plan already COMPLETED short-circuits to finalization (crash-after-complete recovery).
- *  - Plan writes made inside `run` are fenced atomically (generation-lease-context.runFenced).
+ * Bọc một bộ xử lý hàng đợi.
+ *  - Message không có operationId là message trước thay đổi (legacy): chạy không bọc, an toàn vì dòng plan của chúng không bao giờ là đích của operation. Đặt AI_GENERATION_REQUIRE_OPERATION=true khi hàng đợi đã cạn để từ chối chúng (cutoff).
+ *  - Message có operationId phải mang đủ ràng buộc thực thi và khớp lần thực thi chuẩn đã lưu.
+ *  - Claim nguyên tử trước mọi lời gọi model; lần thực thi đã xong được ack mà không làm gì; lease còn sống là lỗi thử lại được; plan đã COMPLETED đi tắt tới bước chốt (khôi phục sau crash-sau-khi-hoàn-tất).
+ *  - Các lần ghi plan trong `run` được rào nguyên tử (generation-lease-context.runFenced).
  */
 export async function withGenerationOperation(job: { id?: string; data: any }, run: () => Promise<void>): Promise<void> {
   const operationId: string | undefined = job.data?.operationId;
@@ -720,7 +683,7 @@ export async function withGenerationOperation(job: { id?: string; data: any }, r
     if (process.env.AI_GENERATION_REQUIRE_OPERATION === "true") throw new Error("Generation message without operationId rejected (AI_GENERATION_REQUIRE_OPERATION=true)");
     return run();
   }
-  // processAiTaskJob delegates nutrition jobs to processNutritionPlanJob; both are wrapped, only the outer claims.
+  // processAiTaskJob giao job nutrition cho processNutritionPlanJob; cả hai đều được bọc, chỉ cái ngoài claim.
   if (leaseStorage.getStore()?.operationId === operationId) return run();
   const binding = bindingFromJob(job.data);
   if (!binding) {
@@ -773,7 +736,7 @@ export async function withGenerationOperation(job: { id?: string; data: any }, r
   });
 }
 
-/** Records, for the execution the current worker holds, that its bootstrap auto-save reached fitness-service. Best effort. */
+/** Ghi nhận, cho lần thực thi mà worker hiện tại đang giữ, rằng auto-save bootstrap của nó đã tới fitness-service. Best effort. */
 export async function acknowledgeAutoSave(): Promise<void> {
   const ctx = leaseStorage.getStore();
   if (!ctx) return; // legacy/unwrapped execution: no operation to record against
@@ -783,9 +746,9 @@ export async function acknowledgeAutoSave(): Promise<void> {
   });
 }
 
-// ── Canonical job status (public polling) ────────────────────────────────────
+// Trạng thái job chuẩn (poll công khai)
 
-/** Seam: live BullMQ state for a transport job id (never touched when QUEUE_PROVIDER=sqs). */
+/** Điểm chèn: trạng thái BullMQ trực tiếp cho một transport job id (không bao giờ đụng tới khi QUEUE_PROVIDER=sqs). */
 export const jobStatusDeps = {
   bullState: async (transportId: string): Promise<{ state: string; failedReason?: string } | null> => {
     const { aiQueue } = await import("../workers/ai.queue");
@@ -799,9 +762,8 @@ const FRIENDLY_REVISION_FAILURE = "AI chưa điều chỉnh được kế hoạc
 const TECHNICAL_FAILURES = /^(max attempts exhausted|publication budget exhausted|target plan missing|plan finished FAILED|plan record missing|superseded: revision made no progress)$/i;
 
 /**
- * Public status of a REVISION job, derived from the operation (never from the plan row, which stays COMPLETED throughout):
- * RESERVING/ADMITTED/PUBLISHED -> QUEUED, RUNNING -> PROCESSING, COMPLETED -> COMPLETED (the SAME planId, now at the new version), FAILED -> FAILED.
- * The response keeps the fields existing pollers read (jobId, planId, status, plan, failReason, createdAt, updatedAt, kind) and adds revision facts.
+ * Trạng thái công khai của job REVISION, suy ra từ operation (không bao giờ từ dòng plan, vốn luôn COMPLETED): RESERVING/ADMITTED/PUBLISHED -> QUEUED, RUNNING -> PROCESSING, COMPLETED -> COMPLETED (CÙNG planId, nay ở version mới), FAILED -> FAILED.
+ * Response giữ các trường mà poller hiện có đọc (jobId, planId, status, plan, failReason, createdAt, updatedAt, kind) và thêm dữ kiện revision.
  */
 async function describeRevisionJob(op: OperationRow): Promise<JobStatusResult> {
   const planId = op.targetId!;
@@ -810,8 +772,7 @@ async function describeRevisionJob(op: OperationRow): Promise<JobStatusResult> {
   let status: string;
   let failReason: string | null = null;
   if (revision) status = "COMPLETED";
-  // An operation marked COMPLETED WITHOUT a committed revision can only come from a worker that does not know in-place revisions (version skew
-  // during a partial deploy): it must never be shown to the user as a successful adjustment.
+  // Một operation được đánh dấu COMPLETED KHÔNG có revision đã commit chỉ có thể đến từ worker không biết revision tại chỗ (lệch phiên bản trong lần deploy một phần): không bao giờ được hiện cho người dùng như một lần chỉnh thành công.
   else if (op.status === "COMPLETED") { status = "FAILED"; failReason = FRIENDLY_REVISION_FAILURE; }
   else if (op.status === "FAILED") { status = "FAILED"; const e = op.lastError ?? ""; failReason = !e || TECHNICAL_FAILURES.test(e) ? FRIENDLY_REVISION_FAILURE : e; }
   else if (op.status === "RUNNING") status = "PROCESSING";
@@ -838,13 +799,13 @@ async function describeRevisionJob(op: OperationRow): Promise<JobStatusResult> {
   };
 }
 
-/** The revision operation (if any) previously created by this actor with this idempotency key: a retry must be answered from it, not re-judged. */
+/** Operation revision (nếu có) mà actor này đã tạo trước đó với idempotency key này: một lần thử lại phải được trả lời từ nó, không được đánh giá lại. */
 export async function findRevisionOperationByKey(actorUserId: string, idempotencyKey: string): Promise<OperationRow | null> {
   const row = await prisma.aiGenerationOperation.findFirst({ where: { actorUserId, idempotencyKey, kind: "PLAN_ADJUSTMENT" } });
   return (row as unknown as OperationRow) ?? null;
 }
 
-/** A revision of this plan that is still in flight (not terminal and not abandoned): used to refuse a concurrent second revision. */
+/** Một revision của plan này vẫn đang chạy (chưa kết thúc và chưa bị bỏ): dùng để từ chối revision thứ hai đồng thời. */
 export async function findActiveRevisionOperation(planId: string, maxAgeMs = 15 * 60_000): Promise<OperationRow | null> {
   const rows = await prisma.aiGenerationOperation.findMany({
     where: { targetType: REVISION_TARGET, targetId: planId, status: { in: ["RESERVING", "ADMITTED", "PUBLISHED", "RUNNING"] }, updatedAt: { gt: new Date(Date.now() - maxAgeMs) } },
@@ -856,12 +817,8 @@ export async function findActiveRevisionOperation(planId: string, maxAgeMs = 15 
 export type JobStatusResult = { kind: "NOT_OPERATION" } | { kind: "FORBIDDEN" } | { kind: "OK"; body: Record<string, unknown> };
 
 /**
- * Resolves a public job reference as an OPERATION id (the value returned as `jobId` by every generation command, also stored
- * as Plan.jobId). Identity comes from the verified caller + the stored operation: ownership is the operation's verified
- * actor, the target comes from the operation's own (targetType, targetId) for its CURRENT epoch (never guessed from plan
- * timestamps), and BullMQ enrichment uses the deterministic transport id derived from (operationId, epoch), never the
- * other way round. Works for workout and nutrition. Returns NOT_OPERATION for ids that are not operations so the legacy
- * Plan.jobId / BullMQ lookup keeps serving pre-operation jobs unchanged.
+ * Resolve tham chiếu job công khai như một id OPERATION (giá trị trả về là `jobId` bởi mọi lệnh sinh, cũng lưu thành Plan.jobId). Danh tính đến từ người gọi đã xác minh + operation đã lưu: quyền sở hữu là actor đã xác minh của operation, đích lấy từ (targetType, targetId) của chính operation cho epoch HIỆN TẠI
+ * (không bao giờ đoán từ timestamp plan), và việc bổ sung BullMQ dùng id transport xác định suy ra từ (operationId, epoch), không bao giờ theo chiều ngược lại. Dùng cho cả workout và nutrition. Trả NOT_OPERATION với id không phải operation để tra cứu Plan.jobId / BullMQ cũ tiếp tục phục vụ các job trước thời operation, không đổi.
  */
 export async function describeOperationJob(userId: string, jobId: string): Promise<JobStatusResult> {
   const d = generationOpsDeps;
@@ -883,7 +840,7 @@ export async function describeOperationJob(userId: string, jobId: string): Promi
   } else {
     status = String(plan.status);
     failReason = plan.failReason ?? null;
-    // operation terminal FAILED while the plan row still reads active: report the truth (reconciliation will repair the row)
+    // operation đã FAILED kết thúc trong khi dòng plan vẫn hiện đang hoạt động: báo sự thật (đối soát sẽ sửa dòng)
     if (op.status === "FAILED" && (status === "QUEUED" || status === "PROCESSING")) {
       status = "FAILED";
       failReason = op.lastError ?? "generation failed";

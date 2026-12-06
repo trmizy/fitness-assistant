@@ -1,33 +1,26 @@
 /**
- * One call path for every outbound service-to-service request ai-service
- * makes, with two transports behind the same signature:
+ * Một đường gọi duy nhất cho mọi request service-to-service đi ra của ai-service, với hai transport sau cùng một chữ ký:
  *
- *   1. `<SERVICE>_LAMBDA_NAME` set  → direct AWS Lambda Invoke, carrying a
- *      synthetic API Gateway v2 event (see lambda-http.client.ts). This is
- *      the AWS path: no NAT, no public route, no API Gateway hop, and the
- *      caller is authorised by IAM instead of only by a shared secret.
- *   2. otherwise                    → plain HTTP to `<SERVICE>_SERVICE_URL`,
- *      byte-for-byte the behaviour every call site had before this file
- *      existed. This is what local dev and docker-compose keep using.
+ *   1. Có `<SERVICE>_LAMBDA_NAME` -> Lambda Invoke trực tiếp, mang theo một event API Gateway v2 giả lập (xem lambda-http.client.ts). Đây là đường
+ *      AWS: không NAT, không route công khai, không qua API Gateway, và người gọi được IAM phân quyền chứ không chỉ dựa vào một secret dùng chung.
+ *   2. Không có -> HTTP thường tới `<SERVICE>_SERVICE_URL`, giống từng byte hành vi của mọi chỗ gọi trước khi có file này. Dev local và docker-compose
+ *      vẫn dùng đường này.
  *
- * Mirrors payment-service's clients/service-lambda.client.ts, extended with
- * GET + query-string support because ai-service reads far more than it
- * writes (profile, InBody, exercise catalog, workout/nutrition history).
+ * Tương ứng clients/service-lambda.client.ts của payment-service, mở rộng thêm GET + query-string vì ai-service đọc nhiều hơn ghi (profile, InBody,
+ * catalog bài tập, lịch sử workout/dinh dưỡng).
  *
- * Returns an axios-shaped `{ status, data }` on purpose: every existing call
- * site already destructures `res.data...`, so switching a call site to this
- * helper changes only the line that makes the request, never the lines that
- * read the response — and the axios-shaped error thrown by
- * `throwForLambdaHttpError` keeps existing `err.response?.data?.error?.code`
- * catch blocks working unchanged.
+ * Trả `{ status, data }` dạng axios có chủ đích: mọi chỗ gọi hiện có đã destructure `res.data...`, nên chuyển một chỗ gọi sang helper này chỉ đổi dòng
+ * gửi request, không đổi các dòng đọc response; lỗi dạng axios do `throwForLambdaHttpError` ném giữ cho các khối catch đọc
+ * `err.response?.data?.error?.code` chạy nguyên. Lưu ý: `timeoutMs` chỉ áp dụng cho đường HTTP; đường Lambda invoke không dùng nó.
  *
- * Gym is deliberately absent: ai-service does not call gym-service anywhere.
+ * Cố ý không có gym: ai-service không gọi gym-service ở đâu cả.
  */
 import axios from "axios";
 import { invokeHttpLambda, throwForLambdaHttpError } from "./lambda-http.client";
 
 export type ServiceKey = "auth" | "user" | "fitness" | "payment";
 
+// Bảng cấu hình mỗi service đích: tên env của Lambda, tên env của URL, và URL mặc định.
 const serviceConfig: Record<
   ServiceKey,
   { lambdaEnv: string; urlEnv: string; defaultUrl: () => string }
@@ -35,8 +28,7 @@ const serviceConfig: Record<
   auth: {
     lambdaEnv: "AUTH_LAMBDA_NAME",
     urlEnv: "AUTH_SERVICE_URL",
-    // Defaults below reproduce each call site's own pre-existing default
-    // exactly, so nothing changes for local/docker runs.
+    // Các giá trị mặc định bên dưới tái hiện đúng mặc định vốn có của từng chỗ gọi, nên chạy local/docker không đổi gì.
     defaultUrl: () => "http://auth-service:3001",
   },
   user: {
@@ -67,6 +59,7 @@ export interface ServiceResponse<T = any> {
   data: T;
 }
 
+// Đổi `params` thành query string (bỏ giá trị undefined/null).
 function toQueryStringParameters(
   params?: Record<string, unknown>,
 ): Record<string, string> | undefined {
@@ -78,6 +71,7 @@ function toQueryStringParameters(
   return Object.fromEntries(entries.map(([key, value]) => [key, String(value)]));
 }
 
+// Hàm gọi service-to-service dùng chung. Có env tên Lambda thì invoke trực tiếp (path chỉ lấy pathname, query gộp từ path và params); không thì HTTP tới URL của service (timeout mặc định 10 s).
 export async function requestService<T = any>(params: {
   service: ServiceKey;
   method: "GET" | "POST" | "PUT" | "PATCH";

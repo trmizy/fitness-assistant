@@ -174,8 +174,8 @@ export const partnerDiligenceService = {
    * danh sách, mà là "còn bao nhiêu việc, mỗi việc mở ra là một hàng đợi".
    */
   async queue() {
-    // B40: the three review counts come from ONE definition (admin-queue.definitions.ts) shared with the admin apps'
-    // own queue logic, so "Duyệt", "Đối tác" and "Chi nhánh" can no longer disagree about the same data.
+    // B40: ba số đếm duyệt lấy từ MỘT định nghĩa (admin-queue.definitions.ts) dùng chung với logic hàng đợi của các app
+    // admin, nên "Duyệt", "Đối tác" và "Chi nhánh" không còn lệch nhau trên cùng một dữ liệu.
     const [counts, invitedTooLong, expiringDocs, pendingVerification, pendingBranchChanges] =
       await Promise.all([
         countAdminQueues(),
@@ -198,7 +198,7 @@ export const partnerDiligenceService = {
       ]);
 
     return {
-      // Canonical keys (use these in new UI):
+      // Các khóa chuẩn (dùng trong UI mới):
       applicationsAwaitingReview: counts.applicationsAwaitingReview, //     self-service application submitted, not decided
       applicationsWaitingApplicant: counts.applicationsWaitingApplicant, // sent back for changes - the APPLICANT's turn
       branchesFirstApproval: counts.branchesFirstApproval, //               branch PENDING_REVIEW
@@ -206,7 +206,7 @@ export const partnerDiligenceService = {
       brandRenames: counts.brandRenames, //                                brand with a real pending name
       branchesToReview: counts.branchesFirstApproval + counts.branchRenames, // what a "Chi nhánh" card should show
       pendingLegacyProspects: counts.legacyProspectsAwaitingReview, //      admin-created PROSPECT not yet verified (retired flow)
-      // Older keys, kept for the apps already shipped - now aligned with the definitions above:
+      // Các khóa cũ, giữ cho các app đã phát hành — nay đã khớp với các định nghĩa ở trên:
       pendingProspects: counts.applicationsAwaitingReview,
       pendingGyms: counts.branchesFirstApproval,
       pendingBrandRenames: counts.brandRenames,
@@ -214,8 +214,8 @@ export const partnerDiligenceService = {
       expiringDocs,
       pendingVerification,
       pendingBranchChanges,
-      // Work that is the ADMIN's turn, each item counted once (pendingVerification overlaps applicationsAwaitingReview and
-      // pendingBranchChanges / applicationsWaitingApplicant are the partner's turn, so none of those three is in the sum).
+      // Việc đến lượt ADMIN, mỗi mục đếm đúng một lần (pendingVerification chồng với applicationsAwaitingReview, còn
+      // pendingBranchChanges / applicationsWaitingApplicant là lượt của partner, nên ba mục đó không nằm trong tổng).
       total:
         counts.applicationsAwaitingReview +
         counts.legacyProspectsAwaitingReview +
@@ -228,22 +228,24 @@ export const partnerDiligenceService = {
   },
 
   /**
-   * GYM_MANAGEMENT master spec §61 — the Admin Gym Management overview dashboard's KPI row.
-   * Deliberately scoped to gym/partner-domain counts only (not platform-wide revenue —
-   * that already has its own Finance section elsewhere in the admin nav; mixing the two
-   * would blur the IA boundary the spec is explicit about). `needsAttention` reuses `queue()`
-   * rather than duplicating its counting logic.
+   * GYM_MANAGEMENT master spec §61 — hàng KPI của dashboard tổng quan Quản lý gym cho admin.
+   * Cố ý chỉ gồm số đếm của miền gym/partner (không phải doanh thu toàn nền tảng — phần đó đã có mục Finance riêng
+   * trong menu admin; trộn hai thứ sẽ làm mờ ranh giới IA mà spec nêu rõ). `needsAttention` dùng lại `queue()` thay vì
+   * lặp logic đếm.
    */
   /**
-   * @param testUserIds ids of test/seed/eval accounts (auth-service) to leave out on the server, or null for no filter.
-   * A test partner = contact email on a reserved test domain, or any of its login accounts is a test account; a test
-   * branch = owned by a test account. The review queue (needsAttention) is work to do, not a statistic — left as is.
+   * @param testUserIds id các tài khoản test/seed/eval (auth-service) cần loại ra ở phía server, hoặc null nếu không
+   * lọc.
+   * Partner test = email liên hệ thuộc domain test dành riêng, hoặc có tài khoản đăng nhập nào là tài khoản test; chi
+   * nhánh test = thuộc sở hữu của tài khoản test. Hàng đợi duyệt (needsAttention) là việc phải làm, không phải thống kê
+   * — giữ nguyên.
    */
   async overviewStats(testUserIds: string[] | null = null) {
-    // Postgres caps one prepared statement at 32767 bind variables. `{ notIn: ids }` / `{ in: ids }` binds ONE variable per
-    // id, and on the deployed server auth-service returns ~37k test-account ids (AWS DEV 500: "too many bind variables").
-    // So an id list that can be that long is sent as ONE text[] parameter (`<> ALL(${ids}::text[])` / `= ANY(...)`) through
-    // $queryRaw: the same exact semantics as notIn / in, no chunking, no in-memory filtering. Every id column here is text.
+    // Postgres giới hạn một prepared statement tối đa 32767 biến bind. `{ notIn: ids }` / `{ in: ids }` bind MỘT biến
+    // cho mỗi id, mà trên server đã deploy auth-service trả ~37k id tài khoản test (AWS DEV 500: "too many bind
+    // variables"). Nên danh sách id có thể dài như vậy được gửi dưới dạng MỘT tham số text[] (`<> ALL(${ids}::text[])`
+    // / `= ANY(...)`) qua $queryRaw: ngữ nghĩa giống hệt notIn / in, không chia lô, không lọc trong bộ nhớ. Mọi cột id
+    // ở đây đều là text.
     let partnerIds: string[] = [];
     let ownerIds: string[] = [];
     let excludedPartners: number | null = null;
@@ -295,7 +297,7 @@ export const partnerDiligenceService = {
       pendingBranches: needsAttention.branchesFirstApproval,
       temporarilyClosedBranches,
       needsAttention,
-      /** test partners left out (null = no filter: local stack, or auth-service unreadable) */
+      /** partner test bị loại (null = không lọc: stack local, hoặc không đọc được auth-service) */
       excludedTestPartners: excludedPartners,
     };
   },

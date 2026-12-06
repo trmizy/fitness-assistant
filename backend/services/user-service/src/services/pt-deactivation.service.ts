@@ -10,9 +10,7 @@ import { closeEpisode, lockPt, openEpisode, syncPtSuspendedFlag } from "./pt-res
 import { ptTxOptions } from "./contract-lock";
 
 /**
- * Contract states that still owe the client something — the ones that must be unwound when
- * a PT can no longer serve them. COMPLETED / EXPIRED / CANCELLED / REJECTED are already
- * settled and are left alone.
+ * Các trạng thái hợp đồng còn nợ client điều gì đó: những cái phải được gỡ khi PT không còn phục vụ được. COMPLETED / EXPIRED / CANCELLED / REJECTED đã tất toán nên để yên.
  */
 export const BLOCKING_CONTRACT_STATUSES: ContractStatus[] = [
   ContractStatus.PENDING_REVIEW,
@@ -22,33 +20,27 @@ export const BLOCKING_CONTRACT_STATUSES: ContractStatus[] = [
 ];
 
 /**
- * Sessions that have not been delivered yet, so they must be called off.
+ * Các buổi chưa được giao nên phải huỷ.
  *
- * PT_NO_SHOW_REPORTED is in the set (slice 1): the client reported that the PT never turned up and
- * the PT has to answer — but a locked PT cannot log in to answer, nothing expires that state, and
- * the admin dispute screen only accepts DISPUTED, so the session used to hang forever. It is
- * cancelled exactly like the other sessions the unwind calls off: quota kept (not consumed), no
- * compensation, no ptAtFault mark — the PT is not penalised for a report nobody got to answer, and
- * the client is not short-changed because the contract's whole unused value (this session included)
- * is refunded in full by the SERVICE_DISCONTINUED_BY_PLATFORM termination right after. The report stays on the row
- * (disputeReason / disputedAt) and the audit entry records that it was closed unadjudicated.
+ * PT_NO_SHOW_REPORTED nằm trong tập này: client báo PT không tới và PT phải trả lời, nhưng PT bị khoá không đăng nhập để trả lời được, không gì làm trạng thái đó hết hạn, và màn tranh chấp của admin chỉ nhận DISPUTED,
+ * nên buổi từng treo mãi. Nó bị huỷ y như các buổi khác mà luồng gỡ huỷ: giữ hạn mức (không tiêu), không đền, không đánh dấu ptAtFault: PT không bị phạt vì một báo cáo mà không ai kịp trả lời, và client không thiệt
+ * vì toàn bộ giá trị chưa dùng của hợp đồng (kể cả buổi này) được hoàn đầy đủ ngay sau đó bởi việc kết thúc SERVICE_DISCONTINUED_BY_PLATFORM. Báo cáo vẫn nằm trên dòng (disputeReason / disputedAt)
+ * và dòng audit ghi rằng nó được đóng mà chưa được phân xử.
  */
 /**
- * F2 / D45-L1+L3: PENDING_CLIENT_CONFIRMATION and DISPUTED are NOT in this set any more. A session the PT already reported
- * delivered (and the client has not answered), or that the client disputed, is not "undelivered": the ban must not cancel
- * it and refund its value. It keeps its state, the ending HOLDS its value (settleContractTermination counts it for every
- * reason), and the client confirm / auto-confirm / admin ruling settles it once, later.
+ * PENDING_CLIENT_CONFIRMATION và DISPUTED KHÔNG còn nằm trong tập này. Buổi mà PT đã báo là đã giao (client chưa trả lời), hoặc client đã tranh chấp, không phải "chưa giao": lệnh cấm không được huỷ nó và hoàn giá trị của nó.
+ * Nó giữ trạng thái, việc kết thúc GIỮ giá trị của nó (settleContractTermination tính nó cho mọi lý do), và việc client xác nhận / auto-confirm / phán quyết admin tất toán nó một lần, sau đó.
  */
 const FUTURE_SESSION_STATUSES: SessionStatus[] = NOT_STARTED_SESSION_STATUSES;
 
 const DEFAULT_LOCK_REASON = "Tài khoản huấn luyện viên bị khoá";
 
-/** The unwind re-reads the PT's open contracts this many times, to catch one a payment activated meanwhile. */
+/** Luồng gỡ đọc lại các hợp đồng đang mở của PT chừng này lần, để bắt cái mà một khoản thanh toán đã kích hoạt trong lúc đó. */
 const MAX_UNWIND_PASSES = 3;
 
 export type PtLockAction = "DEACTIVATE" | "REACTIVATE";
 
-/** One lock/unlock command as auth-service relays it. `seq` is auth-service's durable, per-command number. */
+/** Một lệnh khoá/mở khoá do auth-service chuyển tiếp. `seq` là số thứ tự bền vững của từng lệnh bên auth-service. */
 export interface PtLockCommand {
   ptUserId: string;
   adminId: string;
@@ -58,12 +50,12 @@ export interface PtLockCommand {
 }
 
 /**
- * What happened to a command when it reached the profile:
- *  APPLIED   — newer than anything seen, changed the flag.
- *  DUPLICATE — newer than anything seen but the PT was already in that state: no state change.
- *  RETRY     — the very command already applied (same seq) arriving again: carry on / no-op.
- *  STALE     — an even newer command was already applied: this one must not run, ever.
- *  NO_PROFILE— the PT has no profile row; nothing to order against.
+ * Điều xảy ra với một lệnh khi nó tới profile:
+ *  APPLIED   - mới hơn mọi thứ đã thấy, đã đổi cờ.
+ *  DUPLICATE - mới hơn mọi thứ đã thấy nhưng PT đã ở đúng trạng thái đó: không đổi trạng thái.
+ *  RETRY     - chính lệnh đã áp dụng (cùng seq) tới lần nữa: đi tiếp / no-op.
+ *  STALE     - một lệnh còn mới hơn đã được áp dụng: lệnh này không bao giờ được chạy.
+ *  NO_PROFILE- PT không có dòng profile; không có gì để xếp thứ tự.
  */
 export type PtLockClaim = "APPLIED" | "DUPLICATE" | "RETRY" | "STALE" | "NO_PROFILE";
 
@@ -71,9 +63,8 @@ export interface ContractRefundOutcome {
   contractId: string;
   clientUserId: string;
   /**
-   * Done:   REFUNDED · CANCELLED_NO_REFUND · ALREADY_ENDED (another actor had already ended it).
-   * Not done (the contract is still in a blocking status and the relay will call again):
-   *         FAILED · NOT_ATTEMPTED_SUPERSEDED (the lock was replaced by a later command mid-run).
+   * Xong:      REFUNDED · CANCELLED_NO_REFUND · ALREADY_ENDED (bên khác đã kết thúc nó).
+   * Chưa xong (hợp đồng vẫn ở trạng thái chặn và relay sẽ gọi lại): FAILED · NOT_ATTEMPTED_SUPERSEDED (lệnh khoá bị một lệnh sau thay thế giữa chừng).
    */
   status: "REFUNDED" | "CANCELLED_NO_REFUND" | "ALREADY_ENDED" | "FAILED" | "NOT_ATTEMPTED_SUPERSEDED";
   refundAmount: number;
@@ -98,9 +89,9 @@ export interface UnwindContext {
   seq: bigint | null;
   /** Audit action for each called-off session; the lock unwind's default when absent. */
   sessionAuditAction?: string;
-  /** Extra audit metadata for each called-off session (e.g. the restriction episode a client's exit refers to). */
+  /** Metadata audit thêm cho mỗi buổi bị huỷ (vd đợt hạn chế mà lần thoát của client nói tới). */
   sessionAuditExtra?: Record<string, string>;
-  /** Which open sessions to call off; the lock unwind calls off all of FUTURE_SESSION_STATUSES (the default). */
+  /** Các buổi mở nào sẽ bị huỷ; luồng gỡ khi khoá huỷ toàn bộ FUTURE_SESSION_STATUSES (mặc định). */
   statuses?: SessionStatus[];
 }
 
@@ -114,24 +105,19 @@ export const ptDeactivationService = {
   },
 
   /**
-   * Orders a lock/unlock command against the ones already applied to this PT.
+   * Xếp thứ tự một lệnh khoá/mở khoá so với các lệnh đã áp dụng cho PT này.
    *
-   * ONE atomic UPDATE ... WHERE decides it, on the sequence number auth-service assigned when it
-   * recorded the command — not on the order requests happen to arrive in:
-   *   · lock   applies when stored seq is null or <= its own  (<= so the same command may be retried);
-   *   · unlock applies when stored seq is null or <  its own  (a repeat of an applied unlock is a no-op).
-   * A command that matches zero rows is older than something already applied and is STALE: lock →
-   * unlock → a late or retried lock cannot lock the PT again.
+   * MỘT lệnh UPDATE ... WHERE nguyên tử quyết định, dựa trên số thứ tự mà auth-service gán khi ghi lệnh, không dựa trên thứ tự các request tình cờ tới:
+   *   · khoá     áp dụng khi seq đã lưu là null hoặc <= seq của nó (<= để cùng một lệnh thử lại được);
+   *   · mở khoá  áp dụng khi seq đã lưu là null hoặc <  seq của nó (lặp lại một lệnh mở khoá đã áp dụng là no-op).
+   * Lệnh khớp 0 dòng là cũ hơn thứ đã áp dụng và là STALE: khoá -> mở khoá -> một lệnh khoá tới muộn hoặc thử lại không thể khoá PT lần nữa.
    */
   async claimLockCommand(action: PtLockAction, cmd: PtLockCommand): Promise<PtLockClaim> {
     const suspend = action === "DEACTIVATE";
     const at = new Date();
 
-    // One transaction under the PT's lock: the sequence claim, the restriction record (history) and
-    // the mirror flag change together or not at all. This stream (auth-service's account lock) only
-    // ever opens / closes the PERMANENT_BAN episode: an unlock never lifts a temporary suspension,
-    // and a lock that finds a temporary suspension active CONVERTS it (the temporary episode is
-    // closed at this instant, the permanent one opened) before the unwind below runs.
+    // Một transaction dưới khoá của PT: việc claim seq, bản ghi hạn chế (lịch sử) và cờ phản chiếu đổi cùng nhau hoặc không đổi. Luồng này (khoá tài khoản của auth-service) chỉ mở / đóng đợt PERMANENT_BAN:
+    // mở khoá không bao giờ gỡ một lần tạm đình chỉ, và lệnh khoá gặp một lần tạm đình chỉ đang hoạt động thì CHUYỂN ĐỔI nó (đợt tạm thời đóng tại thời điểm này, đợt vĩnh viễn mở) trước khi luồng gỡ bên dưới chạy.
     const decided = await prisma.$transaction(async (tx) => {
       await lockPt(tx, cmd.ptUserId);
       const before = await tx.userProfile.findUnique({
@@ -152,8 +138,7 @@ export const ptDeactivationService = {
         return { claim: (now?.ptLockSeq === cmd.seq ? "RETRY" : "STALE") as PtLockClaim, before, hadBan: false, converted: false };
       }
 
-      // The command is the newest seen: bring the restriction record in line with it.
-      // ACCOUNT scope only: a restriction on one contract is neither a ban nor a suspension of the PT.
+      // Lệnh là cái mới nhất đã thấy: đưa bản ghi hạn chế khớp với nó. Chỉ phạm vi TÀI KHOẢN: hạn chế trên một hợp đồng không phải lệnh cấm cũng không phải đình chỉ PT.
       const active = await tx.ptRestriction.findFirst({
         where: { ptUserId: cmd.ptUserId, endedAt: null, scope: PtRestrictionScope.ACCOUNT },
       });
@@ -171,7 +156,7 @@ export const ptDeactivationService = {
           converted = true;
         }
         if (active?.type !== PtRestrictionType.PERMANENT_BAN) {
-          // The ban supersedes any restriction on single contracts: they close here (the unwind below ends the contracts).
+          // Lệnh cấm thay thế mọi hạn chế trên từng hợp đồng: chúng đóng ở đây (luồng gỡ bên dưới kết thúc các hợp đồng).
           const ownEpisodes = await tx.ptRestriction.findMany({
             where: { ptUserId: cmd.ptUserId, endedAt: null, scope: PtRestrictionScope.CONTRACT },
           });
@@ -246,21 +231,14 @@ export const ptDeactivationService = {
   },
 
   /**
-   * Unwinds every open contract of a PT whose account is being locked: cancels the sessions that
-   * will never happen, settles the contract's money, and marks the PT hidden from discovery.
+   * Gỡ mọi hợp đồng đang mở của một PT có tài khoản đang bị khoá: huỷ các buổi sẽ không bao giờ diễn ra, tất toán tiền của hợp đồng và đánh dấu PT bị ẩn khỏi khám phá.
    *
-   * Each contract is a separate unit with its own recorded outcome (the response, plus an
-   * AuditLog row per contract). A unit that fails is NOT swallowed into a success: `complete`
-   * stays false, the contract is left in its open status ("needs processing" == still in
-   * BLOCKING_CONTRACT_STATUSES), the route answers with an error, auth-service keeps the command
-   * FAILED and its sweep calls again. Every step is safe to repeat: the PT flag is a CAS on the
-   * command's sequence number, the unit list is re-derived from the contracts' own status, session
-   * cancellation and the contract status write are guarded updates, and the money call carries
-   * `CONTRACT_TERMINATE:<contractId>`.
+   * Mỗi hợp đồng là một đơn vị riêng với kết quả được ghi riêng (response, cộng một dòng AuditLog cho mỗi hợp đồng). Đơn vị thất bại KHÔNG bị nuốt thành thành công: `complete` giữ false, hợp đồng giữ trạng thái mở
+   * ("cần xử lý" == vẫn trong BLOCKING_CONTRACT_STATUSES), route trả lỗi, auth-service giữ lệnh ở FAILED và sweep của nó gọi lại. Mọi bước đều an toàn khi lặp lại: cờ PT là CAS trên seq của lệnh, danh sách đơn vị được suy lại từ
+   * trạng thái của chính các hợp đồng, việc huỷ buổi và việc ghi trạng thái hợp đồng là các update có điều kiện, và lời gọi tiền mang `CONTRACT_TERMINATE:<contractId>`.
    */
   async deactivatePT(cmd: PtLockCommand): Promise<DeactivationResult> {
-    // Hide from discovery first (and claim the command's place in the order): no new client
-    // should be able to book a PT that is on the way out while the unwind is still running.
+    // Ẩn khỏi khám phá trước (và giữ chỗ của lệnh trong thứ tự): không client mới nào được đặt một PT đang trên đường ra đi khi luồng gỡ còn đang chạy.
     const claim = await this.claimLockCommand("DEACTIVATE", cmd);
     if (claim === "STALE") return { outcomes: [], suspended: false, stale: true, complete: true };
 
@@ -271,8 +249,7 @@ export const ptDeactivationService = {
     let superseded = false;
 
     for (let pass = 0; pass < MAX_UNWIND_PASSES && !superseded; pass++) {
-      // Re-read every pass: a payment can activate a PENDING_PAYMENT contract mid-run, and a
-      // contract that failed earlier in THIS run is left for the relay's retry, not hammered here.
+      // Đọc lại ở mỗi lượt: một khoản thanh toán có thể kích hoạt hợp đồng PENDING_PAYMENT giữa chừng, và hợp đồng đã thất bại sớm hơn trong LẦN CHẠY NÀY được để cho lần thử lại của relay, không bị dồn dập ở đây.
       const contracts = (await this.findBlockingContracts(cmd.ptUserId)).filter((c) => !attempted.has(c.id));
       if (contracts.length === 0) break;
 
@@ -302,9 +279,7 @@ export const ptDeactivationService = {
   },
 
   /**
-   * Lifts the discovery/booking block — if this unlock is newer than whatever is applied.
-   * Contracts are NOT restored. A repeated unlock is a no-op; an unlock older than the last
-   * applied command is stale and changes nothing.
+   * Gỡ chặn khám phá/đặt lịch, nếu lệnh mở khoá này mới hơn thứ đã áp dụng. Hợp đồng KHÔNG được khôi phục. Mở khoá lặp lại là no-op; lệnh mở khoá cũ hơn lệnh đã áp dụng gần nhất là stale và không đổi gì.
    */
   async reactivatePT(cmd: PtLockCommand): Promise<{ reactivated: boolean; stale: boolean; duplicate: boolean }> {
     const claim = await this.claimLockCommand("REACTIVATE", cmd);
@@ -327,9 +302,7 @@ export const ptDeactivationService = {
     reason: string,
     ctx: UnwindContext = { adminId: SYSTEM_ACTOR, seq: null },
   ): Promise<ContractRefundOutcome> {
-    // 1. Call off everything not yet delivered. Done BEFORE the money/status step on purpose: if
-    // anything below fails the contract is still open and the retry finds it; the other way round
-    // a contract already CANCELLED would never be picked up again and its sessions would hang.
+    // 1. Huỷ mọi thứ chưa giao. Làm TRƯỚC bước tiền/trạng thái có chủ đích: nếu bên dưới có gì lỗi thì hợp đồng vẫn mở và lần thử lại tìm thấy nó; làm ngược lại thì hợp đồng đã CANCELLED sẽ không bao giờ được nhặt lại và các buổi của nó treo mãi.
     const cancelledSessions = await this.cancelOpenSessions(contract, reason, ctx);
 
     // 2. Settle the contract's money through the exact same formula and idempotency key every
@@ -400,22 +373,17 @@ export const ptDeactivationService = {
   },
 
   /**
-   * Cancels a contract's not-yet-delivered sessions one by one, each with a compare-and-swap on
-   * the status it was read in — a session that moved on meanwhile (a client confirmed it, the PT
-   * reported it) is never overwritten blindly; it is re-read on the next pass. Throws if sessions
-   * are still open after the last pass, so the contract stays "needs processing".
+   * Huỷ các buổi chưa giao của một hợp đồng, từng buổi một, mỗi buổi bằng compare-and-swap trên trạng thái nó được đọc: buổi đã đi tiếp trong lúc đó (client đã xác nhận, PT đã báo) không bao giờ bị ghi đè mù quáng; nó được đọc lại ở lượt sau.
+   * Ném lỗi nếu sau lượt cuối vẫn còn buổi mở, để hợp đồng vẫn "cần xử lý".
    *
-   * `cancelledBy` is SYSTEM, never the PT's id: the idle-holdback clock counts a PT-cancelled
-   * session as activity (contract.repository.ts findIdleHoldbackCandidates), and a lock is not the
-   * PT cancelling.
+   * `cancelledBy` là SYSTEM, không bao giờ id của PT: việc khoá không phải là PT huỷ buổi.
    */
   async cancelOpenSessions(
     contract: { id: string },
     reason: string,
     ctx: UnwindContext = { adminId: SYSTEM_ACTOR, seq: null },
   ): Promise<number> {
-    // The routine itself lives in contract-session-closure.ts (F1): every contract ending uses it, this
-    // wrapper only carries the lock unwind's own audit action and its wider default set of statuses.
+    // Routine thật nằm trong contract-session-closure.ts: mọi lần kết thúc hợp đồng dùng nó; hàm bọc này chỉ mang hành động audit riêng của luồng gỡ và tập trạng thái mặc định rộng hơn.
     return callOffOpenSessions(contract.id, reason, {
       actorUserId: ctx.adminId,
       seq: ctx.seq,
@@ -437,8 +405,7 @@ export const ptDeactivationService = {
       message: err.message,
     });
     const seqText = ctx.seq == null ? null : ctx.seq.toString();
-    // The relay retries every few minutes until the contract is done: tell the admin about a
-    // given failure once per command, not on every retry.
+    // Relay thử lại mỗi vài phút tới khi hợp đồng xong: báo admin về một thất bại cụ thể một lần cho mỗi lệnh, không phải ở mỗi lần thử lại.
     const alreadyReported =
       seqText === null
         ? 0
@@ -471,8 +438,7 @@ export const ptDeactivationService = {
         })
         .catch(() => {});
     }
-    // An ending that is recorded but not confirmed (CONTRACT_ENDING) says so generically to a client; the admin's report
-    // names what payment-service actually answered.
+    // Một lần kết thúc đã ghi nhưng chưa xác nhận (CONTRACT_ENDING) nói chung chung với client; báo cáo cho admin nêu tên điều payment-service thật sự trả lời.
     const cause = (err as { cause?: unknown }).cause;
     return this.notDone(contract, "FAILED", cause instanceof Error ? `${err.message} [${cause.message}]` : err.message);
   },

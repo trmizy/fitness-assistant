@@ -4,8 +4,9 @@ import { amenityController } from '../controllers/amenity.controller';
 import { noStorePrivate } from '../middleware/no-store.middleware';
 
 /**
- * /admin/listings/gyms/* and /admin/amenities/* - mounted by admin.routes.ts AFTER its
- * `extractUser + requireAuth + requireRoles('ADMIN')`, so every route here is ADMIN-only. The acting admin is req.user.userId.
+ * /admin/listings/gyms/* và /admin/amenities/* — được admin.routes.ts mount SAU
+ * `extractUser + requireAuth + requireRoles('ADMIN')`, nên mọi route ở đây chỉ dành cho ADMIN. Admin thao tác là
+ * req.user.userId.
  */
 export const adminGymListingRouter = Router();
 adminGymListingRouter.use(noStorePrivate);
@@ -26,7 +27,7 @@ export const adminAmenityRouter = Router();
 adminAmenityRouter.use(noStorePrivate);
 adminAmenityRouter.get('/', amenityController.adminList);
 adminAmenityRouter.post('/', amenityController.adminCreate);
-// literal "proposals" routes BEFORE the /:id ones
+// các route chữ "proposals" đứng TRƯỚC các route /:id
 adminAmenityRouter.get('/proposals', amenityController.adminListProposals);
 adminAmenityRouter.post('/proposals/approve', amenityController.adminApprove);
 adminAmenityRouter.post('/proposals/reject', amenityController.adminReject);

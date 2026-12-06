@@ -2,27 +2,22 @@ import type { AgentEvidence, CompatibilityScore, RecommendationNarration, Traini
 
 /**
  * v2 (Codex Independent Evaluation #1,
- * docs/codex-training-program-recommendation-evaluation-1.md, MEDIUM finding
- * #2): claims are now split into two kinds, matching
- * `scoreTrainingProgramV2`'s split of `eligibilityReasons` (confirmatory,
- * never weighted) from `components` (real ranking signals).
+ * docs/codex-training-program-recommendation-evaluation-1.md, phát hiện MEDIUM
+ * #2): claims nay chia hai loại, khớp với cách `scoreTrainingProgramV2` tách `eligibilityReasons` (xác nhận,
+ * không bao giờ có trọng số) khỏi `components` (tín hiệu xếp hạng thật).
  *
- *  - Eligibility claims (`GOAL_ELIGIBLE`, `EXPERIENCE_ELIGIBLE`,
- *    `SCHEDULE_ELIGIBLE`, `EQUIPMENT_ELIGIBLE`) describe facts that are
- *    ALREADY guaranteed true for every candidate this catalog is built for
- *    — fitness-service's hard filters already require them. They explain
- *    "why this program is even in the list," not "why it ranks above
- *    another eligible one."
- *  - Ranking claims (`SESSION_DURATION`, `FOCUS_MATCH`, `DURATION_WEEKS`)
- *    are the only ones that can actually differ between two eligible
- *    candidates, and are the only ones that feed `compatibility.total`.
+ *  - Claim đủ điều kiện (`GOAL_ELIGIBLE`, `EXPERIENCE_ELIGIBLE`,
+ *    `SCHEDULE_ELIGIBLE`, `EQUIPMENT_ELIGIBLE`) mô tả các sự kiện ĐÃ ĐƯỢC ĐẢM BẢO đúng cho mọi ứng viên
+ *    mà danh mục này dựng cho - bộ lọc cứng của fitness-service đã đòi hỏi chúng. Chúng giải thích
+ *    "vì sao chương trình này có mặt trong danh sách", không phải "vì sao nó xếp trên một chương trình đủ điều kiện khác".
+ *  - Claim xếp hạng (`SESSION_DURATION`, `FOCUS_MATCH`, `DURATION_WEEKS`)
+ *    là loại duy nhất thực sự có thể khác nhau giữa hai ứng viên đủ điều kiện,
+ *    và là loại duy nhất đưa vào `compatibility.total`.
  *
- * This mirrors the Recommendation (PT) Narrator's Structured Claim
- * Grounding design (docs/recommendation-claim-catalog-design.md): the LLM
- * still only ever selects claim IDs from this server-built catalog, never
- * writes prose, and a category with no real grounding field (price,
- * guaranteed outcome, medical/PED, superiority, hidden schedule promises,
- * real-world outcome cohorts) simply has no claim type — see
+ * Cách này phản chiếu thiết kế Structured Claim Grounding của Recommendation (PT) Narrator
+ * (docs/recommendation-claim-catalog-design.md): LLM vẫn chỉ chọn ID claim từ danh mục do server dựng, không bao giờ
+ * viết văn xuôi, và một phạm trù không có trường dữ liệu thật (giá, cam kết kết quả, y khoa/PED, vượt trội, hứa hẹn lịch ẩn,
+ * nhóm kết quả thực tế) đơn giản không có loại claim - xem
  * `docs/training-program-recommendation-v2-score-design.md`.
  */
 

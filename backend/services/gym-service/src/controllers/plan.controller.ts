@@ -5,12 +5,14 @@ import { principalId } from '../middleware/partner-context.middleware';
 import { requirePubliclyVisibleGym, findTemporarilyClosedDetailGym } from '../services/gym-public';
 
 export const planController = {
-  /** Public — reached from a specific branch's page, but a plan belongs to its BRAND, so this
-   * resolves that branch's brandId and lists what the whole brand sells. A gym with no brand
-   * (legacy standalone, pre-dating one-owner-one-brand) simply has nothing to list. */
+  /**
+   * Công khai — tới từ trang của một chi nhánh cụ thể, nhưng gói thuộc BRAND của nó, nên hàm này phân giải brandId của
+   * chi nhánh và liệt kê thứ cả brand bán. Gym không có brand (gym đơn lẻ cũ, có từ trước mô hình một-chủ-một-brand)
+   * đơn giản là không có gì để liệt kê.
+   */
   async listPublic(req: Request, res: Response) {
-    // C2-03 (consistent with B43): a TEMPORARILY_CLOSED branch has a reachable detail page, so its plans page answers 200 with
-    // NO plans plus the closed state (nothing is purchasable - the purchase itself stays blocked server-side).
+    // C2-03 (nhất quán với B43): chi nhánh TEMPORARILY_CLOSED có trang chi tiết truy cập được, nên trang gói của nó trả
+    // 200 KHÔNG có gói + trạng thái đóng (không gì mua được — bản thân việc mua vẫn bị chặn ở server).
     const closed = await findTemporarilyClosedDetailGym(req.params.gymId);
     if (closed) {
       res.json({
@@ -20,7 +22,8 @@ export const planController = {
       });
       return;
     }
-    // Listing Management B1: any other branch that is not publicly visible has no public plans page - 404, not an empty list.
+    // Listing Management B1: mọi chi nhánh khác không hiển thị công khai thì không có trang gói công khai — 404, không
+    // phải danh sách rỗng.
     if (!(await requirePubliclyVisibleGym(req, res))) return;
     const brandId = await gymService.getBrandIdForGym(req.params.gymId);
     const plans = brandId ? await planService.listActiveByBrand(brandId) : [];

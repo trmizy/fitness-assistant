@@ -3,26 +3,20 @@ import { prisma } from '../repositories/prisma';
 import { postServiceJson } from '../clients/service-lambda.client';
 
 /**
- * FH-5 — tells the client, in the app, that a LATE payment for an already-cancelled personalized order / gym membership
- * / PT contract was refunded to their wallet, with the exact amount that was refunded.
+ * Báo cho client trong app rằng một khoản thanh toán MUỘN cho đơn personalized / membership gym / hợp đồng PT đã bị huỷ trước đó đã được hoàn vào ví của họ, kèm đúng số tiền đã hoàn.
  *
- * Reuses the one notification path the other services already use — user-service's `POST /internal/notifications`
- * (the same call gym-service makes for listing decisions and fitness-service for reminders): it persists a listable
- * bell notification and pushes it in real time. payment-service had no notification code before this.
+ * Dùng lại đúng một đường thông báo mà các service khác đã dùng: `POST /internal/notifications` của user-service (cùng lời gọi gym-service dùng cho quyết định listing và fitness-service cho nhắc nhở): nó lưu một
+ * thông báo chuông liệt kê được và đẩy realtime. Trước đây payment-service không có code thông báo.
  *
- * Rules this file keeps:
- *  - AFTER the refund committed, never inside the money transaction: it is called by activateOrRefund once
- *    refundUnactivatedContractPayment has returned, and it can neither fail nor roll back the refund (it never throws).
- *  - Best-effort: a user-service outage, a timeout or an old user-service without the event type is logged and
- *    forgotten; the refund and the ledger are untouched.
- *  - Once per TRANSACTION. The refund marker (`metadata.unactivatedRefund`) is the one durable per-transaction record,
- *    so the notice is claimed on it atomically (`notificationClaimedAt`, one UPDATE that matches only an unclaimed
- *    marker) before it is sent and stamped (`notifiedAt`) once sent. A retried webhook, the sweep, an admin re-drive
- *    or two concurrent callers therefore send it once; a failed send releases the claim so the next retry may try
- *    again, and a claim whose sender died (never stamped) expires after 5 minutes.
+ * Quy tắc của file này:
+ *  - SAU KHI hoàn tiền đã commit, không bao giờ bên trong transaction tiền: được gọi bởi activateOrRefund sau khi refundUnactivatedContractPayment trả về, và nó không thể làm hỏng hay rollback khoản hoàn (không bao giờ ném lỗi).
+ *  - Best-effort: user-service sự cố, timeout hay user-service cũ không có loại event này thì ghi log rồi bỏ; khoản hoàn và sổ cái không bị đụng.
+ *  - Một lần cho mỗi GIAO DỊCH. Dấu hoàn tiền (`metadata.unactivatedRefund`) là bản ghi bền vững duy nhất theo từng giao dịch, nên thông báo được claim nguyên tử trên nó (`notificationClaimedAt`, một UPDATE
+ *    chỉ khớp dấu chưa claim) trước khi gửi và đóng dấu (`notifiedAt`) sau khi gửi. Webhook retry, sweep, admin chạy lại hay hai caller đồng thời vì vậy chỉ gửi một lần; gửi lỗi thì nhả claim để lần retry sau thử lại,
+ *    còn claim mà bên gửi đã chết (chưa đóng dấu) hết hạn sau 5 phút.
  */
 
-/** Longest the caller (a gateway webhook) waits for the notice before moving on. The send itself keeps running. */
+/** Thời gian dài nhất caller (webhook của cổng) chờ thông báo trước khi đi tiếp. Việc gửi vẫn tiếp tục chạy. */
 const CALLER_WAIT_MS = 2500;
 const SEND_TIMEOUT_MS = 3000;
 
@@ -42,7 +36,7 @@ export function formatVnd(amount: string): string {
   return `${new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 }).format(Number.isFinite(n) ? n : 0)}đ`;
 }
 
-/** The notice's text: the exact refunded amount, what it was for and - when the refund was partial - what is still open. */
+/** Nội dung thông báo: số tiền đã hoàn chính xác, hoàn cho cái gì và, khi hoàn một phần, phần còn mở. */
 export function autoRefundNoticeText(params: { relatedEntityType: string | null; refunded: string; unpaid?: string | null }): string {
   const what = (params.relatedEntityType && WHAT_WAS_BOUGHT[params.relatedEntityType]) || 'đơn hàng';
   const base = `Thanh toán của bạn đến sau khi ${what} đã bị hủy nên hệ thống đã hoàn ${formatVnd(params.refunded)} vào ví của bạn.`;
@@ -54,7 +48,7 @@ type Outcome = 'SENT' | 'ALREADY_SENT' | 'NOTHING_TO_SEND' | 'FAILED';
 
 const inFlight = new Set<Promise<unknown>>();
 
-/** Test hook: resolves once every notice started so far has finished (sent or failed). */
+/** Hook cho test: resolve khi mọi thông báo đã bắt đầu đến giờ đã xong (gửi được hoặc lỗi). */
 export async function drainRefundNotifications(): Promise<void> {
   while (inFlight.size > 0) await Promise.allSettled([...inFlight]);
 }
@@ -98,7 +92,7 @@ async function sendOnce(transactionId: string): Promise<Outcome> {
 
   const refunded = String(refund.amount ?? '0');
   const clientUserId: string | undefined = meta?.parties?.clientUserId;
-  // Nothing was credited (the transaction's own money could not fund any of it) or nobody to tell: no notice.
+  // Không có gì được ghi có (tiền riêng của giao dịch không tài trợ nổi) hoặc không có ai để báo: không thông báo.
   if (!clientUserId || !(Number(refunded) > 0)) return 'NOTHING_TO_SEND';
 
   if (!(await claim(transactionId))) return 'ALREADY_SENT';
@@ -132,8 +126,7 @@ async function sendOnce(transactionId: string): Promise<Outcome> {
 }
 
 /**
- * Sends the client's "refunded" notice for an auto-refunded transaction, once. Never throws. Waits at most
- * CALLER_WAIT_MS for the send so a slow user-service cannot stall a gateway webhook; the send itself carries on.
+ * Gửi thông báo "đã hoàn tiền" cho client của một giao dịch được hoàn tự động, đúng một lần. Không bao giờ ném lỗi. Chờ tối đa CALLER_WAIT_MS để user-service chậm không làm đứng webhook của cổng; việc gửi vẫn tiếp tục.
  */
 export async function notifyClientOfAutoRefund(transactionId: string): Promise<void> {
   const work = sendOnce(transactionId).catch((e) => {

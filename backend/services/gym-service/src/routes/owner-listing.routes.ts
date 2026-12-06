@@ -4,10 +4,10 @@ import { amenityController } from '../controllers/amenity.controller';
 import { noStorePrivate } from '../middleware/no-store.middleware';
 
 /**
- * /owner/gyms/:id/listing/* and /owner/amenities/* - the branch listing workflow (plan §3).
- * Mounted by owner.routes.ts AFTER extractUser + requireRoles('GYM_OWNER') + resolvePartnerContext + the operational gate,
- * and each mount carries `requirePartnerOwner` (a MANAGER gets 403). Ownership of the branch is checked per request
- * (a branch that is not the caller's answers 404). Every response is `Cache-Control: no-store, private`.
+ * /owner/gyms/:id/listing/* và /owner/amenities/* — quy trình tin đăng chi nhánh (plan §3).
+ * Được owner.routes.ts mount SAU extractUser + requireRoles('GYM_OWNER') + resolvePartnerContext + cổng vận hành,
+ * và mỗi mount mang `requirePartnerOwner` (QUẢN LÝ nhận 403). Quyền sở hữu chi nhánh được kiểm theo từng request
+ * (chi nhánh không phải của người gọi thì trả 404). Mọi response đều `Cache-Control: no-store, private`.
  */
 export const ownerListingRouter = Router({ mergeParams: true });
 ownerListingRouter.use(noStorePrivate);
@@ -19,10 +19,11 @@ ownerListingRouter.post('/withdraw', c.withdraw);
 ownerListingRouter.post('/discard', c.discard);
 ownerListingRouter.post('/rebase', c.rebase);
 ownerListingRouter.get('/preview', c.preview);
-// Also the add-branch wizard's replacement for the retired disk-photo route: works on a DRAFT branch too.
+// Đồng thời là thay thế của wizard thêm chi nhánh cho route ảnh lên đĩa đã gỡ: dùng được cả với chi nhánh DRAFT.
 ownerListingRouter.post('/photos/presign', c.presign);
 ownerListingRouter.post('/photos/confirm', c.confirm);
-// wizard (DRAFT branch) order + cover of its STAGED photos; any other branch uses the revision payload (409 GYM_NOT_DRAFT)
+// thứ tự + ảnh bìa của các ảnh STAGED trong wizard (chi nhánh DRAFT); chi nhánh khác dùng payload bản sửa (409
+// GYM_NOT_DRAFT)
 ownerListingRouter.put('/photos/reorder', c.reorderPhotos);
 ownerListingRouter.patch('/photos/:photoId/cover', c.setCover);
 ownerListingRouter.delete('/photos/:photoId', c.deletePhoto);

@@ -2,32 +2,24 @@
  * Roadmap P3.5 "Planned vs actual training volume" (§ 25,
  * docs/features/PLANNED_VS_ACTUAL_VOLUME_IMPACT_ANALYSIS.md).
  *
- * §25's own explicit warning: avoid oversimplified "volume = always
- * kg × reps" across all logging modes — weighted resistance can use
- * volume/load metrics where valid, timed/cardio/bodyweight need
- * mode-appropriate metrics instead. Continues the exact mode-gating
- * convention P3.3 Exercise Progress Charts already established: the
- * metric compared is chosen ONCE per exercise by its real
- * `Exercise.loggingMode`, never blended into one meaningless number
- * across modes.
+ * Cảnh báo tường minh của chính §25: tránh "volume = luôn kg × reps" quá đơn giản cho mọi chế độ log —
+ * tạ kháng lực dùng được số đo volume/tải khi hợp lệ, còn timed/cardio/bodyweight cần số đo phù hợp
+ * chế độ. Tiếp tục đúng quy ước chặn theo chế độ mà P3.3 Exercise Progress Charts đã đặt: số đo được so
+ * sánh được chọn MỘT LẦN cho mỗi bài theo `Exercise.loggingMode` thật của nó, không bao giờ trộn thành
+ * một con số vô nghĩa qua các chế độ.
  *
- *   REPS_LOAD       -> volume (Σ weight × reps), kg
- *   BODYWEIGHT_REPS -> reps (Σ reps, no weight involved)
- *   TIME            -> duration (Σ seconds)
- *   TIME_LOAD       -> duration (Σ seconds) — the weight TARGET is a real
- *                      part of the plan (e.g. a 20kg weighted plank) but
- *                      is deliberately NOT folded into a "volume" number
- *                      here (weight × duration is not an established
- *                      training-volume metric the way weight × reps is);
- *                      disclosed scope simplification, not a bug.
- *   DISTANCE_TIME   -> ACTUAL distance only, no planned counterpart —
- *                      `WorkoutProgramExercise` has no `distance` column
- *                      in this schema (only sets/reps/weight/duration),
- *                      a real, disclosed schema gap, not silently
- *                      guessed at.
+ *   REPS_LOAD       -> volume (Σ tạ × rep), kg
+ *   BODYWEIGHT_REPS -> rep (Σ rep, không có tạ)
+ *   TIME            -> thời lượng (Σ giây)
+ *   TIME_LOAD       -> thời lượng (Σ giây) — MỤC TIÊU tạ là một phần thật của plan (vd plank
+ *                      tạ 20kg) nhưng cố ý KHÔNG gộp vào một con số "volume" ở đây (tạ × thời
+ *                      lượng không phải số đo volume tập luyện đã được thiết lập như tạ × rep);
+ *                      đơn giản hóa phạm vi được nêu rõ, không phải lỗi.
+ *   DISTANCE_TIME   -> chỉ quãng đường THỰC TẾ, không có đối ứng kế hoạch — `WorkoutProgramExercise`
+ *                      không có cột `distance` trong schema này (chỉ sets/reps/weight/duration),
+ *                      một khoảng trống schema thật được nêu rõ, không bị đoán âm thầm.
  *
- * A pure aggregator: the caller (service layer) does the DB reads and
- * hands in already-resolved rows.
+ * Một bộ tổng hợp thuần: caller (tầng service) lo các lần đọc DB và đưa các dòng đã xác định vào.
  */
 
 export interface PlannedExerciseOccurrence {
@@ -78,11 +70,9 @@ function round1(n: number): number {
 }
 
 /**
- * Only exercises that appear in `plannedOccurrences` are compared — an
- * ad-hoc exercise the user logged that was never part of the plan (a
- * substitution, an extra) has nothing to compare against and is
- * deliberately left out of this view (§25: "Use current program/cycle
- * plan AND completed sessions" — plan-anchored, not actual-anchored).
+ * Chỉ các bài xuất hiện trong `plannedOccurrences` mới được so — một bài ngoài kế hoạch mà người
+ * dùng đã log (một lần thay thế, một bài thêm) không có gì để so và cố ý bị loại khỏi view này
+ * (§25: "Use current program/cycle plan AND completed sessions" — neo theo plan, không neo theo thực tế).
  */
 export function computePlannedVsActual(
   plannedOccurrences: PlannedExerciseOccurrence[],

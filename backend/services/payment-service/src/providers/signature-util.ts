@@ -1,8 +1,8 @@
 import crypto from 'crypto';
 
 /**
- * Constant-time comparison of two hex digests (case-insensitive). Different lengths are simply unequal.
- * Used for every gateway signature so a mismatch does not leak how many leading characters were right.
+ * So sánh hằng thời gian hai digest hex (không phân biệt hoa thường); khác độ dài thì coi là không bằng.
+ * Dùng cho mọi chữ ký của cổng để một lần sai không lộ ra có bao nhiêu ký tự đầu đã đúng.
  */
 export function safeEqualHex(expected: string, received: unknown): boolean {
   if (typeof received !== 'string' || received.length === 0) return false;

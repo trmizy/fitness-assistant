@@ -1,19 +1,19 @@
 /**
- * RAG ingest core (M9.6-T5) — PURE: reads the local source files and builds the documents that would be embedded and upserted. No network, no AWS, no embedding call, no vector-store
- * import. Everything the AWS window needs to decide on (which documents, which ids, how many tokens, what it costs) is computed here and written to a manifest, so it can be reviewed
- * BEFORE any resource is started.
+ * Lõi ingest RAG (M9.6-T5) - HÀM THUẦN: đọc các file nguồn cục bộ và dựng ra các document sẽ được embed và upsert. Không mạng, không AWS, không gọi embedding, không import vector store.
+ * Mọi thứ cần để quyết định trước khi chạy trên AWS (document nào, id nào, bao nhiêu token, chi phí bao nhiêu) được tính ở đây và ghi vào manifest để duyệt
+ * TRƯỚC khi khởi động bất kỳ tài nguyên nào.
  *
- * Four datasets → four indexes:
- *   exercises  → exercises          data/processed/rag/exercises.csv                  project exercise catalogue                      (retriever class CATALOG)
- *   knowledge  → fitness_knowledge  data/catalog/rag/gym_rag_master_dataset.csv       PROJECT-AUTHORED SYNTHETIC domain dataset       (retriever class SYNTHETIC_KNOWLEDGE)
- *   faq        → fitness_faq        data/catalog/qa/gym_faq_qa.csv                    synthetic FAQ (source_group=synthetic_knowledge) (retriever class SYNTHETIC_KNOWLEDGE)
- *   evidence   → fitness_evidence   data/processed/evidence/*.jsonl                   curated SUMMARIES that cite a source URL
- * HONESTY: the knowledge / faq data is generated domain knowledge (data/README_vi.txt says so); it is NOT scientific evidence and nothing here labels it as such. The evidence chunks are
- * project-written summaries with a `source_url`; they have NOT been independently checked against the cited papers by this pipeline.
+ * Bốn dataset -> bốn index:
+ *   exercises  -> exercises          data/processed/rag/exercises.csv                  danh mục bài tập của dự án                      (lớp nguồn khi truy hồi: CATALOG)
+ *   knowledge  -> fitness_knowledge  data/catalog/rag/gym_rag_master_dataset.csv       dataset kiến thức TỔNG HỢP do dự án tự soạn      (lớp nguồn: SYNTHETIC_KNOWLEDGE)
+ *   faq        -> fitness_faq        data/catalog/qa/gym_faq_qa.csv                    FAQ tổng hợp (source_group=synthetic_knowledge)  (lớp nguồn: SYNTHETIC_KNOWLEDGE)
+ *   evidence   -> fitness_evidence   data/processed/evidence/*.jsonl                   bản TÓM TẮT được tuyển chọn, có trích dẫn source URL
+ * TRUNG THỰC: dữ liệu knowledge / faq là kiến thức miền do máy sinh (data/README_vi.txt ghi rõ); đó KHÔNG phải bằng chứng khoa học và không có gì ở đây gán nhãn như vậy.
+ * Các chunk evidence là bản tóm tắt do dự án viết, có `source_url`; pipeline này CHƯA đối chiếu độc lập chúng với các bài báo được trích dẫn.
  *
- * Stable ids: `id = UUID derived from sha256(dataset \0 key)` — independent of file order, `--limit`, run time and content, so a re-ingest overwrites the same document instead of adding a
- * duplicate (the key is the document's own identifier: exercise name, doc_id, faq_id, chunk id). A UUID is valid for Qdrant and for OpenSearch `_id` alike. The content hash is stored
- * separately so a changed document is detectable.
+ * Id ổn định: `id = UUID suy ra từ sha256(dataset \0 key)` - không phụ thuộc thứ tự file, `--limit`, thời điểm chạy hay nội dung, nên ingest lại sẽ ghi đè đúng document cũ
+ * thay vì thêm bản sao (key là định danh riêng của document: tên bài tập, doc_id, faq_id, chunk id). UUID hợp lệ cho cả Qdrant lẫn `_id` của OpenSearch. Content hash được
+ * lưu riêng để phát hiện document đã thay đổi.
  */
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
@@ -53,7 +53,7 @@ export interface LoadedDataset { dataset: DatasetName; sourceFile: string; sourc
 
 // ── small pure helpers ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 export const sha256 = (s: string): string => createHash("sha256").update(s).digest("hex");
-/** Rough, tokenizer-independent estimate (chars / 3.2, Vietnamese-leaning). NOT a Cohere token count: it is only used to size cost. */
+/** Ước lượng thô, không phụ thuộc tokenizer (số ký tự / 3.2, thiên về tiếng Việt). KHÔNG phải số token của Cohere: chỉ dùng để ước lượng chi phí. */
 export const estimateTokens = (text: string): number => Math.ceil(text.length / 3.2);
 export function stableId(dataset: DatasetName, key: string): string {
   const h = sha256(`${dataset}\u0000${key}`);
@@ -62,7 +62,7 @@ export function stableId(dataset: DatasetName, key: string): string {
 const normalizeForDup = (s: string): string => s.normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim();
 const bump = (log: ExclusionLog, reason: string): void => { log[reason] = (log[reason] ?? 0) + 1; };
 
-/** RFC 4180 CSV: quoted fields, "" escapes, commas and NEWLINES inside quotes (the old line-splitting reader broke on a multi-line field). */
+/** CSV theo RFC 4180: field có dấu nháy, "" là escape, dấu phẩy và XUỐNG DÒNG nằm trong nháy (bộ đọc cũ tách theo dòng nên hỏng với field nhiều dòng). */
 export function parseCsv(text: string): string[][] {
   const rows: string[][] = []; let row: string[] = []; let field = ""; let quoted = false;
   const src = text.replace(/^﻿/, "");
@@ -85,7 +85,7 @@ function csvRecords(file: string, required: string[]): { headers: string[]; reco
   return { headers, records: rows.slice(1).map((r) => Object.fromEntries(headers.map((h, i) => [h, r[i] ?? ""]))) };
 }
 
-/** Finds the repo root (the directory holding data/catalog). RAG_DATA_ROOT overrides. */
+/** Tìm thư mục gốc repo (thư mục chứa data/catalog). RAG_DATA_ROOT ghi đè. */
 export function resolveDataRoot(start: string = process.cwd()): string {
   const env = process.env.RAG_DATA_ROOT; if (env) return path.resolve(env);
   let dir = path.resolve(start);
@@ -146,7 +146,7 @@ export function loadFaq(root: string): LoadedDataset {
   return { dataset: "faq", sourceFile: SOURCE_PATH.faq, sourceFileSha256: fileSha(file), docs, excluded, totalSourceRecords: records.length };
 }
 interface EvidenceLine { id?: string; title?: string; source_type?: string; category?: string; content?: string; source_url?: string; evidence_level?: string; tags?: string[]; chunk_index?: number; total_chunks?: number; extraction_method?: string }
-/** Local JSONL evidence → documents with the SAME payload shape ingestEvidence.ts wrote to Qdrant, but with no QdrantClient dependency. `sourceUrl` is kept as given (may be null). */
+/** Evidence JSONL cục bộ -> document với CÙNG hình dạng payload mà ingestEvidence.ts từng ghi vào Qdrant, nhưng không phụ thuộc QdrantClient. `sourceUrl` giữ nguyên như đã cho (có thể null). */
 export function loadEvidence(root: string): LoadedDataset {
   const dir = path.join(root, SOURCE_PATH.evidence);
   const files = fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl")).sort();
@@ -175,13 +175,13 @@ export const LOADERS: Readonly<Record<DatasetName, (root: string) => LoadedDatas
 
 // ── selection ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /**
- * Demo profile (the first AWS window): a SMALL, deterministic, auditable subset — 100–200 documents in total.
- *   exercises : the first 40 of a round-robin across body parts (valid records only)
- *   knowledge : doc_type workout_plan 20 + meal_plan 15 + food 15. EXCLUDED: `faq` (5 946 rows duplicated from fitness_faq), `exercise` (already in the exercises index),
- *               `workout_day` (fragments of a plan), `health_guidance` (synthetic medical-style advice: not presented as evidence in a first demo)
- *   evidence  : every chunk that cites an http(s) source_url (chunks without a source are excluded: no provenance)
- *   faq       : NONE (the FAQ is synthetic and duplicated)
- * Order inside a stratum is by sha256(dataset|key) so the choice does not depend on file order; strata are interleaved round-robin.
+ * Profile demo (cửa sổ AWS đầu tiên): một tập con NHỎ, tất định, kiểm toán được - tổng 100-200 document.
+ *   exercises : 40 bài đầu của vòng round-robin qua các nhóm cơ (chỉ bản ghi hợp lệ)
+ *   knowledge : doc_type workout_plan 20 + meal_plan 15 + food 15. LOẠI: `faq` (5 946 dòng trùng với fitness_faq), `exercise` (đã có trong index exercises),
+ *               `workout_day` (mảnh của một kế hoạch), `health_guidance` (lời khuyên kiểu y khoa do máy sinh: không đưa ra như bằng chứng trong demo đầu)
+ *   evidence  : mọi chunk có trích dẫn source_url http(s) (chunk không có nguồn bị loại: không có provenance)
+ *   faq       : KHÔNG (FAQ là dữ liệu tổng hợp và bị trùng lặp)
+ * Thứ tự trong một nhóm theo sha256(dataset|key) nên kết quả chọn không phụ thuộc thứ tự file; các nhóm được xen kẽ round-robin.
  */
 export const DEMO_QUOTAS: { exercises: number; knowledge: Readonly<Record<string, number>>; evidence: number; faq: number } = {
   exercises: 40, knowledge: { workout_plan: 20, meal_plan: 15, food: 15 }, evidence: 80, faq: 0,
@@ -204,6 +204,8 @@ function roundRobin(docs: IngestDoc[], quotaPerGroup?: Readonly<Record<string, n
   }
   return out;
 }
+// Chọn document theo profile: "full" lấy mọi bản ghi hợp lệ theo thứ tự file; "demo" áp quota ở DEMO_QUOTAS, bỏ document trùng nội dung,
+// và với evidence chỉ nhận chunk có source_url http(s). Mỗi lý do loại được đếm vào `excluded` để manifest báo cáo.
 export function selectDocs(loaded: LoadedDataset, profile: IngestProfile): SelectionResult {
   const excluded: ExclusionLog = { ...loaded.excluded };
   if (profile === "full") return { docs: loaded.docs, excluded, rule: "full: every valid record of the source, in file order" };
@@ -245,6 +247,7 @@ export interface IngestManifest {
   totals: { documents: number; tokenEstimate: number; estimatedEmbeddingCostUsd: number }; indexes: ManifestIndex[];
   provenanceNotes: string[];
 }
+// Dựng manifest cho việc duyệt trước khi chạy: số document, ước lượng token và chi phí embedding theo từng index. Giá embedding là GIẢ ĐỊNH, chưa kiểm với AWS Pricing API.
 export function buildManifest(selected: Array<{ loaded: LoadedDataset; selection: SelectionResult; docs: IngestDoc[] }>, o: ManifestOptions): IngestManifest {
   const indexes: ManifestIndex[] = selected.map(({ loaded, selection, docs }) => {
     const tokens = docs.reduce((a, d) => a + d.tokenEstimate, 0);

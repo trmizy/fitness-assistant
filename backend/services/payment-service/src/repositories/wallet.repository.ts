@@ -15,9 +15,8 @@ export const walletRepository = {
   },
 
   /**
-   * The history the apps show: the same rows, newest first, each with the one fact its description cannot
-   * state structurally — what the owning transaction was for. Selected narrowly (purpose / related entity
-   * type only) and used by the route solely to derive `category`; the transaction itself is not returned.
+   * Lịch sử mà các app hiển thị: cùng các dòng, mới nhất trước, mỗi dòng kèm một dữ kiện mà mô tả của nó không nói được theo cấu trúc: giao dịch sở hữu dùng để làm gì. Chọn hẹp (chỉ purpose / loại entity liên quan) và route chỉ dùng để
+   * suy ra `category`; bản thân giao dịch không được trả.
    */
   async findLedgerEntriesWithPurpose(walletId: string, limit = 50) {
     return prisma.walletLedgerEntry.findMany({

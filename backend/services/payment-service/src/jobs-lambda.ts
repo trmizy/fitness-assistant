@@ -4,6 +4,8 @@ import {
   validateRequiredRuntimeConfig,
 } from "./config/lambda-runtime";
 
+// Handler Lambda chạy job nền theo lịch (được trigger bên ngoài với event { job }). Hiện chỉ có job "reconciliation" (runReconciliation trong reconciliation.service.ts). Tên job lạ trả 400 với thông điệp rõ; lỗi khác trả
+// 500 với thông điệp chung (chi tiết chỉ nằm trong log).
 export type PaymentServiceJobName = "reconciliation";
 
 export interface PaymentServiceJobEvent {

@@ -1,43 +1,37 @@
 import { Preferences } from "../services/storage";
 
 /**
- * Runtime server address. Ported from web's config/serverUrl.ts, same priority chain:
+ * Địa chỉ server lúc chạy. Port từ config/serverUrl.ts của web, cùng thứ tự ưu tiên:
  *
- *     stored runtime override  >  build-time env  >  default
+ *     địa chỉ người dùng tự đặt (lưu trong storage)  >  biến env lúc build  >  mặc định
  *
- * Two things genuinely differ from web and both are forced by the platform:
+ * Có hai điểm khác web, đều do nền tảng bắt buộc:
  *
- * 1. **No same-origin fallback.** Web defaults to the relative path "/api", which the Vite dev
- *    server proxies to the gateway (stripping the prefix — the gateway's own routes are
- *    "/auth/login", NOT "/api/auth/login"). A native app has no origin to be "same" as, so the
- *    default here must be an absolute URL pointing straight at the gateway, with no /api prefix
- *    — exactly the shape web's own Capacitor build uses (.env.capacitor's
- *    VITE_API_URL=http://192.168.2.100:3000).
+ * 1. **Không có same-origin.** Web mặc định dùng đường dẫn tương đối "/api", Vite dev server proxy tới gateway
+ *    (và bỏ tiền tố; route của gateway là "/auth/login", KHÔNG phải "/api/auth/login"). App native không có
+ *    origin nào để "cùng", nên mặc định phải là URL tuyệt đối trỏ thẳng vào gateway, không có tiền tố /api.
  *
- * 2. **Reads are synchronous, storage is not.** Web read localStorage synchronously inside
- *    `apiBaseUrl()`, which api.ts calls at module load. AsyncStorage has no synchronous read, so
- *    the stored override is mirrored into a module-level cache that `loadServerOverride()` fills
- *    once at startup — before the first request goes out. api.ts subscribes to changes (see
- *    `onServerUrlChange`) and re-points its live axios instances, because unlike the web app a
- *    native app cannot reload itself to pick up a new address.
+ * 2. **Đọc là đồng bộ, còn storage thì không.** Web đọc localStorage đồng bộ trong `apiBaseUrl()`, hàm mà api.ts
+ *    gọi ngay lúc load module. AsyncStorage không có đọc đồng bộ nên địa chỉ đã lưu được sao vào một cache cấp
+ *    module, do `loadServerOverride()` nạp một lần lúc khởi động, trước request đầu tiên. api.ts đăng ký nghe
+ *    thay đổi (xem `onServerUrlChange`) và trỏ lại các axios instance đang chạy, vì khác web, app native không tự
+ *    reload để nhận địa chỉ mới.
  */
 
 const STORAGE_KEY = "serverUrl";
 
 /**
- * 10.0.2.2 is the Android emulator's alias for the host machine's loopback, so a stock emulator
- * reaches a gateway running on the developer's own machine with no configuration at all. A real
- * device on the LAN needs EXPO_PUBLIC_API_URL (or the in-app override) pointed at the host's LAN
- * address instead — the same requirement the Capacitor build already has.
+ * 10.0.2.2 là bí danh của emulator Android cho loopback của máy chủ (máy dev), nên emulator mặc định
+ * tới được gateway chạy trên máy dev mà không cần cấu hình. Máy thật trong LAN cần trỏ EXPO_PUBLIC_API_URL
+ * (hoặc địa chỉ tự đặt trong app) tới địa chỉ LAN của máy chủ.
  */
 const DEFAULT_GATEWAY_URL = "http://10.0.2.2:3000";
 
 /**
- * Expo inlines EXPO_PUBLIC_* at build time only for the literal `process.env.EXPO_PUBLIC_X` form —
- * a dynamic `process.env[key]` reads an empty object in a release bundle. That silently dropped
- * every build flag in release (realtime/chat stayed off however the APK was built; dev hid it
- * because the defaults follow __DEV__). Each key is therefore read statically, behind a getter so
- * tests can still set process.env at runtime.
+ * Expo chỉ thay EXPO_PUBLIC_* lúc build khi viết đúng dạng literal `process.env.EXPO_PUBLIC_X`;
+ * `process.env[key]` động sẽ đọc ra object rỗng trong bản release. Lỗi này từng làm mất lặng lẽ mọi cờ build
+ * ở release (realtime/chat luôn tắt dù build APK thế nào; ở dev thì không thấy vì mặc định theo __DEV__).
+ * Vì vậy mỗi key được đọc tĩnh, bọc trong getter để test vẫn đặt được process.env lúc chạy.
  */
 const ENV_READERS: Record<string, () => string | undefined> = {
   EXPO_PUBLIC_API_URL: () => process.env.EXPO_PUBLIC_API_URL,
@@ -63,11 +57,11 @@ function isDevBuild(): boolean {
   return __DEV__;
 }
 
-/** Strips a trailing slash so callers can concatenate paths safely, and ensures a protocol exists. */
+/** Bỏ dấu "/" cuối để nối path an toàn, và bổ sung giao thức nếu thiếu. */
 function normalize(url: string): string {
   let clean = url.trim().replace(/\/+$/, "");
   if (clean && !clean.startsWith("http://") && !clean.startsWith("https://")) {
-    // Local IPs/hostnames default to http, everything else (tunnels, prod) to https
+    // IP/hostname nội bộ mặc định http, còn lại (tunnel, production) mặc định https
     if (/^(localhost|127\.0\.0\.1|10\.0\.2\.2|\d+\.\d+\.\d+\.\d+)/.test(clean)) {
       clean = "http://" + clean;
     } else {
@@ -80,14 +74,14 @@ function normalize(url: string): string {
 const SERVER_URL_RE = /^https?:\/\/[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:\d{1,5})?(\/[^\s]*)?$/i;
 
 /**
- * Why a typed server address cannot be used, or null when it can. Saving used to accept anything:
- * a stray key before a pasted link stored "https://lhttps://…" and every request then failed with
- * nothing pointing at the address (real phone, 6/10). `allowHttp` is false in a release build,
- * whose network config refuses cleartext — an http:// address there can only ever fail.
+ * Lý do một địa chỉ server do người dùng gõ không dùng được, hoặc null nếu dùng được. Trước đây lưu là
+ * nhận mọi thứ: gõ thừa một ký tự trước link dán vào sẽ lưu "https://lhttps://…" và mọi request sau đó lỗi mà
+ * không có gì chỉ ra địa chỉ sai (máy thật, 6/10). `allowHttp` là false ở bản release, vì cấu hình mạng của
+ * nó chặn cleartext, địa chỉ http:// ở đó chắc chắn không kết nối được.
  */
 export function serverUrlError(input: string, allowHttp: boolean = isDevBuild()): string | null {
   const clean = normalize(input);
-  if (!clean) return null; // empty = back to the build's default
+  if (!clean) return null; // rỗng = quay về mặc định của bản build
   if (!SERVER_URL_RE.test(clean) || clean.indexOf("://", 8) !== -1) {
     return "Địa chỉ không hợp lệ. Ví dụ đúng: https://ten-mien.trycloudflare.com";
   }
@@ -97,13 +91,13 @@ export function serverUrlError(input: string, allowHttp: boolean = isDevBuild())
   return null;
 }
 
-// Synchronous mirror of the stored override — see the doc comment above.
+// Bản sao đồng bộ của địa chỉ đã lưu, xem comment đầu file.
 let overrideCache = "";
 
 type ChangeListener = (baseUrl: string) => void;
 const changeListeners = new Set<ChangeListener>();
 
-/** api.ts subscribes so a newly saved address takes effect without restarting the app. */
+/** api.ts đăng ký ở đây để địa chỉ mới lưu có hiệu lực mà không phải khởi động lại app. */
 export function onServerUrlChange(listener: ChangeListener): () => void {
   changeListeners.add(listener);
   return () => {
@@ -123,8 +117,8 @@ function notifyChanged(): void {
 }
 
 /**
- * Seeds the synchronous cache from storage. MUST be awaited before the first request — session
- * bootstrap does this first thing, so nothing goes out against the wrong address.
+ * Nạp cache đồng bộ từ storage. PHẢI await trước request đầu tiên; session bootstrap làm việc này
+ * đầu tiên nên không có request nào đi tới sai địa chỉ.
  */
 export async function loadServerOverride(): Promise<void> {
   const { value } = await Preferences.get({ key: STORAGE_KEY });
@@ -132,12 +126,12 @@ export async function loadServerOverride(): Promise<void> {
   if (loaded === overrideCache) return;
 
   overrideCache = loaded;
-  // api.ts resolved its baseURL at module load, when this cache was still empty — it has to be
-  // told, or a stored override would be ignored for the whole session despite being loaded here.
+  // api.ts đã chốt baseURL lúc load module, khi cache này còn rỗng; phải báo cho nó biết, nếu không
+  // địa chỉ đã lưu bị bỏ qua suốt phiên dù đã nạp ở đây.
   notifyChanged();
 }
 
-/** The user-provided server URL, or "" when none is stored. */
+/** Địa chỉ server do người dùng đặt, hoặc "" nếu chưa lưu. */
 export function getServerOverride(): string {
   return overrideCache;
 }
@@ -156,16 +150,16 @@ export async function clearServerOverride(): Promise<void> {
   notifyChanged();
 }
 
-/** Base URL for REST calls (axios baseURL). */
+/** Base URL cho các lệnh REST (baseURL của axios). */
 export function apiBaseUrl(): string {
   return getServerOverride() || env("EXPO_PUBLIC_API_URL") || DEFAULT_GATEWAY_URL;
 }
 
 /**
- * Full URL of the AI Coach SSE endpoint (POST /ai/ask/stream). Same rule as web: on AWS,
- * API Gateway buffers the Lambda response, so EXPO_PUBLIC_AI_STREAM_URL points at the
- * response-streaming Lambda behind CloudFront. A stored server override (LAN/tunnel gateway)
- * wins, since that gateway serves the stream route itself. Read at call time, like API_URL.
+ * URL đầy đủ của endpoint SSE cho AI Coach (POST /ai/ask/stream). Cùng quy tắc với web: trên AWS,
+ * API Gateway gom đệm response của Lambda nên EXPO_PUBLIC_AI_STREAM_URL trỏ tới Lambda streaming
+ * đặt sau CloudFront. Địa chỉ server người dùng tự đặt (gateway LAN/tunnel) được ưu tiên vì gateway đó tự
+ * phục vụ route stream. Đọc tại thời điểm gọi, giống API_URL.
  */
 export function aiStreamUrl(): string {
   const override = getServerOverride();
@@ -174,8 +168,8 @@ export function aiStreamUrl(): string {
 }
 
 /**
- * Realtime defaults to on in dev builds, matching web. Kept as an env flag so a build pointed at
- * an environment without the realtime backends deployed can turn it off.
+ * Realtime mặc định bật ở bản dev, giống web. Giữ dạng cờ env để bản build trỏ tới môi trường
+ * chưa triển khai backend realtime có thể tắt đi.
  */
 export function isRealtimeEnabled(): boolean {
   return envFlag("EXPO_PUBLIC_ENABLE_REALTIME", isDevBuild());
@@ -187,26 +181,25 @@ export function isChatWsEnabled(): boolean {
   return envFlag("EXPO_PUBLIC_ENABLE_CHAT", isDevBuild());
 }
 
-/** Server URL for the gateway's own Socket.IO. */
+/** URL server cho Socket.IO của chính gateway. */
 export function gatewaySocketUrl(): string {
   return getServerOverride() || env("EXPO_PUBLIC_SOCKET_URL") || DEFAULT_GATEWAY_URL;
 }
 
 /**
- * Chat's Socket.IO lives on a separate server from the gateway's, and both default to the
- * "/socket.io" path — so whenever chat is reached *through* the gateway it uses the distinct
- * "/chat-socket.io" prefix, which the gateway rewrites back to the real path. Only a direct
- * connection to chat-service keeps "/socket.io".
+ * Socket.IO của chat nằm trên server riêng, tách khỏi của gateway, và cả hai đều mặc định path "/socket.io".
+ * Vì vậy khi tới chat *qua* gateway phải dùng tiền tố riêng "/chat-socket.io" (gateway rewrite về path thật).
+ * Chỉ khi nối thẳng vào chat-service mới giữ "/socket.io".
  */
 export function chatSocketTarget(): { url: string; path: string } {
   const override = getServerOverride();
-  if (override) return { url: override, path: "/chat-socket.io" }; // one tunnel, via gateway
+  if (override) return { url: override, path: "/chat-socket.io" }; // một tunnel, đi qua gateway
 
   const direct = env("EXPO_PUBLIC_CHAT_WS_URL");
-  if (direct) return { url: direct, path: "/socket.io" }; // straight to chat-service
+  if (direct) return { url: direct, path: "/socket.io" }; // nối thẳng chat-service
 
   const gateway = env("EXPO_PUBLIC_SOCKET_URL");
-  if (gateway) return { url: gateway, path: "/chat-socket.io" }; // via gateway proxy
+  if (gateway) return { url: gateway, path: "/chat-socket.io" }; // qua proxy của gateway
 
   return { url: DEFAULT_GATEWAY_URL, path: "/chat-socket.io" };
 }

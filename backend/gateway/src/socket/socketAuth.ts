@@ -14,6 +14,7 @@ type AuthVerifyResponse = {
   };
 };
 
+// Lấy token từ handshake: ưu tiên auth.token, nếu không có thì đọc header Authorization dạng Bearer.
 function readSocketToken(socket: Socket): string | null {
   const authToken = socket.handshake.auth?.token;
   if (typeof authToken === "string" && authToken.trim()) {
@@ -32,6 +33,9 @@ export function getSocketUser(socket: Socket): SocketUser {
   return socket.data.user as SocketUser;
 }
 
+// Xác thực lúc handshake bằng cách hỏi auth-service (/auth/verify, timeout 5s). Thiếu token, token sai
+// hoặc auth-service lỗi đều từ chối kết nối với lỗi UNAUTHORIZED. Chỉ xác thực một lần lúc kết nối nên
+// khi khoá tài khoản phải ngắt socket riêng (xem lockDisconnect.ts).
 export async function socketAuthMiddleware(
   socket: Socket,
   next: (err?: Error) => void,

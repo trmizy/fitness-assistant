@@ -1,21 +1,23 @@
 import { cycleThresholds } from "../config/cycle-thresholds.config";
 
 /**
- * AI Nutrition Cycle Engine (Gymini) — the ONE-TIME deterministic
- * calculation that produces a user's very first NutritionGoal right after
- * onboarding (spec §4/§5), before any weight-trend data exists for
- * nutrition-decision.engine.ts to reason over.
+ * AI Nutrition Cycle Engine (Gymini) — phép tính tất định MỘT LẦN cho
+ * NutritionGoal đầu tiên của người dùng ngay sau onboarding (spec §4/§5), khi
+ * chưa có dữ liệu xu hướng cân nặng để nutrition-decision.engine.ts suy luận.
  *
- * Architectural rule, same as nutrition-decision.engine.ts: this is the ONLY
- * thing allowed to decide the initial numbers. An LLM may translate the
- * result into a natural-language explanation and a concrete meal plan (see
- * ai-service's nutrition.processor.ts, invoked by
- * nutrition-onboarding-bootstrap.service.ts with this engine's
- * dailyCaloriesTarget passed in explicitly) but never recomputes or
- * overrides it. Deliberately self-contained (no import from ai-service) so
- * a user's first prescription can be produced even if ai-service/the LLM
- * provider is down (spec §LI fallback rule) — fitness-service has no
- * dependency on ai-service being reachable for this.
+ * Quy tắc kiến trúc, giống nutrition-decision.engine.ts: đây là nơi DUY NHẤT
+ * được quyết định các con số ban đầu. LLM chỉ được diễn giải kết quả thành
+ * lời giải thích và một thực đơn cụ thể (xem nutrition.processor.ts của
+ * ai-service, được nutrition-onboarding-bootstrap.service.ts gọi với
+ * dailyCaloriesTarget của engine này truyền vào tường minh) chứ không bao giờ
+ * tính lại hay ghi đè. Cố ý tự chứa (không import từ ai-service) để đơn kê đầu
+ * tiên vẫn tạo được khi ai-service/nhà cung cấp LLM sập (quy tắc fallback
+ * spec §LI) — fitness-service không phụ thuộc ai-service cho phần này.
+ *
+ * Tóm tắt công thức: BMR (InBody nếu có, không thì Mifflin-St Jeor) x hệ số
+ * hoạt động = TDEE (maintenanceCalories); mục tiêu giảm/tăng cơ cộng trừ một
+ * tỉ lệ nhỏ của TDEE; protein tính theo g/kg, chất béo tối thiểu theo g/kg
+ * (hoặc 25% calo nếu lớn hơn), phần calo còn lại là carb.
  */
 
 export type Gender = "MALE" | "FEMALE" | "OTHER";
@@ -36,20 +38,18 @@ export interface NutritionBootstrapInput {
   goal: Goal;
   activityLevel: ActivityLevel;
   experienceLevel: ExperienceLevel | null;
-  /** InBody-measured BMR (kcal/day), when available — always preferred over
-   * the Mifflin-St Jeor estimate below (spec §V/§XX: InBody data is more
-   * accurate than a formula whenever it exists). */
+  /** BMR đo bằng InBody (kcal/ngày), khi có — luôn được ưu tiên hơn ước
+     * lượng Mifflin-St Jeor bên dưới (spec §V/§XX: dữ liệu InBody chính xác hơn
+     * công thức bất cứ khi nào nó tồn tại). */
   measuredBmr?: number | null;
-  /** Phase 2 safety hardening — set by
-   * nutrition-onboarding-bootstrap.service.ts when
-   * nutritionBootstrapScreening() reports `professionalReviewRequired`.
-   * Skips the goal-driven deficit/surplus entirely and targets maintenance
-   * calories instead, regardless of `goal` — never withhold a number
-   * (respects UserProfile.SafetyScreeningStatus's own documented "warn,
-   * never hard-block" principle), but never hand out an aggressive
-   * calorie deficit/surplus to a user who flagged a health concern before
-   * a human has looked at it either. Protein/fat/water and the safety
-   * floor are computed exactly as normal. */
+  /** Phase 2 safety hardening — được
+     * nutrition-onboarding-bootstrap.service.ts đặt khi
+     * nutritionBootstrapScreening() báo `professionalReviewRequired`. Bỏ hoàn toàn
+     * phần thâm hụt/thặng dư theo mục tiêu và nhắm vào calo duy trì, bất kể
+     * `goal` — không giữ lại con số (theo nguyên tắc "cảnh báo, không chặn cứng"
+     * của UserProfile.SafetyScreeningStatus) nhưng cũng không đưa ra mức thâm
+     * hụt/thặng dư mạnh cho người đã khai báo vấn đề sức khỏe khi chưa có người
+     * xem xét. Protein/chất béo/nước và sàn an toàn vẫn tính như bình thường. */
   useMaintenanceOnly?: boolean;
 }
 
@@ -63,11 +63,11 @@ export interface NutritionBootstrapResult {
   carbGrams: number;
   fatGrams: number;
   waterMl: number;
-  /** Machine-readable reasons for the "why did Gymini set these numbers"
-   * explainability view (spec §XXVIII) — composed into a human sentence by
-   * the caller, never invented per-call. */
+  /** Mã lý do dạng máy đọc được cho màn giải thích "vì sao Gymini đặt các con
+     * số này" (spec §XXVIII) — caller ghép thành câu cho người đọc, không bịa
+     * theo từng lần gọi. */
   reasonCodes: string[];
-  /** Real ids from data/processed/evidence/_index.json only. */
+  /** Chỉ là id thật có trong data/processed/evidence/_index.json. */
   evidenceIds: string[];
 }
 
@@ -89,11 +89,11 @@ const REQUIRED_FIELDS: Array<keyof NutritionBootstrapInput> = [
   "activityLevel",
 ];
 
-/** Checks the minimum profile fields needed to compute anything (spec
- * §XXXIII: "we need N more fields", never a 20-field blocking form). Does
- * NOT require experienceLevel or InBody — both are optional refinements
- * (missing experienceLevel falls back to INTERMEDIATE-equivalent rates
- * below; missing InBody falls back to the Mifflin-St Jeor estimate). */
+/** Kiểm tra các field profile tối thiểu cần để tính bất cứ thứ gì (spec
+ * §XXXIII: "cần thêm N field", không bao giờ là form 20 field chặn hết). KHÔNG
+ * yêu cầu experienceLevel hay InBody — cả hai chỉ là tinh chỉnh tùy chọn (thiếu
+ * experienceLevel thì dùng tỉ lệ tương đương INTERMEDIATE bên dưới; thiếu
+ * InBody thì dùng ước lượng Mifflin-St Jeor). */
 export function findMissingBootstrapFields(
   input: Partial<Record<keyof NutritionBootstrapInput, unknown>>,
 ): string[] {
@@ -103,6 +103,7 @@ export function findMissingBootstrapFields(
   });
 }
 
+// Protein g/kg: giảm mỡ/tăng cơ lấy theo trình độ (mặc định INTERMEDIATE khi chưa rõ); mục tiêu duy trì/hiệu suất dùng một mức phẳng.
 function proteinGPerKgFor(goal: Goal, experienceLevel: ExperienceLevel | null): number {
   const t = cycleThresholds.nutritionBootstrap;
   if (goal === "WEIGHT_LOSS" || goal === "MUSCLE_GAIN") {
@@ -111,6 +112,8 @@ function proteinGPerKgFor(goal: Goal, experienceLevel: ExperienceLevel | null): 
   return t.proteinGPerKgMaintenance;
 }
 
+// Tính đơn dinh dưỡng đầu tiên. Các hệ số (activityMultiplier, tỉ lệ thâm hụt/thặng dư, g/kg protein, sàn chất béo, nước ml/kg)
+// nằm trong cycleThresholds.nutritionBootstrap (có thể chỉnh qua env). Hàm thuần: cùng đầu vào luôn ra cùng kết quả.
 export function computeInitialNutritionPrescription(
   input: NutritionBootstrapInput,
 ): NutritionBootstrapResult {
@@ -125,6 +128,7 @@ export function computeInitialNutritionPrescription(
     bmrFormula = "inbody_measured";
     reasonCodes.push("BMR_FROM_INBODY_MEASUREMENT");
   } else {
+    // Mifflin-St Jeor: BMR = 10 x cân nặng(kg) + 6.25 x chiều cao(cm) - 5 x tuổi + hằng số giới (nam +5, nữ -161, khác 0).
     const genderTerm = input.gender === "MALE" ? 5 : input.gender === "FEMALE" ? -161 : 0;
     bmr = Math.round(10 * input.weightKg + 6.25 * input.heightCm - 5 * input.age + genderTerm);
     bmrFormula = "mifflin_st_jeor";
@@ -139,11 +143,10 @@ export function computeInitialNutritionPrescription(
   let deficitOrSurplusKcal = 0;
   const experienceKey = input.experienceLevel ?? "INTERMEDIATE";
   if (input.useMaintenanceOnly) {
-    // Safety hardening — see NutritionBootstrapInput.useMaintenanceOnly's
-    // doc comment. Deliberately skips the WEIGHT_LOSS/MUSCLE_GAIN branches
-    // below entirely rather than computing-then-discarding a deficit/
-    // surplus, so there is no path where an aggressive number is computed
-    // at all for a flagged user.
+    // Safety hardening — xem doc của NutritionBootstrapInput.useMaintenanceOnly.
+    // Cố ý bỏ qua hẳn các nhánh WEIGHT_LOSS/MUSCLE_GAIN bên dưới thay vì tính rồi
+    // bỏ đi mức thâm hụt/thặng dư, để không tồn tại đường nào mà một con số mạnh
+    // được tính ra cho người dùng đã bị gắn cờ.
     reasonCodes.push("MAINTENANCE_ONLY_PENDING_SAFETY_SCREENING_REVIEW");
   } else if (input.goal === "WEIGHT_LOSS") {
     const pct = t.deficitFractionByExperience[experienceKey];
@@ -161,10 +164,9 @@ export function computeInitialNutritionPrescription(
     reasonCodes.push("MAINTENANCE_CALORIES_FOR_MAINTENANCE_OR_PERFORMANCE_GOAL");
   }
 
-  // Safety floor — never propose a prescription below this regardless of
-  // goal/experience (same floor nutrition-decision.engine.ts's adaptive
-  // adjustments respect, so a user's very first target and every later
-  // adjustment share one safety rail).
+  // Sàn an toàn — không bao giờ đề xuất đơn thấp hơn mức này bất kể mục tiêu/
+  // trình độ (cùng sàn mà các điều chỉnh thích ứng của nutrition-decision.engine.ts
+  // tuân theo, nên mục tiêu đầu tiên và mọi điều chỉnh về sau dùng chung một rào chắn).
   targetCalories = Math.max(cycleThresholds.nutritionAdaptive.minPrescriptionCalories, targetCalories);
 
   const proteinGPerKg = proteinGPerKgFor(input.goal, input.experienceLevel);
@@ -173,9 +175,10 @@ export function computeInitialNutritionPrescription(
 
   const fatFloorGrams = Math.round(input.weightKg * t.fatFloorGPerKg);
   const proteinKcal = proteinGrams * 4;
-  // Fat gets ~25% of total calories by default (within the AMDR 20-35%
-  // band), clamped up to the essential-fat floor if 25% would fall short —
-  // never clamped down, since the floor is a minimum, not a target.
+  // Chất béo mặc định chiếm ~25% tổng calo (nằm trong khoảng AMDR 20-35%), kéo
+  // lên mức sàn chất béo thiết yếu nếu 25% không đủ — không bao giờ kéo xuống,
+  // vì sàn là mức tối thiểu chứ không phải mục tiêu. 1 g chất béo = 9 kcal;
+  // 1 g protein/carb = 4 kcal; carb nhận phần calo còn lại sau protein và chất béo.
   const fatFromPct = Math.round((targetCalories * 0.25) / 9);
   const fatGrams = Math.max(fatFloorGrams, fatFromPct);
   evidenceIds.push("iom-amdr-macronutrients");

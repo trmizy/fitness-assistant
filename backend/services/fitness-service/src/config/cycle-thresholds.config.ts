@@ -1,8 +1,8 @@
 /**
- * All numeric thresholds for training-cycle rolling alerts and end-of-cycle
- * pre-classification live here — never hard-code a threshold inline in the
- * service logic. Every value is env-overridable so a coach/admin can tune
- * behavior without a code change; defaults match the spec's threshold table.
+ * Mọi ngưỡng số của cảnh báo rolling trong training cycle và bước phân loại sơ
+ * bộ cuối cycle đều đặt ở đây — không hard-code ngưỡng trong logic service.
+ * Mọi giá trị đều ghi đè được bằng biến môi trường để coach/admin chỉnh hành
+ * vi mà không cần sửa code; mặc định khớp bảng ngưỡng trong spec.
  */
 function num(envVar: string, fallback: number): number {
   const raw = process.env[envVar];
@@ -12,7 +12,7 @@ function num(envVar: string, fallback: number): number {
 }
 
 export const cycleThresholds = {
-  // Early-warning alert rules (evaluated on new InBody entry / end of week)
+  // Luật cảnh báo sớm (đánh giá khi có InBody mới / cuối tuần)
   alerts: {
     bulkWeightLossConsecutiveEntries: num("CYCLE_ALERT_BULK_WEIGHT_LOSS_STREAK", 2),
     cutStalledWeeks: num("CYCLE_ALERT_CUT_STALLED_WEEKS", 3),
@@ -20,56 +20,58 @@ export const cycleThresholds = {
     lowAdherencePctAtWeek2: num("CYCLE_ALERT_LOW_ADHERENCE_PCT", 60),
   },
 
-  // End-of-cycle deterministic pre-classification (progressSignals)
+  // Phân loại sơ bộ tất định cuối cycle (progressSignals)
   classification: {
-    // Delta skeletal muscle mass (kg) over the cycle — goal MUSCLE_GAIN
+    // Delta khối cơ xương (kg) trong cycle — mục tiêu MUSCLE_GAIN: >= +0.3 kg là tiến bộ, <= -0.2 kg là suy giảm
     smmProgressingMinKg: num("CYCLE_SMM_PROGRESSING_MIN_KG", 0.3),
     smmDecliningMaxKg: num("CYCLE_SMM_DECLINING_MAX_KG", -0.2),
 
-    // Delta body fat % over the cycle — goal WEIGHT_LOSS
+    // Delta % mỡ cơ thể trong cycle — mục tiêu WEIGHT_LOSS: <= -0.8 điểm % là tiến bộ, >= +0.3 điểm % là suy giảm
     pbfProgressingMaxPct: num("CYCLE_PBF_PROGRESSING_MAX_PCT", -0.8),
     pbfDecliningMinPct: num("CYCLE_PBF_DECLINING_MIN_PCT", 0.3),
 
-    // When bulking, what fraction of weight gained is allowed to be fat
-    // before it's flagged as excessive (vs lean mass gain)
+    // Khi tăng cân (bulk), tỉ lệ cân nặng tăng được phép là mỡ trước khi bị
+    // gắn cờ là quá mức (so với tăng khối nạc): trên 0.6 là cảnh báo, dưới 0.4 là ổn
     bulkFatGainWarnFraction: num("CYCLE_BULK_FAT_GAIN_WARN_FRACTION", 0.6),
     bulkFatGainOkFraction: num("CYCLE_BULK_FAT_GAIN_OK_FRACTION", 0.4),
 
-    // Training volume change: last week vs first week of the cycle
+    // Thay đổi volume tập: tuần cuối so với tuần đầu của cycle (%) — >= +5% là tiến bộ, <= -5% là suy giảm
     volumeProgressingMinPct: num("CYCLE_VOLUME_PROGRESSING_MIN_PCT", 5),
     volumeDecliningMaxPct: num("CYCLE_VOLUME_DECLINING_MAX_PCT", -5),
 
-    // Adherence (completed sessions / planned sessions)
+    // Adherence (số buổi hoàn thành / số buổi kế hoạch), %: >= 80 là tiến bộ, <= 60 là suy giảm
     adherenceProgressingMinPct: num("CYCLE_ADHERENCE_PROGRESSING_MIN_PCT", 80),
     adherenceDecliningMaxPct: num("CYCLE_ADHERENCE_DECLINING_MAX_PCT", 60),
 
-    // How many of a muscle group's weekly-volume data points must be below
-    // the cycle median to call it "lagging"
+    // Số điểm dữ liệu volume theo tuần của một nhóm cơ phải nằm dưới trung vị
+    // của cycle để gọi là nhóm cơ "tụt lại" (lagging)
     laggingMuscleGroupCount: num("CYCLE_LAGGING_MUSCLE_GROUP_COUNT", 2),
   },
 
-  // InBodyDataQualityEvaluator — outlier/interval detection. Product
-  // defaults reflecting plausible short-term physiological change, not a
-  // medical standard.
+  // InBodyDataQualityEvaluator — phát hiện giá trị ngoại lai/khoảng cách giữa
+  // các lần đo. Là mặc định của sản phẩm phản ánh mức thay đổi sinh lý ngắn hạn
+  // hợp lý, không phải chuẩn y khoa.
   inbodyQuality: {
-    // A day-over-day weight change rate beyond this (kg/day, averaged over
-    // the gap between two entries) is flagged as an outlier rather than
-    // trusted as real fat/muscle change (most such swings are water/food/
-    // hydration, not tissue change).
+    // Tốc độ đổi cân nặng vượt mức này (kg/ngày, trung bình trên khoảng cách
+    // giữa hai lần đo) bị gắn cờ ngoại lai thay vì tin là thay đổi mỡ/cơ thật
+    // (phần lớn các dao động như vậy là nước/thức ăn/mức hydrat hóa, không phải
+    // thay đổi mô).
     maxPlausibleWeightChangeKgPerDay: num("CYCLE_INBODY_MAX_WEIGHT_KG_PER_DAY", 0.35),
-    // Body-fat % change beyond this between two consecutive entries is
-    // flagged as an outlier (device noise or non-fasted/inconsistent
-    // measurement conditions are far more likely than real fat-mass change
-    // at this speed).
+    // % mỡ cơ thể đổi quá mức này giữa hai lần đo liên tiếp bị gắn cờ ngoại lai
+    // (nhiễu thiết bị hoặc điều kiện đo không nhịn ăn/không nhất quán có khả
+    // năng cao hơn nhiều so với thay đổi khối mỡ thật ở tốc độ này).
     maxPlausibleBodyFatPctChange: num("CYCLE_INBODY_MAX_BODYFAT_PCT_CHANGE", 3),
-    // Two entries closer together than this are too close to treat as an
-    // independent trend data point (not an outlier, just low trend value).
+    // Hai lần đo gần nhau hơn mức này (ngày) thì quá sát để coi là điểm dữ liệu
+    // xu hướng độc lập (không phải ngoại lai, chỉ là ít giá trị cho xu hướng).
     minMeaningfulIntervalDays: num("CYCLE_INBODY_MIN_INTERVAL_DAYS", 3),
   },
 
-  // Adaptive Training Cycle Evaluation — CycleDecisionEngine (6-state) gate
-  // thresholds. These are product defaults, not medical/scientific
-  // constants — tune via env per coaching philosophy.
+  // Adaptive Training Cycle Evaluation — ngưỡng cổng của CycleDecisionEngine
+  // (6 trạng thái). Là mặc định của sản phẩm, không phải hằng số y khoa/khoa học
+  // — chỉnh qua env theo triết lý coaching.
+  // Cổng dữ liệu: cycle >= 28 ngày, >= 8 buổi hoàn thành, adherence >= 0.7,
+  // >= 2 bản ghi InBody so sánh được; plateau xét trong cửa sổ 3 tuần; điểm đau
+  // >= 7 là đau cao; độ tin cậy < 0.6 là thấp.
   assessment: {
     minimumCycleDays: num("CYCLE_ASSESSMENT_MIN_CYCLE_DAYS", 28),
     minimumCompletedSessions: num("CYCLE_ASSESSMENT_MIN_COMPLETED_SESSIONS", 8),
@@ -79,175 +81,167 @@ export const cycleThresholds = {
     highPainScore: num("CYCLE_ASSESSMENT_HIGH_PAIN_SCORE", 7),
     lowConfidenceThreshold: num("CYCLE_ASSESSMENT_LOW_CONFIDENCE_THRESHOLD", 0.6),
 
-    // Level-aware Decision Engine tuning (docs/USER_LEVEL_PERSONALIZATION_PLAN.md).
-    // Beginners rarely accumulate enough real training fatigue to need a
-    // deload in a first block — require a higher fatigue/lower recovery
-    // reading before DELOAD fires for them. Advanced/professional lifters
-    // train closer to their real capacity, so the same engine should react
-    // to fatigue/poor recovery earlier for this group (§C, §D).
+    // Tinh chỉnh theo trình độ của Decision Engine (docs/USER_LEVEL_PERSONALIZATION_PLAN.md).
+    // Người mới hiếm khi tích lũy đủ mệt mỏi tập luyện thật để cần deload trong
+    // khối đầu — đòi mức mệt mỏi cao hơn/hồi phục thấp hơn mới kích hoạt DELOAD.
+    // Người tập nâng cao/chuyên nghiệp tập gần với khả năng thật nên cùng engine
+    // phải phản ứng sớm hơn với mệt mỏi/hồi phục kém (§C, §D). Điểm mệt mỏi >= ngưỡng
+    // high là mệt cao; điểm hồi phục <= ngưỡng low là hồi phục thấp (thang 0-1).
     highFatigueScoreDefault: num("CYCLE_ASSESSMENT_HIGH_FATIGUE_DEFAULT", 0.7),
     highFatigueScoreBeginner: num("CYCLE_ASSESSMENT_HIGH_FATIGUE_BEGINNER", 0.85),
     highFatigueScoreAdvanced: num("CYCLE_ASSESSMENT_HIGH_FATIGUE_ADVANCED", 0.6),
     lowRecoveryScoreDefault: num("CYCLE_ASSESSMENT_LOW_RECOVERY_DEFAULT", 0.35),
     lowRecoveryScoreBeginner: num("CYCLE_ASSESSMENT_LOW_RECOVERY_BEGINNER", 0.25),
     lowRecoveryScoreAdvanced: num("CYCLE_ASSESSMENT_LOW_RECOVERY_ADVANCED", 0.45),
-    // PROGRESS bar: a competing/professional athlete (ADVANCED + competesInSport)
-    // pays a higher real-world cost for a wrong "you're ready to push more"
-    // call (competition prep), so require a stronger composite score before
-    // recommending progression than for a recreational lifter (§D).
+    // Ngưỡng PROGRESS: vận động viên thi đấu/chuyên nghiệp (ADVANCED + competesInSport)
+    // trả giá thật cao hơn cho một lời khuyên "sẵn sàng đẩy thêm" sai (chuẩn bị thi
+    // đấu), nên đòi điểm tổng hợp mạnh hơn mới đề xuất tăng tiến so với người tập
+    // giải trí (§D). Mặc định 0.35, chuyên nghiệp 0.5.
     progressScoreThresholdDefault: num("CYCLE_ASSESSMENT_PROGRESS_SCORE_DEFAULT", 0.35),
     progressScoreThresholdProfessional: num("CYCLE_ASSESSMENT_PROGRESS_SCORE_PROFESSIONAL", 0.5),
-    // Professional athletes (ADVANCED + competesInSport) get an extra,
-    // stricter INSUFFICIENT_DATA gate on top of the shared gates — per the
-    // design doc, an under-confident quantitative call costs more for this
-    // group (affects competition prep), so a mediocre data-quality score
-    // that would still be enough for a recreational ADVANCED lifter should
-    // not be enough here.
+    // Vận động viên chuyên nghiệp (ADVANCED + competesInSport) có thêm một cổng
+    // INSUFFICIENT_DATA chặt hơn ngoài các cổng chung — theo design doc, một kết
+    // luận định lượng thiếu tự tin gây tốn kém hơn cho nhóm này (ảnh hưởng chuẩn
+    // bị thi đấu), nên điểm chất lượng dữ liệu tầm trung đủ cho người tập nâng cao
+    // giải trí vẫn không đủ ở đây.
     professionalMinimumDataQualityScore: num("CYCLE_ASSESSMENT_PROFESSIONAL_MIN_DATA_QUALITY", 0.65),
   },
 
-  // Phase 5 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — how session
-  // feedback (CycleFeedbackSummary + AI interpretation) is allowed to
-  // influence the Decision Engine's output. Feedback is a SIGNAL, never a
-  // standalone decision — see cycle-decision.engine.ts's applyFeedbackInfluence.
+  // Phase 5 của docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — feedback buổi tập
+  // (CycleFeedbackSummary + diễn giải AI) được phép ảnh hưởng tới output của
+  // Decision Engine đến đâu. Feedback là một TÍN HIỆU, không bao giờ là quyết
+  // định độc lập — xem applyFeedbackInfluence trong cycle-decision.engine.ts.
   feedback: {
-    // Below this feedback dataQualityScore (cycle-feedback-aggregator.ts),
-    // feedback is not trusted enough to move the decision at all — mirrors
-    // "missing feedback => no strong change" from the spec.
+    // Dưới mức dataQualityScore của feedback này (cycle-feedback-aggregator.ts)
+    // thì feedback không đủ tin cậy để làm đổi quyết định — khớp "thiếu
+    // feedback => không đổi mạnh" của spec.
     minimumDataQualityScore: num("CYCLE_FEEDBACK_MIN_DATA_QUALITY", 0.34),
-    // Professional/competing athletes require a stronger feedback data bar
-    // before it's allowed to influence anything, same rationale as the
-    // metrics-side professionalMinimumDataQualityScore above.
+    // Vận động viên chuyên nghiệp/thi đấu cần feedback có chất lượng dữ liệu cao hơn
+    // mới được ảnh hưởng gì, cùng lý do với professionalMinimumDataQualityScore
+    // phía metrics ở trên.
     professionalMinimumDataQualityScore: num("CYCLE_FEEDBACK_PROFESSIONAL_MIN_DATA_QUALITY", 0.6),
-    // Fraction of feedback-submitted sessions marked too_hard/too_easy
-    // required before that complaint is treated as a real pattern rather
-    // than one outlier session.
+    // Tỉ lệ các buổi đã gửi feedback được đánh dấu too_hard/too_easy cần có (0.4 = 40%)
+    // trước khi phàn nàn đó được coi là một xu hướng thật chứ không phải một buổi
+    // ngoại lệ.
     tooHardMajorityFraction: num("CYCLE_FEEDBACK_TOO_HARD_MAJORITY_FRACTION", 0.4),
     tooEasyMajorityFraction: num("CYCLE_FEEDBACK_TOO_EASY_MAJORITY_FRACTION", 0.4),
-    // Beginners get an extra adherence margin on top of the base
-    // minimumAdherenceRate before a "too easy" feedback pattern is allowed
-    // to push the decision up to PROGRESS — mirrors the engine's existing
-    // beginner-conservative philosophy for the metrics-only PROGRESS rule.
+    // Người mới được cộng thêm biên adherence trên minimumAdherenceRate cơ sở
+    // trước khi feedback "too easy" được phép đẩy quyết định lên PROGRESS — khớp
+    // triết lý thận trọng với người mới sẵn có của engine cho luật PROGRESS chỉ
+    // dựa trên metrics.
     beginnerProgressExtraAdherence: num("CYCLE_FEEDBACK_BEGINNER_PROGRESS_EXTRA_ADHERENCE", 0.1),
   },
 
-  // Real-time body profile / evidence-based adaptive nutrition refactor,
-  // spec §8/§26 — rolling weight trend used for adaptive reasoning instead
-  // of reacting to any single day's weight. These are an engineering
-  // heuristic (a smoothing window), not a scientific constant — see
-  // ENERGY-001 in docs/research/fitness-nutrition-evidence.md: weight
-  // response to intake changes is not perfectly linear day-to-day, so a
-  // single noisy reading must never drive a plan change on its own.
+  // Refactor dinh dưỡng thích ứng dựa trên bằng chứng / hồ sơ cơ thể thời gian
+  // thực, spec §8/§26 — xu hướng cân nặng rolling dùng cho suy luận thích ứng
+  // thay vì phản ứng theo cân nặng của một ngày riêng lẻ. Đây là heuristic kỹ
+  // thuật (một cửa sổ làm mượt), không phải hằng số khoa học — xem ENERGY-001
+  // trong docs/research/fitness-nutrition-evidence.md: phản ứng cân nặng với thay
+  // đổi lượng ăn không tuyến tính hoàn hảo từng ngày, nên một lần đo nhiễu không
+  // bao giờ được tự mình làm đổi kế hoạch.
   weightTrend: {
-    // Fewer readings than this in the window => trend confidence is LOW,
-    // regardless of how the numbers look — not enough data to smooth over
-    // day-to-day noise (water weight, meal timing, measurement conditions).
+    // Ít lần đo hơn mức này trong cửa sổ => độ tin cậy xu hướng là LOW bất kể số
+    // trông ra sao — chưa đủ dữ liệu để làm mượt nhiễu từng ngày (nước, giờ ăn,
+    // điều kiện đo).
     minWeightSamples: num("WEIGHT_TREND_MIN_SAMPLES", 4),
-    // Only readings within this many days of "now" are considered part of
-    // the current trend window.
+    // Chỉ các lần đo trong vòng số ngày này tính từ "bây giờ" mới thuộc cửa sổ
+    // xu hướng hiện tại.
     trendWindowDays: num("WEIGHT_TREND_WINDOW_DAYS", 14),
-    // At or above this many samples (still within the window), confidence
-    // is HIGH rather than MEDIUM.
+    // Từ số mẫu này trở lên (vẫn trong cửa sổ) độ tin cậy là HIGH thay vì
+    // MEDIUM.
     highConfidenceSamples: num("WEIGHT_TREND_HIGH_CONFIDENCE_SAMPLES", 7),
   },
 
   // Phase 2 — Adaptive Nutrition Decision Engine (nutrition-decision.engine.ts).
-  // Every numeric value here is a PRODUCT_HEURISTIC (an engineering/product
-  // default), not a value handed down by a specific paper — see
-  // docs/research/fitness-nutrition-evidence.md's "Product heuristics"
-  // section. Papers inform the DIRECTION of a rule (e.g. "don't act on one
-  // reading", "gradual loss can preserve lean mass"); they do not specify
-  // "cut exactly 150 kcal", so that number lives here, tunable via env, and
-  // must never be described to a user as a scientific figure.
+  // Mọi giá trị số ở đây là PRODUCT_HEURISTIC (mặc định kỹ thuật/sản phẩm), không
+  // phải con số một bài báo cụ thể đưa ra — xem mục "Product heuristics" của
+  // docs/research/fitness-nutrition-evidence.md. Bài báo chỉ định HƯỚNG của một
+  // luật (vd "đừng hành động theo một lần đo", "giảm cân từ từ có thể giữ khối
+  // nạc"); chúng không quy định "cắt đúng 150 kcal", nên con số đó nằm ở đây, chỉnh
+  // được qua env, và không bao giờ được nói với người dùng như một con số khoa học.
   nutritionAdaptive: {
-    // A calorie-adjustment proposal changes the active prescription by this
-    // many kcal/day per step — deliberately modest so a single adjustment
-    // is never a shock; larger sustained gaps get caught by re-evaluation
-    // at the next window rather than one big jump.
+    // Một đề xuất điều chỉnh calo đổi đơn đang áp dụng đúng số kcal/ngày này cho
+    // mỗi bước — cố ý nhỏ để một lần điều chỉnh không gây sốc; chênh lệch kéo dài
+    // lớn hơn sẽ được bắt ở lần đánh giá lại của cửa sổ sau thay vì một bước nhảy
+    // lớn. Mỗi lần đổi bị kẹp trong [100, 300] kcal/ngày.
     calorieAdjustmentStepKcal: num("NUTRITION_ADAPTIVE_CALORIE_STEP_KCAL", 150),
     minCalorieAdjustmentKcal: num("NUTRITION_ADAPTIVE_MIN_CALORIE_ADJUSTMENT_KCAL", 100),
     maxCalorieAdjustmentKcal: num("NUTRITION_ADAPTIVE_MAX_CALORIE_ADJUSTMENT_KCAL", 300),
-    // Never propose a prescription below this floor regardless of goal/trend
-    // — a basic safety rail, not a clinical minimum.
+    // Không bao giờ đề xuất đơn thấp hơn sàn này bất kể mục tiêu/xu hướng — chỉ là
+    // rào chắn an toàn cơ bản, không phải mức tối thiểu lâm sàng (1200 kcal).
     minPrescriptionCalories: num("NUTRITION_ADAPTIVE_MIN_PRESCRIPTION_KCAL", 1200),
 
-    // Weeks of an off-target (plateaued or wrong-direction) trend required
-    // before PROPOSE_ADJUSTMENT can fire — reuses the same "how long is a
-    // plateau" window already established for the training decision engine
-    // (cycleThresholds.assessment.plateauWindowWeeks) rather than a second,
-    // possibly-inconsistent number.
+    // Tỉ lệ tuân thủ dinh dưỡng tối thiểu (0.7 = 70%) cần có trước khi
+    // PROPOSE_ADJUSTMENT được phép kích hoạt — dưới mức này engine giữ nguyên
+    // kế hoạch (KEEP_PLAN) vì chưa biết người dùng có thật sự ăn theo đơn hay không.
+    // Cùng ngưỡng cũng là tỉ lệ ngày có log tối thiểu khi chấm chất lượng cửa sổ dữ liệu
+    // (nutrition-analytics-window.service.ts). Độ dài cửa sổ xu hướng lệch mục tiêu thì
+    // lấy từ assessment.plateauWindowWeeks, không phải từ giá trị này.
     minAdherenceForAdjustment: num("NUTRITION_ADAPTIVE_MIN_ADHERENCE_FOR_ADJUSTMENT", 0.7),
 
-    // Weight-loss pace band, expressed as % of body weight per week —
-    // informed by Garthe et al. 2011 (FATLOSS-001: ~0.7%/week vs ~1.4%/week
-    // in elite athletes; slower group did better) but generalized as a
-    // PRODUCT default reference band for this app's broader (non-elite-
-    // athlete) user base, not a copy of that study's exact figures.
+    // Dải tốc độ giảm cân, tính theo % cân nặng mỗi tuần (chậm 0.3%, nhanh
+    // 1.0%) — dựa trên Garthe et al. 2011 (FATLOSS-001: ~0.7%/tuần so với
+    // ~1.4%/tuần ở vận động viên ưu tú; nhóm chậm hơn làm tốt hơn) nhưng khái quát
+    // hóa thành dải tham chiếu mặc định của SẢN PHẨM cho tập người dùng rộng hơn
+    // của app (không phải vận động viên ưu tú), không sao chép con số của nghiên cứu đó.
     weightLossPaceSlowPctPerWeek: num("NUTRITION_ADAPTIVE_WEIGHT_LOSS_PACE_SLOW_PCT", 0.3),
     weightLossPaceFastPctPerWeek: num("NUTRITION_ADAPTIVE_WEIGHT_LOSS_PACE_FAST_PCT", 1.0),
 
-    // Maintenance/recomposition "stable enough" tolerance band, kg/week.
+    // Dải dung sai "đủ ổn định" cho duy trì/recomposition, kg/tuần.
     maintenanceToleranceKgPerWeek: num("NUTRITION_ADAPTIVE_MAINTENANCE_TOLERANCE_KG", 0.25),
 
-    // Protein floor/ceiling, g/kg body weight/day — NUTRITION-001 (Jäger et
-    // al. 2017 ISSN position stand): 1.4-2.0 g/kg/day is the evidence-
-    // supported general range for healthy exercising adults. A proposed
-    // calorie change must never silently drag protein below this floor.
+    // Sàn/trần protein, g/kg cân nặng/ngày — NUTRITION-001 (Jäger et al. 2017,
+    // ISSN position stand): 1.4-2.0 g/kg/ngày là khoảng được bằng chứng ủng hộ cho
+    // người trưởng thành khỏe mạnh có tập luyện. Một đề xuất đổi calo không bao giờ
+    // được lặng lẽ kéo protein xuống dưới sàn này.
     proteinFloorGPerKg: num("NUTRITION_ADAPTIVE_PROTEIN_FLOOR_G_PER_KG", 1.4),
     proteinCeilingGPerKg: num("NUTRITION_ADAPTIVE_PROTEIN_CEILING_G_PER_KG", 2.0),
 
-    // Diet break / maintenance-phase modeling (2026-09-07). Researched but
-    // PRODUCT_HEURISTIC, not a direct copy of a study protocol — no
-    // real citable entry for this exists yet in data/processed/evidence/
-    // (checked; the closest hits, ACSM 2016 / IOC RED-S 2023, are athlete-
-    // energy-availability guidance, not general-population diet-break
-    // cadence, so neither is cited here as if it specifically supports
-    // these numbers).
+    // Mô hình diet break / giai đoạn duy trì (2026-09-07). Có nghiên cứu nhưng là
+    // PRODUCT_HEURISTIC, không sao chép trực tiếp giao thức của một nghiên cứu —
+    // chưa có mục có thể trích dẫn thật trong data/processed/evidence/ (đã kiểm;
+    // các kết quả gần nhất, ACSM 2016 / IOC RED-S 2023, là hướng dẫn năng lượng
+    // khả dụng cho vận động viên chứ không phải nhịp diet break cho dân số chung,
+    // nên không được trích ở đây như thể chúng ủng hộ riêng các con số này).
     //
-    // The real research this is grounded in is Byrne et al. 2017 (the
-    // MATADOR study, Int J Obes) — 2-week blocks of energy restriction
-    // alternated with 2-week blocks of energy balance ("metabolic rest
-    // periods") produced GREATER fat loss, less reduction in resting
-    // energy expenditure, and better weight-loss retention at 6 months
-    // than continuous restriction, in a supervised research protocol on
-    // obese men. That 2-week-on/2-week-off cadence is too aggressive/
-    // impractical to apply directly to a general consumer app with no
-    // clinical supervision — general practical coaching guidance
-    // (multiple sources, not a single RCT) instead converges on: a break
-    // becomes worth suggesting after roughly 8-12 continuous weeks of
-    // dieting, and should last 1-2 weeks at maintenance calories. This
-    // app uses the middle of each range.
+    // Nghiên cứu thật làm nền là Byrne et al. 2017 (nghiên cứu MATADOR, Int J
+    // Obes) — các khối 2 tuần hạn chế năng lượng xen kẽ khối 2 tuần cân bằng năng
+    // lượng ("metabolic rest periods") cho mức giảm mỡ LỚN hơn, ít giảm năng lượng
+    // tiêu hao khi nghỉ hơn và giữ cân tốt hơn sau 6 tháng so với hạn chế liên tục,
+    // trong giao thức nghiên cứu có giám sát trên nam giới béo phì. Nhịp 2 tuần
+    // bật/2 tuần tắt đó quá mạnh/không thực tế để áp thẳng cho một app tiêu dùng
+    // không có giám sát lâm sàng — hướng dẫn coaching thực tế chung (nhiều nguồn,
+    // không phải một RCT) hội tụ về: nên gợi ý nghỉ sau khoảng 8-12 tuần ăn kiêng
+    // liên tục, và nghỉ kéo dài 1-2 tuần ở calo duy trì. App này dùng giá trị giữa
+    // của mỗi khoảng.
     //
-    // Continuous weeks in an active WEIGHT_LOSS deficit (across cycles,
-    // measured from either the start of the current unbroken run of
-    // WEIGHT_LOSS-goal cycles or the most recent diet break, whichever is
-    // more recent) before a break is proposed.
+    // Số tuần liên tục ở mức thâm hụt WEIGHT_LOSS đang hoạt động (xuyên qua các
+    // cycle, tính từ đầu chuỗi các cycle mục tiêu WEIGHT_LOSS chưa bị ngắt hoặc từ
+    // lần diet break gần nhất, lấy mốc nào gần hơn) trước khi đề xuất một đợt nghỉ
+    // (mặc định 10 tuần).
     dietBreakThresholdWeeks: num("NUTRITION_ADAPTIVE_DIET_BREAK_THRESHOLD_WEEKS", 10),
-    // How many weeks the PROPOSED break note suggests staying at
-    // maintenance — purely a messaging default; the engine doesn't need
-    // to enforce an end date itself (the next normal cycle evaluation,
-    // ~weeks later, will naturally re-evaluate from a reset counter since
-    // the diet-break goal becomes the new reference point).
+    // Số tuần mà ghi chú đề xuất nghỉ gợi ý ở lại calo duy trì (mặc định 2) —
+    // chỉ là mặc định cho thông điệp; engine không cần tự ép ngày kết thúc (lần
+    // đánh giá cycle bình thường kế tiếp, vài tuần sau, sẽ tự đánh giá lại từ bộ
+    // đếm đã đặt lại vì goal diet break trở thành mốc tham chiếu mới).
     dietBreakDurationWeeks: num("NUTRITION_ADAPTIVE_DIET_BREAK_DURATION_WEEKS", 2),
   },
 
-  // AI Nutrition Cycle Engine (spec §4/§5) — the ONE-TIME deterministic
-  // calculation that produces a user's very first NutritionGoal right after
-  // onboarding, before any weight-trend data exists to run
-  // nutritionAdaptive against. Every number here is a PRODUCT_HEURISTIC
-  // (see nutritionAdaptive's own comment above for what that means) — the
-  // Mifflin-St Jeor equation itself (mifflin-1990-original-equation) is the
-  // only part of this block backed by a specific paper; the deficit/
-  // surplus percentages and protein-by-experience table are product
-  // defaults, tunable via env, never to be described to a user as a
-  // scientific constant. Deliberately duplicated from (not imported from)
-  // ai-service's nutrition_calculator.ts — fitness-service must be able to
-  // produce a real prescription even if ai-service/the LLM is unavailable
-  // (spec §LI fallback rule), so this cannot depend on ai-service code.
+  // AI Nutrition Cycle Engine (spec §4/§5) — phép tính tất định MỘT LẦN tạo
+  // NutritionGoal đầu tiên của người dùng ngay sau onboarding, khi chưa có dữ liệu
+  // xu hướng cân nặng để chạy nutritionAdaptive. Mọi con số ở đây là
+  // PRODUCT_HEURISTIC (xem comment của nutritionAdaptive ở trên) — chỉ phương
+  // trình Mifflin-St Jeor (mifflin-1990-original-equation) là phần duy nhất của
+  // khối này có một bài báo cụ thể đứng sau; các % thâm hụt/thặng dư và bảng
+  // protein theo trình độ là mặc định của sản phẩm, chỉnh qua env, không bao giờ
+  // được nói với người dùng như hằng số khoa học. Cố ý nhân bản (không import) từ
+  // nutrition_calculator.ts của ai-service — fitness-service phải tạo được đơn thật
+  // cả khi ai-service/LLM không khả dụng (quy tắc fallback spec §LI), nên không được
+  // phụ thuộc code của ai-service.
   nutritionBootstrap: {
-    // Mifflin-St Jeor activity multipliers — same bands as
-    // UserProfile.ActivityLevel (user-service), duplicated as plain numbers
-    // since Prisma enums don't cross service boundaries.
+    // Hệ số hoạt động áp lên BMR để ra TDEE (Mifflin-St Jeor) — cùng các mức với
+    // UserProfile.ActivityLevel (user-service), nhân bản thành số thường vì enum
+    // Prisma không đi qua ranh giới service. 1.2 ít vận động ... 1.9 cực kỳ năng động.
     activityMultiplier: {
       SEDENTARY: num("NUTRITION_BOOTSTRAP_ACTIVITY_SEDENTARY", 1.2),
       LIGHTLY_ACTIVE: num("NUTRITION_BOOTSTRAP_ACTIVITY_LIGHT", 1.375),
@@ -255,16 +249,15 @@ export const cycleThresholds = {
       VERY_ACTIVE: num("NUTRITION_BOOTSTRAP_ACTIVITY_VERY", 1.725),
       EXTREMELY_ACTIVE: num("NUTRITION_BOOTSTRAP_ACTIVITY_EXTREME", 1.9),
     },
-    // Deficit for WEIGHT_LOSS, surplus for MUSCLE_GAIN, as a fraction of
-    // TDEE — deliberately modest ("Foundation" cycle, spec §5: the FIRST
-    // cycle target is never the same as the long-term goal weight). Values
-    // match ai-service's nutrition_calculator.ts FAT_LOSS_DEFICIT_PCT /
-    // MUSCLE_GAIN_SURPLUS_PCT exactly (same literature-cited ranges — see
-    // that file's comment) so the deterministic bootstrap prescription and
-    // the AI chat's own on-the-fly estimate never disagree for the same
-    // profile. A beginner gets a larger deficit allowance / smaller surplus
-    // than intermediate/advanced (more room to lose, more restraint needed
-    // once trained) per that same source.
+    // Thâm hụt cho WEIGHT_LOSS, thặng dư cho MUSCLE_GAIN, tính theo tỉ lệ của
+    // TDEE (vd 0.15 = 15%) — cố ý khiêm tốn (cycle "Foundation", spec §5: mục tiêu
+    // của cycle ĐẦU TIÊN không bao giờ giống cân nặng mục tiêu dài hạn). Giá trị
+    // khớp đúng FAT_LOSS_DEFICIT_PCT / MUSCLE_GAIN_SURPLUS_PCT trong
+    // nutrition_calculator.ts của ai-service (cùng khoảng có trích dẫn tài liệu —
+    // xem comment của file đó) để đơn tất định lúc khởi tạo và ước lượng tức thời
+    // của AI chat không bao giờ mâu thuẫn với cùng một hồ sơ. Người mới được phép
+    // thâm hụt lớn hơn / thặng dư nhỏ hơn người trung cấp/nâng cao (còn nhiều dư
+    // địa để giảm, nhưng cần tiết chế hơn khi đã tập lâu) theo cùng nguồn đó.
     deficitFractionByExperience: {
       BEGINNER: num("NUTRITION_BOOTSTRAP_DEFICIT_BEGINNER", 0.15),
       INTERMEDIATE: num("NUTRITION_BOOTSTRAP_DEFICIT_INTERMEDIATE", 0.12),
@@ -275,29 +268,29 @@ export const cycleThresholds = {
       INTERMEDIATE: num("NUTRITION_BOOTSTRAP_SURPLUS_INTERMEDIATE", 0.08),
       ADVANCED: num("NUTRITION_BOOTSTRAP_SURPLUS_ADVANCED", 0.05),
     },
-    // Protein target, g/kg body weight/day, by experience — same values as
-    // ai-service's EXPERIENCE_PROTEIN_MULTIPLIER, within the NUTRITION-001
-    // (issn-protein-2017) 1.4-2.0 g/kg general range the adaptive engine
-    // also enforces as a floor/ceiling. Applied for WEIGHT_LOSS/MUSCLE_GAIN;
-    // MAINTENANCE/ATHLETIC_PERFORMANCE use a flat, slightly lower rate
-    // (no specific experience-graded literature cited for those two goals).
+    // Mục tiêu protein, g/kg cân nặng/ngày, theo trình độ — cùng giá trị với
+    // EXPERIENCE_PROTEIN_MULTIPLIER của ai-service, nằm trong khoảng chung 1.4-2.0
+    // g/kg của NUTRITION-001 (issn-protein-2017) mà engine thích ứng cũng áp làm
+    // sàn/trần. Áp cho WEIGHT_LOSS/MUSCLE_GAIN; MAINTENANCE/ATHLETIC_PERFORMANCE
+    // dùng một mức phẳng thấp hơn chút (không có tài liệu phân theo trình độ nào
+    // được dẫn cho hai mục tiêu này).
     proteinGPerKgByExperience: {
       BEGINNER: num("NUTRITION_BOOTSTRAP_PROTEIN_BEGINNER", 1.7),
       INTERMEDIATE: num("NUTRITION_BOOTSTRAP_PROTEIN_INTERMEDIATE", 1.9),
       ADVANCED: num("NUTRITION_BOOTSTRAP_PROTEIN_ADVANCED", 2.0),
     },
     proteinGPerKgMaintenance: num("NUTRITION_BOOTSTRAP_PROTEIN_MAINTENANCE", 1.6),
-    // Dietary fat floor, g/kg body weight/day — below this, essential fatty
-    // acid and fat-soluble vitamin intake becomes a real concern regardless
-    // of how much room is left in the calorie budget (iom-amdr-macronutrients).
+    // Sàn chất béo ăn vào, g/kg cân nặng/ngày — dưới mức này, lượng acid béo thiết
+    // yếu và vitamin tan trong dầu trở thành mối lo thật dù ngân sách calo còn bao
+    // nhiêu chỗ (iom-amdr-macronutrients).
     fatFloorGPerKg: num("NUTRITION_BOOTSTRAP_FAT_FLOOR_G_PER_KG", 0.6),
-    // Water guidance, ml per kg body weight/day — a simple, widely-cited
-    // general planning figure (nata-fluid-replacement-2017), not a
-    // personalized sweat-rate calculation.
+    // Hướng dẫn nước, ml/kg cân nặng/ngày — con số lập kế hoạch chung đơn giản, được
+    // trích dẫn rộng rãi (nata-fluid-replacement-2017), không phải tính theo tốc độ
+    // ra mồ hôi riêng từng người.
     waterMlPerKg: num("NUTRITION_BOOTSTRAP_WATER_ML_PER_KG", 35),
-    // First-cycle default length, days — "Fat Loss / Muscle Gain
-    // Foundation" (spec §V/§XXXIX); long enough to gather a meaningful
-    // weight trend (>= assessment.plateauWindowWeeks) before any review.
+    // Độ dài mặc định của cycle đầu, tính theo ngày — "Fat Loss / Muscle Gain
+    // Foundation" (spec §V/§XXXIX); đủ dài để thu được xu hướng cân nặng có ý
+    // nghĩa (>= assessment.plateauWindowWeeks) trước bất kỳ lần review nào.
     defaultCycleDurationDays: num("NUTRITION_BOOTSTRAP_CYCLE_DURATION_DAYS", 28),
   },
 } as const;

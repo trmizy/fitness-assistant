@@ -3,14 +3,13 @@ import { logger } from '@gym-coach/shared';
 import { InsufficientBalanceError, WalletNotActiveError } from '../services/wallet.service';
 
 /**
- * G-13 - one mapping from a thrown error to the withdrawal write endpoints' error envelope
- * `{ success:false, error:{ code, message? } }` (web and mobile parse exactly this shape).
+ * Một cách map duy nhất từ lỗi bị ném sang phong bì lỗi của các endpoint ghi rút tiền `{ success:false, error:{ code, message? } }` (web và mobile parse đúng dạng này).
  *
- *   InsufficientBalanceError  -> 409 INSUFFICIENT_BALANCE (fixed Vietnamese message)
- *   WalletNotActiveError      -> 409 WALLET_NOT_ACTIVE    (fixed Vietnamese message)
- *   service error {status 4xx, code} -> that status and code, with the service's own (Vietnamese) message
- *   anything else (Prisma, TypeError, 5xx...) -> 500 INTERNAL_ERROR with a fixed message.
- *     err.message is NEVER sent to the client; it is logged instead.
+ *   InsufficientBalanceError  -> 409 INSUFFICIENT_BALANCE (thông điệp tiếng Việt cố định)
+ *   WalletNotActiveError      -> 409 WALLET_NOT_ACTIVE    (thông điệp tiếng Việt cố định)
+ *   lỗi service {status 4xx, code} -> đúng status và code đó, với thông điệp (tiếng Việt) của chính service
+ *   mọi thứ khác (Prisma, TypeError, 5xx...) -> 500 INTERNAL_ERROR với thông điệp cố định.
+ *     err.message KHÔNG BAO GIỜ được gửi cho client; nó được ghi log.
  */
 export const ADMIN_INTERNAL_ERROR_MESSAGE = 'Hệ thống gặp lỗi khi xử lý. Hãy tải lại trạng thái để kiểm tra trước khi thử lại.';
 export const ADMIN_INSUFFICIENT_BALANCE_MESSAGE = 'Số dư khả dụng của ví không đủ để thực hiện thao tác này.';
@@ -46,7 +45,7 @@ export function mapAdminWriteError(e: unknown): { status: number; body: AdminErr
   return { status: 500, body: { success: false, error: { code: 'INTERNAL_ERROR', message: ADMIN_INTERNAL_ERROR_MESSAGE } } };
 }
 
-/** Sends the mapped error; an unknown error's real message goes to the log only. */
+/** Gửi lỗi đã map; thông điệp thật của lỗi lạ chỉ vào log. */
 export function sendAdminWriteError(res: Response, e: unknown, context: string): Response {
   const mapped = mapAdminWriteError(e);
   if (mapped.status >= 500) {

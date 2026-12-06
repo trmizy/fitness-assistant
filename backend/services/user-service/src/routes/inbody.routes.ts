@@ -12,20 +12,17 @@ import {
 
 export { validateUploadFilename, validateUploadMime };
 
+// Mọi route InBody đều qua authMiddleware; userId luôn lấy từ token, không đọc từ body.
 const router = Router();
 
-// BR: InBody photo uploads capped at 5 MB. Anything bigger should fail with a clean
-// 413 (Payload Too Large) — not bubble up as 500.
+// Ảnh InBody tối đa 5 MB. Ảnh lớn hơn phải trả 413 (Payload Too Large) cho gọn, không để thành lỗi 500.
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
 
-// This upload is genuinely transient: inbody.controller.ts's `upload` handler reads the file
-// once for OCR (inbody-vision.service.ts) and unconditionally `fs.unlink`s it in a `finally`
-// block — nothing ever stores the file path itself, only the extracted OCR result. That makes
-// it a legitimate fit for Lambda's one writable path, `/tmp` (ephemeral per-invocation, exactly
-// matching this flow's own lifetime already) — unlike profile photos or PT documents, which are
-// meant to persist. multer({dest: <string>}) still synchronously `mkdirSync`s this destination
-// at construction time (see profile.routes.ts's comment for why), but /tmp IS writable on
-// Lambda, so that succeeds cleanly there instead of crashing.
+// File upload ở đây chỉ tồn tại tạm thời: handler `upload` trong inbody.controller.ts đọc file một lần để OCR
+// (inbody-vision.service.ts) rồi luôn `fs.unlink` trong khối `finally`; không nơi nào lưu đường dẫn file, chỉ lưu kết quả
+// OCR đã trích. Vì vậy dùng được chỗ ghi duy nhất của Lambda là `/tmp` (mất theo từng lần invoke, vừa đúng vòng đời của luồng
+// này), khác với ảnh profile hay giấy tờ PT vốn cần lưu lâu dài. multer({dest: <string>}) vẫn gọi `mkdirSync` đồng bộ
+// lúc khởi tạo (lý do xem comment trong profile.routes.ts), nhưng /tmp ghi được trên Lambda nên không bị crash.
 const UPLOAD_DEST = isLambdaRuntime() ? path.join(os.tmpdir(), "inbody-uploads") : "uploads/";
 
 const upload = multer({
@@ -46,6 +43,7 @@ const upload = multer({
   },
 });
 
+// Bọc multer để lỗi upload trả JSON rõ ràng: quá dung lượng 413, sai tên/MIME file 400 (message từ fileFilter).
 function handleUpload(req: Request, res: Response, next: NextFunction): void {
   upload.single("image")(req, res, (err: any) => {
     if (err?.code === "LIMIT_FILE_SIZE") {

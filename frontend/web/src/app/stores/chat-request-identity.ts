@@ -1,15 +1,15 @@
 /**
- * Durable identity of ONE deliberate chat action (R222-03). Pure logic, no React / network / storage imports, so the
- * rules are unit-testable with node:test like the rest of this frontend's utils.
+ * Định danh bền của MỘT hành động chat có chủ ý (R222-03). Logic thuần, không import React / mạng / storage, nên
+ * các quy tắc test được bằng node:test như phần còn lại của utils frontend này.
  *
- * Contract:
- *  - one record (and one `clientRequestId`) is created per deliberate send, and is persisted BEFORE the request leaves;
- *  - the explicit retry of a failed/uncertain send REUSES that record's id and its stored question (the payload cannot
- *    drift between the original and the retry, so the server never sees "same id, different payload" from this client);
- *  - a deliberate new send (even with identical text) creates a NEW record and id;
- *  - records are scoped to the authenticated user: another account can never see or reuse them;
- *  - after a reload an interrupted send is recovered as "uncertain" (we do not know whether the server admitted it) and
- *    is offered for retry with the SAME id, never silently replayed with a new one.
+ * Hợp đồng:
+ *  - mỗi lần gửi có chủ ý tạo một bản ghi (và một `clientRequestId`), được lưu TRƯỚC khi request rời đi;
+ *  - lần thử lại tường minh của một lần gửi lỗi/không chắc DÙNG LẠI id và câu hỏi đã lưu của bản ghi đó (payload không
+ *    thể lệch giữa lần gốc và lần thử lại, nên server không bao giờ thấy "cùng id, khác payload" từ client này);
+ *  - một lần gửi mới có chủ ý (kể cả cùng nội dung) tạo bản ghi và id MỚI;
+ *  - bản ghi gắn với người dùng đã xác thực: tài khoản khác không thể thấy hay dùng lại chúng;
+ *  - sau khi reload, lần gửi bị gián đoạn được khôi phục là "không chắc" (ta không biết server đã nhận chưa) và
+ *    được đề nghị thử lại với CÙNG id, không bao giờ âm thầm phát lại bằng id mới.
  */
 export type ChatRequestStatus = "PROCESSING" | "COMPLETED" | "FAILED";
 
@@ -33,7 +33,7 @@ export type ChatRequestView =
   | { state: "failed"; label: string; canRetry: boolean }
   | { state: "uncertain"; label: string; canRetry: boolean };
 
-/** Fields to persist for a brand-new deliberate action. The id is generated here, exactly once. */
+/** Các trường cần lưu cho một hành động có chủ ý hoàn toàn mới. Id được sinh ở đây, đúng một lần. */
 export function newChatRequestFields(userId: string, sessionKey: string, question: string, newId: () => string): Required<Pick<ChatRequestRecord, "clientRequestId" | "question" | "sessionKey">> & { id: string; userId: string } {
   const id = newId();
   return { id, userId, clientRequestId: id, question: question.trim(), sessionKey };
@@ -41,15 +41,15 @@ export function newChatRequestFields(userId: string, sessionKey: string, questio
 
 const isChat = (r: ChatRequestRecord) => r.kind === "chat-ask";
 
-/** Records visible to this user only. */
+/** Chỉ các bản ghi của người dùng này. */
 export function forUser<T extends ChatRequestRecord>(records: T[], userId: string | undefined): T[] {
   if (!userId) return [];
   return records.filter((r) => r.userId === userId);
 }
 
 /**
- * The record an explicit retry should reuse: the newest FAILED chat request of THIS user in THIS thread that still has
- * its id and question. A COMPLETED request is never retryable (it was answered). Returns null when there is none.
+ * Bản ghi mà lần thử lại tường minh nên dùng lại: request chat FAILED mới nhất của NGƯỜI DÙNG NÀY trong thread NÀY còn
+ * giữ id và câu hỏi. Request COMPLETED không bao giờ thử lại được (đã được trả lời). Trả null nếu không có.
  */
 export function findRetryable<T extends ChatRequestRecord>(records: T[], userId: string | undefined, sessionKey: string): T | null {
   const candidates = forUser(records, userId)
@@ -59,8 +59,8 @@ export function findRetryable<T extends ChatRequestRecord>(records: T[], userId:
 }
 
 /**
- * After a reload / crash: a chat request still PROCESSING with no live request object cannot be completed by anything.
- * It becomes FAILED + uncertain (we do not know whether the server admitted it), keeping its id for a faithful retry.
+ * Sau reload / crash: request chat vẫn PROCESSING mà không còn đối tượng request sống thì không gì hoàn tất được nó.
+ * Nó chuyển thành FAILED + uncertain (ta không biết server đã nhận chưa), giữ id để thử lại đúng nghĩa.
  */
 export function recoverInterrupted<T extends ChatRequestRecord>(records: T[], userId: string | undefined, liveTaskIds: ReadonlySet<string>): T[] {
   if (!userId) return records;
@@ -71,7 +71,7 @@ export function recoverInterrupted<T extends ChatRequestRecord>(records: T[], us
   );
 }
 
-/** Truthful, user-facing state for a request. */
+/** Trạng thái trung thực, hiển thị cho người dùng, của một request. */
 export function describeChatRequest(r: ChatRequestRecord): ChatRequestView {
   if (r.status === "PROCESSING" || r.status === "QUEUED") return { state: "pending", label: "AI đang xử lý yêu cầu của bạn…", canRetry: false };
   if (r.status === "COMPLETED") return { state: "completed", label: "Đã hoàn tất.", canRetry: false };

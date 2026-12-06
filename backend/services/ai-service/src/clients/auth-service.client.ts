@@ -1,12 +1,8 @@
 /**
- * Verifies a caller's JWT against auth-service, so ai-service can establish
- * identity itself instead of trusting `x-user-id` / `x-user-role` headers
- * injected by the Express gateway.
+ * Xác minh JWT của người gọi với auth-service, để ai-service tự xác lập danh tính thay vì tin các header `x-user-id` / `x-user-role` do Express gateway chèn.
  *
- * Same contract as payment-service's clients/auth-service.client.ts:
- * `POST /auth/verify` with the Bearer header, response `{ user: {...} }`
- * (auth.controller.ts's `verify`). Uses AUTH_LAMBDA_NAME when set (direct
- * Lambda Invoke), AUTH_SERVICE_URL otherwise.
+ * Cùng hợp đồng với clients/auth-service.client.ts của payment-service: `POST /auth/verify` kèm header Bearer, response `{ user: {...} }`
+ * (`verify` của auth.controller.ts). Dùng AUTH_LAMBDA_NAME nếu có (Lambda Invoke trực tiếp), không thì AUTH_SERVICE_URL.
  */
 import { requestService } from "./service-lambda.client";
 
@@ -16,14 +12,10 @@ export interface VerifiedUser {
   email?: string;
 }
 
-// Test seam, same pattern as `bedrockRuntimeDeps.send` (services/bedrock.client.ts) and
-// `sqsDeps`/`bullmqStatsDeps` (workers/queue-provider.ts): lets a test simulate a fast, definite
-// auth-service answer (e.g. a real 401 rejection) instead of a real network call — without this,
-// a test sending a malformed token has no reachable auth-service in most test environments and
-// falls through to a 5s connection timeout, which is a transient-failure shape (no `.response`),
-// not the definite-rejection shape auth.middleware.ts's `isDefiniteTokenRejection` correctly
-// requires for a 401. Production is unaffected: AUTH_LAMBDA_NAME direct-invoke answers in
-// milliseconds either way.
+// Điểm chèn cho test, cùng mẫu `bedrockRuntimeDeps.send` (services/bedrock.client.ts) và `sqsDeps`/`bullmqStatsDeps` (workers/queue-provider.ts): cho test mô phỏng
+// một câu trả lời nhanh, dứt khoát của auth-service (ví dụ 401 thật) thay vì gọi mạng thật. Nếu không, test gửi token sai dạng mà không có auth-service
+// tới được sẽ rơi vào timeout kết nối 5 s, là dạng lỗi tạm thời (không có `.response`), không phải dạng từ chối dứt khoát mà `isDefiniteTokenRejection`
+// của auth.middleware.ts yêu cầu để trả 401. Production không bị ảnh hưởng: invoke trực tiếp AUTH_LAMBDA_NAME trả lời trong vài mili giây.
 export const authServiceClientDeps = {
   verify: (token: string) =>
     requestService<{ user?: VerifiedUser }>({

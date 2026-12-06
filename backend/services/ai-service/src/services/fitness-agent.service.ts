@@ -14,9 +14,9 @@ import {
   type BodyPartKey, type MuscleProfile,
 } from "./revision/workout-draft-intents";
 
-/** Draft-scoped avoidance of a body part (see tryReviseWorkoutPlanDraft). */
+/** Loại trừ một bộ phận cơ thể theo phạm vi bản nháp (xem tryReviseWorkoutPlanDraft). */
 type BodyPartExclusion = { key: BodyPartKey; part: string; reason: "PAIN" | "PREFERENCE"; since: string };
-/** The agent's own open yes/no question about a body-part removal, bound to the draft it was asked about. */
+/** Câu hỏi có/không đang mở của chính agent về việc bỏ một bộ phận cơ thể, gắn với bản nháp mà nó được hỏi. */
 type PendingBodyPartDecision = { key: BodyPartKey; part: string; reason: "PAIN" | "PREFERENCE"; emptiedDays: string[]; askedAt: string };
 import { ApiError, RateLimitedError, RateLimitUnavailableError } from "../errors/api-error";
 import { fingerprintOf } from "./generation-operations";
@@ -76,22 +76,22 @@ registerWorkflow(updateGoalWorkflow);
 
 const fail = (message: string, status = 400) => Object.assign(new Error(message), { status });
 
-/** User-facing text when the shared paid-generation budget refused (or could not evaluate) a chat-initiated
- * nutrition generation; null for any other error so the caller rethrows it. Truthful: nothing was queued. */
-/** Id of the newest persisted conversation turn in this session ("none" if there is none): the server-side turn ordering used to tell a retry from a new request. */
+/**
+ * Câu hiển thị cho người dùng khi ngân sách sinh nội dung tính phí dùng chung từ chối (hoặc không đánh giá được) một lần sinh dinh dưỡng khởi tạo từ chat; trả null với mọi lỗi khác để nơi gọi ném lại.
+ * Trung thực: chưa có gì được đưa vào hàng đợi.
+ */
+/** Id lượt hội thoại đã lưu mới nhất trong session ("none" nếu chưa có): thứ tự lượt phía server dùng để phân biệt thử lại với yêu cầu mới. */
 async function previousTurnId(userId: string, sessionId: string): Promise<string> {
   const last = await prisma.conversation.findFirst({ where: { userId, sessionId }, orderBy: { createdAt: "desc" }, select: { id: true } });
   return last?.id ?? "none";
 }
 
 /**
- * Operation key for a chat-initiated nutrition generation.
- *  - With a client request id (current web client): `chat:req:<id>`. One user action names exactly one generation, the id
- *    is fixed before the request is sent and survives response persistence, a lost response, a server restart and any
- *    later turn. Reusing it with different parameters is refused by the operation fingerprint.
- *  - Without one (legacy clients): the weaker derivation from the newest PERSISTED turn + exact params. It dedupes a
- *    retry that happens BEFORE the turn is persisted, but a retry AFTER persistence is indistinguishable from a new
- *    request and starts a new charged operation. Not claimed as full idempotency.
+ * Khoá operation cho một lần sinh dinh dưỡng khởi tạo từ chat.
+ *  - Có request id của client (web client hiện tại): `chat:req:<id>`. Một hành động của người dùng đặt tên đúng một lần sinh; id được cố định trước khi gửi request và tồn tại qua việc lưu response, mất response,
+ *    server khởi động lại và mọi lượt sau. Dùng lại id với tham số khác bị từ chối bởi fingerprint của operation.
+ *  - Không có (client cũ): suy ra yếu hơn từ lượt ĐÃ LƯU mới nhất + đúng tham số. Nó chống trùng một lần thử lại xảy ra TRƯỚC khi lượt được lưu, nhưng thử lại SAU khi lưu thì không phân biệt được với yêu cầu
+ *    mới và bắt đầu một operation tính phí mới. Không tuyên bố là idempotent đầy đủ.
  */
 async function nutritionGenerationKey(kind: "propose" | "revise", userId: string, sessionId: string, params: unknown, actionId?: string): Promise<string> {
   const clientRequestId = currentClientRequestId();
@@ -117,7 +117,7 @@ function generationAdmissionRefusal(err: unknown): string | null {
   }
   return null;
 }
-/** Operation key for a chat-initiated AI workout generation (same contract as nutritionGenerationKey). */
+/** Khoá operation cho một lần sinh workout AI khởi tạo từ chat (cùng hợp đồng với nutritionGenerationKey). */
 async function workoutGenerationKey(kind: "propose" | "revise", userId: string, sessionId: string, params: unknown, actionId?: string): Promise<string> {
   const clientRequestId = currentClientRequestId();
   if (clientRequestId) return `chat:req:${clientRequestId}`;
@@ -143,7 +143,7 @@ function workoutAdmissionRefusal(err: unknown): string | null {
   return null;
 }
 
-/** Queues the REAL AI workout generation (the same worker POST /plans/workout/generate uses). Returns the Plan/job ids. */
+/** Đưa vào hàng đợi việc sinh workout AI THẬT (cùng worker mà POST /plans/workout/generate dùng). Trả id Plan/job. */
 async function queueAiWorkoutPlan(
   identity: AgentIdentity, sessionId: string,
   params: { goal: string; daysPerWeek: number; exercisesPerDay: number },
@@ -166,16 +166,12 @@ const NUTRITION_DECISION_LABEL_VI: Record<string, string> = {
   KEEP_PLAN: "Giữ nguyên dinh dưỡng", PROPOSE_ADJUSTMENT: "Đề xuất điều chỉnh", PROPOSE_DIET_BREAK: "Đề xuất nghỉ diet break",
   REQUEST_MORE_DATA: "Cần thêm dữ liệu", EARLY_REVIEW: "Cần xem xét sớm", ESCALATE: "Cần chuyên gia xem xét",
 };
-// Mutable dependency object — ESM named imports can't be reassigned, so
-// tests stub fitnessAgentDeps.tools.* / .extractFoodSubstitutionIntent
-// directly rather than mocking the module.
+// Object phụ thuộc có thể ghi: import có tên của ESM không gán lại được, nên test stub trực tiếp fitnessAgentDeps.tools.* / .extractFoodSubstitutionIntent thay vì mock cả module.
 export const fitnessAgentDeps = { tools: fitnessAgentTools, extractFoodSubstitutionIntent, extractMealLogIntent, profileExtractor, narrateRecommendations, narrateProgramRecommendations };
 
 /**
- * Generates a roadmap draft under the chat's TIME CONTRACT (roadmap-timeframe.ts; audit BDG-18: this used to be a hard-coded 16 weeks).
- * The generator only receives the length as a prompt hint, so the draft's REAL total is measured afterwards: when the user asked for a
- * specific length and the draft misses it, ONE corrective retry states the requirement; the closer draft is kept and the caller
- * discloses any remaining difference (the reply never claims a length the draft does not have).
+ * Sinh bản nháp roadmap theo HỢP ĐỒNG THỜI GIAN của chat (roadmap-timeframe.ts; audit BDG-18: trước đây cứng 16 tuần). Bộ sinh chỉ nhận độ dài như gợi ý trong prompt, nên TỔNG THẬT của bản nháp được đo lại sau đó:
+ * khi người dùng yêu cầu độ dài cụ thể mà bản nháp lệch, MỘT lần thử lại sửa lỗi nêu rõ yêu cầu; bản nháp gần hơn được giữ và nơi gọi nói rõ phần lệch còn lại (câu trả lời không bao giờ khẳng định độ dài mà bản nháp không có).
  */
 async function generateRoadmapDraftForTimeframe(identity: AgentIdentity, goalType: string, tf: RoadmapTimeframe, constraints?: string[]): Promise<{ draft: any; actualWeeks: number }> {
   const base: Record<string, unknown> = { goalType, ...(constraints?.length ? { constraints } : {}) };
@@ -195,9 +191,7 @@ async function generateRoadmapDraftForTimeframe(identity: AgentIdentity, goalTyp
   return { draft, actualWeeks: actual };
 }
 
-// Shared by proposePlanBundle (initial draft) and tryReviseRoadmapDraft
-// (revised draft) so the confirmation card is built identically either way
-// — a revision is never a second, differently-shaped preview.
+// Dùng chung cho proposePlanBundle (bản nháp đầu) và tryReviseRoadmapDraft (bản nháp đã sửa) để thẻ xác nhận được dựng giống hệt nhau: bản sửa không bao giờ là bản xem trước thứ hai có hình dạng khác.
 /**
  * A statement (no "?") that revises a pending roadmap draft. By design any constraint revises the bundle — including diet and
  * intensity ("ăn chay giúp tôi", "Tập nhẹ nhàng hơn giúp tôi"), which the roadmap generator takes as constraints — EXCEPT a
@@ -217,15 +211,16 @@ const ROADMAP_PHASE_LABEL_VI: Record<string, string> = {
   RECOMPOSITION: "Tái cấu trúc cơ thể", PERFORMANCE: "Hiệu suất", RECOVERY: "Hồi phục",
 };
 
-/** Profile/onboarding field names as the user knows them (fitness-service bootstrap missingFields). */
+/** Tên trường profile/onboarding theo cách người dùng gọi (missingFields của bootstrap fitness-service). */
 const PROFILE_FIELD_LABEL_VI: Record<string, string> = {
   activityLevel: "mức độ vận động", age: "tuổi", gender: "giới tính", heightCm: "chiều cao", weightKg: "cân nặng",
   currentWeight: "cân nặng", goal: "mục tiêu", experienceLevel: "trình độ tập", dateOfBirth: "ngày sinh",
 };
 
 type NutritionPreview = { status: "ACTIVE_GOAL" | "COMPUTED"; calories: number; protein: number; carbs: number; fat: number } | null;
-/** An ACTIVE training cycle that belongs to no roadmap ("legacy") — fitness-service refuses to activate a roadmap phase while one
- * exists. The card names it and confirming closes it (completeCycle: history + assessment kept) before the roadmap starts. */
+/**
+ * Một training cycle ACTIVE không thuộc roadmap nào ("legacy"): fitness-service từ chối kích hoạt phase roadmap khi còn một cycle như vậy. Thẻ nêu tên nó và việc xác nhận sẽ đóng nó (completeCycle: giữ lịch sử + assessment) trước khi roadmap bắt đầu.
+ */
 type LegacyCycle = { id: string; name: string | null; startDate: string | null } | null;
 
 function buildPlanBundleConfirmationBlock(
@@ -250,7 +245,7 @@ function buildPlanBundleConfirmationBlock(
       // chi tiết lộ trình đó như thế nào thì làm sao user xác nhận được" — the card only showed "4 giai đoạn · 20 tuần").
       phases: Array.isArray(draft?.phases)
         ? draft.phases.map((p: any, i: number) => {
-            // the stored draft carries plannedStartAt/plannedEndAt (not the generator's plannedDurationWeeks)
+            // bản nháp đã lưu mang plannedStartAt/plannedEndAt (không phải plannedDurationWeeks của bộ sinh)
             const start = new Date(p?.plannedStartAt).getTime(), end = new Date(p?.plannedEndAt).getTime();
             const datedWeeks = Number.isFinite(start) && Number.isFinite(end) ? Math.round((end - start) / (7 * 86_400_000)) : null;
             const fmt = (t: number) => new Date(t).toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "Asia/Ho_Chi_Minh" });
@@ -269,9 +264,8 @@ function buildPlanBundleConfirmationBlock(
       warnings: Array.isArray(draft?.warnings) ? draft.warnings.filter((w: unknown) => typeof w === "string").slice(0, 5) : [],
       workoutName: workoutCandidate?.name ?? null,
       workoutDaysPerWeek: workoutCandidate?.daysPerWeek ?? null,
-      // The numbers confirming will actually write (same engine as the bundle's bootstrapNutrition: /nutrition/target-preview —
-      // an existing ACTIVE goal is kept, otherwise the deterministic onboarding prescription). Shown so the user knows what
-      // "(3) tạo mục tiêu dinh dưỡng" means before confirming (2026-11-09).
+      // Các con số mà việc xác nhận sẽ thực sự ghi (cùng engine với bootstrapNutrition của bundle: /nutrition/target-preview: goal ACTIVE có sẵn được giữ, không thì dùng khuyến nghị onboarding xác định).
+      // Hiển thị để người dùng biết "(3) tạo mục tiêu dinh dưỡng" nghĩa là gì trước khi xác nhận (2026-11-09).
       nutritionPreview: nutritionPreview
         ? { kept: nutritionPreview.status === "ACTIVE_GOAL", calories: Math.round(nutritionPreview.calories), protein: Math.round(nutritionPreview.protein), carbs: Math.round(nutritionPreview.carbs), fat: Math.round(nutritionPreview.fat) }
         : null,
@@ -293,13 +287,8 @@ async function ownSession(identity: AgentIdentity, sessionId: string) {
   if (!session) throw fail("Conversation not found", 404);
 }
 
-// CREATE_WORKOUT_PLAN (docs/standalone-workout-workflow-design.md) — reuses
-// the EXACT SAME deterministic pipeline SAVE_GENERATED_PLAN already trusts
-// (intentRouter -> inputParser -> recommendationEngine ->
-// searchExerciseByName) via a new caller, not a new generation mechanism.
-// The one genuinely new piece is this bounded, deterministic session-length
-// trim — recommendation_engine.ts never consumes duration at all, so a
-// `sessionMinutes` slot would otherwise be silently ignored.
+// CREATE_WORKOUT_PLAN (docs/standalone-workout-workflow-design.md): dùng lại ĐÚNG pipeline xác định mà SAVE_GENERATED_PLAN đã tin cậy (intentRouter -> inputParser -> recommendationEngine -> searchExerciseByName) qua một nơi gọi mới,
+// không phải cơ chế sinh mới. Phần mới thực sự duy nhất là bước cắt độ dài buổi tập xác định, có giới hạn: recommendation_engine.ts không bao giờ dùng thời lượng, nên slot `sessionMinutes` nếu không có sẽ bị bỏ qua lặng lẽ.
 const MINUTES_PER_EXERCISE_ESTIMATE = 8; // warm-up + working sets + rest + transition — deliberately conservative so trimming errs toward a SHORTER session than requested, never longer
 function trimDayForSessionMinutes<T extends { exercises: Array<Record<string, unknown>> }>(day: T, sessionMinutes: number): T {
   const maxExercises = Math.max(3, Math.floor(sessionMinutes / MINUTES_PER_EXERCISE_ESTIMATE));
@@ -323,20 +312,13 @@ function parseRevisionWeekday(normalizedText: string): number | null {
   return Number.isInteger(n) ? n - 1 : 0;
 }
 
-/** Resolves a deterministic recommendation_engine.ts draft into a
- * persistable weeklySchedule, mirroring proposeSaveGeneratedPlan's own
- * exercise-name -> canonical Exercise.id resolution (never a raw string
- * reaches the returned schedule — an unmatched exercise is dropped, never
- * persisted as text). The synthesized Vietnamese question is fed through
- * the SAME intentRouter/inputParser the existing chat path already uses
- * (intentRouter's diacritic-aware regex is what actually matters for
- * routing — see proposeSaveGeneratedPlan's own comment on this), never a
- * second, parallel routing/generation implementation. */
-// M7 (AI Coach product remediation): the preview's weekday labels and the
-// dates fitness-service actually schedules must be the SAME thing. The
-// import endpoint pairs `selectedWeekdays[i]` (JS getUTCDay: 0=Sunday..6)
-// with the i-th program day; without it, it lays days on consecutive dates
-// from the start date (Mon/Wed/Fri shown -> Fri/Sat/Sun saved).
+/**
+ * Resolve bản nháp xác định của recommendation_engine.ts thành weeklySchedule có thể lưu, theo đúng cách proposeSaveGeneratedPlan resolve tên bài -> Exercise.id chuẩn (không bao giờ có chuỗi thô lọt vào schedule trả về:
+ * bài không khớp bị bỏ, không bao giờ lưu dạng text). Câu hỏi tiếng Việt tổng hợp được đưa qua CÙNG intentRouter/inputParser mà đường chat hiện có đã dùng (regex nhận dấu của intentRouter mới là thứ quyết định việc định tuyến:
+ * xem comment của proposeSaveGeneratedPlan), không phải một cài đặt định tuyến/sinh thứ hai song song.
+ */
+// M7 (khắc phục sản phẩm AI Coach): nhãn thứ trong tuần của bản xem trước và ngày mà fitness-service thực sự xếp lịch phải là CÙNG một thứ. Endpoint import ghép `selectedWeekdays[i]` (getUTCDay của JS: 0=Chủ nhật..6) với ngày
+// chương trình thứ i; nếu thiếu, nó xếp các ngày vào những ngày liên tiếp từ ngày bắt đầu (hiện Thứ 2/4/6 -> lưu Thứ 6/7/CN).
 const weekdayLabel = (w: number) => (w === 0 ? "Chủ nhật" : `Thứ ${w + 1}`);
 const weekOrder = (w: number) => (w + 6) % 7; // Monday first, Sunday last
 function parseLabelWeekday(label: string): number | null {
@@ -345,7 +327,7 @@ function parseLabelWeekday(label: string): number | null {
   return m[1] ? Number(m[1]) - 1 : 0;
 }
 const DEFAULT_WEEKDAY_SPREAD: Record<number, number[]> = { 1: [1], 2: [1, 4], 3: [1, 3, 5], 4: [1, 2, 4, 5], 5: [1, 2, 3, 4, 5], 6: [1, 2, 3, 4, 5, 6], 7: [1, 2, 3, 4, 5, 6, 0] };
-/** Agent/profile day numbering is 1=Mon..7=Sun; import/JS is 0=Sun..6. */
+/** Agent/profile đánh số ngày 1=Thứ 2..7=CN; import/JS dùng 0=CN..6. */
 const agentDaysToWeekdays = (days: unknown): number[] | undefined =>
   Array.isArray(days) && days.length ? days.map((d: number) => (d === 7 ? 0 : d)) : undefined;
 
@@ -356,16 +338,14 @@ function resolveSelectedWeekdays(schedule: any[], preferred?: number[]): number[
   if (parsed.every((w) => w !== null) && new Set(parsed).size === n) return parsed as number[];
   return DEFAULT_WEEKDAY_SPREAD[n] ?? DEFAULT_WEEKDAY_SPREAD[7].slice(0, n);
 }
-/** Rewrites each day's leading weekday label so what the user reads is what will be scheduled. */
+/** Viết lại nhãn thứ ở đầu mỗi ngày để người dùng đọc đúng cái sẽ được xếp lịch. */
 function applyWeekdayLabels(schedule: any[], weekdays: number[]): any[] {
   return schedule.map((d: any, i: number) => ({
     ...d, day: `${weekdayLabel(weekdays[i])} ${String(d.day).replace(/^(?:Thứ\s*\d|Chủ nhật|CN)\s*/i, "").trim()}`.trim(),
   }));
 }
-// Phase 3 Batch 2 (docs/ai-product/phase3-batch2-unified-turn.md) — diagnostic-only structured
-// trace of the canonical turn understanding. Never raw message text, never full entity values
-// (same discipline as the existing ci_global_trace/ci_v2_turn events). Wrapped so a logging bug
-// can never affect the real turn — this function itself has no authority over anything.
+// Phase 3 Batch 2 (docs/ai-product/phase3-batch2-unified-turn.md): vết cấu trúc chỉ để chẩn đoán của việc hiểu lượt chuẩn tắc. Không bao giờ ghi nội dung tin nhắn thô, không ghi đầy đủ giá trị thực thể (cùng kỷ luật với
+// các sự kiện ci_global_trace/ci_v2_turn hiện có). Được bọc để lỗi log không bao giờ ảnh hưởng lượt thật: bản thân hàm này không có thẩm quyền gì.
 function logTurnUnderstanding(correlationId: string | undefined, identity: AgentIdentity, sessionId: string, u: UnifiedTurnUnderstanding): void {
   try {
     logger.info({
@@ -376,12 +356,10 @@ function logTurnUnderstanding(correlationId: string | undefined, identity: Agent
       ambiguityCount: u.ambiguity.length, mutationIntent: u.mutationIntent,
     }, "turn_understanding");
   } catch {
-    // diagnostic only
+    // chỉ để chẩn đoán
   }
 }
-// Phase 3 Batch 3 — diagnostic-only, same discipline as logTurnUnderstanding above: no raw
-// message text, no entity values. Logged for EVERY MULTI turn regardless of feature-flag state
-// (shadow observability by default), never read back by anything downstream.
+// Phase 3 Batch 3: chỉ để chẩn đoán, cùng kỷ luật với logTurnUnderstanding ở trên: không ghi tin nhắn thô, không giá trị thực thể. Ghi cho MỌI lượt MULTI bất kể trạng thái feature flag (quan sát bóng theo mặc định), không thành phần nào phía sau đọc lại.
 function logBoundedTurnPlan(correlationId: string | undefined, identity: AgentIdentity, sessionId: string, plan: BoundedTurnPlan): void {
   try {
     logger.info({
@@ -390,28 +368,20 @@ function logBoundedTurnPlan(correlationId: string | undefined, identity: AgentId
       supported: plan.supported, reasonUnsupported: plan.reasonUnsupported, handledBy: plan.handledBy,
     }, "bounded_turn_plan");
   } catch {
-    // diagnostic only
+    // chỉ để chẩn đoán
   }
 }
 const todayHcm = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh" }).format(new Date());
-/** Same rule as fitness-service nextDateForWeekday(start, weekday, 0). */
+/** Cùng quy tắc với nextDateForWeekday(start, weekday, 0) của fitness-service. */
 function firstDateForWeekday(startDate: string, weekday: number): string {
   const d = new Date(`${startDate}T00:00:00.000Z`);
   d.setUTCDate(d.getUTCDate() + ((weekday - d.getUTCDay() + 7) % 7));
   return d.toISOString().slice(0, 10);
 }
 
-// Phase 2 (docs/research/workout-plan-bpm, FR09/EX03/AC25/AC09) — closes the
-// named gap "equipment compatibility is checked too late": the only
-// equipment-aware step before this ran on free-text profile strings against a
-// hardcoded name dictionary (recommendation_engine.ts's filterExercisesByEquipment),
-// before any canonical exerciseId existed. This re-checks the RESOLVED draft
-// against the user's REAL UserEquipment rows, via the exact same
-// planEquipmentValidatorService.validate fitness-service already runs at
-// confirm time (validateAiPlanExerciseEquipment) — reused, not reinvented —
-// and repairs violations with the exact same substitution service the "Đổi
-// bài tập" UI already uses. Confirm-time validation is untouched and remains
-// the hard backstop (defense in depth, not a replacement).
+// Phase 2 (docs/research/workout-plan-bpm, FR09/EX03/AC25/AC09): đóng khoảng trống đã nêu tên "tương thích thiết bị được kiểm quá muộn": bước nhận biết thiết bị duy nhất trước đây chạy trên chuỗi profile tự do với từ điển tên cứng
+// (filterExercisesByEquipment của recommendation_engine.ts), trước khi có exerciseId chuẩn. Hàm này kiểm lại bản nháp ĐÃ RESOLVE với các dòng UserEquipment THẬT của người dùng, qua đúng planEquipmentValidatorService.validate
+// mà fitness-service đã chạy lúc xác nhận (validateAiPlanExerciseEquipment): dùng lại, không viết lại; và sửa vi phạm bằng đúng dịch vụ thay thế mà UI "Đổi bài tập" đang dùng. Kiểm tra lúc xác nhận không đổi và vẫn là chốt chặn cứng (phòng thủ nhiều lớp, không thay thế).
 async function applyEquipmentFiltering(identity: AgentIdentity, weeklySchedule: any[]): Promise<{
   weeklySchedule: any[]; equipmentSubstitutedCount: number; equipmentDroppedCount: number; equipmentValidationUnavailable: boolean;
 }> {
@@ -420,12 +390,8 @@ async function applyEquipmentFiltering(identity: AgentIdentity, weeklySchedule: 
   try {
     validation = await fitnessAgentDeps.tools.validatePlanEquipment(identity, weeklySchedule);
   } catch {
-    // Downstream (confirm-time) validation is still the hard backstop for
-    // PERSISTENCE — a failed draft-time check here can never cause an unsafe
-    // save. But it must not be presented to the user as "checked, no
-    // issues" either (N4) — equipmentValidationUnavailable lets the caller
-    // add a truthful, non-blocking warning (the same disclosed-gap pattern
-    // workoutSafetyWarnings already uses), not silently claim compatibility.
+    // Kiểm tra lúc xác nhận (downstream) vẫn là chốt chặn cứng cho việc LƯU: kiểm tra lúc soạn nháp lỗi ở đây không bao giờ gây lưu không an toàn. Nhưng cũng không được trình bày cho người dùng là "đã kiểm, không vấn đề" (N4):
+    // equipmentValidationUnavailable cho nơi gọi thêm cảnh báo trung thực, không chặn (cùng mẫu khoảng trống được công bố mà workoutSafetyWarnings đã dùng), không khẳng định tương thích một cách lặng lẽ.
     return { weeklySchedule, equipmentSubstitutedCount: 0, equipmentDroppedCount: 0, equipmentValidationUnavailable: true };
   }
   if (!validation || validation.valid || validation.skippedNoUserEquipment || !validation.violations.length) {
@@ -435,9 +401,7 @@ async function applyEquipmentFiltering(identity: AgentIdentity, weeklySchedule: 
   let equipmentSubstitutedCount = 0;
   let equipmentDroppedCount = 0;
   const updatedDays = await Promise.all(weeklySchedule.map(async (day: any) => {
-    // Tracks every exerciseId already present in THIS day (original +
-    // substitutes already chosen earlier in this same loop) so a repair
-    // never introduces a duplicate exercise into one day.
+    // Theo dõi mọi exerciseId đã có trong NGÀY NÀY (bài gốc + bài thay thế đã chọn trước đó trong cùng vòng lặp) để một lần sửa không bao giờ đưa bài trùng vào một ngày.
     const usedIds = new Set<string>(day.exercises.map((e: any) => e.exerciseId));
     const keptExercises: any[] = [];
     for (const exercise of day.exercises) {
@@ -493,18 +457,13 @@ const EQUIPMENT_VALIDATION_UNAVAILABLE_WARNING =
   "Mình chưa kiểm tra được lịch này có đúng thiết bị bạn có không (hệ thống kiểm tra thiết bị tạm thời lỗi). Khi bạn xác nhận, hệ thống sẽ tự kiểm tra lại và có thể cần đổi bài nếu không phù hợp.";
 
 function workoutSafetyWarnings(profile: any): string[] {
-  // No reusable injury/experience-level validator exists for AI-GENERATED
-  // workout plans today (only for TEMPLATE SELECTION — see
-  // agent-program.service.ts's own candidates() gate); this mirrors
-  // roadmap-draft.service.ts's own soft-warning treatment of the exact same
-  // signal rather than inventing a second, competing safety mechanism.
-  // Never a hard block — a disclosed gap, not silently ignored.
+  // Hiện chưa có bộ kiểm chấn thương/trình độ dùng lại được cho plan workout do AI SINH (chỉ có cho việc CHỌN TEMPLATE: xem cổng candidates() của agent-program.service.ts); hàm này phản chiếu cách xử lý cảnh báo mềm của chính
+  // roadmap-draft.service.ts với đúng tín hiệu đó thay vì bịa cơ chế an toàn cạnh tranh thứ hai. Không bao giờ chặn cứng: là khoảng trống được công bố, không bị bỏ qua lặng lẽ.
   const warnings: string[] = [];
   if (profile.safetyScreeningStatus === "FOLLOW_UP_SUGGESTED") {
     warnings.push("Hồ sơ của bạn có gợi ý cần theo dõi thêm về sức khỏe — cân nhắc tham khảo ý kiến chuyên gia trước khi tăng cường độ tập.");
   }
-  // M5: profileExtractor maps UserProfile.injuries to profile.training.injuries
-  // (profile_extractor.ts) — there is no top-level profile.injuries.
+  // M5: profileExtractor ánh xạ UserProfile.injuries sang profile.training.injuries (profile_extractor.ts); không có profile.injuries cấp trên cùng.
   const injuries: string[] = profile.training?.injuries ?? profile.injuries ?? [];
   if (Array.isArray(injuries) && injuries.length > 0) {
     warnings.push(`Bạn đã báo cáo chấn thương/đau: ${injuries.join(", ")}. Lịch tập này CHỈ có cảnh báo, chưa tự động loại bỏ bài tập theo từng chấn thương cụ thể (khác với việc chọn chương trình có sẵn, vốn có bộ lọc chống chỉ định) — hãy tự điều chỉnh hoặc nhắn cho mình biết bài nào cần đổi.`);
@@ -539,8 +498,7 @@ function buildWorkoutPlanPreviewBlock(
     type: "WORKOUT_PLAN_PREVIEW", actionId, kind: "CREATE_WORKOUT_PLAN", risk,
     title: "Lịch tập do AI Coach tạo",
     goal: payload.goal ?? null, daysPerWeek: payload.weeklySchedule.length, sessionMinutes: payload.sessionMinutes,
-    // firstDate = the first calendar date this day will actually be
-    // scheduled on (same nextDateForWeekday rule as the import endpoint).
+    // firstDate = ngày lịch đầu tiên mà ngày này thực sự sẽ được xếp lịch (cùng quy tắc nextDateForWeekday với endpoint import).
     days: payload.weeklySchedule.map((d: any, i: number) => ({ day: d.day, goal: d.goal, firstDate: weekdays && weekdays.length === payload.weeklySchedule.length ? firstDateForWeekday(start, weekdays[i]) : null, exercises: previewExercises(d.exercises) })),
     warnings: extraWarnings,
     exclusions: payload.exclusions ?? [],
@@ -549,16 +507,10 @@ function buildWorkoutPlanPreviewBlock(
   };
 }
 
-// Small, local keyword extractor for exercise-name-targeted revisions
-// ("Đổi squat.", "Tôi không muốn deadlift.", "Tôi không có máy cable.") —
-// strips carrier phrasing, leaving whatever noun the user actually named,
-// matched by substring against the CURRENT draft's own resolved exercise
-// names (never against arbitrary catalog text) in
-// tryReviseWorkoutPlanDraft. Deliberately simple/bounded rather than an
-// LLM extractor — same "deterministic first" precedent as slot-values.ts.
+// Bộ trích từ khoá cục bộ nhỏ cho yêu cầu sửa nhắm vào tên bài ("Đổi squat.", "Tôi không muốn deadlift.", "Tôi không có máy cable."): bỏ cụm dẫn, chừa danh từ mà người dùng thực sự nêu, rồi khớp theo chuỗi con với tên bài đã resolve
+// của chính bản nháp HIỆN TẠI (không bao giờ với text catalog tuỳ ý) trong tryReviseWorkoutPlanDraft. Cố ý đơn giản/có giới hạn thay vì bộ trích LLM: cùng tiền lệ "xác định trước" của slot-values.ts.
 /**
- * A swap request about FOOD (dish, meal, menu, ingredient) with no exercise cue. Folded text. Used only to keep the
- * exercise-swap guard off food turns; an ambiguous turn that names an exercise stays in the exercise domain.
+ * Yêu cầu đổi về THỰC PHẨM (món, bữa, thực đơn, nguyên liệu) mà không có dấu hiệu bài tập. Văn bản đã gấp dấu. Chỉ dùng để giữ guard đổi-bài-tập không bắt các lượt về thực phẩm; lượt mơ hồ có nêu một bài tập vẫn ở miền bài tập.
  */
 export function isFoodDomainSwap(message: string): boolean {
   const s = normalizeAgentText(message);
@@ -568,58 +520,34 @@ export function isFoodDomainSwap(message: string): boolean {
 }
 
 export function extractExerciseRevisionKeyword(rawMessage: string): string | null {
-  // M6: longest carrier phrases FIRST — the old single alternation
-  // (`khong|khong the|khong co|khong muon`) let the shorter "khong" win, so
-  // "co"/"muon" survived as the extracted keyword.
+  // M6: các cụm dẫn DÀI NHẤT đứng TRƯỚC: alternation đơn cũ (`khong|khong the|khong co|khong muon`) để "khong" ngắn hơn thắng, nên "co"/"muon" còn sót làm từ khoá được trích.
   const s = normalizeAgentText(rawMessage)
     .replace(/[.,!?]/g, " ")
     .replace(/\bkhong\s+(?:co|muon|thich|can|dung|the|tap|choi)\b/g, " ")
     .replace(/\b(?:khong|tranh|kieng|bo|doi|thay the|thay|loai bo|loai|xoa|hay|xin|giup|nhe|nha|di|voi)\b/g, " ")
     .replace(/\b(?:toi|ban|minh|hien|dang)\b/g, " ")
     .replace(/\b(?:thiet bi|dung cu|may|bai tap|bai|cai|nay|do|ay|kia|ke hoach|chuong trinh|lich tap|buoi tap|lich)\b/g, " ")
-    // "bang" ("thay X bằng Y" = "replace X with Y") is a connector, never
-    // part of the exercise name itself — without stripping it, a real,
-    // legitimate substitution like "thay thế bằng Single Arm Cable Row"
-    // left "bang single arm cable row" (5 words), tripping the word-count
-    // safety net below for a perfectly valid request.
+    // "bang" ("thay X bằng Y" = "replace X with Y") là từ nối, không bao giờ là một phần tên bài: nếu không bỏ nó, một yêu cầu thay thế hợp lệ như "thay thế bằng Single Arm Cable Row" để lại "bang single arm cable row" (5 từ), làm vượt lưới an toàn đếm từ bên dưới dù yêu cầu hoàn toàn đúng.
     .replace(/\bbang\b/g, " ")
-    // 2026-10-23 real bug: "hãy cập nhật cho toàn bộ lịch tập" (an
-    // instruction this function has no handler for, not an exercise
-    // exclusion at all) survived every filter above and was returned
-    // whole as the "keyword" — the caller then confidently told the user
-    // it would "avoid cap nhat cho toan lich tap" in their workout, a
-    // nonsensical, confusing answer (confirmed live). These are common
-    // instruction/quantifier words that are never themselves part of a
-    // real exercise name, stripped for the same reason "doi"/"thay" above
-    // already are.
+    // Lỗi thật 2026-10-23: "hãy cập nhật cho toàn bộ lịch tập" (một chỉ dẫn mà hàm này không có handler, hoàn toàn không phải loại trừ bài tập) lọt qua mọi bộ lọc phía trên và được trả nguyên làm "từ khoá": nơi gọi rồi tự tin nói với người dùng
+    // rằng sẽ "tránh cap nhat cho toan lich tap" trong workout của họ, câu trả lời vô nghĩa và gây rối (đã xác nhận trực tiếp). Đây là các từ chỉ dẫn/lượng từ phổ biến không bao giờ là một phần tên bài thật, bị bỏ vì cùng lý do với "doi"/"thay" ở trên.
     .replace(/\b(?:cap nhat|toan bo|toan|tat ca|sua|chinh sua|chinh|lam lai|tao lai|lai|cho)\b/g, " ")
     .replace(/\s+/g, " ")
     .trim();
   if (s.length < 3) return null;
-  // The schedule/plan ITSELF is never a valid exercise-exclusion target —
-  // "lịch tập", "kế hoạch", "chương trình" are what the user is editing,
-  // not what they want excluded from it. Without this, an instruction
-  // this function doesn't understand ("cập nhật cho toàn bộ lịch tập")
-  // can still bottom out at exactly these leftover meta-words after every
-  // stop-word strip above, short enough to slip past the word-count cap
-  // below (confirmed live: stripped to "lịch tập").
+  // Bản thân lịch/plan không bao giờ là đích loại trừ hợp lệ: "lịch tập", "kế hoạch", "chương trình" là thứ người dùng đang sửa, không phải thứ họ muốn loại ra. Nếu không, một chỉ dẫn mà hàm này không hiểu ("cập nhật cho toàn bộ lịch tập") vẫn có thể
+  // còn lại đúng các từ meta này sau mọi lần bỏ stop-word phía trên, đủ ngắn để lọt qua giới hạn số từ bên dưới (đã xác nhận trực tiếp: rút gọn thành "lịch tập").
   if (/^(?:lich|lich tap|buoi tap|ke hoach|chuong trinh|tap)$/.test(s)) return null;
-  // A real exercise name referenced in chat is short ("deadlift", "cable
-  // row", "single arm cable row") — never a long leftover instructional
-  // sentence. Capping word count is a general safety net (not just the
-  // specific phrase above): when this many words survive every known
-  // stop-word strip, the message is almost certainly something this
-  // function was never meant to handle, and the caller should say "I
-  // don't understand" via its normal fallback dispatch rather than this
-  // function confidently inventing an exercise-exclusion interpretation.
+  // Tên bài thật được nhắc trong chat thì ngắn ("deadlift", "cable row", "single arm cable row"), không bao giờ là câu chỉ dẫn dài còn sót. Giới hạn số từ là lưới an toàn chung (không chỉ cho cụm cụ thể ở trên): khi chừng này từ còn sót
+  // sau mọi lần bỏ stop-word đã biết, tin nhắn gần như chắc chắn là thứ hàm này chưa từng được thiết kế xử lý, và nơi gọi nên nói "tôi không hiểu" qua nhánh dự phòng thường thay vì hàm này tự tin bịa ra một cách diễn giải loại trừ bài.
   if (s.split(" ").length > 4) return null;
   return s;
 }
 
 const exerciseTokens = (name: string) => normalizeAgentText(name).split(/[^a-z0-9]+/).filter(Boolean).map((t) => t.replace(/s$/, ""));
-/** Whole-token match (every keyword token is a token of the exercise name):
- * "deadlift" matches BOTH "Deadlift" and "Romanian Deadlift"; "cable" matches
- * every cable exercise; "squat" never matches an unrelated substring. */
+/**
+ * Khớp theo token nguyên (mọi token của từ khoá là token của tên bài): "deadlift" khớp CẢ "Deadlift" và "Romanian Deadlift"; "cable" khớp mọi bài cable; "squat" không bao giờ khớp một chuỗi con không liên quan.
+ */
 function exerciseMatchesKeyword(name: string, keyword: string): boolean {
   const have = new Set(exerciseTokens(name));
   const want = exerciseTokens(keyword);
@@ -627,8 +555,9 @@ function exerciseMatchesKeyword(name: string, keyword: string): boolean {
 }
 const violatesAnyExclusion = (name: string, exclusions: string[]) => exclusions.some((k) => exerciseMatchesKeyword(name, k));
 
-/** Finds a substitute that does not itself hit an active exclusion (e.g. a
- * "no cable" request must not be answered with another cable exercise). */
+/**
+ * Tìm bài thay thế mà chính nó không vướng một loại trừ đang hiệu lực (ví dụ yêu cầu "không cable" không được trả lời bằng một bài cable khác).
+ */
 async function findAllowedSubstitute(
   identity: AgentIdentity, exerciseId: string, excludeIds: string[], exclusions: string[],
 ): Promise<{ id: string; exerciseName: string } | null> {
@@ -642,12 +571,8 @@ async function findAllowedSubstitute(
   return null;
 }
 
-// Reuses intentRouter's own Vietnamese muscle-group keyword matching
-// (inferMuscleGroup) rather than a second, competing keyword map — this
-// table only connects that ALREADY-COMPUTED hint to the deterministic
-// engine's own day/goal labels (e.g. "Thứ 4 (Legs A)" / "Tứ đầu + Gân
-// khoeo + Mông + Bắp chân"), which recommendation_engine.ts hardcodes and
-// nothing upstream otherwise maps.
+// Dùng lại cách khớp từ khoá nhóm cơ tiếng Việt của intentRouter (inferMuscleGroup) thay vì bản đồ từ khoá cạnh tranh thứ hai: bảng này chỉ nối gợi ý ĐÃ TÍNH đó với nhãn ngày/mục tiêu của chính engine xác định (ví dụ "Thứ 4 (Legs A)" /
+// "Tứ đầu + Gân khoeo + Mông + Bắp chân"), do recommendation_engine.ts cứng, và không thành phần phía trước nào ánh xạ.
 const MUSCLE_GROUP_DAY_RE: Partial<Record<string, RegExp>> = {
   legs: /legs|lower|chan|dui|mong|tu dau|gan kheo|gan khoeo/,
   chest: /push|chest|nguc/,
@@ -695,27 +620,13 @@ async function substituteAllExercises(identity: AgentIdentity, weeklySchedule: a
   return { weeklySchedule: days, changedCount };
 }
 
-// CREATE_NUTRITION_PLAN (docs/standalone-nutrition-workflow-design.md) —
-// reuses the SAME REST pipeline the nutrition wizard already trusts
-// (conversationService.queueNutritionPlanGeneration -> BullMQ job ->
-// conversationRepository.findNutritionPlanById -> requestService("fitness",
-// "/nutrition/from-ai-plan")), called as plain in-process functions since
-// this workflow lives in the SAME service as those functions — no HTTP
-// round-trip to itself. The one real architectural wrinkle: generation is
-// an async job (unlike CREATE_WORKOUT_PLAN's synchronous generator), so the
-// draft's "GENERATING -> PREVIEW" lifecycle is tracked entirely in the
-// FitnessAgentAction's own payload, polled on the user's NEXT turn — no
-// change to the orchestrator's state machine.
+// CREATE_NUTRITION_PLAN (docs/standalone-nutrition-workflow-design.md): dùng lại CÙNG pipeline REST mà wizard dinh dưỡng đã tin cậy (conversationService.queueNutritionPlanGeneration -> job BullMQ -> conversationRepository.findNutritionPlanById ->
+// requestService("fitness", "/nutrition/from-ai-plan")), gọi như hàm thường trong tiến trình vì workflow này nằm CÙNG service với các hàm đó: không có vòng HTTP tới chính nó. Điểm kiến trúc thật sự khó: việc sinh là job bất đồng bộ
+// (khác bộ sinh đồng bộ của CREATE_WORKOUT_PLAN), nên vòng đời "GENERATING -> PREVIEW" của bản nháp được theo dõi hoàn toàn trong payload của chính FitnessAgentAction, được poll ở lượt KẾ của người dùng: không đổi máy trạng thái của orchestrator.
 //
-// Real, disclosed gap found while auditing the REST "adjust" endpoint
-// (plan.controller.ts::adjustNutritionPlan): it passes the user's
-// adjustment text as `notes`, but NutritionPlanJobDataSchema
-// (nutrition.processor.ts) has no `notes` field at all — that text is
-// silently dropped before it ever reaches the LLM prompt. This chat
-// revision loop does NOT reuse that broken `notes` path; every extracted
-// constraint below is routed through `restrictions` instead, which
-// nutrition.processor.ts genuinely renders into the prompt as "Hạn chế bắt
-// buộc: ...". See docs/standalone-nutrition-workflow-audit.md.
+// Khoảng trống thật, được công bố, tìm thấy khi audit endpoint REST "adjust" (plan.controller.ts::adjustNutritionPlan): nó truyền chữ chỉnh sửa của người dùng dưới dạng `notes`, nhưng NutritionPlanJobDataSchema (nutrition.processor.ts) không có trường
+// `notes` nào: chữ đó bị bỏ lặng lẽ trước khi tới prompt LLM. Vòng sửa qua chat này KHÔNG dùng lại đường `notes` hỏng đó; mọi ràng buộc đã trích bên dưới đi qua `restrictions`, mà nutrition.processor.ts thực sự đưa vào prompt dưới dạng "Hạn chế bắt buộc: ...".
+// Xem docs/standalone-nutrition-workflow-audit.md.
 type NutritionPlanDriftSnapshot = {
   status: "STALE_GOAL_CHANGED" | "MACRO_MISMATCH";
   programName?: string;
@@ -739,8 +650,7 @@ type NutritionDraftPayload = {
   cuisineCountry?: string | null;
   vietnameseRegion?: "BAC" | "TRUNG" | "NAM" | null;
   content?: any; contentHash?: string; lastTouchedAt?: string;
-  // Idempotency record of the LAST applied revision (set only when the client sent a request id): lets a replay of that exact
-  // request be recognised BEFORE any relative instruction ("more meals") is re-applied to the already revised state.
+  // Bản ghi idempotency của lần sửa ĐÃ ÁP gần nhất (chỉ đặt khi client gửi request id): cho phép nhận ra một lần phát lại của đúng request đó TRƯỚC khi bất kỳ chỉ dẫn tương đối nào ("thêm bữa") bị áp lại lên trạng thái đã sửa.
   revisionRequestId?: string; revisionFingerprint?: string;
 };
 
@@ -811,11 +721,10 @@ function normalizeVietnameseRegion(value: unknown): "BAC" | "TRUNG" | "NAM" | nu
   return value === "BAC" || value === "TRUNG" || value === "NAM" ? value : null;
 }
 
-/** M3: the calorie/macro target is NEVER chosen by this chat layer or by the
- * LLM. It is the user's ACTIVE NutritionGoal when one exists, else the same
- * deterministic initial prescription onboarding computes (fitness-service
- * resolveNutritionTargetForUser). Missing profile data -> ask, never fall back
- * to the processor's generic 2200 kcal / 30-45-25 defaults. */
+/**
+ * M3: mục tiêu calo/macro KHÔNG BAO GIỜ do tầng chat này hay LLM chọn. Đó là NutritionGoal ACTIVE của người dùng khi có, không thì khuyến nghị ban đầu xác định mà onboarding tính (resolveNutritionTargetForUser của fitness-service).
+ * Thiếu dữ liệu profile -> hỏi, không bao giờ rơi về mặc định chung 2200 kcal / 30-45-25 của processor.
+ */
 async function resolveNutritionTarget(identity: AgentIdentity): Promise<{ ok: true; target: NutritionTargetSnapshot } | { ok: false; message: string }> {
   try {
     const [targetResult, activeStateResult] = await Promise.allSettled([
@@ -867,11 +776,10 @@ function buildNutritionPlanPreviewBlock(actionId: string, risk: string, expiresA
   };
 }
 
-/** Builds/re-validates queueNutritionPlanGeneration params through the SAME zod
- * schema the real POST /plans/nutrition/generate route validates against.
- * If an optional body-stat value is out of the schema's bounds it is dropped,
- * but the authoritative target and enforced exclusions are NEVER dropped —
- * if those fail validation the caller must not generate. */
+/**
+ * Dựng/kiểm lại tham số queueNutritionPlanGeneration qua CÙNG zod schema mà route POST /plans/nutrition/generate thật dùng. Nếu một giá trị chỉ số cơ thể tuỳ chọn ngoài giới hạn của schema thì nó bị bỏ, nhưng mục tiêu có thẩm quyền và các loại trừ đã ép KHÔNG BAO GIỜ bị bỏ:
+ * nếu chúng không qua validate thì nơi gọi không được sinh.
+ */
 function buildNutritionGenerationParams(
   goal: string, mealsPerDay: number, constraints: NutritionConstraintSet, target: NutritionTargetSnapshot, body: Record<string, unknown> = {},
 ): { ok: true; params: ReturnType<typeof GenerateNutritionPlanRequestSchema.parse> } | { ok: false } {
@@ -890,7 +798,7 @@ function buildNutritionGenerationParams(
   return { ok: false };
 }
 
-/** An EXECUTING claim older than this is treated as a crashed request and may be reclaimed. */
+/** Claim EXECUTING cũ hơn mốc này được coi là request đã crash và có thể được nhận lại (reclaim). */
 const EXECUTION_STALE_MS = 2 * 60_000;
 type DraftDomain = "ROADMAP" | "WORKOUT" | "NUTRITION";
 const DRAFT_KINDS = ["CREATE_PLAN_BUNDLE", "CREATE_WORKOUT_PLAN", "CREATE_NUTRITION_PLAN"] as const;
@@ -909,12 +817,9 @@ function classifyDraftDomains(text: string): DraftDomain[] {
 }
 
 /**
- * The real retrieval -> score (unmodified scorePT/scoreTrainingProgramV2) -> narrate -> persist-new-
- * fitnessRecommendation-row pipeline. Factored out of tryTurnUnguarded's own PT/PROGRAM dispatch
- * (Phase 3 Batch 4 — docs/ai-product/phase3-batch4-conversational-revision.md) so the new revision
- * module (services/revision/pt-program-revision.ts) can call the EXACT same pipeline for a candidate-
- * exclusion/constraint-refinement follow-up, instead of a second implementation. The original call
- * site (below) passes excludeIds=[] by default — zero behavior change for every existing caller.
+ * Pipeline THẬT: truy xuất -> chấm điểm (scorePT/scoreTrainingProgramV2 không đổi) -> diễn giải (narrate) -> lưu một dòng fitnessRecommendation mới. Tách ra khỏi nhánh PT/PROGRAM của tryTurnUnguarded
+ * (Phase 3 Batch 4, docs/ai-product/phase3-batch4-conversational-revision.md) để module revision mới (services/revision/pt-program-revision.ts) gọi ĐÚNG pipeline đó cho một lần tinh chỉnh loại-ứng-viên/ràng-buộc, thay vì cài đặt thứ hai.
+ * Nơi gọi gốc (bên dưới) truyền excludeIds=[] mặc định: không đổi hành vi cho mọi nơi gọi hiện có.
  */
 async function buildAndPersistRecommendation(
   identity: AgentIdentity, sessionId: string, effectiveKind: "PT" | "PROGRAM",
@@ -933,21 +838,11 @@ async function buildAndPersistRecommendation(
       .map(pt => ({ pt, compatibility: scorePT(pt, preferences) }))
       .sort((a, b) => b.compatibility.total - a.compatibility.total || a.pt.id.localeCompare(b.pt.id))
       .slice(0, 5);
-    // Recommendation Narrator (docs/ai-agent-system-target-architecture.md
-    // §3/§6) — the ONE new LLM capability in this flow. It never re-ranks
-    // or re-scores `ranked` above; it only explains it. Never allowed to
-    // break the recommendation itself: any failure (timeout, disabled,
-    // validation rejection) degrades to the original static why[] strings
-    // per-candidate, never a thrown error or an empty result.
-    // Image -> GoalContext -> Recommendation loop closure (docs/
-    // ai-agent-implementation-report.md's own named gap, closed
-    // 2026-09-14): context.profile.goalIntent is the confirmed
-    // GoalIntentSchema-shaped object from the goal-image/text-goal flow
-    // (fitness-goal-vision.service.ts -> POST /profile/agent/goal),
-    // already flowing through getUserFitnessContext() via HTTP
-    // passthrough but never read until now. Only categorical fields are
-    // extracted (extractGoalIntentGrounding) — never anything numeric —
-    // and it informs narration only, never scorePT's ranking formula.
+    // Recommendation Narrator (docs/ai-agent-system-target-architecture.md §3/§6): khả năng LLM mới DUY NHẤT trong luồng này. Không bao giờ xếp hạng lại hay chấm lại `ranked` ở trên; chỉ giải thích nó. Không bao giờ được làm hỏng chính
+    // đề xuất: mọi lỗi (timeout, tắt, bị validate từ chối) hạ về các chuỗi why[] tĩnh ban đầu cho từng ứng viên, không bao giờ ném lỗi hay trả kết quả rỗng.
+    // Khép vòng Image -> GoalContext -> Recommendation (khoảng trống mà docs/ai-agent-implementation-report.md tự nêu, đóng 2026-09-14): context.profile.goalIntent là đối tượng đã xác nhận dạng GoalIntentSchema từ luồng goal-image/text-goal
+    // (fitness-goal-vision.service.ts -> POST /profile/agent/goal), vốn đã chảy qua getUserFitnessContext() bằng HTTP passthrough nhưng chưa từng được đọc. Chỉ trích các trường phân loại (extractGoalIntentGrounding), không bao giờ số, và
+    // nó chỉ định hướng phần diễn giải, không bao giờ công thức xếp hạng của scorePT.
     const goalIntent = extractGoalIntentGrounding((context.profile as { goalIntent?: unknown }).goalIntent);
     const narrationResult = await fitnessAgentDeps.narrateRecommendations(
       ranked.map(r => ({ candidate: r.pt, compatibility: r.compatibility, history: r.pt.history })),
@@ -957,12 +852,8 @@ async function buildAndPersistRecommendation(
       logger.warn({ err: (err as Error)?.message, userId: identity.userId }, "[fitness-agent] recommendation narration failed; using static why[] fallback");
       return { narrations: [], usedFallback: true };
     });
-    // Observability (docs/ai-agent-system-target-architecture.md §7):
-    // narrationUsed/narrationFallbackCount/historicalCohortsAvailable let
-    // an evaluator (or the eval suite) distinguish "narration ran and
-    // passed validation" from "silently fell back to templates" without
-    // needing a live LLM to reproduce the run — same log-line discipline
-    // as the rest of this file's structured logger.warn calls.
+    // Quan sát (docs/ai-agent-system-target-architecture.md §7): narrationUsed/narrationFallbackCount/historicalCohortsAvailable cho người đánh giá (hoặc bộ eval) phân biệt "narration đã chạy và qua validate" với "lặng lẽ rơi về template" mà không cần LLM thật
+    // để tái hiện lần chạy: cùng kỷ luật log với các lời gọi logger.warn có cấu trúc khác trong file này.
     logger.info({
       userId: identity.userId, candidateCount: ranked.length,
       narratedCount: narrationResult.narrations.length,
@@ -1052,9 +943,8 @@ async function buildAndPersistRecommendation(
 
 export const fitnessAgent = {
   /**
-   * The agent-turn boundary. A user with no profile row makes the profile read fail with a well-formed 422 ("Complete your profile first") —
-   * a KNOWN condition that must become guidance in the chat, not an HTTP 500. Only classified profile conditions are converted (and only into
-   * text: no write, no profile creation, no workflow); authorization and unexpected failures are rethrown so they stay real errors.
+   * Ranh giới lượt của agent. Người dùng chưa có dòng profile làm lần đọc profile lỗi với một 422 đúng dạng ("Complete your profile first"): đó là điều kiện ĐÃ BIẾT, phải thành hướng dẫn trong chat, không phải HTTP 500. Chỉ các điều kiện profile đã phân loại
+   * được chuyển đổi (và chỉ thành text: không ghi, không tạo profile, không workflow); lỗi phân quyền và lỗi bất ngờ được ném lại để vẫn là lỗi thật.
    */
   async tryTurn(question: string, identity: AgentIdentity, sessionId: string, correlationId?: string): Promise<{ answer: string; blocks: AgentBlock[] } | null> {
     try {
@@ -1067,14 +957,9 @@ export const fitnessAgent = {
   },
   async tryTurnUnguarded(question: string, identity: AgentIdentity, sessionId: string, correlationId?: string): Promise<{ answer: string; blocks: AgentBlock[] } | null> {
     const intent = parseFitnessAgentIntent(question);
-    // Conversational AI Coach workflow orchestration — checked BEFORE the
-    // existing intent dispatch below (docs/conversational-ai-coach-
-    // workflow-design.md §Expected-slot priority): a reply to a pending
-    // slot question ("72 kg") often has no recognizable intent.kind of its
-    // own at all, so this MUST run ahead of the `!intent.kind` branch, not
-    // after it. ownSession() moved here (was previously only checked for
-    // recognized intents) so a workflow-continuation turn is never
-    // processed against a session id the caller doesn't actually own.
+    // Điều phối workflow hội thoại AI Coach: kiểm TRƯỚC phần dispatch intent hiện có bên dưới (docs/conversational-ai-coach-workflow-design.md §Expected-slot priority): câu trả lời cho một câu hỏi slot đang chờ ("72 kg") thường không có
+    // intent.kind nhận diện được của riêng nó, nên bước này PHẢI chạy trước nhánh `!intent.kind`, không phải sau. ownSession() được chuyển về đây (trước đây chỉ kiểm cho intent đã nhận diện) để lượt tiếp tục workflow không bao giờ bị xử lý với
+    // một session id mà người gọi không thực sự sở hữu.
     await ownSession(identity, sessionId);
     // Confirmation-intent boundary (deterministic, before ANY intent-kind dispatch): a bare "Xác nhận cập nhật", "Ok lưu đi", "Tôi đồng ý",
     // "Đã lưu thành công chưa?" is answered from the real action state of this session — never by the model (which used to claim a save that
@@ -1124,33 +1009,26 @@ export const fitnessAgent = {
       try { experienceLevel = (await fitnessAgentDeps.tools.getUserFitnessContext(identity)).profile.experienceLevel ?? null; } catch { /* generic guide */ }
       return { answer: buildDirectionAnswer(directionGoal, { rawText: question, experienceLevel }), blocks: [] };
     }
-    // The user's REAL first/next session, "how do I do <exercise>", and "can I train at home without equipment" are answered from their draft /
-    // schedule / the exercise library — never from an invented workout.
+    // Buổi tập ĐẦU TIÊN/kế tiếp THẬT của người dùng, "tập <bài> thế nào", và "tập ở nhà không có dụng cụ được không" được trả lời từ bản nháp / lịch / thư viện bài tập của họ, không bao giờ từ một buổi tập bịa ra.
     const guidance = await tryFirstSessionGuidance(question, identity, sessionId, fitnessAgentDeps.tools)
       ?? await tryHomeNoEquipmentAnswer(question, identity, fitnessAgentDeps.tools)
       ?? await tryExerciseHowTo(question, identity, fitnessAgentDeps.tools)
       ?? await tryDishAdditionAnalysis(question, identity, fitnessAgentDeps.tools);
     if (guidance) return guidance;
-    // A brand-new user asking where to start gets the starter guide (profile-aware, deterministic), not the "today's schedule" reader.
+    // Người dùng hoàn toàn mới hỏi nên bắt đầu từ đâu nhận hướng dẫn khởi đầu (nhận biết profile, xác định), không phải bộ đọc "lịch hôm nay".
     if (isBeginnerStartQuestion(question)) {
       let profile: { goal?: string | null } | null = null;
       try { profile = (await fitnessAgentDeps.tools.getUserFitnessContext(identity)).profile as { goal?: string | null }; } catch { /* generic guide */ }
       return { answer: buildBeginnerStartAnswer(profile), blocks: [] };
     }
-    // Final remediation M1: nutritionConstraints is an ACCUMULATING set, but the
-    // (signed-off) orchestrator never overwrites an already-known slot — so a
-    // constraint stated in a middle turn would be lost. Merge it into the
-    // active workflow's stored set here (product layer), BEFORE the generic
-    // slot handling, which then continues untouched.
+    // Khắc phục cuối M1: nutritionConstraints là tập TÍCH LUỸ, nhưng orchestrator (đã duyệt) không bao giờ ghi đè slot đã biết, nên một ràng buộc nêu ở lượt giữa sẽ mất. Gộp nó vào tập đã lưu của workflow đang hoạt động ở đây (tầng sản phẩm),
+    // TRƯỚC khi xử lý slot chung, rồi phần đó tiếp tục không đổi.
     const accumulated = await this.accumulateNutritionWorkflowConstraints(question, identity, sessionId, intent.kind);
     if (accumulated) return accumulated;
-    // "Vì sao PT thứ nhất phù hợp?" is a question ABOUT the recommendation already shown, not a new search: without this it
-    // matched the PT intent and restarted the FIND_PT workflow (asking for days/budget again). Answered from the stored
-    // recommendation only (deterministic why-strings + score), never by the LLM.
+    // "Vì sao PT thứ nhất phù hợp?" là câu hỏi VỀ đề xuất đã hiện, không phải tìm kiếm mới: nếu không có bước này nó khớp intent PT và khởi động lại workflow FIND_PT (hỏi lại ngày/ngân sách). Chỉ trả lời từ đề xuất đã lưu (chuỗi why xác định + điểm), không bao giờ bằng LLM.
     const explained = await this.tryExplainRecommendation(question, identity, sessionId);
     if (explained) return explained;
-    // CI-V2 GLOBAL coverage (flag CONVERSATIONAL_INTELLIGENCE_V2=on): understand what the turn WANTS before any workflow/RAG routing —
-    // authoritative READs, standalone recommendations, goal-change PROPOSALS, and side questions that must not destroy a waiting workflow.
+    // Phủ CI-V2 GLOBAL (flag CONVERSATIONAL_INTELLIGENCE_V2=on): hiểu lượt MUỐN gì trước mọi định tuyến workflow/RAG: các lần ĐỌC có thẩm quyền, đề xuất độc lập, ĐỀ XUẤT đổi mục tiêu, và các câu hỏi phụ không được phá một workflow đang chờ.
     let intentKindOverride: string | null = null;
     let loggedTurnUnderstanding = false;
     if (ciMode() === "on") {
@@ -1158,15 +1036,11 @@ export const fitnessAgent = {
         getUserFitnessContext: fitnessAgentDeps.tools.getUserFitnessContext, updateProfileFields: fitnessAgentDeps.tools.updateProfileFields,
       }, correlationId, isLikelyFoodSubstitutionMessage(question) || isLikelyMealLogMessage(question));
       if (g) {
-        // "typed LLM fallback" is the exact reason string llm-route.ts's own accepted result
-        // carries (global/llm-route.ts) — reused as the signal, not a new call to find out.
+        // "typed LLM fallback" là đúng chuỗi lý do mà kết quả được chấp nhận của llm-route.ts mang theo (global/llm-route.ts): dùng lại làm tín hiệu, không phải một lời gọi mới để tìm ra.
         logTurnUnderstanding(correlationId, identity, sessionId, fromGlobalRouteResult(g.route, { llmInvoked: g.route.reason === "typed LLM fallback" }));
         loggedTurnUnderstanding = true;
-        // Phase 3 Batch 3 (docs/ai-product/phase3-batch3-multi-intent.md) — bounded multi-intent.
-        // Always planned+logged for observability (shadow mode default); the executor only ever
-        // RUNS when GYMINI_UNIFIED_AI_COACH="on", and only overrides g.result for the one real
-        // gap it covers (READ + RECOMMEND(PT/PROGRAM)) — every other composition is untouched,
-        // still answered entirely by the existing MULTI composer above.
+        // Phase 3 Batch 3 (docs/ai-product/phase3-batch3-multi-intent.md): đa ý định có giới hạn. Luôn lên kế hoạch + ghi log để quan sát (mặc định chế độ shadow); bộ thực thi chỉ CHẠY khi GYMINI_UNIFIED_AI_COACH="on", và chỉ ghi đè g.result cho đúng một khoảng
+        // trống thật nó phủ (READ + RECOMMEND(PT/PROGRAM)): mọi tổ hợp khác không đổi, vẫn được trả lời hoàn toàn bởi bộ soạn MULTI hiện có ở trên.
         const boundedPlan = g.route.route === "MULTI" ? planBoundedTurn(g.route) : null;
         if (boundedPlan) {
           logBoundedTurnPlan(correlationId, identity, sessionId, boundedPlan);
@@ -1191,16 +1065,9 @@ export const fitnessAgent = {
     if (workflowResult && workflowResult.answer !== RESUME_SENTINEL) {
       return workflowResult as { answer: string; blocks: AgentBlock[] };
     }
-    // workflowResult is either null (no workflow involved this turn) or the
-    // RESUME_SENTINEL (every required slot just became known/confirmed).
-    // On a genuine resume, the CURRENT message (e.g. a bare "72 kg" or
-    // "Xác nhận cập nhật" reply) almost never carries a recognizable
-    // intent.kind of its own — dispatching on `intent.kind` here would
-    // silently drop the resume (a real bug caught while writing this
-    // module's own E2E test: the resumed roadmap/PT/program generation
-    // never ran, the turn just returned null). Dispatch on the just-
-    // completed workflow's own gatesIntentKind instead whenever this is a
-    // resume; otherwise behave exactly as before.
+    // workflowResult hoặc là null (không có workflow nào trong lượt này) hoặc là RESUME_SENTINEL (mọi slot bắt buộc vừa được biết/xác nhận). Khi resume thật, tin nhắn HIỆN TẠI (ví dụ "72 kg" trần hoặc "Xác nhận cập nhật") gần như không bao giờ mang
+    // intent.kind nhận diện được của riêng nó: dispatch theo `intent.kind` ở đây sẽ lặng lẽ bỏ mất lần resume (lỗi thật bắt được lúc viết test E2E của chính module này: việc sinh roadmap/PT/program được resume không bao giờ chạy, lượt chỉ trả null).
+    // Dispatch theo gatesIntentKind của chính workflow vừa hoàn tất mỗi khi đây là lần resume; còn lại hành xử y như trước.
     const isResuming = workflowResult?.answer === RESUME_SENTINEL;
     const effectiveKind = isResuming ? (workflowResult!.resumeIntentKind ?? null) : (intentKindOverride ?? intent.kind);
     if (effectiveKind === UPDATE_GOAL_INTENT_KIND) {
@@ -1210,29 +1077,13 @@ export const fitnessAgent = {
     }
     if (!effectiveKind) {
       if (!isResuming) {
-        // ROADMAP_REVISION (docs/conversational-ai-coach-workflow-design.md
-        // §Roadmap revision loop) — a free-text message with no other
-        // recognized intent, while a CREATE_PLAN_BUNDLE preview is still
-        // PENDING for this session, is treated as a revision request on
-        // that DRAFT only. Checked first (ahead of substitution/meal-log)
-        // because it's gated on real, live server-side state (a genuine
-        // pending action), not a keyword guess — the strongest available
-        // signal. Never run on a resume turn — the resumed dispatch below
-        // already owns this turn.
-        // Pending DRAFT routing (roadmap bundle / workout / nutrition) —
-        // remediation M4: routePendingDraftTurn picks WHICH draft owns this
-        // turn (explicit domain cue > most-recently-touched, non-displaced
-        // draft > ask) instead of a fixed first-match order.
+        // ROADMAP_REVISION (docs/conversational-ai-coach-workflow-design.md §Roadmap revision loop): tin nhắn tự do không có intent nhận diện nào khác, trong khi bản xem trước CREATE_PLAN_BUNDLE vẫn đang PENDING cho session này, được coi là yêu cầu sửa CHỈ bản NHÁP đó.
+        // Kiểm đầu tiên (trước thay thế/ghi bữa ăn) vì nó dựa trên trạng thái thật phía server (một action đang chờ thật), không phải đoán từ khoá: tín hiệu mạnh nhất có sẵn. Không bao giờ chạy ở lượt resume: dispatch resume bên dưới đã sở hữu lượt này.
+        // Định tuyến bản nháp đang chờ (roadmap bundle / workout / nutrition): khắc phục M4: routePendingDraftTurn chọn bản nháp nào sở hữu lượt này (dấu hiệu miền tường minh > bản nháp chạm gần nhất chưa bị thay thế > hỏi lại) thay vì thứ tự khớp-đầu-tiên cố định.
         const draftResult = await this.routePendingDraftTurn(question, identity, sessionId);
         if (draftResult) return draftResult;
-        // Real Bug D follow-up — a day-only follow-up ("chỉ buổi 2") while a
-        // SUBSTITUTE_SAVED_EXERCISE preview is pending narrows that draft.
-        // Kept out of routePendingDraftTurn's own DRAFT_KINDS/domain system
-        // deliberately: that machinery exists to arbitrate between several
-        // CONCURRENT create-roadmap/workout/nutrition drafts, a situation
-        // that doesn't apply here (a single-exercise swap draft never
-        // competes with those), so a dedicated, narrower check is simpler
-        // and safer than extending that system for one more kind.
+        // Real Bug D follow-up: yêu cầu chỉ nêu ngày ("chỉ buổi 2") khi bản xem trước SUBSTITUTE_SAVED_EXERCISE đang chờ thì thu hẹp bản nháp đó. Cố ý để ngoài hệ DRAFT_KINDS/domain của routePendingDraftTurn: cơ chế đó tồn tại để phân xử giữa nhiều bản nháp
+        // create-roadmap/workout/nutrition ĐỒNG THỜI, tình huống không áp dụng ở đây (bản nháp đổi một bài không bao giờ cạnh tranh với chúng), nên một kiểm tra riêng, hẹp hơn thì đơn giản và an toàn hơn là mở rộng hệ đó cho thêm một loại.
         const substituteRevision = await this.tryReviseSubstituteSavedExerciseDraft(question, identity, sessionId);
         if (substituteRevision) return substituteRevision;
         if (
@@ -1244,11 +1095,8 @@ export const fitnessAgent = {
             blocks: [],
           };
         }
-        // Phase 3 Batch 4 (docs/ai-product/phase3-batch4-conversational-revision.md) — conversational
-        // revision of the latest PT/PROGRAM recommendation or nutrition target, and the honest
-        // permanent-exercise-swap guard, for turns that reach here with no other recognized intent.
-        // Flag-gated (default off) — with GYMINI_UNIFIED_AI_COACH off/shadow this block never runs,
-        // so the turn falls through to the exact same pre-Batch-4 behavior.
+        // Phase 3 Batch 4 (docs/ai-product/phase3-batch4-conversational-revision.md): sửa theo hội thoại đề xuất PT/PROGRAM mới nhất hoặc mục tiêu dinh dưỡng, và guard trung thực về đổi bài vĩnh viễn, cho các lượt tới đây mà không có intent nhận diện nào khác.
+        // Có cổng flag (mặc định tắt): khi GYMINI_UNIFIED_AI_COACH off/shadow khối này không bao giờ chạy, lượt rơi xuống đúng hành vi trước Batch-4.
         if (unifiedCoachMode() === "on") {
           const recommendationRevision = await tryReviseRecommendation(question, identity, sessionId, {
             getUserFitnessContext: fitnessAgentDeps.tools.getUserFitnessContext, build: buildAndPersistRecommendation,
@@ -1258,32 +1106,12 @@ export const fitnessAgent = {
             .catch((err) => { logger.warn({ err: (err as Error)?.message }, "[revision] nutrition revision failed"); return null; });
           if (nutritionRevision) return nutritionRevision;
         }
-        // 2026-10-23 real bug, found live: a saved-schedule exercise-swap
-        // request ("ngày mai tôi tập gì" → real deterministic answer, then
-        // "thay bài X bằng bài Y") had no recognized intent here and fell
-        // through all the way to general LLM chat, which fabricated a
-        // brand-new, entirely invented weekly table (not the user's real
-        // saved exercises) and presented it as if it had actually been
-        // applied — nothing was persisted, and most of the shown exercises
-        // were not even real substitutions of the real data. This guard
-        // already existed and is fully tested (revision-workout-guards.
-        // test.ts) but was only reachable behind unifiedCoachMode()="on"
-        // above, bundled with two unrelated, separately-scoped revision
-        // features (PT/PROGRAM and nutrition-target) this fix does not
-        // touch. Pulled out to run unconditionally — it only ever returns
-        // an honest "can't permanently change this via chat yet" message
-        // or null (never fabricates data), so it's safe regardless of that
-        // flag's state, and directly closes the hallucination this task
-        // was asked to fix.
-        // Real Bug D fix (2026-10-23) — before falling to the honest
-        // "can't do this yet" refusal below, actually try the real
-        // substitution against the saved schedule. Returns null (not the
-        // refusal) only when the message doesn't even parse as a named
-        // swap request ("thay X bằng Y") — every case it DOES parse is
-        // answered here, truthfully, whether that's a real preview, an
-        // ambiguous-match question, or a not-found message, so the old
-        // refusal text is never shown for a request this now actually
-        // understands.
+        // Lỗi thật 2026-10-23, tìm thấy trực tiếp: yêu cầu đổi bài của lịch đã lưu ("ngày mai tôi tập gì" -> câu trả lời xác định thật, rồi "thay bài X bằng bài Y") không có intent nhận diện ở đây và rơi tới tận chat LLM chung, vốn bịa ra một bảng tuần hoàn toàn mới (không phải
+        // các bài đã lưu thật của người dùng) và trình bày như đã áp dụng: không có gì được lưu, và hầu hết bài hiển thị cũng không phải thay thế thật của dữ liệu thật. Guard này đã có sẵn và được test đầy đủ (revision-workout-guards.test.ts) nhưng chỉ tới được sau unifiedCoachMode()="on"
+        // ở trên, đi kèm hai tính năng revision không liên quan, phạm vi riêng (PT/PROGRAM và mục tiêu dinh dưỡng) mà bản sửa này không đụng. Được kéo ra chạy vô điều kiện: nó chỉ trả một thông báo trung thực "chưa thể đổi vĩnh viễn việc này qua chat" hoặc null (không bao giờ bịa dữ liệu),
+        // nên an toàn bất kể trạng thái flag đó, và đóng thẳng ảo giác mà task này được giao sửa.
+        // Real Bug D fix (2026-10-23): trước khi rơi xuống lời từ chối trung thực "chưa làm được" bên dưới, thực sự thử việc thay thế thật trên lịch đã lưu. Trả null (không phải lời từ chối) chỉ khi tin nhắn không parse được như một yêu cầu đổi có đích danh ("thay X bằng Y"):
+        // mọi trường hợp NÓ parse được đều được trả lời ở đây, trung thực, dù là bản xem trước thật, câu hỏi khớp mơ hồ hay thông báo không tìm thấy, nên văn bản từ chối cũ không bao giờ hiện cho một yêu cầu mà nay nó thực sự hiểu.
         const substituteProposal = await this.trySubstituteSavedExercise(question, identity, sessionId);
         if (substituteProposal) return substituteProposal;
         const hasPendingWorkoutDraft = await prisma.fitnessAgentAction.findFirst({
@@ -1294,11 +1122,7 @@ export const fitnessAgent = {
         // reach the food-substitution path below; the guard itself (b4) is unchanged.
         const permanentSwapGuard = isFoodDomainSwap(question) ? null : tryExplainUnsupportedPermanentSwap(question, hasPendingWorkoutDraft, extractExerciseRevisionKeyword);
         if (permanentSwapGuard) return permanentSwapGuard;
-        // Not PT/PROGRAM/SELECT — check for a food-substitution request
-        // before falling through to the normal RAG/LLM chat pipeline (see
-        // docs/agentic-fitness/01_NUTRITION_AGENT_TOOLS_PLAN.md). Cheap
-        // keyword gate first so this doesn't add an LLM call to every
-        // unrelated chat message.
+        // Không phải PT/PROGRAM/SELECT: kiểm yêu cầu thay thế thực phẩm trước khi rơi xuống pipeline chat RAG/LLM thường (xem docs/agentic-fitness/01_NUTRITION_AGENT_TOOLS_PLAN.md). Cổng từ khoá rẻ trước để không thêm lời gọi LLM cho mọi tin nhắn chat không liên quan.
         if (isLikelyFoodSubstitutionMessage(question)) {
           const substitutionResult = await this.trySubstitution(question, identity, sessionId);
           if (substitutionResult) return substitutionResult;
@@ -1338,26 +1162,13 @@ export const fitnessAgent = {
     const context = await fitnessAgentDeps.tools.getUserFitnessContext(identity);
     const previous = await prisma.fitnessRecommendation.findFirst({ where: { userId: identity.userId, sessionId }, orderBy: { createdAt: "desc" } });
     const previousPreferences = previous ? (previous.contextSnapshot as any)?.preferences : {};
-    // resumeKnownSlots (only set on a workflow resume — see orchestrator.ts)
-    // carries FIND_PT/FIND_TRAINING_PROGRAM's own WORKFLOW_ONLY goal/days/
-    // sessionMinutes/budgetVnd slots, just resolved via chat this turn but
-    // deliberately never written to UserProfile — without this, a resumed
-    // PT/PROGRAM search would re-derive preferences from the (unchanged)
-    // profile alone and immediately re-ask what the user just answered.
-    // Codex Evaluation #1 §16/§40 (extended by docs/conversational-ai-coach-
-    // remediation-2.md §7) — resumeKnownSlots.budgetVnd may be the workflow's
-    // own "NO_CAP" sentinel (find-pt-program.workflow.ts), never a real
-    // AgentPreferences.budgetVnd value. Detected and stripped to `undefined`
-    // BEFORE the zod parse below — AgentPreferencesSchema.budgetVnd is a
-    // strict positive-number schema and would throw on the raw string.
-    // `noBudgetCap` is tracked separately so the requiredness check right
-    // below can treat an explicit no-cap answer as satisfied, not as
-    // "still missing" (which is what a bare falsy budgetVnd already means).
+    // resumeKnownSlots (chỉ có khi workflow resume: xem orchestrator.ts) mang các slot WORKFLOW_ONLY goal/days/sessionMinutes/budgetVnd của FIND_PT/FIND_TRAINING_PROGRAM, vừa được resolve qua chat lượt này nhưng cố ý không bao giờ ghi vào UserProfile:
+    // nếu thiếu thì lần tìm PT/PROGRAM được resume sẽ suy lại sở thích chỉ từ profile (không đổi) và hỏi lại ngay điều người dùng vừa trả lời.
+    // Codex Evaluation #1 §16/§40 (mở rộng bởi docs/conversational-ai-coach-remediation-2.md §7): resumeKnownSlots.budgetVnd có thể là sentinel "NO_CAP" của chính workflow (find-pt-program.workflow.ts), không bao giờ là giá trị AgentPreferences.budgetVnd thật.
+    // Được phát hiện và bỏ thành `undefined` TRƯỚC lần parse zod bên dưới: AgentPreferencesSchema.budgetVnd là schema số dương chặt và sẽ ném lỗi với chuỗi thô. `noBudgetCap` được theo dõi riêng để phép kiểm tra bắt buộc ngay sau coi câu trả lời "không giới hạn" tường minh là đã thoả, không phải "còn thiếu" (như budgetVnd falsy trần vẫn nghĩa).
     const resumeBudget = (workflowResult?.resumeKnownSlots as { budgetVnd?: unknown } | undefined)?.budgetVnd;
     const noBudgetCap = resumeBudget === "NO_CAP";
-    // `experienceLevel` (FIND_TRAINING_PROGRAM, GAP-17) is a PROFILE_FACT: by the time the
-    // workflow resumes it is already written to the real profile, which is where
-    // fitness-service reads it. It is not an AgentPreferences field (strict schema) — drop it.
+    // `experienceLevel` (FIND_TRAINING_PROGRAM, GAP-17) là PROFILE_FACT: lúc workflow resume nó đã được ghi vào profile thật, nơi fitness-service đọc. Nó không phải trường AgentPreferences (schema chặt): bỏ ra.
     const { experienceLevel: _profileFactOnly, ...resumeSlots } = (workflowResult?.resumeKnownSlots ?? {}) as Record<string, unknown>;
     const resumeKnownSlotsForPreferences = noBudgetCap
       ? { ...resumeSlots, budgetVnd: resolveBudgetPreference(resumeBudget as never) }
@@ -1370,8 +1181,7 @@ export const fitnessAgent = {
     if (!preferences.goal || !preferences.days?.length || (effectiveKind === "PT" && !preferences.budgetVnd && !noBudgetCap)) {
       return { answer: "Để tìm lựa chọn phù hợp, hãy cho biết mục tiêu, các ngày bạn tập được (ví dụ T2-T4-T6), thời lượng mỗi buổi và ngân sách nếu cần PT.", blocks: [] };
     }
-    // Phase 3 Batch 4 — exclusions carry forward only from a recommendation of the SAME kind (a PT
-    // exclusion must never leak into a PROGRAM search's candidate filter, and vice versa).
+    // Phase 3 Batch 4: loại trừ chỉ được mang tiếp từ đề xuất CÙNG loại (loại trừ PT không bao giờ được rò vào bộ lọc ứng viên của tìm PROGRAM, và ngược lại).
     const carriedExcludeIds = previous && previous.type === effectiveKind ? ((previous.contextSnapshot as any)?.excludeIds ?? []) : [];
     return buildAndPersistRecommendation(identity, sessionId, effectiveKind as "PT" | "PROGRAM", preferences, context, carriedExcludeIds);
   },
@@ -1403,19 +1213,13 @@ export const fitnessAgent = {
     if (!action) throw fail("Action not found", 404);
     await ownSession(identity, action.sessionId);
     if (action.status === "COMPLETED") return action.result as AgentBlock;
-    // Terminal-state invariant (M3): only a PENDING action may execute.
-    // CANCELLED is terminal — a stale card / second tab / replay never
-    // resurrects it. Checked in the common entry BEFORE any business call.
+    // Bất biến trạng thái kết thúc (M3): chỉ action PENDING mới được thực thi. CANCELLED là kết thúc: thẻ cũ / tab thứ hai / phát lại không bao giờ làm nó sống lại. Kiểm ở lối vào chung TRƯỚC mọi lời gọi nghiệp vụ.
     if (action.status === "CANCELLED") throw fail("Action is CANCELLED and can no longer be confirmed.", 409);
     if (action.status !== "PENDING" && action.status !== "EXECUTING") throw fail(`Action is ${action.status} and can no longer be confirmed.`, 409);
     if (action.expiresAt < new Date() && action.status === "PENDING") throw fail("Action expired. Refresh the recommendation.", 409);
 
-    // Finalization race closure: confirm and dismiss compete on ONE atomic DB
-    // transition, PENDING -> EXECUTING (confirm) / PENDING -> CANCELLED
-    // (dismiss), each a single conditional UPDATE. Exactly one wins; the
-    // loser re-reads and answers truthfully. Works across processes (the
-    // arbiter is the row, not memory) and no DB transaction is held across
-    // the business HTTP call: short claim, external call, short finalize.
+    // Chốt chặn race lúc hoàn tất: xác nhận và bỏ qua cạnh tranh trên MỘT chuyển trạng thái DB nguyên tử, PENDING -> EXECUTING (xác nhận) / PENDING -> CANCELLED (bỏ qua), mỗi cái là một UPDATE có điều kiện. Đúng một bên thắng; bên thua đọc lại và trả lời trung thực.
+    // Chạy được giữa nhiều tiến trình (trọng tài là dòng DB, không phải bộ nhớ) và không giữ transaction DB suốt lời gọi HTTP nghiệp vụ: claim ngắn, gọi bên ngoài, hoàn tất ngắn.
     let claimed = false;
     if (action.status === "PENDING") {
       claimed = (await prisma.fitnessAgentAction.updateMany({
@@ -1423,10 +1227,7 @@ export const fitnessAgent = {
         data: { status: "EXECUTING", result: { executingSince: new Date().toISOString() } },
       })).count === 1;
     } else {
-      // EXECUTING: another request owns it. Only a STALE claim (crashed
-      // process) may be reclaimed; the downstream sourcePlanId idempotency
-      // makes the retry safe. Reclaim is itself a conditional update on the
-      // exact stale marker we read, so two reclaimers cannot both win.
+      // EXECUTING: request khác đang sở hữu. Chỉ claim CŨ (tiến trình crash) mới được nhận lại; tính idempotent theo sourcePlanId ở phía hạ nguồn làm việc thử lại an toàn. Bản thân việc nhận lại là một update có điều kiện trên đúng marker cũ vừa đọc, nên hai bên reclaim không thể cùng thắng.
       const since = Date.parse((action.result as any)?.executingSince ?? "");
       if (Number.isFinite(since) && Date.now() - since > EXECUTION_STALE_MS) {
         claimed = (await prisma.fitnessAgentAction.updateMany({
@@ -1450,25 +1251,23 @@ export const fitnessAgent = {
       throw err;
     }
     if (outcome.retryable) {
-      // The business write FAILED after we claimed it. Do not record a fake
-      // COMPLETED: hand the action back to PENDING so the user can retry (or
-      // dismiss) and the stored state agrees with the real outcome.
+      // Lần ghi nghiệp vụ THẤT BẠI sau khi ta đã claim. Không ghi một COMPLETED giả: trả action về PENDING để người dùng thử lại (hoặc bỏ qua) và trạng thái lưu khớp với kết quả thật.
       await release();
       return outcome.block;
     }
     await prisma.fitnessAgentAction.updateMany({ where: { id: action.id, status: "EXECUTING" }, data: { status: "COMPLETED", result: outcome.block as any } });
     return outcome.block;
   },
-  /** The per-kind business branches, run ONLY after the caller holds the
-   * atomic EXECUTING claim (see execute()). `retryable` = the business write
-   * failed and the claim must be handed back. */
+  /**
+   * Các nhánh nghiệp vụ theo từng loại action, chỉ chạy SAU KHI người gọi đã giữ claim EXECUTING nguyên tử (xem execute()). `retryable` = lần ghi nghiệp vụ thất bại và claim phải được trả lại.
+   */
   async runActionBranch(identity: AgentIdentity, action: { id: string; kind: string; sessionId: string; recommendationId: string | null; payload: unknown }): Promise<{ block: AgentBlock; retryable: boolean }> {
     const payload = action.payload as any;
     let block: AgentBlock;
     let retryable = false;
     if (action.kind === "CREATE_PT_CONTRACT_DRAFT") {
       const draft = await fitnessAgentDeps.tools.createPTContractDraft(identity, { ...payload, actionId: action.id });
-      // Stable second action ID allows recovery after an upstream success/lost response.
+      // Một action ID thứ hai ổn định cho phép khôi phục sau khi phía trên đã thành công nhưng mất response.
       const confirmation = await prisma.fitnessAgentAction.upsert({ where: { id: draft.id }, update: {}, create: {
         id: draft.id, userId: identity.userId, sessionId: action.sessionId, recommendationId: action.recommendationId,
         kind: "CONFIRM_PT_CONTRACT", risk: "HIGH", payload: { draftId: draft.id }, expiresAt: new Date(draft.expiresAt),
@@ -1488,10 +1287,8 @@ export const fitnessAgent = {
       const isAccept = action.kind.startsWith("ACCEPT");
       block = { type: "ACTION_RESULT", message: `Đã ${isAccept ? "chấp nhận" : "từ chối"} đề xuất ${isNutrition ? "dinh dưỡng" : "tập luyện"}.`, nextUrl: "/client/training" };
     } else if (action.kind === "CREATE_PLAN_BUNDLE") {
-      // Three real, independent writes in sequence. Progress of each is stored on the action (`bundleProgress`) as it happens, so a
-      // re-confirm after a PARTIAL failure runs ONLY the steps that are not done yet: a roadmap that was already accepted is never
-      // accepted twice (acceptRoadmapDraft is not idempotent), an applied workout program and a created nutrition goal are never
-      // repeated. Never claim full success on partial failure: every step is reported with what really happened.
+      // Ba lần ghi thật, độc lập, tuần tự. Tiến độ từng bước được lưu trên action (`bundleProgress`) khi nó xảy ra, nên xác nhận lại sau một lỗi MỘT PHẦN chỉ chạy các bước chưa xong: roadmap đã được chấp nhận không bao giờ bị chấp nhận hai lần (acceptRoadmapDraft không idempotent),
+      // chương trình workout đã áp và mục tiêu dinh dưỡng đã tạo không bao giờ lặp lại. Không bao giờ khẳng định thành công đầy đủ khi lỗi một phần: mỗi bước được báo đúng điều thực sự đã xảy ra.
       const draft = payload.roadmapDraft as any;
       type BundleProgress = { roadmapId?: string; roadmapActive?: boolean; workoutDone?: boolean; nutritionDone?: boolean; legacyCycleClosed?: boolean };
       const progress: BundleProgress = { ...(payload.bundleProgress ?? {}) };
@@ -1501,13 +1298,13 @@ export const fitnessAgent = {
           data: { payload: { ...payload, bundleProgress: progress } as any, ...(extend ? { expiresAt: new Date(Date.now() + 15 * 60000) } : {}) },
         });
       };
-      // `permanent`: retrying cannot change the outcome (e.g. no matching program exists) -> it must not keep the action open.
+      // `permanent`: thử lại không đổi được kết quả (ví dụ không có chương trình khớp) -> không được giữ action mở.
       const steps: { step: string; ok: boolean; detail?: string; permanent?: boolean }[] = [];
       if (progress.roadmapActive) {
         steps.push({ step: "roadmap", ok: true, detail: "đã tạo từ lần trước" });
       } else {
         try {
-          // Only the cycle the card named (payload.legacyCycle) — never whatever happens to be active at confirm time.
+          // Chỉ cycle mà thẻ đã nêu (payload.legacyCycle), không bao giờ cái tình cờ đang active lúc xác nhận.
           if (payload.legacyCycle?.id && !progress.legacyCycleClosed) {
             try {
               await fitnessAgentDeps.tools.completeCycle(identity, payload.legacyCycle.id);
@@ -1560,8 +1357,8 @@ export const fitnessAgent = {
           const nutritionResult = await fitnessAgentDeps.tools.bootstrapNutrition(identity);
           const nutritionOutcome = (nutritionResult as any).data;
           if (nutritionOutcome?.status === "insufficient_data") {
-            // bootstrapNutrition wrote NO NutritionGoal (e.g. activityLevel missing) — never present that as a success.
-            // field names in plain Vietnamese (the card used to show "(activityLevel)")
+            // bootstrapNutrition KHÔNG ghi NutritionGoal nào (ví dụ thiếu activityLevel): không bao giờ trình bày đó là thành công.
+            // tên trường bằng tiếng Việt thường (thẻ từng hiện "(activityLevel)")
             const missing = Array.isArray(nutritionOutcome.missingFields) ? nutritionOutcome.missingFields.map((f: string) => PROFILE_FIELD_LABEL_VI[f] ?? f).join(", ") : "";
             steps.push({ step: "nutrition", ok: false, detail: `Chưa tạo được mục tiêu dinh dưỡng vì thiếu dữ liệu hồ sơ${missing ? ` (${missing})` : ""}. Bổ sung rồi tạo lại.` });
           } else {
@@ -1574,8 +1371,7 @@ export const fitnessAgent = {
         }
       }
       const allOk = steps.every(s => s.ok);
-      // Something failed that a retry can fix: hand the action back (PENDING, progress kept, window extended) instead of recording a
-      // COMPLETED that would strand the missing parts. Permanent failures alone do not keep it open.
+      // Có thứ lỗi mà thử lại sửa được: trả action về (PENDING, giữ tiến độ, gia hạn cửa sổ) thay vì ghi COMPLETED làm kẹt các phần còn thiếu. Chỉ lỗi vĩnh viễn thì không giữ action mở.
       const canRetry = steps.some(s => !s.ok && !s.permanent);
       if (canRetry) {
         retryable = true;
@@ -1594,8 +1390,7 @@ export const fitnessAgent = {
         nextUrl: "/client/dashboard",
       };
     } else if (action.kind === "PT_CLIENT_ACTION_PROPOSAL") {
-      // Approval = an AUDITED acknowledgement, nothing more: fitness-service re-verifies the PT -> client relationship NOW and writes the
-      // audit row; no message is sent and no client data is touched. The draft text is shown only after that succeeds.
+      // Duyệt = một xác nhận CÓ KIỂM TOÁN, không hơn: fitness-service kiểm lại quan hệ PT -> client NGAY BÂY GIỜ và ghi dòng audit; không gửi tin nhắn nào và không đụng dữ liệu client. Nội dung bản nháp chỉ hiện sau khi bước đó thành công.
       const proposals = (Array.isArray(payload.proposals) ? payload.proposals : []) as Array<{ type: string; title: string; body: string }>;
       try {
         await fitnessAgentDeps.tools.recordPtProposalDecision(identity, String(payload.clientUserId), {
@@ -1609,7 +1404,7 @@ export const fitnessAgent = {
         };
       } catch (err: any) {
         if (err?.status === 403) {
-          // terminal: the relationship is gone; do not show the client's draft any more
+          // kết thúc: quan hệ không còn; không hiện bản nháp của client nữa
           block = { type: "ACTION_RESULT", message: "Không ghi nhận được việc duyệt: bạn không còn quan hệ huấn luyện đang hiệu lực (ACTIVE) với client này nên mình không hiển thị nội dung đề xuất.", steps: [] };
         } else {
           retryable = true;
@@ -1617,10 +1412,7 @@ export const fitnessAgent = {
         }
       }
     } else if (action.kind === "SAVE_GENERATED_PLAN") {
-      // weeklySchedule was already resolved to real exerciseIds at propose
-      // time (see proposeSaveGeneratedPlan) — what's confirmed here is
-      // exactly what was previewed, no re-generation/re-matching step that
-      // could drift from what the user actually saw and agreed to.
+      // weeklySchedule đã được resolve sang exerciseId thật lúc đề xuất (xem proposeSaveGeneratedPlan): cái được xác nhận ở đây đúng là cái đã xem trước, không có bước sinh lại/khớp lại nào có thể lệch với cái người dùng thực sự đã thấy và đồng ý.
       try {
         const result = await fitnessAgentDeps.tools.importAiPlanToSchedule(identity, {
           sourcePlanId: action.id, sourcePlanName: "Lịch tập vừa đề xuất",
@@ -1636,14 +1428,9 @@ export const fitnessAgent = {
           steps: [`❌ Chương trình tập — ${friendlyStepDetail("workout", err?.message) ?? "lỗi không xác định"}`], nextUrl: "/client/training" };
       }
     } else if (action.kind === "CREATE_WORKOUT_PLAN") {
-      // Same persistence boundary as SAVE_GENERATED_PLAN above
-      // (importAiPlanToSchedule) — what's confirmed here is exactly what
-      // was last previewed/revised (see proposeWorkoutPlan/
-      // tryReviseWorkoutPlanDraft), no separate regeneration step that
-      // could drift from what the user actually saw and agreed to.
-      // importAiPlanToSchedule is idempotent per (userId, sourcePlanId) —
-      // a repeated confirm of this same action produces one logical write.
-      // An AI draft still GENERATING has no schedule yet: refuse instead of importing an empty plan.
+      // Cùng ranh giới lưu như SAVE_GENERATED_PLAN ở trên (importAiPlanToSchedule): cái được xác nhận ở đây đúng là cái xem trước/sửa lần cuối (xem proposeWorkoutPlan/tryReviseWorkoutPlanDraft), không có bước sinh lại riêng nào có thể lệch với cái người dùng đã thấy và đồng ý.
+      // importAiPlanToSchedule idempotent theo (userId, sourcePlanId): xác nhận lặp lại cùng action này chỉ cho ra một lần ghi logic.
+      // Bản nháp AI còn GENERATING chưa có schedule: từ chối thay vì import một plan rỗng.
       if (payload.phase === "GENERATING" || !Array.isArray(payload.weeklySchedule) || payload.weeklySchedule.length === 0) {
         throw fail("Lịch tập chưa sẵn sàng để lưu — vui lòng đợi AI tạo xong.", 409);
       }
@@ -1653,8 +1440,7 @@ export const fitnessAgent = {
           goal: payload.goal ?? "MUSCLE_GAIN", durationWeeks: 8, daysPerWeek: payload.weeklySchedule.length,
           startDate: todayHcm(),
           repeatWeeks: 8, weeklySchedule: payload.weeklySchedule, replaceExisting: true,
-          // M7: the reviewed weekday pattern; without it the import lays days
-          // on consecutive dates from startDate.
+          // M7: mẫu thứ trong tuần đã xem lại; thiếu nó thì import xếp các ngày vào ngày liên tiếp từ startDate.
           ...(Array.isArray(payload.selectedWeekdays) && payload.selectedWeekdays.length === payload.weeklySchedule.length ? { selectedWeekdays: payload.selectedWeekdays } : {}),
         });
         block = { type: "ACTION_RESULT", message: "Đã lưu lịch tập vào hệ thống, thay thế lịch tập chưa hoàn thành hiện tại.",
@@ -1665,21 +1451,12 @@ export const fitnessAgent = {
           steps: [`❌ Chương trình tập — ${friendlyStepDetail("workout", err?.message) ?? "lỗi không xác định"}`], nextUrl: "/client/training" };
       }
     } else if (action.kind === "CREATE_NUTRITION_PLAN") {
-      // Real persistence boundary — the SAME fitness-service endpoint
-      // POST /plans/:planId/save-to-nutrition itself calls
-      // (plan.controller.ts::saveNutritionPlan), invoked directly here
-      // since ai-service already has requestService for exactly this.
-      // Re-fetches the Plan row fresh (rather than trusting the cached
-      // payload.content) so a plan archived/changed between preview and
-      // confirm is caught, mirroring the "revalidate before execution"
-      // precedent elsewhere in this file.
+      // Ranh giới lưu thật: CÙNG endpoint fitness-service mà POST /plans/:planId/save-to-nutrition tự gọi (plan.controller.ts::saveNutritionPlan), được gọi thẳng ở đây vì ai-service đã có requestService cho đúng việc này.
+      // Lấy lại dòng Plan mới (thay vì tin payload.content đã cache) để plan bị archive/đổi giữa lúc xem trước và xác nhận bị phát hiện, phản chiếu tiền lệ "kiểm lại trước khi thực thi" ở nơi khác trong file.
       if (payload.phase !== "PREVIEW") {
         throw fail("Thực đơn chưa sẵn sàng để lưu — vui lòng đợi tính toán xong.", 409);
       }
-      // Revalidate before the write (M3): the plan must still match the
-      // authoritative target it was generated against — an accepted cycle
-      // adjustment between preview and confirm would otherwise leave a
-      // program silently disagreeing with the user's active goal. Fail closed.
+      // Kiểm lại trước khi ghi (M3): plan vẫn phải khớp mục tiêu có thẩm quyền mà nó được sinh ra theo. Nếu một điều chỉnh cycle được chấp nhận giữa lúc xem trước và xác nhận thì chương trình sẽ lặng lẽ lệch với goal đang hoạt động của người dùng. Fail closed.
       const currentTarget = await resolveNutritionTarget(identity);
       if (!currentTarget.ok || !sameTarget(currentTarget.target, (payload as NutritionDraftPayload).target)) {
         throw fail("Mục tiêu dinh dưỡng của bạn đã thay đổi (hoặc chưa xác minh được) kể từ khi tạo thực đơn — hãy nhờ mình tạo lại thực đơn theo mục tiêu mới.", 409);
@@ -1690,7 +1467,7 @@ export const fitnessAgent = {
           throw new Error("Kế hoạch dinh dưỡng không còn hợp lệ để lưu");
         }
         const planContent = plan.plan as any;
-        // What is saved must be exactly what was previewed.
+        // Cái được lưu phải đúng là cái đã xem trước.
         if (payload.contentHash && hashNutritionContent(planContent) !== payload.contentHash) {
           throw new Error("Nội dung thực đơn đã thay đổi sau khi bạn xem — hãy nhờ mình tạo lại để xem bản mới");
         }
@@ -1710,15 +1487,8 @@ export const fitnessAgent = {
     } else if (action.kind === "ROADMAP_ADVANCE") {
       try {
         await fitnessAgentDeps.tools.advanceRoadmapPhase(identity, payload.roadmapId as string);
-        // advanceRoadmap can 200-OK without changing anything — confirmed
-        // live, two distinct no-op reasons with the exact same HTTP
-        // response: (1) the phase still has an ACTIVE cycle, or (2) the
-        // most recent cycle closed with no COMPLETED CycleAssessment (e.g.
-        // too few logged sessions to assess — "insufficient data"), which
-        // the real engine treats as BLOCKED_PENDING_REVIEW/no-op rather
-        // than an error. Verify the active phase actually changed, and
-        // distinguish which of the two no-op reasons applies so the
-        // message stays accurate instead of always blaming "still active".
+        // advanceRoadmap có thể trả 200-OK mà không đổi gì: đã xác nhận trực tiếp, hai lý do no-op khác nhau với đúng cùng HTTP response: (1) phase vẫn còn cycle ACTIVE, hoặc (2) cycle gần nhất đóng mà không có CycleAssessment COMPLETED (ví dụ quá ít buổi đã ghi để đánh giá: "insufficient data"),
+        // mà engine thật coi là BLOCKED_PENDING_REVIEW/no-op chứ không phải lỗi. Kiểm phase active có thật sự đổi không, và phân biệt lý do no-op nào áp dụng để thông báo luôn đúng thay vì lúc nào cũng đổ lỗi "vẫn còn đang hoạt động".
         const after = await fitnessAgentDeps.tools.getCurrentRoadmap(identity);
         const newActivePhaseId = (after as any).activePhase?.id ?? null;
         if (newActivePhaseId && newActivePhaseId !== payload.activePhaseIdBefore) {
@@ -1762,9 +1532,8 @@ export const fitnessAgent = {
         block = { type: "ACTION_RESULT", message: `Không hủy được chu kỳ tập — ${err?.message ?? "lỗi không xác định"}.`, nextUrl: "/client/training" };
       }
     } else if (action.kind === "SEND_PLAN_TO_PT_REVIEW") {
-      // The ordinary Plan Review API does the real work and the real checks (ACTIVE contract re-verified server-side, version
-      // guard, one-open-request-per-plan). The idempotency key is derived from THIS confirmed action, so a retry / double click /
-      // lost response replays the same request instead of creating another. Success is reported only when the API says so.
+      // API Plan Review thông thường làm việc thật và các kiểm tra thật (hợp đồng ACTIVE được kiểm lại phía server, guard version, mỗi plan một yêu cầu mở). Idempotency key suy ra từ chính action ĐÃ XÁC NHẬN này, nên thử lại / bấm đúp / mất response sẽ phát lại cùng request thay vì tạo thêm cái khác.
+      // Chỉ báo thành công khi API nói vậy.
       const programName = payload.programName ?? "Kế hoạch tập hiện tại";
       const ptLabel = payload.ptName ? `PT ${payload.ptName}` : "PT của bạn";
       try {
@@ -1782,8 +1551,7 @@ export const fitnessAgent = {
         };
       } catch (err: any) {
         const status = Number(err?.status ?? 503);
-        // Transient (network / 5xx): hand the action back to PENDING so the user can retry the SAME confirmation.
-        // Definitive refusals (stale plan, contract ended, not your plan): not retryable — a repeat would fail identically.
+        // Tạm thời (mạng / 5xx): trả action về PENDING để người dùng thử lại CÙNG lần xác nhận. Từ chối dứt khoát (plan cũ, hợp đồng đã kết thúc, không phải plan của bạn): không thử lại được, lặp lại sẽ lỗi y như cũ.
         retryable = status >= 500;
         const message = status === 409
           ? "Kế hoạch đã thay đổi so với bản bạn đã xác nhận, nên mình chưa gửi gì cả. Hãy yêu cầu gửi lại để xem bản mới nhất."
@@ -1813,14 +1581,8 @@ export const fitnessAgent = {
         block = { type: "ACTION_RESULT", message: `Không ${VERB[action.kind]} được buổi tập — ${err?.message ?? "lỗi không xác định"}.`, nextUrl: "/client/training" };
       }
     } else if (action.kind === "SUBSTITUTE_SAVED_EXERCISE") {
-      // Real Bug D fix — the ONLY write this performs is one exerciseId
-      // swap per selected day, via the existing, already-validated PATCH
-      // /workouts/program-exercises/:id (ownership + validateExerciseIds
-      // both re-checked server-side on fitness-service, not trusted from
-      // this payload). Nothing else about those rows changes. Each day is
-      // independent and idempotent (re-patching the same exerciseId is a
-      // no-op), so a partial failure can be safely retried without
-      // double-applying the days that already succeeded.
+      // Real Bug D fix: lần ghi DUY NHẤT hàm này làm là đổi một exerciseId cho mỗi ngày được chọn, qua PATCH /workouts/program-exercises/:id đã có và đã validate (quyền sở hữu + validateExerciseIds đều được fitness-service kiểm lại phía server, không tin từ payload này).
+      // Không có gì khác của các dòng đó đổi. Mỗi ngày độc lập và idempotent (patch lại cùng exerciseId là no-op), nên lỗi một phần có thể thử lại an toàn mà không áp lại các ngày đã thành công.
       const occurrences = (payload.occurrences ?? []) as Array<{ programExerciseId: string; dayNumber: number; dayTitle: string | null }>;
       const results: { dayNumber: number; dayTitle: string | null; ok: boolean; detail?: string }[] = [];
       for (const occ of occurrences) {
@@ -1848,14 +1610,10 @@ export const fitnessAgent = {
     } else throw fail("Unsupported action");
     return { block, retryable };
   },
-  /** Food-substitution path (docs/agentic-fitness/01_NUTRITION_AGENT_TOOLS_
-   * PLAN.md) — deliberately does NOT go through prepare()/execute(): LOW
-   * risk (free, reversible, nutrient-equivalent, never touches the
-   * calorie/macro target), confirmed with the product owner to apply in
-   * one turn instead. Returns null (never throws) on anything that isn't
-   * clearly a substitution request, so the caller falls through to the
-   * normal chat pipeline exactly like an unrecognized PT/PROGRAM/SELECT
-   * intent would. */
+  /**
+   * Đường thay thế thực phẩm (docs/agentic-fitness/01_NUTRITION_AGENT_TOOLS_PLAN.md): cố ý KHÔNG đi qua prepare()/execute(): rủi ro THẤP (miễn phí, hoàn tác được, tương đương dinh dưỡng, không bao giờ đụng mục tiêu calo/macro), đã xác nhận với product owner là áp dụng ngay trong một lượt.
+   * Trả null (không bao giờ ném) với mọi thứ không rõ là yêu cầu thay thế, để nơi gọi rơi xuống pipeline chat thường như một intent PT/PROGRAM/SELECT không nhận diện được.
+   */
   async trySubstitution(question: string, identity: AgentIdentity, sessionId: string): Promise<{ answer: string; blocks: AgentBlock[] } | null> {
     const extraction = await fitnessAgentDeps.extractFoodSubstitutionIntent(question, identity.userId);
     if (!extraction || !extraction.isFoodSubstitutionRequest || !extraction.currentFoodMention) return null;
@@ -1876,12 +1634,8 @@ export const fitnessAgent = {
     } else answer = (result as any).message;
     return { answer, blocks: [block] };
   },
-  // "ghi lại tôi vừa ăn phở bò" — same LLM-extracts-MENTIONS-only precedent
-  // as trySubstitution above, but goes through propose -> confirm (unlike
-  // substitution) since this creates a brand-new log entry rather than
-  // adjusting a bounded, already-planned item. The real calories/macros
-  // always come from fitnessAgentTools.searchFood (real catalog), never
-  // from the LLM extraction itself.
+  // "ghi lại tôi vừa ăn phở bò": cùng tiền lệ LLM-chỉ-trích-CÁC-ĐỀ-CẬP như trySubstitution ở trên, nhưng đi qua propose -> confirm (khác thay thế) vì nó tạo một mục log hoàn toàn mới thay vì chỉnh một mục đã lên kế hoạch có giới hạn.
+  // Calo/macro thật luôn đến từ fitnessAgentTools.searchFood (catalog thật), không bao giờ từ kết quả trích của LLM.
   async tryMealLog(question: string, identity: AgentIdentity, sessionId: string): Promise<{ answer: string; blocks: AgentBlock[] } | null> {
     const extraction = await fitnessAgentDeps.extractMealLogIntent(question, identity.userId);
     if (!extraction || !extraction.isMealLogRequest || !extraction.foodMention) return null;
@@ -1923,15 +1677,10 @@ export const fitnessAgent = {
       }],
     };
   },
-  /** Cycle-evaluation-via-chat (docs/agentic-fitness/01_NUTRITION_AGENT_
-   * TOOLS_PLAN.md, phase C) — wraps the EXISTING evaluateCycle() verbatim
-   * (same call inbody-reassessment.service.ts already reuses; no new
-   * decision logic here at all) and formats its already-computed aiSummary/
-   * nutritionAiHeadline/nutritionAiExplanation (produced once during
-   * evaluateCycle's own ai-service call) into a chat answer — no separate
-   * LLM call needed for this formatting step. Read-only from the user's
-   * point of view (accepting/rejecting is a separate REVIEW turn), so runs
-   * directly without prepare()/confirm(), same as PT_RECOMMENDATIONS. */
+  /**
+   * Đánh giá cycle qua chat (docs/agentic-fitness/01_NUTRITION_AGENT_TOOLS_PLAN.md, phase C): bọc NGUYÊN evaluateCycle() CÓ SẴN (cùng lời gọi mà inbody-reassessment.service.ts đã dùng; không có logic quyết định mới ở đây) và định dạng các aiSummary/nutritionAiHeadline/nutritionAiExplanation đã tính sẵn
+   * (sinh một lần trong lời gọi ai-service của chính evaluateCycle) thành câu trả lời chat: không cần lời gọi LLM riêng cho bước định dạng này. Với người dùng là chỉ-đọc (chấp nhận/từ chối là một lượt REVIEW riêng), nên chạy thẳng không qua prepare()/confirm(), như PT_RECOMMENDATIONS.
+   */
   async tryEvaluateCycle(identity: AgentIdentity): Promise<{ answer: string; blocks: AgentBlock[] }> {
     let active: Awaited<ReturnType<typeof fitnessAgentDeps.tools.getActiveCycle>>;
     try {
@@ -1956,15 +1705,10 @@ export const fitnessAgent = {
     if (pending.length) answer += `\n\nBạn có thể nói "chấp nhận" hoặc "từ chối" cho đề xuất ${pending.join(" và ")}.`;
     return { answer, blocks: [{ type: "CYCLE_EVALUATION_RESULT", ...assessment }] };
   },
-  /** Accept/reject-via-chat (docs/agentic-fitness/01_NUTRITION_AGENT_TOOLS_
-   * PLAN.md, phase D) — wraps the EXISTING accept/reject endpoints
-   * verbatim (same real prescription-change logic TrainingCyclePage's own
-   * Accept/Reject buttons call). Real prescription change, so — unlike
-   * substitution — this keeps the prepare()/confirm()/execute() flow: this
-   * method only ever returns an ACTION_CONFIRMATION, never applies
-   * anything itself. Never guesses which target (training/nutrition) when
-   * both are pending and the message didn't say — asks instead, same rule
-   * as trySubstitution's ambiguous-meal handling. */
+  /**
+   * Chấp nhận/từ chối qua chat (docs/agentic-fitness/01_NUTRITION_AGENT_TOOLS_PLAN.md, phase D): bọc NGUYÊN các endpoint accept/reject có sẵn (cùng logic đổi đơn thuốc thật mà nút Accept/Reject của TrainingCyclePage gọi). Là thay đổi đơn thuốc thật, nên khác thay thế, giữ luồng prepare()/confirm()/execute():
+   * hàm này chỉ trả ACTION_CONFIRMATION, không tự áp dụng gì. Không bao giờ đoán đích nào (training/nutrition) khi cả hai đang chờ mà tin nhắn không nói: hỏi lại, cùng quy tắc xử lý bữa mơ hồ của trySubstitution.
+   */
   async tryReviewRecommendation(
     decision: "ACCEPT" | "REJECT",
     target: "TRAINING" | "NUTRITION" | undefined,
@@ -2017,13 +1761,10 @@ export const fitnessAgent = {
     };
     return { answer: "Hãy kiểm tra thông tin bên dưới và xác nhận.", blocks: [block] };
   },
-  /** Agent automation — "hãy tạo và gán lộ trình + plan tập + dinh dưỡng vào
-   * hệ thống". Everything below is READ-ONLY (a real AI roadmap draft +
-   * a real matched workout candidate, both already-existing endpoints
-   * GuidedRoadmapWizard.tsx / the program-recommendation flow already call)
-   * — nothing is created/activated until the user explicitly confirms via
-   * the normal execute()/ACTION_CONFIRMATION flow below, same as every
-   * other real write in this file. */
+  /**
+   * Tự động hoá của agent: "hãy tạo và gán lộ trình + plan tập + dinh dưỡng vào hệ thống". Mọi thứ bên dưới là CHỈ-ĐỌC (bản nháp roadmap AI thật + một ứng viên workout thật, đều là endpoint có sẵn mà GuidedRoadmapWizard.tsx / luồng đề xuất chương trình đã gọi): không có gì được tạo/kích hoạt
+   * cho đến khi người dùng xác nhận tường minh qua luồng execute()/ACTION_CONFIRMATION thông thường bên dưới, như mọi lần ghi thật khác trong file này.
+   */
   async proposePlanBundle(identity: AgentIdentity, sessionId: string, question?: string): Promise<{ answer: string; blocks: AgentBlock[] }> {
     const personalization = await fitnessAgentDeps.profileExtractor.extract(identity.userId, identity.authorizationHeader);
     const profile = personalization.profile;
@@ -2042,9 +1783,8 @@ export const fitnessAgent = {
         blocks: [],
       };
     }
-    // One ACTIVE roadmap at a time: fitness-service refuses to activate a second one ("Another roadmap is already ACTIVE"),
-    // which the user only learned after confirming, as a misleading "lỗi tạm thời". Say it before any card is shown; ending or
-    // archiving the current roadmap is a lifecycle decision made on the Journey page, never silently from this card.
+    // Mỗi lúc chỉ một roadmap ACTIVE: fitness-service từ chối kích hoạt cái thứ hai ("Another roadmap is already ACTIVE"), điều mà người dùng chỉ biết sau khi xác nhận, dưới dạng "lỗi tạm thời" gây hiểu nhầm. Nói trước khi hiện bất kỳ thẻ nào;
+    // kết thúc/archive roadmap hiện tại là quyết định vòng đời làm ở trang Journey, không bao giờ lặng lẽ từ thẻ này.
     const current = await fitnessAgentDeps.tools.getCurrentRoadmap(identity).catch(() => null);
     if (current?.roadmap) {
       const currentName = typeof (current.roadmap as any).name === "string" ? (current.roadmap as any).name : "hiện tại";
@@ -2055,8 +1795,7 @@ export const fitnessAgent = {
     }
     const goalType = profile.goal as "WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE";
 
-    // Time contract: the user's own words (this message, then earlier messages of the conversation, newest first) decide the length;
-    // only when they said nothing is the named default used — and the reply says so.
+    // Hợp đồng thời gian: lời của chính người dùng (tin nhắn này, rồi các tin trước trong hội thoại, mới nhất trước) quyết định độ dài; chỉ khi họ không nói gì mới dùng mặc định có tên, và câu trả lời nói rõ điều đó.
     const earlier = await prisma.conversation.findMany({ where: { userId: identity.userId, sessionId }, orderBy: { createdAt: "desc" }, take: 8, select: { question: true } });
     const resolved = resolveRoadmapTimeframe([...(question ? [question] : []), ...earlier.map((c) => c.question)]);
     if ("ambiguous" in resolved) {
@@ -2078,13 +1817,10 @@ export const fitnessAgent = {
     let workoutCandidate: any = null;
     try {
       const programs = await fitnessAgentDeps.tools.findTrainingPrograms(identity, preferences);
-      // Top-ranked candidate only — this flow is "create everything with one
-      // confirm", not another round of choosing between programs (that's
-      // what the existing PROGRAM_RECOMMENDATIONS flow is already for).
+      // Chỉ ứng viên xếp hạng cao nhất: luồng này là "tạo mọi thứ bằng một lần xác nhận", không phải thêm một vòng chọn giữa các chương trình (việc đó là của luồng PROGRAM_RECOMMENDATIONS có sẵn).
       workoutCandidate = programs.programs[0] ?? null;
     } catch (err: any) {
-      // Non-fatal: the roadmap + nutrition parts can still be proposed even
-      // if no matching workout template exists right now.
+      // Không nghiêm trọng: phần roadmap + dinh dưỡng vẫn đề xuất được dù hiện không có template workout khớp.
       workoutCandidate = null;
     }
 
@@ -2114,19 +1850,11 @@ export const fitnessAgent = {
       blocks: [block],
     };
   },
-  /** ROADMAP_REVISION — a free-text message while a CREATE_PLAN_BUNDLE
-   * preview is still PENDING for this session (see tryTurn's `!intent.kind`
-   * branch). Regenerates the SAME draft-only preview with the user's
-   * revision text appended as a `constraints` entry — real, existing,
-   * accepted field on generateAiRoadmapDraftSchema (fitness-service) that
-   * ai-service's own roadmap-draft prompt already renders as "Ràng buộc
-   * khác: ..." (see roadmap-draft.service.ts), so this is not a new
-   * capability, just a new caller of one that already influences
-   * generation. Never touches the active roadmap — accept/activate only
-   * ever happens once, at the existing CREATE_PLAN_BUNDLE confirm step,
-   * completely unchanged. Returns null (not an error) when there is no
-   * live pending plan-bundle preview to revise, so tryTurn falls through to
-   * its normal dispatch for genuinely unrelated messages. */
+  /**
+   * ROADMAP_REVISION: tin nhắn tự do khi bản xem trước CREATE_PLAN_BUNDLE vẫn đang PENDING cho session này (xem nhánh `!intent.kind` của tryTurn). Sinh lại CÙNG bản xem trước chỉ-bản-nháp với chữ sửa của người dùng được thêm vào làm một mục `constraints`: trường có thật, được chấp nhận
+   * của generateAiRoadmapDraftSchema (fitness-service) mà prompt roadmap-draft của ai-service đã đưa ra dạng "Ràng buộc khác: ..." (xem roadmap-draft.service.ts), nên không phải khả năng mới, chỉ là một nơi gọi mới của cái đã ảnh hưởng đến việc sinh. Không bao giờ đụng roadmap đang hoạt động: chấp nhận/kích hoạt chỉ xảy ra một lần,
+   * ở bước xác nhận CREATE_PLAN_BUNDLE có sẵn, hoàn toàn không đổi. Trả null (không phải lỗi) khi không có bản xem trước plan-bundle đang chờ để sửa, để tryTurn rơi xuống dispatch thường với những tin nhắn thực sự không liên quan.
+   */
   async tryReviseRoadmapDraft(question: string, identity: AgentIdentity, sessionId: string, given?: { id: string; risk: string; payload: unknown }): Promise<{ answer: string; blocks: AgentBlock[] } | null> {
     const trimmed = question.trim();
     if (!trimmed) return null;
@@ -2140,9 +1868,7 @@ export const fitnessAgent = {
         : /\b(?:doi|thay|them|bo|bot|sua|dieu chinh|rut gon|keo dai|tranh|thay vi|trong \d+ (?:tuan|thang))\b/.test(normalizeAgentText(trimmed));
       if (!wish) return null;
     } else if (!isRoadmapRevisionStatement(trimmed)) {
-      // Found 2026-11-08 (user's own test in the chat UI): with a bundle draft pending, EVERY statement was treated as a
-      // roadmap revision — "thực đơn tôi muốn có cá hồi" regenerated the roadmap ("Mình đã điều chỉnh lộ trình…"). A
-      // statement now has to talk about the roadmap (a change verb, its length, a phase or the goal) to revise it.
+      // Tìm thấy 2026-11-08 (người dùng tự test trong UI chat): khi có bản nháp bundle đang chờ, MỌI câu nói đều bị coi là sửa roadmap: "thực đơn tôi muốn có cá hồi" làm sinh lại roadmap ("Mình đã điều chỉnh lộ trình…"). Nay một câu phải nói về roadmap (động từ đổi, độ dài, một phase hay mục tiêu) thì mới sửa.
       return null;
     }
     const action = given ?? await prisma.fitnessAgentAction.findFirst({
@@ -2155,7 +1881,7 @@ export const fitnessAgent = {
     if (!goalType) return null;
     const priorConstraints: string[] = Array.isArray(payload.constraints) ? payload.constraints : [];
     const constraints = [...priorConstraints, trimmed].slice(-20); // generateAiRoadmapDraftSchema caps at 20
-    // The time contract survives a revision: the draft's stored timeframe is kept (never re-hard-coded) unless THIS message changes it.
+    // Hợp đồng thời gian sống sót qua lần sửa: timeframe đã lưu của bản nháp được giữ (không bao giờ cứng lại) trừ khi CHÍNH tin nhắn này đổi nó.
     const stated = parseRoadmapTimeframe(normalizeAgentText(trimmed));
     if (stated.kind === "AMBIGUOUS") {
       return { answer: `Mình chưa chắc bạn muốn lộ trình dài bao lâu (${stated.reason}). Bạn cho mình một lựa chọn nhé — ví dụ “trong 12 tuần” hoặc “không giới hạn thời gian”.`, blocks: [] };
@@ -2188,13 +1914,8 @@ export const fitnessAgent = {
     };
   },
   /**
-   * Real Bug D fix (2026-10-23) — "thay bài child's pose bằng bài barbell
-   * row" against an ALREADY-SAVED active WorkoutProgram. Returns null (not
-   * an error) whenever the message doesn't parse as a named swap request
-   * at all, so tryTurn falls through to the existing honest-refusal guard
-   * for everything this doesn't understand. Every case that DOES parse is
-   * answered truthfully here — found-and-previewed, ambiguous, or
-   * not-found — never a fabricated table.
+   * Real Bug D fix (2026-10-23): "thay bài child's pose bằng bài barbell row" trên WorkoutProgram active ĐÃ LƯU. Trả null (không phải lỗi) khi tin nhắn hoàn toàn không parse thành yêu cầu đổi có đích danh, để tryTurn rơi xuống guard từ chối trung thực có sẵn với mọi thứ nó không hiểu.
+   * Mọi trường hợp NÓ parse được đều được trả lời trung thực ở đây: tìm thấy-và-xem-trước, mơ hồ, hoặc không thấy; không bao giờ một bảng bịa.
    */
   async trySubstituteSavedExercise(question: string, identity: AgentIdentity, sessionId: string): Promise<{ answer: string; blocks: AgentBlock[] } | null> {
     const parsed = parseSubstituteSavedExerciseRequest(question);
@@ -2207,9 +1928,7 @@ export const fitnessAgent = {
       return null; // let the existing honest-refusal guard answer instead of silently failing here
     }
     if (!program) {
-      // No real WorkoutProgram — but the schedule the user is looking at may be a saved AI plan
-      // (workout_schedule_context's "Kế hoạch AI đã lưu" fallback), which has no WorkoutProgramExercise
-      // rows to PATCH. Say so honestly instead of the generic "can't change via chat" refusal.
+      // Không có WorkoutProgram thật, nhưng lịch người dùng đang xem có thể là một AI plan đã lưu (dự phòng "Kế hoạch AI đã lưu" của workout_schedule_context), vốn không có dòng WorkoutProgramExercise để PATCH. Nói thẳng điều đó thay vì lời từ chối chung "không đổi được qua chat".
       try {
         const plans = await conversationRepository.findPlansByUser(identity.userId, PlanStatus.COMPLETED, 5);
         const needle = normalizeAgentText(parsed.oldKeyword);
@@ -2256,11 +1975,9 @@ export const fitnessAgent = {
       }],
     };
   },
-  /** "chỉ buổi 2" / "buổi 2 và 3" while a SUBSTITUTE_SAVED_EXERCISE preview
-   * is still PENDING — narrows which days the eventual confirm will touch.
-   * Returns null (not an error) whenever there's no pending draft of this
-   * kind, or the message names no day at all, so an unrelated message
-   * never gets silently swallowed by this check. */
+  /**
+   * "chỉ buổi 2" / "buổi 2 và 3" khi bản xem trước SUBSTITUTE_SAVED_EXERCISE vẫn đang PENDING: thu hẹp các ngày mà lần xác nhận cuối sẽ đụng. Trả null (không phải lỗi) khi không có bản nháp loại này đang chờ, hoặc tin nhắn không nêu ngày nào, để một tin nhắn không liên quan không bao giờ bị kiểm tra này nuốt lặng lẽ.
+   */
   async tryReviseSubstituteSavedExerciseDraft(question: string, identity: AgentIdentity, sessionId: string): Promise<{ answer: string; blocks: AgentBlock[] } | null> {
     const dayFilter = parseDayFilter(question);
     // "chỉ 1 buổi" / "một vài buổi" with no number: ask which, instead of letting it fall to general chat
@@ -2303,26 +2020,11 @@ export const fitnessAgent = {
       }],
     };
   },
-  // "gán/lưu lịch tập [vừa tạo] vào hệ thống" — the chat "hãy tạo lịch tập"
-  // answer is produced by recommendation_engine.ts, a DETERMINISTIC template
-  // (pure function of profile+question) that is never persisted anywhere —
-  // no WorkoutPlan row, no id. So "save what you just showed me" means:
-  // find the question that produced it (Conversation.routeIntent), re-run
-  // the exact same deterministic computation to reproduce it byte-for-byte,
-  // resolve its free-text exercise names against the real catalog (the
-  // template has no exerciseId at all), and only then build a real,
-  // importable weeklySchedule. What gets previewed here is exactly what
-  // gets created on confirm — no separate regeneration step.
+  // "gán/lưu lịch tập [vừa tạo] vào hệ thống": câu trả lời chat "hãy tạo lịch tập" do recommendation_engine.ts sinh, một template XÁC ĐỊNH (hàm thuần của profile+câu hỏi) không bao giờ được lưu ở đâu: không dòng WorkoutPlan, không id. Nên "lưu cái bạn vừa cho tôi xem" nghĩa là:
+  // tìm câu hỏi đã sinh ra nó (Conversation.routeIntent), chạy lại đúng phép tính xác định đó để tái tạo từng byte, resolve tên bài tự do với catalog thật (template không có exerciseId nào), và chỉ rồi mới dựng weeklySchedule thật, import được. Cái được xem trước ở đây đúng là cái sẽ được tạo khi xác nhận: không có bước sinh lại riêng.
   async proposeSaveGeneratedPlan(identity: AgentIdentity, sessionId: string): Promise<{ answer: string; blocks: AgentBlock[] }> {
-    // Collision guard — a natural "lưu/gán lịch tập" phrase matches THIS
-    // intent's own regex even while a CREATE_WORKOUT_PLAN preview (a
-    // separate, newer draft mechanism — see proposeWorkoutPlan) is still
-    // pending for this session; without this, that phrase would silently
-    // try to reconstruct a stale recommendation_engine.ts answer instead of
-    // the draft the user is actually looking at. Redirect to the real
-    // pending draft instead of creating a competing action.
-    // Same collision, for a pending SUBSTITUTE_SAVED_EXERCISE preview: "gán vào lịch tập" there means
-    // "press the Gán button on that card", never "save a generated plan".
+    // Guard va chạm: một cụm "lưu/gán lịch tập" tự nhiên khớp regex của CHÍNH intent này ngay cả khi bản xem trước CREATE_WORKOUT_PLAN (cơ chế bản nháp riêng, mới hơn: xem proposeWorkoutPlan) vẫn đang chờ trong session; nếu không, cụm đó sẽ lặng lẽ cố dựng lại một câu trả lời recommendation_engine.ts cũ thay vì bản nháp mà người dùng đang nhìn.
+    // Chuyển hướng tới bản nháp đang chờ thật thay vì tạo một action cạnh tranh. Cùng va chạm với bản xem trước SUBSTITUTE_SAVED_EXERCISE đang chờ: "gán vào lịch tập" ở đó nghĩa là "bấm nút Gán trên thẻ đó", không bao giờ "lưu một plan đã sinh".
     const pendingSubstitute = await prisma.fitnessAgentAction.findFirst({
       where: { userId: identity.userId, sessionId, kind: "SUBSTITUTE_SAVED_EXERCISE", status: "PENDING", expiresAt: { gt: new Date() } },
       orderBy: { createdAt: "desc" },
@@ -2375,7 +2077,7 @@ export const fitnessAgent = {
         blocks: [],
       };
     }
-    // Resolve every unique exercise name once (not once per occurrence).
+    // Resolve mỗi tên bài duy nhất một lần (không phải mỗi lần xuất hiện).
     const uniqueNames = [...new Set(days.flatMap(d => d.exercises.map(e => e.name)))];
     const resolutions = new Map<string, { id: string; exerciseName: string } | null>();
     await Promise.all(uniqueNames.map(async name => {
@@ -2418,14 +2120,8 @@ export const fitnessAgent = {
       }],
     };
   },
-  // CREATE_WORKOUT_PLAN — "tạo lịch tập cho tôi" (docs/standalone-workout-
-  // workflow-design.md). By the time this runs, create-workout-plan.
-  // workflow.ts has already resolved daysPerWeek/sessionMinutes (either via
-  // resumeKnownSlots, when a workflow row asked for them, or straight from
-  // real context otherwise — see contextProfile below, which mirrors that
-  // workflow's own readFromContext exactly so there's one source of truth
-  // for "already known"). Only the generation itself happens here — the
-  // orchestrator never owns domain generation/ranking/writes.
+  // CREATE_WORKOUT_PLAN: "tạo lịch tập cho tôi" (docs/standalone-workout-workflow-design.md). Khi hàm này chạy, create-workout-plan.workflow.ts đã resolve daysPerWeek/sessionMinutes (qua resumeKnownSlots, khi một dòng workflow hỏi chúng, hoặc thẳng từ ngữ cảnh thật nếu không: xem contextProfile bên dưới, phản chiếu
+  // đúng readFromContext của workflow đó nên chỉ có một nguồn sự thật cho "đã biết"). Chỉ việc sinh nằm ở đây: orchestrator không bao giờ sở hữu việc sinh/xếp hạng/ghi của miền.
   async proposeWorkoutPlan(identity: AgentIdentity, sessionId: string, resumeKnownSlots?: Record<string, unknown>): Promise<{ answer: string; blocks: AgentBlock[] }> {
     const [personalization, enterpriseContext] = await Promise.all([
       fitnessAgentDeps.profileExtractor.extract(identity.userId, identity.authorizationHeader),
@@ -2440,11 +2136,8 @@ export const fitnessAgent = {
       ?? (typeof contextProfile.sessionMinutes === "number" ? contextProfile.sessionMinutes : undefined)
       ?? 60;
 
-    // Real AI path (2026-10-25): the plan is generated by the same worker POST /plans/workout/generate uses — the LLM
-    // reads a per-day, equipment-filtered pool of real catalog exercises, personalised from the user's profile, and
-    // returns canonical exerciseIds that are validated before storage. Generation is async (~1-2 min), so this turn
-    // only queues it and records a GENERATING draft; the next poll-shaped message turns it into the PREVIEW (same
-    // lifecycle as the nutrition plan). If the AI is unavailable we fall back to the fixed template below, and say so.
+    // Đường AI thật (2026-10-25): plan được sinh bởi cùng worker mà POST /plans/workout/generate dùng: LLM đọc pool bài tập catalog thật theo từng ngày, đã lọc thiết bị, cá nhân hoá theo profile, và trả exerciseId chuẩn được validate trước khi lưu. Việc sinh là bất đồng bộ (~1-2 phút), nên lượt này chỉ xếp hàng
+    // và ghi một bản nháp GENERATING; tin nhắn dạng-poll kế tiếp biến nó thành PREVIEW (cùng vòng đời với nutrition plan). Nếu AI không khả dụng thì rơi về template cố định bên dưới, và nói rõ điều đó.
     const aiHealth = await llmService.getHealthStatus().catch(() => ({ llmAvailable: false }));
     let aiFallbackNote = "";
     if (aiHealth.llmAvailable) {
@@ -2458,7 +2151,7 @@ export const fitnessAgent = {
           preferredWeekdays: agentDaysToWeekdays(contextProfile.days) ?? null,
           weeklySchedule: [] as any[], selectedWeekdays: [] as number[], exclusions: [] as string[], lastTouchedAt: new Date().toISOString(),
         };
-        // A retry of an already-persisted request (same operation => same plan) must not leave a second draft for that plan.
+        // Thử lại một request đã lưu (cùng operation => cùng plan) không được để lại bản nháp thứ hai cho plan đó.
         const existingDraft = await prisma.fitnessAgentAction.findFirst({
           where: { userId: identity.userId, sessionId, kind: "CREATE_WORKOUT_PLAN", status: "PENDING", expiresAt: { gt: new Date() } },
           orderBy: { createdAt: "desc" },
@@ -2487,8 +2180,7 @@ export const fitnessAgent = {
       aiFallbackNote = " (AI đang chưa sẵn sàng nên đây là lịch mẫu theo mục tiêu của bạn, chưa cá nhân hoá bằng AI.)";
     }
 
-    // The user's real weekly availability (agent numbering 1=Mon..7=Sun) wins
-    // over the engine's hardcoded weekday labels when it matches the day count.
+    // Lịch rảnh thật hằng tuần của người dùng (đánh số của agent 1=Thứ 2..7=CN) thắng nhãn thứ cứng của engine khi khớp số ngày.
     const { weeklySchedule, selectedWeekdays, unmatchedCount, equipmentSubstitutedCount, equipmentDroppedCount, equipmentValidationUnavailable } = await generateWorkoutDraft(identity, profile, daysPerWeek, sessionMinutes, agentDaysToWeekdays(contextProfile.days));
     if (!weeklySchedule.length) {
       return { answer: "Mình chưa tạo được lịch tập phù hợp lúc này. Bạn có thể thử lại, hoặc nêu rõ hơn mục tiêu/số buổi tập.", blocks: [] };
@@ -2514,16 +2206,10 @@ export const fitnessAgent = {
       blocks: [buildWorkoutPlanPreviewBlock(action.id, action.risk, action.expiresAt, payload, warnings)],
     };
   },
-  /** CREATE_WORKOUT_PLAN revision loop — a free-text message while a
-   * CREATE_WORKOUT_PLAN preview is still PENDING for this session. Modifies
-   * the DRAFT only (the action's own payload); no WorkoutProgram/
-   * WorkoutSchedule write happens until the existing confirm/execute()
-   * flow runs, completely unchanged. Every branch below either regenerates
-   * through generateWorkoutDraft (canonical-ID resolution + the session-
-   * length trim run again) or edits already-resolved exerciseIds via the
-   * real substitution service — a raw exercise NAME never re-enters the
-   * payload. Returns null (not an error) when the message isn't a
-   * recognized revision, so tryTurn falls through to its normal dispatch. */
+  /**
+   * Vòng sửa CREATE_WORKOUT_PLAN: tin nhắn tự do khi bản xem trước CREATE_WORKOUT_PLAN vẫn đang PENDING cho session này. Chỉ sửa BẢN NHÁP (payload của chính action); không có lần ghi WorkoutProgram/WorkoutSchedule nào cho tới khi luồng confirm/execute() có sẵn chạy, hoàn toàn không đổi.
+   * Mỗi nhánh bên dưới hoặc sinh lại qua generateWorkoutDraft (resolve ID chuẩn + cắt độ dài buổi chạy lại) hoặc sửa exerciseId đã resolve qua dịch vụ thay thế thật: một TÊN bài thô không bao giờ quay lại payload. Trả null (không phải lỗi) khi tin nhắn không phải yêu cầu sửa nhận diện được, để tryTurn rơi xuống dispatch thường.
+   */
   async tryReviseWorkoutPlanDraft(question: string, identity: AgentIdentity, sessionId: string, given?: { id: string; risk: string; expiresAt: Date; payload: unknown }): Promise<{ answer: string; blocks: AgentBlock[] } | null> {
     const trimmed = question.trim();
     if (!trimmed) return null;
@@ -2539,7 +2225,7 @@ export const fitnessAgent = {
       bodyPartExclusions?: BodyPartExclusion[];
       // The agent asked "bỏ các buổi chỉ có bài chân?" and waits for a short yes/no; cleared by any other revision.
       pendingBodyPartDecision?: PendingBodyPartDecision;
-      // AI-generated drafts (see proposeWorkoutPlan): GENERATING until the worker's Plan row is COMPLETED, then PREVIEW.
+      // Bản nháp do AI sinh (xem proposeWorkoutPlan): GENERATING cho tới khi dòng Plan của worker COMPLETED, rồi PREVIEW.
       phase?: "GENERATING" | "PREVIEW" | "FAILED"; source?: "AI"; planId?: string; jobId?: string;
       daysPerWeek?: number; exercisesPerDay?: number; preferredWeekdays?: number[] | null;
     };
@@ -2550,10 +2236,10 @@ export const fitnessAgent = {
     const profile = personalization.profile as any;
     const warnings = workoutSafetyWarnings(profile);
 
-    // ── AI generation lifecycle ────────────────────────────────────────────────────────────────────────────────
+    // Vòng đời sinh bằng AI
     if (payload.phase === "FAILED") return null;
     if (payload.phase === "GENERATING") {
-      // Poll only on a poll-shaped message — a GENERATING draft must never swallow an unrelated turn.
+      // Chỉ poll với tin nhắn dạng-poll: bản nháp GENERATING không bao giờ được nuốt một lượt không liên quan.
       if (!/\b(xong|chua|san sang|the nao|ket qua|dau roi|kiem tra|lich tap|ke hoach)\b/.test(s)) return null;
       const plan = payload.planId ? await conversationRepository.findPlanById(payload.planId) : null;
       if (!plan) return { answer: "Mình không tìm thấy lịch tập vừa tạo — bạn thử nhờ mình tạo lại nhé.", blocks: [] };
@@ -2591,7 +2277,7 @@ export const fitnessAgent = {
         selectedWeekdays: extra.selectedWeekdays ?? payload.selectedWeekdays,
         exclusions: extra.exclusions ?? exclusions,
         bodyPartExclusions: extra.bodyPartExclusions ?? bodyPartExclusions,
-        // A pending question never outlives the next revision.
+        // Câu hỏi đang chờ không bao giờ sống qua lần sửa kế tiếp.
         pendingBodyPartDecision: extra.pendingBodyPartDecision,
         lastTouchedAt: new Date().toISOString(),
       };
@@ -2599,9 +2285,7 @@ export const fitnessAgent = {
       return { answer: note, blocks: [buildWorkoutPlanPreviewBlock(action.id, action.risk, expiresAt, newPayload, warnings)] };
     };
     const keepDraft = (answer: string) => ({ answer, blocks: [buildWorkoutPlanPreviewBlock(action.id, action.risk, action.expiresAt, payload, warnings)] });
-    // AI-generated drafts cannot be reshaped by the fixed template (it would silently replace the AI's choices), so a
-    // revision that changes the plan's SHAPE (more exercises per session, a different number of sessions) asks the AI to
-    // generate again; the draft goes back to GENERATING and the next poll-shaped message turns it into the new PREVIEW.
+    // Bản nháp do AI sinh không thể được định hình lại bằng template cố định (nó sẽ lặng lẽ thay lựa chọn của AI), nên một lần sửa đổi HÌNH DẠNG plan (nhiều bài hơn mỗi buổi, số buổi khác) yêu cầu AI sinh lại; bản nháp quay về GENERATING và tin nhắn dạng-poll kế tiếp biến nó thành PREVIEW mới.
     const aiRequeue = async (next: { daysPerWeek: number; exercisesPerDay: number; preferredWeekdays?: number[] | null }, lead: string) => {
       try {
         const queued = await queueAiWorkoutPlan(identity, sessionId, { goal: payload.goal ?? "MUSCLE_GAIN", daysPerWeek: next.daysPerWeek, exercisesPerDay: next.exercisesPerDay }, "revise", action.id);
@@ -2640,14 +2324,12 @@ export const fitnessAgent = {
       if (!draft.weeklySchedule.length || (!exclusions.length && !bodyPartExclusions.length)) return draft;
       let current = draft;
       if (exclusions.length) {
-        // Re-apply every exclusion already stated in this draft's lifetime.
+        // Áp lại mọi loại trừ đã nêu trong vòng đời của bản nháp này.
         const filtered = await substituteMatchingExercises(identity, draft.weeklySchedule, exclusions, exclusions);
         const days = applyWeekdayLabels(filtered.weeklySchedule, draft.selectedWeekdays.slice(0, filtered.weeklySchedule.length));
         current = { ...draft, weeklySchedule: days, selectedWeekdays: draft.selectedWeekdays.slice(0, days.length) };
       }
-      // Body-part avoidance ("đau chân") survives regeneration. If the muscle data is unavailable the regenerated draft is NOT
-      // returned (an unfiltered draft would silently re-introduce the avoided exercises): an empty schedule is the existing
-      // "could not regenerate" outcome every caller already handles.
+      // Việc tránh một bộ phận cơ thể ("đau chân") sống sót qua việc sinh lại. Nếu không có dữ liệu cơ thì bản nháp sinh lại KHÔNG được trả về (một bản chưa lọc sẽ lặng lẽ đưa lại các bài cần tránh): lịch rỗng là kết quả "không sinh lại được" có sẵn mà mọi nơi gọi đã xử lý.
       for (const be of bodyPartExclusions) {
         const profiles = await loadMuscleProfiles(current.weeklySchedule);
         if (!profiles) return { ...current, weeklySchedule: [], selectedWeekdays: [] };
@@ -2704,18 +2386,9 @@ export const fitnessAgent = {
       };
     }
 
-    // Gated on an explicit unit word before ever calling the parsers below
-    // — parseSessionsPerWeek's own bare-digit pattern would otherwise
-    // misread "45" out of "Buổi tập ngắn xuống 45 phút." as a day-count.
-    // 2026-10-23 real bug: "p" is common Vietnamese chat shorthand for
-    // "phút" ("120p"), but it's a plain ASCII letter directly adjacent to
-    // the digits (both \w, so \b never falls between them) — \b(phut|gio|
-    // tieng)\b alone never matched it, so "tăng lên 120p" silently fell
-    // through this whole revision loop to general chat, which then
-    // fabricated a brand-new, non-persisted, partially-invented schedule
-    // instead of actually resizing the draft (confirmed live). Matches
-    // ONLY a digit immediately followed by a standalone "p" (never inside
-    // a longer word like "tập"/"đẹp", which have no \b before their "p").
+    // Chỉ qua khi có từ đơn vị tường minh trước khi gọi các parser bên dưới: mẫu chữ số trần của parseSessionsPerWeek sẽ đọc nhầm "45" trong "Buổi tập ngắn xuống 45 phút." là số ngày.
+    // Lỗi thật 2026-10-23: "p" là cách viết tắt phổ biến của "phút" trong chat tiếng Việt ("120p"), nhưng nó là chữ ASCII ngay sát chữ số (cả hai đều \w nên \b không bao giờ rơi giữa chúng): \b(phut|gio|tieng)\b một mình không bao giờ khớp, nên "tăng lên 120p" lặng lẽ rơi qua cả vòng sửa này xuống chat chung,
+    // rồi bịa ra một lịch mới, không được lưu, một phần bịa thay vì thực sự đổi cỡ bản nháp (đã xác nhận trực tiếp). Chỉ khớp một chữ số NGAY SAU là "p" đứng riêng (không bao giờ trong từ dài hơn như "tập"/"đẹp", không có \b trước "p").
     const mentionsMinutesUnit = /\b(phut|gio|tieng)\b/.test(s) || /\d\s?p\b/.test(s);
     const mentionsDaysUnit = /\b(buoi|ngay)\b/.test(s) && !mentionsMinutesUnit;
     const requestedExercisesPerSession = parseExercisesPerSessionRevision(s);
@@ -2790,10 +2463,8 @@ export const fitnessAgent = {
       return respond(adjusted, payload.sessionMinutes, `Mình đã chỉnh ${targetLabel || "mỗi buổi "}còn tối đa ${requestedExercisesPerSession} bài tập.`);
     }
 
-    // Single-session requests — "Đổi buổi thứ 6 sang thứ 7" (MOVE) and "Thay buổi thứ 7 thành tập chân" (REPLACE focus).
-    // They name weekdays but are NOT a selection of training days: letting the branch below read them that way turned a
-    // 4-session draft into 2 (move) or 1 (replace) sessions. A move changes exactly one session's weekday; every other
-    // session, the session count, the exercises and the exclusions stay as they are.
+    // Yêu cầu một buổi: "Đổi buổi thứ 6 sang thứ 7" (MOVE) và "Thay buổi thứ 7 thành tập chân" (REPLACE trọng tâm). Chúng nêu thứ trong tuần nhưng KHÔNG phải chọn ngày tập: để nhánh bên dưới đọc chúng như vậy đã biến bản nháp 4 buổi thành 2 (move) hoặc 1 (replace).
+    // Move chỉ đổi đúng thứ của một buổi; mọi buổi khác, số buổi, các bài và loại trừ giữ nguyên.
     const sessionRequest = parseWorkoutSessionRequest(s);
     if (sessionRequest) {
       const current = payload.selectedWeekdays && payload.selectedWeekdays.length === payload.weeklySchedule.length
@@ -2825,9 +2496,7 @@ export const fitnessAgent = {
       );
     }
 
-    // Training-weekday change — "Tôi tập được thứ 3, 5, 7." The reviewed
-    // weekday pattern is preserved all the way to the import payload
-    // (M7) — never reduced to a bare count.
+    // Đổi các thứ tập: "Tôi tập được thứ 3, 5, 7." Mẫu thứ đã xem lại được giữ nguyên tới tận payload import (M7), không bao giờ rút xuống thành một con số trần.
     if (/\b(?:thu\s*[2-7]|t[2-7]|chu nhat|cn)\b/.test(s) && !mentionsMinutesUnit) {
       const daysParsed = parseTrainingDays(trimmed);
       // UNAVAILABILITY ("Thứ 4 tôi bận", "không tập được thứ 3", "trừ thứ 5", "nghỉ chủ nhật") names the days to AVOID,
@@ -2864,19 +2533,16 @@ export const fitnessAgent = {
             return respond(draft.weeklySchedule, payload.sessionMinutes, `Mình đã đổi lịch tập sang ${weekdays.length} buổi/tuần vào: ${weekdays.map(weekdayLabel).join(", ")}.`, { selectedWeekdays: draft.selectedWeekdays });
           }
           if (bodyPartExclusions.length) {
-            // The avoided body part would leave fewer sessions than requested (or the muscle data was unavailable): keep the draft.
+            // Bộ phận cơ thể cần tránh sẽ để lại ít buổi hơn yêu cầu (hoặc không có dữ liệu cơ): giữ nguyên bản nháp.
             return keepDraft(`Mình chưa xếp được ${weekdays.length} buổi/tuần vào các ngày đó mà vẫn tránh ${bodyPartExclusions.map((b) => b.part).join(", ")} (lịch tạo lại chỉ còn ${draft.weeklySchedule.length} buổi). Mình giữ nguyên lịch; bạn có thể chọn ít buổi hơn, hoặc nói "hết đau ${bodyPartExclusions[0].part}" nếu không cần tránh nữa.`);
           }
-          // Regeneration produced fewer sessions than the chosen days (e.g. the exercise catalog could not be read): say so and keep the
-          // draft rather than letting a clear weekday request fall through to generic chat.
+          // Việc sinh lại cho ra ít buổi hơn số ngày đã chọn (ví dụ không đọc được catalog bài tập): nói rõ và giữ bản nháp, thay vì để một yêu cầu thứ rõ ràng rơi xuống chat chung.
           return keepDraft(`Mình chưa tạo lại được lịch ${weekdays.length} buổi/tuần vào ${weekdays.map(weekdayLabel).join(", ")} lúc này (không lấy đủ bài tập từ danh mục). Mình giữ nguyên lịch hiện tại; bạn thử lại sau ít phút nhé.`);
         }
       }
     }
 
-    // Session-length change — "Buổi tập ngắn xuống 45 phút." Re-trims only
-    // (day structure doesn't depend on duration), same trim used at
-    // proposal time.
+    // Đổi độ dài buổi: "Buổi tập ngắn xuống 45 phút." Chỉ cắt lại (cấu trúc ngày không phụ thuộc thời lượng), cùng phép cắt dùng lúc đề xuất.
     if (mentionsMinutesUnit) {
       const minutesResult = parseMinutes(trimmed);
       if (minutesResult.ok) {
@@ -2885,9 +2551,7 @@ export const fitnessAgent = {
       }
     }
 
-    // Day-count change — regenerates, since day structure genuinely depends
-    // on count (unlike the session-minutes case above, a length-only trim
-    // wouldn't be correct here).
+    // Đổi số ngày: sinh lại, vì cấu trúc ngày thật sự phụ thuộc số ngày (khác trường hợp số phút ở trên, chỉ cắt độ dài sẽ không đúng ở đây).
     if (mentionsDaysUnit) {
       const daysResult = parseSessionsPerWeek(trimmed);
       if (daysResult.ok) {
@@ -2912,17 +2576,9 @@ export const fitnessAgent = {
       }
     }
 
-    // Day-intensity reduction — "Ngày chân nhẹ hơn." Reuses intentRouter's
-    // own Vietnamese muscle-group keyword matching (never a second,
-    // competing keyword map) to find WHICH day, then only reduces sets
-    // (never reps/rest — a coarser, safer edit) on that day's exercises.
+    // Giảm cường độ một ngày: "Ngày chân nhẹ hơn." Dùng lại cách khớp từ khoá nhóm cơ tiếng Việt của intentRouter (không bao giờ một bản đồ từ khoá cạnh tranh thứ hai) để tìm NGÀY nào, rồi chỉ giảm số set (không bao giờ reps/nghỉ: chỉnh thô hơn, an toàn hơn) của các bài trong ngày đó.
     if (/\b(nhe hon|nhe di|giam nhe|giam cuong do|it hon)\b/.test(s)) {
-      // `s` (already diacritic-stripped) is fed in here, not the raw
-      // message — intentRouter's own inferMuscleGroup only .toLowerCase()s
-      // its input without stripping diacritics, so raw "chân" would never
-      // match its ASCII-only "chan" alternative. Its OTHER patterns (e.g.
-      // the routing regex's `l[iị]ch t[aậ]p`-style character classes) also
-      // accept the plain-ASCII branch, so normalized input is safe here.
+      // Đưa vào đây `s` (đã bỏ dấu), không phải tin nhắn thô: inferMuscleGroup của intentRouter chỉ .toLowerCase() đầu vào mà không bỏ dấu, nên "chân" thô không bao giờ khớp nhánh ASCII "chan". Các pattern KHÁC của nó (ví dụ lớp ký tự `l[iị]ch t[aậ]p` của regex định tuyến) cũng nhận nhánh ASCII thuần, nên đầu vào đã chuẩn hoá an toàn ở đây.
       const muscleHint = intentRouter.route(s, profile).muscleGroupHint;
       const dayRe = muscleHint ? MUSCLE_GROUP_DAY_RE[muscleHint] : undefined;
       if (dayRe) {
@@ -2987,17 +2643,14 @@ export const fitnessAgent = {
 
     const keyword = extractExerciseRevisionKeyword(trimmed);
     if (keyword) {
-      // The keyword also becomes a durable exclusion for the rest of this
-      // draft's life (substitutes must not re-introduce it, and later
-      // regenerations re-apply it).
+      // Từ khoá cũng trở thành loại trừ bền cho phần còn lại vòng đời bản nháp này (bài thay thế không được đưa lại nó, và các lần sinh lại sau áp lại).
       const nextExclusions = [...new Set([...exclusions, keyword])];
       const revised = await substituteMatchingExercises(identity, payload.weeklySchedule, [keyword], nextExclusions);
       if (revised.changedCount > 0 || revised.droppedCount > 0) {
         const parts: string[] = [];
         if (revised.changedCount > 0) parts.push(`đổi ${revised.changedCount} bài`);
         if (revised.droppedCount > 0) parts.push(`bỏ ${revised.droppedCount} bài không tìm được thay thế`);
-        // Days may have shrunk (dropped exercises can empty a day) — keep
-        // weekdays aligned with the surviving days, in order.
+        // Số ngày có thể co lại (bỏ bài có thể làm rỗng một ngày): giữ các thứ khớp với những ngày còn sống, theo thứ tự.
         const keptIdx = revised.weeklySchedule.map((d: any) => payload.weeklySchedule.findIndex((o: any) => o.day === d.day));
         const weekdays = payload.selectedWeekdays && keptIdx.every((i: number) => i >= 0) ? keptIdx.map((i: number) => payload.selectedWeekdays![i]) : undefined;
         return respond(revised.weeklySchedule, payload.sessionMinutes, `Mình đã ${parts.join(" và ")} liên quan đến "${keyword}" và sẽ tránh ${keyword} trong lịch này.`, { exclusions: nextExclusions, ...(weekdays ? { selectedWeekdays: weekdays } : {}) });
@@ -3014,13 +2667,8 @@ export const fitnessAgent = {
 
     return null;
   },
-  // CREATE_NUTRITION_PLAN — "tạo kế hoạch dinh dưỡng cho tôi". Queues the
-  // SAME async BullMQ job POST /plans/nutrition/generate would, and returns
-  // immediately with an acknowledgement — the preview itself only appears
-  // once tryPollOrReviseNutritionPlanDraft (below) sees the job COMPLETED
-  // on a later turn. Constraints = the ones captured from the INITIATING
-  // message (resumeKnownSlots.nutritionConstraints, remediation M1) MERGED
-  // with any in the current turn's own text — never one replacing the other.
+  // CREATE_NUTRITION_PLAN: "tạo kế hoạch dinh dưỡng cho tôi". Xếp hàng CÙNG job BullMQ bất đồng bộ mà POST /plans/nutrition/generate sẽ làm, và trả ngay một xác nhận đã nhận: bản xem trước chỉ hiện khi tryPollOrReviseNutritionPlanDraft (bên dưới) thấy job COMPLETED ở một lượt sau.
+  // Ràng buộc = những cái bắt từ tin nhắn KHỞI TẠO (resumeKnownSlots.nutritionConstraints, khắc phục M1) GỘP với text của chính lượt hiện tại: không bao giờ cái này thay cái kia.
   async proposeNutritionPlan(question: string, identity: AgentIdentity, sessionId: string, resumeKnownSlots?: Record<string, unknown>): Promise<{ answer: string; blocks: AgentBlock[] }> {
     const health = await llmService.getHealthStatus();
     if (!health.llmAvailable) {
@@ -3054,10 +2702,7 @@ export const fitnessAgent = {
     }
     let queued;
     try {
-      // Identity of this logical request: session + the id of the last PERSISTED turn + exact generation params. No
-      // wall clock, no action row. A network retry of the same turn sees the same last-persisted turn (the failed
-      // attempt never persisted its own), so it keeps the key even across any time boundary; a deliberate later
-      // request follows at least one persisted turn, so it gets a new key even with identical parameters.
+      // Danh tính của request logic này: session + id lượt ĐÃ LƯU gần nhất + đúng tham số sinh. Không đồng hồ, không dòng action. Thử lại mạng của cùng lượt thấy cùng lượt đã lưu cuối (lần thử lỗi chưa từng lưu lượt của nó), nên giữ key kể cả qua mọi mốc thời gian; một request cố ý về sau theo sau ít nhất một lượt đã lưu, nên có key mới dù tham số giống hệt.
       const idempotencyKey = await nutritionGenerationKey("propose", identity.userId, sessionId, built.params);
       queued = await conversationService.queueNutritionPlanGeneration({ userId: identity.userId, ...built.params, idempotencyKey });
     } catch (err) {
@@ -3069,8 +2714,7 @@ export const fitnessAgent = {
       planId: queued.planId, jobId: queued.jobId, phase: "GENERATING", mealsPerDay, goal: profile.goal ?? null,
       constraints, target: resolved.target, cuisineCountry, vietnameseRegion, lastTouchedAt: new Date().toISOString(),
     };
-    // A retry of an already-persisted request (same client request id => same operation => same plan) must not leave a second
-    // pending draft pointing at that plan.
+    // Thử lại một request đã lưu (cùng client request id => cùng operation => cùng plan) không được để lại bản nháp chờ thứ hai trỏ vào plan đó.
     const existingDraft = await prisma.fitnessAgentAction.findFirst({
       where: { userId: identity.userId, sessionId, kind: "CREATE_NUTRITION_PLAN", status: "PENDING", expiresAt: { gt: new Date() } },
       orderBy: { createdAt: "desc" },
@@ -3081,9 +2725,7 @@ export const fitnessAgent = {
         userId: identity.userId, sessionId, recommendationId: null,
         kind: "CREATE_NUTRITION_PLAN", risk: agentActionRisk("CREATE_NUTRITION_PLAN"),
         payload: payload as any,
-        // Longer TTL than the 15-minute default elsewhere in this file —
-        // generation can itself take ~1-2 minutes, on top of however long
-        // the user takes to send their next message.
+        // TTL dài hơn mặc định 15 phút ở nơi khác trong file: việc sinh bản thân có thể mất ~1-2 phút, cộng thêm thời gian người dùng gửi tin nhắn kế.
         expiresAt: new Date(Date.now() + 20 * 60000),
       },
     });
@@ -3097,15 +2739,12 @@ export const fitnessAgent = {
       blocks: [],
     };
   },
-  /** CREATE_NUTRITION_PLAN's multi-turn async lifecycle. Called by
-   * routePendingDraftTurn (which decides WHICH pending draft owns a turn —
-   * remediation M4) with the chosen action:
-   *   a recognized revision (mealsPerDay +/-1 or extracted constraints), in
-   *     GENERATING or PREVIEW -> merge constraints (never replace), re-resolve
-   *     the authoritative target, re-queue a FRESH full generation;
-   *   GENERATING + a poll-shaped message -> poll the real Plan row:
-   *     COMPLETED -> exclusion re-check, PREVIEW; FAILED -> cancel + report;
-   *   anything else -> null so the turn falls through normally. */
+  /**
+   * Vòng đời bất đồng bộ nhiều lượt của CREATE_NUTRITION_PLAN. Được routePendingDraftTurn gọi (hàm quyết định bản nháp chờ nào sở hữu một lượt: khắc phục M4) với action đã chọn:
+   *   một yêu cầu sửa nhận diện được (mealsPerDay +/-1 hoặc ràng buộc đã trích), ở GENERATING hoặc PREVIEW -> gộp ràng buộc (không bao giờ thay), resolve lại mục tiêu có thẩm quyền, xếp hàng lại một lần sinh ĐẦY ĐỦ MỚI;
+   *   GENERATING + tin nhắn dạng-poll -> poll dòng Plan thật: COMPLETED -> kiểm lại loại trừ, PREVIEW; FAILED -> huỷ + báo;
+   *   mọi thứ khác -> null để lượt rơi xuống bình thường.
+   */
   async tryPollOrReviseNutritionPlanDraft(question: string, identity: AgentIdentity, sessionId: string, given?: { id: string; risk: string; expiresAt: Date; payload: unknown }): Promise<{ answer: string; blocks: AgentBlock[] } | null> {
     const trimmed = question.trim();
     if (!trimmed) return null;
@@ -3118,9 +2757,7 @@ export const fitnessAgent = {
     if (payload.phase === "FAILED") return null;
     const s = normalizeAgentText(trimmed);
 
-    // Replay guard (any relative or absolute revision handled below, not one phrase): if this client request id was already
-    // applied to this draft, answer from the stored result and apply NOTHING again: no delta re-application, no charge, no
-    // job, no action mutation. The same id with a different instruction is refused. A new instruction has a new id.
+    // Guard phát lại (mọi chỉnh sửa tương đối hoặc tuyệt đối xử lý bên dưới, không chỉ một cụm): nếu client request id này đã được áp lên bản nháp, trả lời từ kết quả đã lưu và KHÔNG áp lại gì: không áp lại delta, không tính phí, không job, không đổi action. Cùng id với chỉ dẫn khác bị từ chối. Chỉ dẫn mới có id mới.
     const replayId = currentClientRequestId();
     if (replayId && payload.revisionRequestId === replayId) {
       if (payload.revisionFingerprint !== fingerprintOf(s)) {
@@ -3145,8 +2782,7 @@ export const fitnessAgent = {
       requestedVietnameseRegion != null;
 
     if (!isRevision) {
-      // Poll only when the message is poll-shaped — a GENERATING action must
-      // never swallow an unrelated turn (M4 failure A).
+      // Chỉ poll khi tin nhắn dạng-poll: action GENERATING không bao giờ được nuốt một lượt không liên quan (M4 lỗi A).
       const isPollCue = /\b(xong|chua|san sang|the nao|ket qua|dau roi|kiem tra|thuc don|ke hoach)\b/.test(s);
       if (payload.phase !== "GENERATING" || !isPollCue) return null;
       const plan = await conversationRepository.findNutritionPlanById(payload.planId);
@@ -3159,8 +2795,7 @@ export const fitnessAgent = {
         return { answer: "Thực đơn vẫn đang được tính toán — bạn đợi thêm khoảng 1 phút rồi nhắn lại nhé.", blocks: [] };
       }
       const content = plan.plan as any;
-      // Defense in depth: the processor already filters/validates, but a plan
-      // that violates a declared exclusion must never be previewed.
+      // Phòng thủ nhiều lớp: processor đã lọc/validate, nhưng plan vi phạm loại trừ đã khai báo không bao giờ được xem trước.
       const violations = findExclusionViolations(content, payload.constraints.exclusions.map((e) => e.key));
       if (violations.length > 0) {
         await prisma.fitnessAgentAction.update({ where: { id: action.id }, data: { payload: { ...payload, phase: "FAILED" } as any, status: "CANCELLED" } });
@@ -3177,8 +2812,7 @@ export const fitnessAgent = {
       };
     }
 
-    // Revision. A restriction we cannot ENFORCE is refused, never silently
-    // downgraded to a prompt hint (remediation M2).
+    // Sửa. Một hạn chế mà ta không thể ÉP bị từ chối, không bao giờ lặng lẽ hạ thành gợi ý prompt (khắc phục M2).
     const keepPreview = payload.phase === "PREVIEW" && payload.content
       ? [buildNutritionPlanPreviewBlock(action.id, action.risk, action.expiresAt, payload.content, payload)] : [];
     if (newConstraints.unsupported.length > 0) {
@@ -3199,14 +2833,13 @@ export const fitnessAgent = {
     if (!built.ok) return { answer: "Mục tiêu dinh dưỡng của bạn nằm ngoài giới hạn mà bộ tạo thực đơn hỗ trợ nên mình chưa tính lại tự động.", blocks: keepPreview };
     let queued;
     try {
-      // A revision is keyed by (action, last persisted turn, params) and deliberately NOT by the mutable base plan id:
-      // a retry after a partial attempt (job queued, action row already advanced) must reuse the same operation.
+      // Một lần sửa được khoá theo (action, lượt đã lưu gần nhất, tham số) và cố ý KHÔNG theo id plan gốc có thể đổi: thử lại sau một lần thử một phần (job đã xếp hàng, dòng action đã tiến) phải dùng lại cùng operation.
       const idempotencyKey = await nutritionGenerationKey("revise", identity.userId, sessionId, built.params, action.id);
       queued = await conversationService.queueNutritionPlanGeneration({ userId: identity.userId, ...built.params, idempotencyKey });
     } catch (err) {
       const refusal = generationAdmissionRefusal(err);
       if (!refusal) throw err;
-      // Nothing was queued and the action row is untouched, so the existing preview stays valid and retryable.
+      // Chưa xếp hàng gì và dòng action không đổi, nên bản xem trước hiện có vẫn hợp lệ và thử lại được.
       return { answer: refusal, blocks: keepPreview };
     }
     const expiresAt = new Date(Date.now() + 20 * 60000);
@@ -3226,16 +2859,12 @@ export const fitnessAgent = {
       blocks: [],
     };
   },
-  /** M4 — which pending DRAFT (roadmap bundle / workout / nutrition) owns this
-   * turn. Pending FitnessAgentActions are not slot workflows (the signed-off
-   * AgentWorkflowSession invariant is untouched); this is selection among
-   * already-created drafts:
-   *   1. explicit domain cues in the message pick that domain's newest draft;
-   *      cues for >1 domain that both have a draft -> ask, never guess;
-   *   2. no cue: only the most recently touched draft is eligible, and only
-   *      if no OTHER task (PT/program search, another action) happened since
-   *      — so a stale draft can't swallow a later unrelated turn;
-   *   3. a bare "đổi lại"-style message with >1 domain drafts -> ask. */
+  /**
+   * M4: bản NHÁP chờ nào (roadmap bundle / workout / nutrition) sở hữu lượt này. FitnessAgentAction đang chờ không phải slot workflow (bất biến AgentWorkflowSession đã duyệt không đổi); đây là chọn trong các bản nháp đã tạo:
+   *   1. dấu hiệu miền tường minh trong tin nhắn chọn bản nháp mới nhất của miền đó; dấu hiệu cho >1 miền mà cả hai đều có bản nháp -> hỏi, không bao giờ đoán;
+   *   2. không có dấu hiệu: chỉ bản nháp chạm gần nhất đủ điều kiện, và chỉ khi không có tác vụ KHÁC (tìm PT/program, action khác) xảy ra từ đó, để bản nháp cũ không nuốt một lượt không liên quan về sau;
+   *   3. tin nhắn trần kiểu "đổi lại" với >1 bản nháp miền -> hỏi.
+   */
   async routePendingDraftTurn(question: string, identity: AgentIdentity, sessionId: string): Promise<{ answer: string; blocks: AgentBlock[] } | null> {
     const drafts = await prisma.fitnessAgentAction.findMany({
       where: { userId: identity.userId, sessionId, kind: { in: [...DRAFT_KINDS] }, status: "PENDING", expiresAt: { gt: new Date() } },
@@ -3274,7 +2903,7 @@ export const fitnessAgent = {
       const target = drafts.find((a) => domainOf(a) === cueDomains[0]);
       return target ? dispatch(target) : null;
     }
-    // No explicit domain cue.
+    // Không có dấu hiệu miền tường minh.
     const current = drafts[0];
     const [latestRecommendation, latestOtherAction] = await Promise.all([
       prisma.fitnessRecommendation.findFirst({ where: { userId: identity.userId, sessionId }, orderBy: { createdAt: "desc" }, select: { createdAt: true } }),
@@ -3285,9 +2914,9 @@ export const fitnessAgent = {
     if (pendingDomains.length > 1 && AMBIGUOUS_REVISION_RE.test(normalizeAgentText(question))) return askWhich(pendingDomains);
     return dispatch(current);
   },
-  /** Explains ONE candidate of the latest PT/program recommendation shown in this session from its stored, already-validated
-   * why-strings and compatibility score. Returns null (normal routing) when the message is not a "why" question about a
-   * PT/program, or no recommendation with that candidate exists. */
+  /**
+   * Giải thích MỘT ứng viên của đề xuất PT/program mới nhất đã hiện trong session này, từ các chuỗi why và điểm tương thích đã lưu, đã validate. Trả null (định tuyến thường) khi tin nhắn không phải câu hỏi "vì sao" về PT/program, hoặc không có đề xuất nào có ứng viên đó.
+   */
   async tryExplainRecommendation(question: string, identity: AgentIdentity, sessionId: string): Promise<{ answer: string; blocks: AgentBlock[] } | null> {
     const s = normalizeAgentText(question);
     if (!/\b(vi sao|tai sao|giai thich|why)\b/.test(s) || !/\b(pt|huan luyen vien|chuong trinh)\b/.test(s)) return null;
@@ -3307,9 +2936,8 @@ export const fitnessAgent = {
     return { answer, blocks: [] };
   },
   /**
-   * PT Copilot step 2 — DRAFTS proposals for ONE client of the PT's own roster and asks the PT to approve (plan §5.3). Nothing is sent to the
-   * client and no client data changes, neither now nor on approval: approval only records that the PT accepted the draft (audited by
-   * fitness-service, which re-verifies the relationship). Deterministic templates over the roster evidence; no model.
+   * PT Copilot bước 2: SOẠN đề xuất cho MỘT client trong danh sách của chính PT và nhờ PT duyệt (kế hoạch §5.3). Không gửi gì cho client và không dữ liệu client nào đổi, cả bây giờ lẫn khi duyệt: duyệt chỉ ghi lại việc PT chấp nhận bản nháp (được fitness-service kiểm toán, và nó kiểm lại quan hệ).
+   * Template xác định trên bằng chứng của danh sách; không dùng model.
    */
   async proposePtClientActions(question: string, identity: AgentIdentity, sessionId: string): Promise<{ answer: string; blocks: AgentBlock[] } | null> {
     const windowDays = parseRosterWindow(question);
@@ -3350,7 +2978,7 @@ export const fitnessAgent = {
       }],
     };
   },
-  /** PT Copilot roster overview (read-only; no model). Returns null only when the question is not for this handler. */
+  /** Tổng quan danh sách của PT Copilot (chỉ đọc; không model). Chỉ trả null khi câu hỏi không dành cho handler này. */
   async tryPtRosterOverview(question: string, identity: AgentIdentity): Promise<{ answer: string; blocks: AgentBlock[] } | null> {
     let view;
     try {
@@ -3376,25 +3004,14 @@ export const fitnessAgent = {
       });
       if ((open?.payload as { pendingBodyPartDecision?: unknown } | null)?.pendingBodyPartDecision) return null;
     }
-    // X4-T10 fix (docs/conversational-intelligence-x4-t10-final-fix.md), Codex's final sign-off "New Blocking
-    // Finding: X4-T10": the prior version fetched `take: 10` rows ordered by `updatedAt desc` and relied on
-    // `deriveConfirmationState`'s "any live PENDING/EXECUTING wins" scan over that fetched array — but a still-
-    // live action ranked 11th (behind 10 newer terminal rows in the same session) was excluded from the fetched
-    // set entirely, so the scan never saw it. This was not a precedence bug (the scan logic itself is correct);
-    // it was a VISIBILITY bug — no `take: N` window, however large, can be proven safe, since an adversarial (or
-    // just long-lived) session can always accumulate more than N terminal rows.
+    // Sửa X4-T10 (docs/conversational-intelligence-x4-t10-final-fix.md), "Phát hiện chặn mới: X4-T10" ở bản duyệt cuối của Codex: bản trước lấy `take: 10` dòng theo `updatedAt desc` và dựa vào lần quét "mọi PENDING/EXECUTING còn sống thắng" của `deriveConfirmationState` trên mảng đã lấy, nhưng một action còn sống xếp thứ 11
+    // (sau 10 dòng kết thúc mới hơn trong cùng session) bị loại hoàn toàn khỏi tập đã lấy, nên lần quét không bao giờ thấy nó. Đây không phải lỗi ưu tiên (logic quét đúng); đó là lỗi TẦM NHÌN: không cửa sổ `take: N` nào chứng minh được an toàn, vì một session đối nghịch (hoặc sống lâu) luôn có thể tích luỹ nhiều hơn N dòng kết thúc.
     //
-    // Fixed with two targeted, semantically-scoped queries instead of one windowed one:
-    //  1. Any row that is currently LIVE (EXECUTING, or PENDING with expiresAt still in the future) — the WHERE
-    //     clause itself bounds this to the small live subset, so no window is needed or possible to exceed.
-    //  2. Only when (1) finds nothing, the single most-recently-updated row overall (`findFirst`, inherently
-    //     take:1) — correct for "the latest terminal event" regardless of how many other terminal rows exist,
-    //     since by definition none of them are live if we reached this branch.
-    // This also preserves the event-ordering fix (docs/conversational-intelligence-final-x4-runtime-closure.md):
-    // both queries order by `updatedAt`, never `createdAt`. A PENDING row's `updatedAt` is set at creation and
-    // never advances merely because its TTL elapses (expiry is computed from `expiresAt` at read time, never
-    // persisted) — query 1's `expiresAt: { gt: now }` filter is what correctly excludes a stale-but-still-
-    // literally-"PENDING" row from the live set, not an `updatedAt` comparison.
+    // Sửa bằng hai truy vấn có phạm vi ngữ nghĩa thay vì một truy vấn có cửa sổ:
+    //  1. Mọi dòng đang SỐNG (EXECUTING, hoặc PENDING với expiresAt còn trong tương lai): chính WHERE giới hạn nó vào tập sống nhỏ, nên không cần và không thể vượt cửa sổ.
+    //  2. Chỉ khi (1) không thấy gì: đúng một dòng cập nhật gần nhất toàn bộ (`findFirst`, vốn take:1): đúng cho "sự kiện kết thúc mới nhất" bất kể có bao nhiêu dòng kết thúc khác, vì theo định nghĩa không dòng nào còn sống nếu ta tới nhánh này.
+    // Cũng giữ nguyên sửa thứ tự sự kiện (docs/conversational-intelligence-final-x4-runtime-closure.md): cả hai truy vấn sắp theo `updatedAt`, không bao giờ `createdAt`. `updatedAt` của một dòng PENDING được đặt lúc tạo và không tiến chỉ vì TTL hết (hết hạn tính từ `expiresAt` lúc đọc, không bao giờ lưu): bộ lọc
+    // `expiresAt: { gt: now }` của truy vấn 1 mới là thứ loại đúng một dòng cũ-nhưng-vẫn-"PENDING" theo chữ khỏi tập sống, không phải so sánh `updatedAt`.
     const now = new Date();
     const liveAction = await prisma.fitnessAgentAction.findFirst({
       where: { userId: identity.userId, sessionId, OR: [{ status: "EXECUTING" }, { status: "PENDING", expiresAt: { gt: now } }] },
@@ -3406,15 +3023,8 @@ export const fitnessAgent = {
     });
     const actions = liveAction ? [liveAction] : terminalAction ? [terminalAction] : [];
     const actionState = deriveConfirmationState(actions, now);
-    // X4 follow-up (docs/conversational-intelligence-x4-followup-fix.md): FitnessAgentAction and
-    // AgentWorkflowSession (e.g. a completed UPDATE_GOAL profile confirmation) are two independent,
-    // separately-scoped state sources — merge them by recency so a real, already-saved profile
-    // change is never falsely denied just because no action row happens to represent it.
-    // X4 event-ordering fix, Defect B (docs/conversational-intelligence-x4-event-ordering-fix.md):
-    // `actions[0]` (now newest by updatedAt) is the SAME row whose status determines `actionState` in
-    // every non-PENDING/EXECUTING branch of deriveConfirmationState — its `updatedAt` (real last
-    // transition time: confirm/cancel/execute) is what must be compared against the profile workflow's
-    // own `updatedAt`.
+    // Bổ sung X4 (docs/conversational-intelligence-x4-followup-fix.md): FitnessAgentAction và AgentWorkflowSession (ví dụ xác nhận profile UPDATE_GOAL đã hoàn tất) là hai nguồn trạng thái độc lập, phạm vi riêng: gộp theo độ mới để một thay đổi profile đã lưu thật không bao giờ bị phủ nhận sai chỉ vì không có dòng action nào đại diện nó.
+    // Sửa thứ tự sự kiện X4, Defect B (docs/conversational-intelligence-x4-event-ordering-fix.md): `actions[0]` (nay mới nhất theo updatedAt) là CHÍNH dòng mà status quyết định `actionState` ở mọi nhánh không-PENDING/EXECUTING của deriveConfirmationState: `updatedAt` của nó (thời điểm chuyển trạng thái thật: confirm/cancel/execute) là cái phải so với `updatedAt` của workflow profile.
     const profileWorkflow = await workflowStateRepository.findLatestProfileConfirmation(identity.userId, sessionId);
     const state = mergeConfirmationState(actionState, actions[0]?.updatedAt ?? null, profileWorkflow);
     logger.info({ correlationId, userId: identity.userId, sessionId, intent, state, actionState, hasProfileWorkflow: !!profileWorkflow }, "ci_confirmation_boundary");
@@ -3422,15 +3032,10 @@ export const fitnessAgent = {
   },
   /** L1 — "Bỏ qua" on a workout/nutrition preview really cancels the draft
    * (so the UI label is truthful and the draft stops receiving later turns). */
-  /** Merges nutrition constraints found in ANY turn of an active, still-
-   * collecting CREATE_NUTRITION_PLAN workflow into its stored
-   * NutritionConstraintSet (typed merge: dedupe by canonical key, never
-   * replace). Does not answer the pending slot — the generic orchestrator does
-   * that right after. Returns a result ONLY when the message adds a hard
-   * exclusion that cannot be enforced: that is refused immediately and the
-   * workflow is cancelled (consistent with the initiating-message policy —
-   * nothing is queued and nothing is silently dropped), so the user restates
-   * the request without the unsupported clause. */
+  /**
+   * Gộp ràng buộc dinh dưỡng tìm thấy ở BẤT KỲ lượt nào của workflow CREATE_NUTRITION_PLAN đang hoạt động và còn thu thập vào NutritionConstraintSet đã lưu của nó (gộp có kiểu: loại trùng theo khoá chuẩn, không bao giờ thay). Không trả lời slot đang chờ: orchestrator chung làm ngay sau.
+   * Chỉ trả kết quả KHI tin nhắn thêm một loại trừ cứng không ép được: nó bị từ chối ngay và workflow bị huỷ (nhất quán với chính sách của tin nhắn khởi tạo: không xếp hàng gì và không bỏ lặng lẽ gì), để người dùng nêu lại yêu cầu mà không có mệnh đề không hỗ trợ.
+   */
   async accumulateNutritionWorkflowConstraints(question: string, identity: AgentIdentity, sessionId: string, intentKind: string | null): Promise<{ answer: string; blocks: AgentBlock[] } | null> {
     if (intentKind !== null && intentKind !== "CREATE_NUTRITION_PLAN") return null;
     const active = await workflowStateRepository.findActive(identity.userId, sessionId);
@@ -3451,16 +3056,13 @@ export const fitnessAgent = {
     if (!action) throw fail("Action not found", 404);
     await ownSession(identity, action.sessionId);
     if (action.kind !== "CREATE_WORKOUT_PLAN" && action.kind !== "CREATE_NUTRITION_PLAN" && action.kind !== "PT_CLIENT_ACTION_PROPOSAL") throw fail("Action cannot be dismissed", 400);
-    // ONE atomic conditional UPDATE competes with confirm's PENDING -> EXECUTING
-    // claim. The response is derived from the state that actually won, never
-    // from what was requested: dismiss must not say "nothing was saved" when
-    // confirmation already owns (or finished) the write.
+    // MỘT UPDATE có điều kiện nguyên tử cạnh tranh với claim PENDING -> EXECUTING của confirm. Response suy ra từ trạng thái thật sự thắng, không bao giờ từ cái được yêu cầu: dismiss không được nói "chưa lưu gì" khi xác nhận đã sở hữu (hoặc đã xong) lần ghi.
     const won = (await prisma.fitnessAgentAction.updateMany({
       where: { id: action.id, userId: identity.userId, status: "PENDING" },
       data: { status: "CANCELLED" },
     })).count === 1;
     if (won && action.kind === "PT_CLIENT_ACTION_PROPOSAL") {
-      // best effort audit of the dismissal; a failure never blocks the PT from dismissing
+      // ghi audit việc bỏ qua theo kiểu best effort; lỗi không bao giờ chặn PT bỏ qua
       const p = action.payload as any;
       await fitnessAgentDeps.tools.recordPtProposalDecision(identity, String(p?.clientUserId), {
         decision: "DISMISSED", proposalId: action.id, proposalTypes: [...new Set(((p?.proposals ?? []) as Array<{ type: string }>).map((x) => x.type))],
@@ -3474,15 +3076,9 @@ export const fitnessAgent = {
     if (latest?.status === "EXECUTING") return { type: "ACTION_RESULT", message: "Bản này đang được lưu nên không thể bỏ qua lúc này." };
     return { type: "ACTION_RESULT", message: "Đã bỏ qua bản nháp này — chưa lưu gì vào hệ thống." }; // already CANCELLED: idempotent
   },
-  // Roadmap management via chat, for an EXISTING roadmap. Read-only status
-  // check answers directly (no confirm needed, same as the workout-schedule
-  // lookup elsewhere); advance/rebuild/archive all go through the same
-  // propose -> ACTION_CONFIRMATION -> execute() flow as every other real
-  // write in this file.
+  // Quản lý roadmap qua chat, cho roadmap ĐÃ CÓ. Kiểm trạng thái chỉ-đọc trả lời thẳng (không cần xác nhận, như tra cứu lịch tập ở nơi khác); advance/rebuild/archive đều đi qua cùng luồng propose -> ACTION_CONFIRMATION -> execute() như mọi lần ghi thật khác trong file này.
   async answerRoadmapStatus(identity: AgentIdentity): Promise<{ answer: string; blocks: AgentBlock[] }> {
-    // Response shape confirmed live: { roadmap, phases, activePhase,
-    // activeCycle, ... } — phases/activePhase/activeCycle are siblings of
-    // roadmap, not nested inside it.
+    // Dạng response đã xác nhận trực tiếp: { roadmap, phases, activePhase, activeCycle, ... }: phases/activePhase/activeCycle là anh em của roadmap, không lồng trong nó.
     let data: any;
     try {
       data = await fitnessAgentDeps.tools.getCurrentRoadmap(identity);
@@ -3521,11 +3117,7 @@ export const fitnessAgent = {
       data: {
         userId: identity.userId, sessionId, recommendationId: null,
         kind: "ROADMAP_ADVANCE", risk: agentActionRisk("ROADMAP_ADVANCE"),
-        // activePhaseId captured now so execute() can verify a transition
-        // actually happened — confirmed live: fitness-roadmap.service.ts's
-        // advanceRoadmap silently no-ops (200 OK, nothing changed) when the
-        // current phase still has an ACTIVE cycle, with no field in its
-        // response distinguishing that from a real transition.
+        // activePhaseId được lấy ngay bây giờ để execute() kiểm được một chuyển phase thật sự đã xảy ra: đã xác nhận trực tiếp: advanceRoadmap của fitness-roadmap.service.ts lặng lẽ no-op (200 OK, không đổi gì) khi phase hiện tại vẫn còn cycle ACTIVE, và không trường nào trong response phân biệt điều đó với một chuyển phase thật.
         payload: { roadmapId: roadmap.id, activePhaseIdBefore: activePhase?.id ?? null },
         expiresAt: new Date(Date.now() + 15 * 60000),
       },
@@ -3606,10 +3198,7 @@ export const fitnessAgent = {
       }],
     };
   },
-  // Training-cycle management via chat, for the currently ACTIVE cycle.
-  // EVALUATE (a separate, pre-existing intent) already handles read-only
-  // "how is my cycle going" status/progress questions — these two only
-  // fire on an explicit close/cancel verb (see fitness-agent-intent.ts).
+  // Quản lý training cycle qua chat, cho cycle đang ACTIVE. EVALUATE (intent có sẵn, riêng) đã xử lý các câu hỏi trạng thái/tiến độ chỉ-đọc "cycle của tôi đang thế nào": hai hàm này chỉ kích hoạt với động từ đóng/huỷ tường minh (xem fitness-agent-intent.ts).
   async proposeCycleComplete(identity: AgentIdentity, sessionId: string): Promise<{ answer: string; blocks: AgentBlock[] }> {
     let active: any;
     try {
@@ -3666,10 +3255,8 @@ export const fitnessAgent = {
     };
   },
   /**
-   * "Gửi plan hiện tại cho PT xem" — PREVIEW ONLY. Resolves which program (id + monotonic version) and which PT (an ACTIVE contract,
-   * verified with user-service) would receive it, and creates a PENDING confirmation action. Nothing is sent until the user confirms;
-   * a PT is never chosen on the user's behalf when there are several; the PT's decision is theirs (this agent cannot approve, and
-   * cannot create or change a contract). Fails closed when the contract list cannot be read.
+   * "Gửi plan hiện tại cho PT xem": CHỈ XEM TRƯỚC. Resolve chương trình nào (id + version đơn điệu) và PT nào (hợp đồng ACTIVE, đã xác minh với user-service) sẽ nhận nó, và tạo một action xác nhận PENDING. Không gửi gì cho đến khi người dùng xác nhận; PT không bao giờ được chọn hộ người dùng khi có nhiều PT;
+   * quyết định của PT là của họ (agent này không duyệt được, và không tạo hay đổi được hợp đồng). Fail closed khi không đọc được danh sách hợp đồng.
    */
   async proposePlanReviewSubmit(identity: AgentIdentity, sessionId: string): Promise<{ answer: string; blocks: AgentBlock[] }> {
     let program: Awaited<ReturnType<typeof fitnessAgentDeps.tools.getCurrentProgramForReview>>;
@@ -3697,7 +3284,7 @@ export const fitnessAgent = {
     const programName = program.name ?? "Kế hoạch tập hiện tại";
     const payload = { programId: program.id, programVersion: program.version ?? null, programName, ptUserId: pt.ptUserId, ptName: pt.name };
 
-    // Re-asking for the same plan/PT while a card is still pending reuses it (no pile of identical confirmations).
+    // Hỏi lại cùng plan/PT khi thẻ vẫn đang chờ thì dùng lại nó (không chất đống các xác nhận giống hệt).
     const pending = await prisma.fitnessAgentAction.findFirst({
       where: { userId: identity.userId, sessionId, kind: "SEND_PLAN_TO_PT_REVIEW", status: "PENDING", expiresAt: { gt: new Date() } },
       orderBy: { createdAt: "desc" },
@@ -3723,12 +3310,8 @@ export const fitnessAgent = {
       }],
     };
   },
-  // Today's scheduled workout session — start/skip/cancel via chat.
-  // Deliberately scoped to session-level ops only (see the shared
-  // AgentActionKindSchema comment): per-exercise/per-set completion during
-  // an active session needs real-time state, not a one-shot chat confirm.
-  // One shared propose method since START/SKIP/CANCEL only differ in verb
-  // and which tool call executes on confirm.
+  // Buổi tập của hôm nay theo lịch: start/skip/cancel qua chat. Cố ý giới hạn ở thao tác mức buổi (xem comment của AgentActionKindSchema dùng chung): hoàn thành từng bài/từng set trong buổi đang chạy cần trạng thái thời gian thực, không phải xác nhận chat một lần.
+  // Một hàm propose dùng chung vì START/SKIP/CANCEL chỉ khác động từ và lời gọi tool nào chạy khi xác nhận.
   async proposeWorkoutSession(identity: AgentIdentity, sessionId: string, kind: "WORKOUT_START" | "WORKOUT_SKIP" | "WORKOUT_CANCEL"): Promise<{ answer: string; blocks: AgentBlock[] }> {
     const LABEL: Record<typeof kind, { title: string; verb: string; note: string }> = {
       WORKOUT_START: { title: "Bắt đầu buổi tập hôm nay", verb: "bắt đầu", note: "Buổi tập sẽ chuyển sang trạng thái đang tập." },

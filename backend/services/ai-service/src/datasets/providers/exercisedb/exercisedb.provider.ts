@@ -1,25 +1,25 @@
 /**
- * ExerciseDB provider (SUPPLEMENTARY — OPTIONAL).
+ * Provider ExerciseDB (BỔ SUNG - TUỲ CHỌN).
  *
- * ⚠️  LICENSE NOTICE — READ BEFORE ENABLING ⚠️
+ * ⚠️  LƯU Ý GIẤY PHÉP - ĐỌC TRƯỚC KHI BẬT ⚠️
  *
- * ExerciseDB is hosted on RapidAPI:
+ * ExerciseDB được host trên RapidAPI:
  *   https://rapidapi.com/justin-WFnsXH_t6/api/exercisedb
  *
- * Usage is governed by:
- *   1. RapidAPI Terms of Service (https://rapidapi.com/terms/)
- *   2. ExerciseDB's own terms as specified on the RapidAPI listing.
+ * Việc sử dụng chịu sự điều chỉnh của:
+ *   1. Điều khoản dịch vụ RapidAPI (https://rapidapi.com/terms/)
+ *   2. Điều khoản riêng của ExerciseDB như nêu trên trang RapidAPI.
  *
- * Key points:
- *   - Free tier has rate limits (typically 50 req/day on the free plan).
- *   - Commercial or high-volume use requires a paid subscription.
- *   - GIF assets are hosted by ExerciseDB — check their terms before
- *     caching or republishing them.
- *   - Attribution may be required depending on your use case.
+ * Điểm chính:
+ *   - Gói miễn phí có giới hạn tốc độ (thường 50 request/ngày).
+ *   - Dùng thương mại hoặc khối lượng lớn cần gói trả phí.
+ *   - File GIF do ExerciseDB host - xem điều khoản của họ trước khi
+ *     cache hoặc đăng lại.
+ *   - Có thể phải ghi nguồn tuỳ trường hợp sử dụng.
  *
- * This provider is DISABLED by default.
- * To enable: set EXERCISEDB_ENABLED=true and EXERCISEDB_API_KEY in .env.
- * See DATASETS.md for the full decision checklist.
+ * Provider này MẶC ĐỊNH TẮT.
+ * Để bật: đặt EXERCISEDB_ENABLED=true và EXERCISEDB_API_KEY trong .env.
+ * Xem DATASETS.md để có checklist quyết định đầy đủ.
  */
 
 import { httpGet } from "../../utils/httpClient";

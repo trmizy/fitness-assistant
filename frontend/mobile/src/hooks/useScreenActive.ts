@@ -3,9 +3,9 @@ import { AppState } from "react-native";
 import { useIsFocused } from "expo-router";
 
 /**
- * True only while this screen is the one in front (focused) AND the app is in the foreground.
- * Used to gate polling: a refetch interval keeps running on a screen that is merely buried in the
- * stack or while the app sits in the background, so it must be turned off explicitly.
+ * True chỉ khi màn này đang ở phía trước (focused) VÀ app đang ở foreground.
+ * Dùng để chặn polling: refetch interval vẫn chạy trên màn chỉ bị chôn trong stack hoặc khi app ở nền,
+ * nên phải tắt nó một cách tường minh.
  */
 export function useScreenActive(): boolean {
   const focused = useIsFocused();

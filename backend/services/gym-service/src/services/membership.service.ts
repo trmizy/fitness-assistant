@@ -22,7 +22,7 @@ function err(message: string, status: number) {
   return Object.assign(new Error(message), { status });
 }
 
-/** Owner membership list: rows per page when the caller does not say (old callers send no params) and the most it may ask for. */
+/** Danh sách membership của chủ gym: số dòng mỗi trang khi caller không nói (caller cũ không gửi tham số) và mức tối đa được phép xin. */
 export const MEMBERSHIP_LIST_DEFAULT_LIMIT = 200;
 export const MEMBERSHIP_LIST_MAX_LIMIT = 500;
 
@@ -32,7 +32,7 @@ function invalidQuery(message: string) {
   return Object.assign(new Error(message), { status: 400, code: 'INVALID_QUERY' });
 }
 
-/** Member search (?q=): query length, ids per auth-service call, most distinct clients one branch may search, and calls per user per minute. */
+/** Tìm hội viên (?q=): độ dài từ khóa, số id mỗi lần gọi auth-service, số client khác nhau tối đa một chi nhánh được tìm, và số lần gọi mỗi user mỗi phút. */
 export const MEMBER_SEARCH_MIN_LENGTH = 2;
 export const MEMBER_SEARCH_MAX_LENGTH = 64;
 const MEMBER_SEARCH_CHUNK = 500;
@@ -43,7 +43,7 @@ const memberSearchHits = new Map<string, number[]>();
 export function __resetMemberSearchLimiter() {
   memberSearchHits.clear();
 }
-/** Per-process window (same approach as the front-desk search limiter): it slows name enumeration, it is not a global quota. */
+/** Cửa sổ theo từng process (cùng cách với bộ giới hạn tìm kiếm của quầy lễ tân): làm chậm việc dò tên hàng loạt, không phải hạn mức toàn cục. */
 export function consumeMemberSearchQuota(userId: string, now = Date.now()) {
   const recent = (memberSearchHits.get(userId) ?? []).filter((t) => now - t < 60_000);
   if (recent.length >= MEMBER_SEARCH_PER_MINUTE) {
@@ -56,7 +56,7 @@ export function consumeMemberSearchQuota(userId: string, now = Date.now()) {
 
 function parseMemberSearchQuery(raw: unknown): string | undefined {
   if (raw === undefined) return undefined;
-  // An empty or blank ?q= is a 400: it must never fall through to the unfiltered list.
+  // ?q= rỗng hoặc toàn khoảng trắng là 400: không bao giờ được rơi về danh sách không lọc.
   if (typeof raw !== 'string') throw invalidQuery('q không hợp lệ');
   const q = raw.trim();
   const visible = q.normalize('NFD').replace(/\p{M}+/gu, '').replace(/\s+/g, ' ').trim();
@@ -77,7 +77,7 @@ function decodeMembershipCursor(raw: string): { createdAt: Date; id: string } {
   return { createdAt, id };
 }
 
-/** Validates ?limit&cursor&status&expiringBefore of GET /owner/gyms/:gymId/memberships. Anything malformed is a 400, never ignored. */
+/** Kiểm ?limit&cursor&status&expiringBefore của GET /owner/gyms/:gymId/memberships. Sai định dạng thì 400, không bao giờ bị bỏ qua. */
 export function parseMembershipListQuery(query: Record<string, unknown>) {
   const one = (v: unknown, name: string): string | undefined => {
     if (v === undefined || v === '') return undefined;
@@ -86,7 +86,8 @@ export function parseMembershipListQuery(query: Record<string, unknown>) {
   };
   const rawLimit = one(query.limit, 'limit');
   const rawCursor = one(query.cursor, 'cursor');
-  // No limit AND no cursor = the old unpaged call (everything, e.g. the finance page totals); paging rules apply only once the caller opts in.
+  // KHÔNG có limit VÀ không có cursor = lời gọi cũ không phân trang (lấy tất cả, vd tổng của trang tài chính); quy tắc
+  // phân trang chỉ áp khi caller chủ động chọn.
   let limit: number | null = rawLimit === undefined && rawCursor === undefined ? null : MEMBERSHIP_LIST_DEFAULT_LIMIT;
   if (rawLimit !== undefined) {
     if (!/^\d+$/.test(rawLimit) || Number(rawLimit) < 1) throw invalidQuery('limit phải là số nguyên dương');
@@ -112,9 +113,10 @@ export function parseMembershipListQuery(query: Record<string, unknown>) {
 }
 
 /**
- * N13E-02 (14/11/2026): the gateways a membership checkout can use - the two live ones (payment-service/payment.service.ts: VNPAY, ZALOPAY; MOCK/MOMO/PAYOS were
- * retired 2026-11-11). Checked BEFORE any membership row is created, so a refused provider can never leave a PENDING_PAYMENT membership behind. No provider = the
- * server default (VNPAY).
+ * N13E-02 (14/11/2026): các cổng thanh toán checkout membership được dùng — hai cổng còn chạy
+ * (payment-service/payment.service.ts: VNPAY, ZALOPAY; MOCK/MOMO/PAYOS đã gỡ 2026-11-11). Kiểm TRƯỚC khi tạo dòng
+ * membership nào, nên cổng bị từ chối không bao giờ để lại membership PENDING_PAYMENT. Không truyền provider = mặc định
+ * của server (VNPAY).
  */
 export const SUPPORTED_CHECKOUT_PROVIDERS = ['VNPAY', 'ZALOPAY'] as const;
 export function assertSupportedProvider(provider: string | undefined): void {
@@ -124,14 +126,16 @@ export function assertSupportedProvider(provider: string | undefined): void {
   }
 }
 
-/** B47 (Ngài chốt): clients cannot cancel an ACTIVE membership for now. Read at CALL time so a test (or ops) can flip it. */
+/** B47 (chủ dự án chốt): hiện client không được hủy membership ACTIVE. Đọc ở thời điểm GỌI để test (hoặc vận hành) bật tắt được. */
 function clientCancelActiveEnabled(): boolean {
   return (process.env.GYM_CLIENT_CANCEL_ACTIVE_ENABLED ?? '').trim().toLowerCase() === 'true';
 }
 
-/** Machine-readable code of the 409 activate answers when the membership cannot be activated by the payment that
- * just landed (cancelled while the client was at the bank, or already owned by another payment). payment-service
- * matches on it to refund the client in full - keep in step with its reconciliation.service.ts (NOT_ACTIVATABLE). */
+/**
+ * Mã máy đọc được của câu trả lời 409 khi activate: membership không kích hoạt được bằng khoản thanh toán vừa tới (đã
+ * hủy lúc client đang ở ngân hàng, hoặc đã thuộc về một khoản thanh toán khác). payment-service khớp theo mã này để
+ * hoàn tiền đầy đủ cho client — giữ đồng bộ với reconciliation.service.ts của nó (NOT_ACTIVATABLE).
+ */
 export const NOT_ACTIVATABLE = 'NOT_ACTIVATABLE';
 function notActivatable(currentStatus: string) {
   return Object.assign(err(`Membership cannot be activated by this payment (status ${currentStatus})`, 409), {
@@ -140,24 +144,28 @@ function notActivatable(currentStatus: string) {
   });
 }
 
-/** PT's cut of a membership sale they referred — carved out of the GYM's own share, never
- * the platform's (money-flow plan §2.5/A3). */
+/**
+ * Phần của PT trong một giao dịch bán membership mà họ giới thiệu — tách ra từ phần của GYM, không bao giờ từ phần của
+ * nền tảng (money-flow plan §2.5/A3).
+ */
 const REFERRAL_RATE = (() => {
   const raw = Number(process.env.GYM_MEMBERSHIP_REFERRAL_RATE ?? '0.10');
   return Number.isFinite(raw) && raw >= 0 && raw <= 1 ? raw : 0.1;
 })();
 
-/** The only three reasons an admin may refund a membership (money-flow plan §2.4). A free-text
- * reason would let "the client asked nicely" quietly become a fourth, unapproved reason. */
+/**
+ * Chỉ ba lý do admin được hoàn tiền một membership (money-flow plan §2.4). Lý do tự do sẽ cho phép "khách xin khéo"
+ * lặng lẽ thành lý do thứ tư chưa được duyệt.
+ */
 export const ADMIN_REFUND_REASONS = ['GYM_VIOLATION_SUSPENDED', 'GYM_CLOSED', 'TRANSACTION_ERROR'] as const;
 export type AdminRefundReason = (typeof ADMIN_REFUND_REASONS)[number];
 
 /**
- * Start payment for a membership at the payer's chosen gateway.
+ * Bắt đầu thanh toán cho một membership qua cổng người mua chọn.
  *
- * Returns a redirect rather than a settled payment. The membership activates only once
- * payment-service receives the gateway's signed webhook and has put the price into escrow —
- * activating on this response would mean trusting the browser about whether money moved.
+ * Trả về một redirect chứ không phải khoản thanh toán đã chốt. Membership chỉ được kích hoạt khi payment-service nhận
+ * webhook đã ký của cổng và đã đưa giá vào escrow — kích hoạt dựa trên response này nghĩa là tin trình duyệt về việc
+ * tiền đã chuyển hay chưa.
  */
 async function attemptPayment(
   contract: { id: string; gymId: string; planId: string; priceAtPurchase: any; status: string; paymentTxnId: string | null; dataOrigin?: string | null },
@@ -171,7 +179,7 @@ async function attemptPayment(
     throw err('ALREADY_PAID', 409);
   }
 
-  // A fresh key per attempt: an abandoned checkout must not block the client trying again.
+  // Khóa mới cho mỗi lần thử: một checkout bị bỏ dở không được chặn client thử lại.
   const attemptId = randomUUID();
   const idempotencyKey = `gym-membership:${contract.id}:attempt:${attemptId}`;
 
@@ -203,8 +211,8 @@ async function attemptPayment(
 }
 
 /**
- * B25 - what the payer sees on the gateway page (MoMo/VNPay/ZaloPay order info): the plan and the branch, never an id.
- * payment-service folds it to ASCII and cuts it to 100 characters; the cut is repeated here so the text we send is final.
+ * B25 — thứ người trả thấy trên trang cổng (thông tin đơn MoMo/VNPay/ZaloPay): gói và chi nhánh, không bao giờ là id.
+ * payment-service đổi sang ASCII và cắt còn 100 ký tự; việc cắt được lặp lại ở đây để đoạn văn ta gửi là bản cuối.
  */
 export function membershipOrderInfo(planName: string | null | undefined, gymName: string | null | undefined): string {
   const parts = ['Gói hội viên', planName?.trim(), gymName?.trim()].filter((p): p is string => !!p);
@@ -212,16 +220,16 @@ export function membershipOrderInfo(planName: string | null | undefined, gymName
   return (rest.length > 0 ? `${head} ${rest.join(' - ')}` : head).slice(0, 100);
 }
 
-/** A paid (ACTIVE) stacked renewal whose period has not begun: show it as "Sắp bắt đầu", never as a usable membership yet. */
+/** Gia hạn xếp chồng đã trả (ACTIVE) mà kỳ chưa bắt đầu: hiện là "Sắp bắt đầu", chưa bao giờ là một membership dùng được. */
 function isUpcomingRow(row: { status: string; startDate: Date | null }): boolean {
   return row.status === 'ACTIVE' && row.startDate != null && row.startDate > new Date();
 }
 
 export const membershipService = {
   /**
-   * First purchase at a gym. `referralCode`, when present, credits a PT for bringing this
-   * client in — see §2.5's ordered checks: every one of them must pass before a
-   * GymMembershipReferral row is created, so a rejected code never leaves rack behind.
+   * Mua lần đầu tại một gym. `referralCode`, nếu có, ghi công cho một PT đã đưa client này tới — xem các bước kiểm có
+   * thứ tự của §2.5: tất cả phải qua trước khi tạo dòng GymMembershipReferral, nên mã bị từ chối không bao giờ để lại
+   * rác.
    */
   async purchase(
     gymId: string,
@@ -234,11 +242,10 @@ export const membershipService = {
     returnBaseUrl?: string,
   ) {
     assertSupportedProvider(provider); // before ANY write: a refused gateway must not leave a PENDING_PAYMENT membership
-    // Money-flow plan 2.5 — the first of three status chokepoints: a gym that is not
-    // APPROVED (still under review, rejected, or suspended for a violation) must not accept
-    // new money. Without this, "suspended" was purely cosmetic on the purchase flow.
-    // Vòng 4 / Phase C3: a gym can also be APPROVED but temporarily/permanently closed by its
-    // own owner — that axis is independent of `status` and must gate here too.
+    // Money-flow plan 2.5 — chốt chặn trạng thái thứ nhất trong ba chốt: gym không APPROVED (đang duyệt, bị từ chối,
+    // hoặc bị khóa vì vi phạm) không được nhận tiền mới. Thiếu chốt này thì "bị khóa" chỉ là hình thức trên luồng mua.
+    // Vòng 4 / Phase C3: gym cũng có thể APPROVED nhưng bị chính chủ đóng tạm/vĩnh viễn — trục đó độc lập với `status`
+    // và cũng phải chặn ở đây.
     const gym = await gymRepository.findById(gymId);
     if (!gym) {
       throw err('Phòng tập hiện không hoạt động, không thể mua gói', 409);
@@ -251,22 +258,22 @@ export const membershipService = {
     // APPROVED/OPEN (tạm khoá không đổi trạng thái từng chi nhánh).
     await partnerGuard.assertAcceptsNewMoney(gym.ownerId);
 
-    // Plans are brand-scoped (one owner, one brand — see GymMembershipPlan's schema doc
-    // comment): the client is checking out through THIS gym, but the plan itself only has to
-    // belong to the SAME brand, not this exact branch — that is what makes the membership
-    // usable at every branch once bought (checkin.service.ts's own eligibility check joins the
-    // same way). A gym with no brand at all (legacy standalone) can never match any plan.
+    // Gói thuộc cấp thương hiệu (một chủ sở hữu, một brand — xem doc của GymMembershipPlan trong schema): client
+    // checkout qua gym NÀY, nhưng gói chỉ cần thuộc CÙNG brand, không cần đúng chi nhánh này — nhờ vậy membership mua
+    // xong dùng được ở mọi chi nhánh (kiểm điều kiện của checkin.service.ts join cùng cách). Gym không có brand (gym
+    // đơn lẻ cũ) không bao giờ khớp gói nào.
     const plan = await planRepository.findById(planId);
     if (!plan || !gym.brandId || plan.brandId !== gym.brandId || plan.status !== 'ACTIVE') {
       throw err('Plan not found or inactive', 404);
     }
-    // Re-check server-side: the client may have had this plan open in a tab since before a
-    // marketing window closed. Never trust that what the browser is showing is still true.
+    // Kiểm lại ở server: client có thể đang mở gói này trong một tab từ trước khi khung khuyến mãi đóng. Không bao giờ
+    // tin thứ trình duyệt đang hiển thị còn đúng.
     if (!isPlanOnSale(plan)) throw err('Gói này hiện không còn trong thời gian mở bán', 409);
 
-    // Stacked renewal (owner rule 19/11/2026): an ACTIVE (or queued) membership no longer blocks a new purchase - the new
-    // one starts when the latest existing one ends (membership-stacking.ts, decided at payment time). Only an UNPAID order
-    // at this gym still blocks (one checkout at a time; the DB's partial unique index guards the race below).
+    // Gia hạn xếp chồng (quy tắc chủ dự án 19/11/2026): membership ACTIVE (hoặc đang xếp hàng) không còn chặn lần mua
+    // mới — cái mới bắt đầu khi cái hiện có muộn nhất kết thúc (membership-stacking.ts, quyết định lúc thanh toán). Chỉ
+    // đơn CHƯA THANH TOÁN tại gym này còn chặn (mỗi lần một checkout; unique index một phần của DB bảo vệ race bên
+    // dưới).
     const pending = await membershipRepository.findPendingByClientAndGym(clientId, gymId);
     if (pending) {
       const e = err('ALREADY_HAS_PENDING_MEMBERSHIP', 409);
@@ -277,9 +284,8 @@ export const membershipService = {
 
     const referral = referralCode ? await this.resolveReferral(referralCode, gymId, clientId) : null;
 
-    // A4: stamp evidence of the warning ONLY when there was something to warn about and the
-    // client actually clicked through it — never true by default, and never a purchase
-    // blocker either way (§2.6: "cảnh báo, không chặn").
+    // A4: ghi bằng chứng đã cảnh báo CHỈ khi thật sự có điều để cảnh báo và client đã bấm qua — không bao giờ mặc định
+    // true, và cả hai trường hợp đều không chặn mua (§2.6: "cảnh báo, không chặn").
     const others = await membershipRepository.findOtherActiveMemberships(clientId, gymId);
     const multiGymWarned = others.length > 0 && Boolean(acknowledgedMultiGymWarning);
 
@@ -295,8 +301,8 @@ export const membershipService = {
         multiGymWarned,
       });
     } catch {
-      // Unique-index race — the DB constraint (one PENDING_PAYMENT per client+gym) is the real guard against two
-      // concurrent purchase requests both slipping past the app-level pre-check above.
+      // Race ở unique index — ràng buộc DB (mỗi client+gym một PENDING_PAYMENT) mới là chốt thật chống hai request mua
+      // đồng thời cùng lọt qua bước kiểm trước ở tầng app.
       throw err('ALREADY_HAS_PENDING_MEMBERSHIP', 409);
     }
 
@@ -312,14 +318,14 @@ export const membershipService = {
     }
 
     const started = await attemptPayment(contract, clientId, provider, platform, returnBaseUrl);
-    // Projection shown to the buyer ("Gia hạn: bắt đầu <ngày>, hết hạn <ngày>"); the binding dates are set when payment lands.
+    // Dự kiến hiển thị cho người mua ("Gia hạn: bắt đầu <ngày>, hết hạn <ngày>"); ngày ràng buộc được đặt khi khoản
+    // thanh toán tới.
     return { ...started, renewal: { isRenewal: renewal.isRenewal, startsAt: renewal.startDate.toISOString(), endsAt: renewal.endDate.toISOString() } };
   },
 
   /**
-   * §2.5 — every check must pass, in order, before a referral code is accepted. A reject at
-   * any step means NO GymMembershipReferral row is created; the purchase still succeeds
-   * (referral is a bonus for the PT, never a blocker for the client).
+   * §2.5 — mọi bước kiểm phải qua, theo thứ tự, trước khi mã giới thiệu được nhận. Bị từ chối ở bước nào thì KHÔNG tạo
+   * dòng GymMembershipReferral; việc mua vẫn thành công (giới thiệu là phần thưởng cho PT, không bao giờ cản client).
    */
   async resolveReferral(code: string, gymId: string, clientId: string): Promise<{ ptUserId: string } | null> {
     const ptUserId = await profileClient.resolveReferralCode(code);
@@ -327,13 +333,12 @@ export const membershipService = {
 
     if (ptUserId === clientId) throw err('CANNOT_REFER_YOURSELF', 400);
 
-    // A2: the code only pays out inside an accepted PT↔gym partnership — the gym is the one
-    // paying, so the gym is the one who must have agreed to it.
+    // A2: mã chỉ được trả thưởng trong quan hệ PT↔gym đã được chấp nhận — gym là bên trả tiền nên gym phải là bên đã
+    // đồng ý.
     const collab = await collaborationService.activeRates(gymId, ptUserId);
     if (!collab) throw err('REFERRAL_NOT_APPLICABLE_AT_THIS_GYM', 400);
 
-    // A2: first membership only — otherwise a PT could hand the code to someone already
-    // renewing, referring nothing.
+    // A2: chỉ membership đầu tiên — nếu không PT có thể đưa mã cho người đang gia hạn, chẳng giới thiệu được ai.
     const hadOne = await membershipRepository.hasEverHadMembershipAt(clientId, gymId);
     if (hadOne) throw err('REFERRAL_ONLY_FOR_FIRST_MEMBERSHIP', 400);
 
@@ -350,11 +355,10 @@ export const membershipService = {
     assertNotSynthetic(contract);
     if (contract.status === 'ACTIVE' || contract.paymentTxnId) throw err('ALREADY_PAID', 409);
     if (contract.status !== 'PENDING_PAYMENT') throw err(`Cannot pay for membership in ${contract.status} status`, 400);
-    // P0 cluster E1: purchase() checks the gym is APPROVED at order-creation time, but that
-    // is only true at that instant — a gym can be suspended (violation, closure) any time
-    // between then and this retry. Without re-checking here, a client could still pay into
-    // (and activate a membership at) a gym that is no longer allowed to accept money.
-    // Vòng 4 / Phase C3: same OPEN gate as purchase() above.
+    // P0 cluster E1: purchase() kiểm gym APPROVED lúc tạo đơn, nhưng điều đó chỉ đúng tại thời điểm đó — gym có thể bị
+    // khóa (vi phạm, đóng cửa) bất cứ lúc nào giữa đó và lần thử lại này. Không kiểm lại ở đây thì client vẫn có thể
+    // trả tiền vào (và kích hoạt membership tại) gym không còn được nhận tiền.
+    // Vòng 4 / Phase C3: cùng cổng OPEN như purchase() ở trên.
     const gym = await gymRepository.findById(contract.gymId);
     if (!gym) {
       throw err('Phòng tập hiện không hoạt động, không thể thanh toán', 409);
@@ -375,39 +379,38 @@ export const membershipService = {
     assertNotSynthetic(contract);
     if (contract.status !== 'PENDING_PAYMENT') throw err(`Cannot cancel membership in ${contract.status} status`, 400);
     const after = await membershipRepository.cancelIfPending(membershipId);
-    // FH-5: the cancel is a conditional write. If it lost a race with a payment that just activated (or parked) the
-    // membership, it is paid now - never report it cancelled, and never overwrite it without a refund.
+    // FH-5: việc hủy là ghi có điều kiện. Nếu thua race với khoản thanh toán vừa kích hoạt (hoặc giữ) membership thì nó
+    // đã được trả — không bao giờ báo là đã hủy, và không bao giờ ghi đè khi chưa hoàn tiền.
     if (after && after.status !== 'CANCELLED') {
       throw err('Gói đã được thanh toán, vui lòng tải lại', 409);
     }
     return after;
   },
 
-  /** Compute the prorated refund (by remaining days, rounded down to the nearest 1,000 VND) for an ACTIVE membership, without mutating. */
+  /** Tính khoản hoàn theo tỷ lệ (theo số ngày còn lại, làm tròn xuống 1.000 VND) cho một membership ACTIVE, không thay đổi dữ liệu. */
   quoteRefund(contract: { priceAtPurchase: any; durationDaysSnapshot: number; startDate: Date | null; endDate: Date | null }, at: Date = new Date()) {
     const now = at.getTime();
     const totalMs = contract.durationDaysSnapshot * 24 * 60 * 60 * 1000;
     const end = contract.endDate ? contract.endDate.getTime() : now;
-    // Unused time never exceeds the membership's own length: a stacked renewal that has not begun yet (startDate in the future)
-    // has its WHOLE term unused -> full price back, not "term + the wait behind the current membership".
+    // Thời gian chưa dùng không bao giờ vượt quá độ dài của chính membership: gói gia hạn xếp chồng chưa bắt đầu
+    // (startDate ở tương lai) có TOÀN BỘ kỳ chưa dùng -> hoàn đủ giá, không phải "kỳ + thời gian chờ sau membership
+    // hiện tại".
     const remainingMs = Math.min(totalMs, Math.max(0, end - now));
     const fraction = totalMs > 0 ? Math.min(1, remainingMs / totalMs) : 0;
-    // Same rule as unusedValueAt (complaint-case/rules.ts): rounded DOWN to the nearest 1,000 VND, full price when the whole term is unused.
+    // Cùng quy tắc với unusedValueAt (complaint-case/rules.ts): làm tròn XUỐNG 1.000 VND, hoàn đủ giá khi cả kỳ chưa
+    // dùng.
     const refundAmount = proratedRefundAmount(Number(contract.priceAtPurchase), fraction);
     const remainingDays = Math.ceil(remainingMs / (24 * 60 * 60 * 1000));
     return { refundAmount, remainingDays, fraction };
   },
 
   /**
-   * Client cancels their own ACTIVE membership. Money-flow plan §2.4: NO refund — the unused
-   * portion is forfeited, full stop. (The old behaviour — a prorated refund on client
-   * request — is gone; that is now `refundByAdmin`, gated to the three exceptional reasons.)
+   * Client tự hủy membership ACTIVE của mình. Money-flow plan §2.4: KHÔNG hoàn tiền — phần chưa dùng bị mất, hết. (Hành
+   * vi cũ — hoàn theo tỷ lệ khi client yêu cầu — đã bỏ; nay là `refundByAdmin`, chỉ cho ba lý do ngoại lệ.)
    *
-   * The payment-service call runs BEFORE the local status flips to CANCELLED, deliberately:
-   * if it fails, the membership stays ACTIVE and the client can simply try cancelling again,
-   * rather than being left CANCELLED with money permanently stuck in pending. The forfeit
-   * endpoint is itself idempotent (a membership with nothing left pending is a safe no-op),
-   * so calling it twice on a retry is harmless.
+   * Lời gọi payment-service chạy TRƯỚC khi trạng thái nội bộ lật sang CANCELLED, có chủ đích: nếu nó lỗi thì membership
+   * vẫn ACTIVE và client cứ hủy lại được, thay vì bị để ở CANCELLED với tiền kẹt vĩnh viễn ở pending. Endpoint forfeit
+   * tự nó idempotent (membership không còn gì pending là no-op an toàn) nên gọi hai lần khi retry cũng vô hại.
    */
   async cancelByClient(membershipId: string, clientId: string) {
     const contract = await membershipRepository.findByIdWithReferral(membershipId);
@@ -419,18 +422,18 @@ export const membershipService = {
       throw err('Membership has already expired', 409);
     }
     if (contract.status !== 'ACTIVE') throw err(`Cannot cancel a membership in ${contract.status} status`, 409);
-    // Stacked renewal not started yet: a client self-cancel forfeits money (no refund) and would release the whole price to the
-    // gym for a period that never began - refused whatever the flag below says. The only way out is the admin refund
-    // (refundByAdmin, full price because nothing was used) via support.
+    // Gia hạn xếp chồng chưa bắt đầu: client tự hủy sẽ mất tiền (không hoàn) và giải phóng toàn bộ giá cho gym cho một
+    // kỳ chưa từng bắt đầu — bị từ chối bất kể cờ bên dưới. Lối ra duy nhất là admin hoàn tiền (refundByAdmin, đủ giá
+    // vì chưa dùng gì) qua bộ phận hỗ trợ.
     if (contract.startDate && contract.startDate > new Date()) {
       throw Object.assign(
         new Error('Gói gia hạn chưa bắt đầu nên không thể tự huỷ. Nếu cần hỗ trợ hãy liên hệ Gymini.'),
         { status: 409, code: 'MEMBERSHIP_UPCOMING_CANCEL_DISABLED' },
       );
     }
-    // B47 (Ngài chốt): for now a client may NOT cancel an ACTIVE membership - the unused part would be forfeited with no
-    // preview of the loss. Cancelling a PENDING_PAYMENT purchase (POST /me/gym-memberships/:id/cancel) is unaffected.
-    // GYM_CLIENT_CANCEL_ACTIVE_ENABLED=true restores the old forfeit-on-cancel behaviour without a code change.
+    // B47 (chủ dự án chốt): hiện tại client KHÔNG được hủy membership ACTIVE — phần chưa dùng sẽ mất mà không có xem
+    // trước thiệt hại. Hủy đơn PENDING_PAYMENT (POST /me/gym-memberships/:id/cancel) không bị ảnh hưởng.
+    // GYM_CLIENT_CANCEL_ACTIVE_ENABLED=true bật lại hành vi mất-phần-chưa-dùng cũ mà không cần đổi code.
     if (!clientCancelActiveEnabled()) {
       throw Object.assign(
         new Error('Hiện chưa hỗ trợ tự huỷ gói hội viên đang hiệu lực. Gói sẽ dùng đến hết hạn; nếu cần hỗ trợ hãy liên hệ Gymini.'),
@@ -445,9 +448,9 @@ export const membershipService = {
         clientId,
         ptUserId: contract.referral?.referrerPtUserId ?? null,
         label: `Membership ${contract.id} client self-cancel`,
-        // Same MEMBERSHIP_RELEASE:<id> key as the admin-refund and natural-expiry paths — a
-        // membership only ever reaches ONE of the three terminal release triggers, never more
-        // than one, so the shared key cannot conflate two different real events.
+        // Cùng khóa MEMBERSHIP_RELEASE:<id> với đường admin hoàn tiền và đường hết hạn tự nhiên — một membership chỉ
+        // chạm MỘT trong ba tác nhân giải phóng cuối, không bao giờ nhiều hơn, nên khóa dùng chung không gộp nhầm hai
+        // sự kiện thật khác nhau.
         idempotencyKey: `MEMBERSHIP_RELEASE:${contract.id}`,
         entityOrigin: originOf(contract),
       });
@@ -459,26 +462,23 @@ export const membershipService = {
   },
 
   /**
-   * Admin-only exceptional refund (money-flow plan §2.4): the gym was suspended for a
-   * violation, closed while the client still had time left, or the original transaction was
-   * simply wrong. `reason` must be one of `ADMIN_REFUND_REASONS` — validated by the route's
-   * zod schema before this is ever called.
+   * Hoàn tiền ngoại lệ, chỉ admin (money-flow plan §2.4): gym bị khóa vì vi phạm, đóng cửa khi client còn thời gian,
+   * hoặc giao dịch gốc đơn giản là sai. `reason` phải là một trong `ADMIN_REFUND_REASONS` — được zod schema của route
+   * kiểm trước khi hàm này được gọi.
    *
-   * Money-flow plan 1.7 (closes what used to be a KNOWN GAP here — see docs/money-flow.md's
-   * "Quyết định phát sinh"): the clawback step's LOCAL bookkeeping
-   * (`GymMembershipReferral.clawedBack`) is not itself idempotent, even though the
-   * payment-service call behind it already is (plan 1.1) — a retry after the later release
-   * step fails would re-enter the clawback branch and increment `clawedBack` a second time
-   * for money that only ever moved once. `contract.refundClawbackDone` guards against that:
-   * set right after the clawback step's local write commits, checked before ever entering
-   * that branch again. This operation is otherwise still an admin-only, low-frequency, manual
-   * action — a failure surfaces as a 5xx the admin investigates via
-   * GET /admin/payments/reconciliation before retrying by hand; the guarantee this closes is
-   * only that the retry itself is now safe, not that failures become invisible.
+   * Money-flow plan 1.7 (đóng một KNOWN GAP trước đây ở đây — xem "Quyết định phát sinh" trong docs/money-flow.md): sổ
+   * sách NỘI BỘ của bước clawback (`GymMembershipReferral.clawedBack`) tự nó không idempotent, dù lời gọi
+   * payment-service phía sau đã idempotent (plan 1.1) — retry sau khi bước release sau đó lỗi sẽ vào lại nhánh clawback
+   * và tăng `clawedBack` lần hai cho khoản tiền chỉ chuyển một lần. `contract.refundClawbackDone` chặn điều đó: đặt
+   * ngay sau khi ghi nội bộ của bước clawback được commit, kiểm trước khi vào nhánh đó lần nữa. Ngoài ra thao tác này
+   * vẫn là hành động thủ công, ít xảy ra, chỉ admin — lỗi hiện ra thành 5xx để admin điều tra qua GET
+   * /admin/payments/reconciliation trước khi thử lại bằng tay; điều được đảm bảo chỉ là bản thân việc retry nay an
+   * toàn, không phải lỗi trở nên vô hình.
    */
   async refundByAdmin(membershipId: string, adminId: string, reason: AdminRefundReason, opts: { caseDecisionId?: string; fixedAmount?: number } = {}) {
     if (!ADMIN_REFUND_REASONS.includes(reason)) throw err('INVALID_REFUND_REASON', 400);
-    // Q21: an independent refund stays allowed; one that would bypass an open Gym Case / contradict an approved decision is refused (409, stable code).
+    // Q21: hoàn tiền độc lập vẫn được phép; cái nào sẽ né một Gym Case đang mở / mâu thuẫn với quyết định đã duyệt thì
+    // bị từ chối (409, mã ổn định).
     await assertRefundNotBypassingCase(membershipId, opts);
 
     const contract = await membershipRepository.findByIdWithReferral(membershipId);
@@ -493,8 +493,9 @@ export const membershipService = {
       if (contract.status !== 'ACTIVE') throw err(`Cannot refund a membership in ${contract.status} status`, 409);
       if (!contract.paymentTxnId) throw err('No payment on record to refund', 409);
     } else {
-      // E1: a refund FROM A CASE with an amount fixed at the complaint date. Only the case executor may use it (the decision id is verified by the guard above); it works
-      // from the money still held for THIS membership, so an ACTIVE or EXPIRED (not yet released) membership is fine. Never above what was paid; nothing is taken from elsewhere.
+      // E1: hoàn tiền TỪ MỘT CASE với số tiền cố định theo ngày khiếu nại. Chỉ bên thực thi case được dùng (id quyết
+      // định được guard ở trên kiểm); chạy trên số tiền còn đang giữ cho membership NÀY, nên membership ACTIVE hoặc
+      // EXPIRED (chưa giải phóng) đều được. Không bao giờ vượt số đã trả; không lấy gì từ nơi khác.
       if (!opts.caseDecisionId) throw err('FIXED_AMOUNT_NEEDS_CASE_DECISION', 400);
       if (contract.status !== 'ACTIVE' && contract.status !== 'EXPIRED') throw err(`Cannot refund a membership in ${contract.status} status`, 409);
       if (!contract.paymentTxnId) throw err('No payment on record to refund', 409);
@@ -523,9 +524,8 @@ export const membershipService = {
           await referralRepository.recordClawback(contract.id, clawback.recovered);
         }
       }
-      // Set regardless of whether an amount actually moved (remainingCommission or
-      // clawbackAmount could legitimately be 0) — the STEP is complete either way, and a
-      // retry must not re-evaluate it.
+      // Đặt bất kể số tiền có thật sự chuyển hay không (remainingCommission hoặc clawbackAmount có thể hợp lệ bằng 0) —
+      // BƯỚC đã xong trong cả hai trường hợp, và retry không được đánh giá lại nó.
       await membershipRepository.markClawbackDone(contract.id);
     }
 
@@ -582,9 +582,9 @@ export const membershipService = {
   },
 
   /**
-   * One page of the owner's membership list (newest first). Additive over listForOwner: a caller that sends no query
-   * params (no limit, no cursor) still gets EVERYTHING as before; `limit`/`cursor` opt in to paging (default 200, max 500). `meta`
-   * says whether more exist and carries the cursor for the next page.
+   * Một trang danh sách membership của chủ gym (mới nhất trước). Là phần cộng thêm trên listForOwner: caller không gửi
+   * tham số (không limit, không cursor) vẫn nhận TẤT CẢ như trước; `limit`/`cursor` là chọn phân trang (mặc định 200,
+   * tối đa 500). `meta` cho biết còn nữa không và mang cursor của trang kế.
    */
   async listPageForOwner(gymId: string, ownerId: string, query: Record<string, unknown>, now: Date = new Date()) {
     await gymService.getOwnedGym(gymId, ownerId);
@@ -601,7 +601,7 @@ export const membershipService = {
           clientIds.push(...(await authClient.searchUserIdsByName(candidates.slice(i, i + MEMBER_SEARCH_CHUNK), q.q)));
         }
       } catch (e) {
-        // "Could not ask" is neither "no match" nor "everyone".
+        // "Không hỏi được" không phải "không khớp" cũng không phải "tất cả".
         logger.error({ err: (e as Error).message, gymId }, 'member search: name lookup failed');
         throw Object.assign(new Error('MEMBER_SEARCH_UNAVAILABLE'), { status: 503, code: 'MEMBER_SEARCH_UNAVAILABLE' });
       }
@@ -613,26 +613,25 @@ export const membershipService = {
     return { items, meta: { limit: q.limit, hasMore, nextCursor: hasMore && last ? encodeMembershipCursor(last) : null } };
   },
 
-  /** A4: gyms where this client already holds an active membership, for the "you already have
-   * a membership elsewhere" warning shown before confirming a new purchase. */
+  /**
+   * A4: các gym mà client này đã có membership ACTIVE, cho cảnh báo "bạn đã có membership ở nơi khác" hiện trước khi
+   * xác nhận lần mua mới.
+   */
   async warnOtherActiveMemberships(clientId: string, gymId: string) {
     const others = await membershipRepository.findOtherActiveMemberships(clientId, gymId);
     return others.map((m) => ({ gymId: m.gymId, gymName: m.gym.approvedName ?? m.gym.name, endDate: m.endDate }));
   },
 
   /**
-   * Called by the internal /activate endpoint — verifies the transaction before activating.
+   * Được endpoint nội bộ /activate gọi — kiểm giao dịch trước khi kích hoạt.
    *
-   * P0 cluster E2: the gym could have been suspended/closed any time between checkout and
-   * this webhook — the money already settled into escrow + gym/platform pending
-   * (settleContractPayment ran in payment-service before it ever called this endpoint), so
-   * activating a membership at a gym no longer allowed to operate would be wrong. Refunds it
-   * back out in full instead (nothing was ever delivered). If that refund itself fails, the
-   * error is NOT swallowed — it propagates up through the controller so payment-service's own
-   * activation-retry sweep (reconciliation.service.ts's reconcilePendingActivations, already
-   * built, already retries on a schedule) keeps calling this endpoint again on its existing
-   * cadence; a genuinely stuck case still ends up in the admin queue
-   * (listPendingIssues/resolvePendingIssueByAdmin below) once that sweep gives up.
+   * P0 cluster E2: gym có thể bị khóa/đóng bất cứ lúc nào giữa checkout và webhook này — tiền đã vào escrow + pending
+   * của gym/nền tảng (settleContractPayment đã chạy ở payment-service trước khi nó gọi endpoint này), nên kích hoạt
+   * membership tại gym không còn được vận hành là sai. Thay vào đó hoàn toàn bộ ra (chưa giao gì). Nếu chính việc hoàn
+   * tiền lỗi thì lỗi KHÔNG bị nuốt — nó nổi lên qua controller để sweep retry kích hoạt của payment-service
+   * (reconcilePendingActivations trong reconciliation.service.ts, đã có, đã retry theo lịch) tiếp tục gọi lại endpoint
+   * này theo nhịp sẵn có; ca thật sự kẹt vẫn vào hàng đợi admin (listPendingIssues/resolvePendingIssueByAdmin bên dưới)
+   * khi sweep đó bỏ cuộc.
    */
   async activateViaTransaction(membershipId: string, transactionId: string) {
     const before = await membershipRepository.findById(membershipId);
@@ -645,21 +644,22 @@ export const membershipService = {
 
     if (!before) throw err('Membership not found', 404);
 
-    // A retry (the sweep above, or a duplicate webhook delivery) of a membership whose first
-    // refund attempt already failed — try the refund again. Safe: releaseMembershipPending's
-    // idempotency key is stable per membership, and nothing else here re-runs.
+    // Retry (sweep ở trên, hoặc webhook gửi trùng) của một membership mà lần thử hoàn tiền đầu đã lỗi — thử hoàn lại.
+    // An toàn: khóa idempotency của releaseMembershipPending ổn định theo membership, và không có gì khác ở đây chạy
+    // lại.
     if (before.status === 'PENDING_ISSUE') {
       await this.refundPendingIssue(before, transactionId);
       return membershipRepository.findById(membershipId);
     }
     if (before.status !== 'PENDING_PAYMENT') {
-      // FH-5 / R2: payment-service has ALREADY put the price in escrow before calling here, so "ok" for a
-      // membership this payment did not activate leaves the client's money stuck. paymentTxnId is only ever
-      // written by a real activation (activateIfPending) or the PENDING_ISSUE refund path, so:
-      //  - same transaction -> an idempotent replay (ACTIVE, or CANCELLED after the PENDING_ISSUE refund): ok;
-      //  - CANCELLED with no payment on record -> the client cancelled while at the bank: 409 NOT_ACTIVATABLE;
-      //  - a DIFFERENT transaction already owns it -> this second payment can never activate it: 409.
-      // Anything else (e.g. a legacy ACTIVE/EXPIRED row with no txn recorded) stays the old "ok" - never refund on a guess.
+      // FH-5 / R2: payment-service ĐÃ đưa giá vào escrow trước khi gọi tới đây, nên "ok" cho một membership mà khoản
+      // thanh toán này không kích hoạt sẽ làm tiền của client kẹt. paymentTxnId chỉ được ghi bởi một lần kích hoạt thật
+      // (activateIfPending) hoặc đường hoàn PENDING_ISSUE, nên:
+      //  - cùng giao dịch -> phát lại idempotent (ACTIVE, hoặc CANCELLED sau khi hoàn PENDING_ISSUE): ok;
+      //  - CANCELLED mà không có khoản thanh toán nào ghi nhận -> client hủy lúc đang ở ngân hàng: 409 NOT_ACTIVATABLE;
+      //  - một giao dịch KHÁC đã sở hữu nó -> khoản thanh toán thứ hai này không bao giờ kích hoạt được: 409.
+      // Mọi trường hợp khác (vd dòng ACTIVE/EXPIRED cũ không ghi txn) giữ "ok" như cũ — không bao giờ hoàn tiền theo
+      // phỏng đoán.
       if (before.paymentTxnId === transactionId) return before;
       if ((before.status === 'CANCELLED' && !before.paymentTxnId) || (before.paymentTxnId && before.paymentTxnId !== transactionId)) {
         throw notActivatable(before.status);
@@ -667,17 +667,17 @@ export const membershipService = {
       return before;
     }
 
-    // Vòng 4 / Phase C3: extends this EXISTING chokepoint rather than adding a new one — a gym
-    // the owner closed (TEMPORARILY_CLOSED or PERMANENTLY_CLOSED) between checkout and this
-    // webhook must be treated exactly like a gym that got SUSPENDED in that same window: the
-    // membership goes to PENDING_ISSUE and gets refunded in full, never silently activated.
+    // Vòng 4 / Phase C3: mở rộng chốt chặn SẴN CÓ này thay vì thêm chốt mới — gym mà chủ đã đóng (TEMPORARILY_CLOSED
+    // hoặc PERMANENTLY_CLOSED) giữa checkout và webhook này phải được đối xử y hệt gym bị SUSPENDED trong cùng khoảng:
+    // membership sang PENDING_ISSUE và được hoàn toàn bộ, không bao giờ lặng lẽ kích hoạt.
     const gym = await gymRepository.findById(before.gymId);
     assertNotSynthetic(gym);
     if (!gym || gym.status !== 'APPROVED' || gym.operationalStatus !== 'OPEN') {
       const { affected, contract: marked } = await membershipRepository.markPendingIssueIfPending(membershipId, transactionId);
       if (affected === 0 || !marked) {
-        // Lost a race. Another activation call may already be handling THIS payment (fine), but if the client's cancel
-        // won, this payment cannot be honoured: 409 so payment-service refunds instead of marking it ACTIVATED.
+        // Thua race. Một lời gọi activate khác có thể đang xử lý chính khoản thanh toán NÀY (ổn), nhưng nếu việc hủy
+        // của client thắng thì khoản thanh toán này không thể được tôn trọng: 409 để payment-service hoàn tiền thay vì
+        // đánh dấu ACTIVATED.
         const current = await membershipRepository.findById(membershipId);
         if (current?.status === 'PENDING_ISSUE' || current?.paymentTxnId === transactionId) return current;
         throw notActivatable(current?.status ?? 'NOT_FOUND');
@@ -688,16 +688,15 @@ export const membershipService = {
     }
 
     const { affected, contract } = await membershipRepository.activateIfPending(membershipId, transactionId);
-    // Lost a race with the client's cancel between the read above and the write: not activated by this payment.
+    // Thua race với việc hủy của client giữa lần đọc ở trên và lần ghi: không được kích hoạt bởi khoản thanh toán này.
     if (affected === 0 && !(contract?.status === 'ACTIVE' && contract.paymentTxnId === transactionId)) {
       throw notActivatable(contract?.status ?? 'NOT_FOUND');
     }
 
-    // P0 cluster E4: referral commission moves from the gym's pending bucket to the PT's the
-    // moment the membership actually activates — not at purchase time, when the client might
-    // still abandon payment. Used to swallow a failure here with nothing to retry it; now
-    // marks the row FAILED so referral-settlement-sweep.service.ts finds and retries it —
-    // same discipline as every other money-moving sweep in this codebase.
+    // P0 cluster E4: hoa hồng giới thiệu chuyển từ bucket pending của gym sang của PT ngay khi membership thật sự kích
+    // hoạt — không phải lúc mua, khi client còn có thể bỏ thanh toán. Trước đây nuốt lỗi ở đây mà không có gì retry;
+    // nay đánh dấu dòng FAILED để referral-settlement-sweep.service.ts tìm và thử lại — cùng kỷ luật với mọi sweep
+    // chuyển tiền khác trong codebase.
     const withReferral = await membershipRepository.findByIdWithReferral(membershipId);
     if (withReferral?.referral && withReferral.referral.status === 'PENDING') {
       try {
@@ -707,9 +706,9 @@ export const membershipService = {
           ptUserId: withReferral.referral.referrerPtUserId,
           amount: withReferral.referral.amount.toString(),
           label: `Membership ${membershipId} referral`,
-          // Money-flow redesign plan 1.1: a membership settles its referral commission at
-          // most once, ever — a retry after this committed but the caller failed to record
-          // it (e.g. markReleased below throwing) must not move the commission twice.
+          // Money-flow redesign plan 1.1: một membership chỉ chốt hoa hồng giới thiệu tối đa một lần, mãi mãi — retry
+          // sau khi lần này đã commit nhưng caller không ghi nhận được (vd markReleased bên dưới ném lỗi) không được
+          // chuyển hoa hồng hai lần.
           idempotencyKey: `MEMBERSHIP_REFERRAL:${membershipId}`,
           entityOrigin: originOf(before),
         });
@@ -728,14 +727,11 @@ export const membershipService = {
   },
 
   /**
-   * P0 cluster E2 — refunds a PENDING_ISSUE membership's full price back to the client and
-   * marks it CANCELLED. Called both from the fresh-detection branch in activateViaTransaction
-   * and from its own retry branch (an already-PENDING_ISSUE membership seen again) — same
-   * function either way, so the two paths cannot drift apart. Deliberately lets
-   * releaseMembershipPending's failure propagate — see activateViaTransaction's own doc
-   * comment for why that is the right thing to do here (payment-service's existing
-   * reconciliation sweep is the auto-retry; resolvePendingIssueByAdmin is the manual fallback
-   * once that sweep gives up).
+   * P0 cluster E2 — hoàn toàn bộ giá của membership PENDING_ISSUE về cho client và đánh dấu CANCELLED. Được gọi cả từ
+   * nhánh phát hiện mới trong activateViaTransaction lẫn nhánh retry của nó (membership PENDING_ISSUE đã thấy lại) —
+   * cùng một hàm nên hai đường không lệch nhau. Cố ý để lỗi của releaseMembershipPending nổi lên — xem doc của
+   * activateViaTransaction vì sao đó là cách đúng (sweep reconciliation có sẵn của payment-service là cơ chế tự retry;
+   * resolvePendingIssueByAdmin là đường thủ công khi sweep bỏ cuộc).
    */
   async refundPendingIssue(
     contract: { id: string; gymId: string; clientId: string; priceAtPurchase: any; dataOrigin?: string | null },
@@ -746,9 +742,9 @@ export const membershipService = {
       transactionId,
       gymId: contract.gymId,
       clientId: contract.clientId,
-      // Referral commission is never settled until activation succeeds (see the block above)
-      // — a membership that never activated has nothing sitting in a PT's pending bucket to
-      // touch, so there is no referral party to name here.
+      // Hoa hồng giới thiệu không bao giờ được chốt trước khi kích hoạt thành công (xem khối ở trên) — membership chưa
+      // từng kích hoạt thì không có gì nằm trong bucket pending của PT để đụng tới, nên không có bên giới thiệu nào để
+      // nêu ở đây.
       ptUserId: null,
       refundToClient: String(contract.priceAtPurchase),
       membershipStatus: 'PENDING_ISSUE',
@@ -765,15 +761,18 @@ export const membershipService = {
     }
   },
 
-  /** The admin queue for a PENDING_ISSUE membership whose auto-refund kept failing past
-   * payment-service's own reconciliation-sweep retry budget. */
+  /**
+   * Hàng đợi admin cho membership PENDING_ISSUE mà việc tự hoàn tiền cứ lỗi quá số lần retry của sweep reconciliation
+   * bên payment-service.
+   */
   async listPendingIssues() {
     return membershipRepository.listPendingIssues();
   },
 
-  /** Admin-triggered manual retry of the exact same refund activateViaTransaction's retry
-   * branch attempts automatically — for the rare case a membership outlives payment-service's
-   * own retry budget (10 attempts, ~50 min) and needs a human to kick it again later. */
+  /**
+   * Admin thử lại thủ công đúng lần hoàn tiền mà nhánh retry của activateViaTransaction tự thử — cho ca hiếm membership
+   * sống lâu hơn số lần retry của payment-service (10 lần, ~50 phút) và cần người đẩy lại sau.
+   */
   async resolvePendingIssueByAdmin(membershipId: string, adminId: string) {
     const contract = await membershipRepository.findById(membershipId);
     if (!contract) throw err('Membership not found', 404);
@@ -786,7 +785,7 @@ export const membershipService = {
     return membershipRepository.findById(membershipId);
   },
 
-  /** Called by the internal /cancel-after-refund endpoint — verifies both transactions first. */
+  /** Được endpoint nội bộ /cancel-after-refund gọi — kiểm cả hai giao dịch trước. */
   async cancelAfterRefundViaTransaction(membershipId: string, originalTransactionId: string, refundTransactionId: string) {
     const [original, refund] = await Promise.all([
       paymentClient.getTransaction(originalTransactionId),
@@ -798,7 +797,8 @@ export const membershipService = {
     if (!refund || refund.status !== 'PAID' || refund.refundOfTransactionId !== originalTransactionId) {
       throw err('Refund transaction verification failed', 400);
     }
-    // Q21 door 6: payment-service already moved the money. Record it on the member's open case (audit); never refuse the callback.
+    // Q21 cửa 6: payment-service đã chuyển tiền rồi. Ghi nó vào case đang mở của hội viên (audit); không bao giờ từ
+    // chối callback.
     await recordDirectRefundOnCase(membershipId, refundTransactionId).catch(() => undefined);
     return membershipRepository.cancelAfterRefund(membershipId);
   },

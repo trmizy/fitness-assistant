@@ -1,20 +1,20 @@
 /**
- * NHANES (National Health and Nutrition Examination Survey) provider.
+ * Provider NHANES (National Health and Nutrition Examination Survey).
  *
- * ⚠️  ANALYTICS / DEMO USE ONLY ⚠️
+ * ⚠️  CHỈ DÙNG CHO PHÂN TÍCH / DEMO ⚠️
  *
- * NHANES data is published by the CDC and is in the public domain:
+ * Dữ liệu NHANES do CDC công bố và thuộc phạm vi công cộng:
  *   https://www.cdc.gov/nchs/nhanes/
  *
- * This provider must NEVER be used as a source of live nutrition truth.
- * It is intended exclusively for:
- *   - Offline analytics and population-level statistics
- *   - Demo data generation
- *   - Test/seed data for development
+ * Provider này KHÔNG BAO GIỜ được dùng làm nguồn sự thật dinh dưỡng chạy thật.
+ * Nó chỉ dành riêng cho:
+ *   - Phân tích offline và thống kê cấp quần thể
+ *   - Sinh dữ liệu demo
+ *   - Dữ liệu test/seed khi phát triển
  *
- * NHANES datasets are large CSV/SAS files. They must be downloaded manually
- * and placed in data/datasets/nhanes/ before use.
- * See DATASETS.md for download instructions.
+ * Dataset NHANES là các file CSV/SAS lớn. Phải tải thủ công
+ * và đặt trong data/datasets/nhanes/ trước khi dùng.
+ * Xem DATASETS.md để có hướng dẫn tải.
  */
 
 import fs from "node:fs";

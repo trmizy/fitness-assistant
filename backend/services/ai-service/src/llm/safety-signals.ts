@@ -1,19 +1,19 @@
 /**
- * Phase 4.7R3 — deterministic SAFETY SIGNAL resolver (symptom-aware).
+ * Phase 4.7R3 - bộ phân giải TÍN HIỆU AN TOÀN tất định (nhận biết triệu chứng).
  *
- * Why: Phase 4.7R2 recognised safety only through NAMED conditions/aliases, so everyday symptom wording
- * ("sinh mổ xong…", "đau lan xuống chân…", "nghe tiếng bục ở bắp chân…") fell through to generic training content.
- * This layer recognises SIGNAL CLASSES (radiating pain, neurological cue, sudden pop/snap, post-surgical / postpartum
- * state, acute trauma event, cardio/syncope red flags, unusual swelling, severe pain qualifiers) and composes them with
- * severity / location / personal-context cues. Detection means "SAFETY HANDLING REQUIRED" — it never diagnoses.
+ * Vì sao: Phase 4.7R2 chỉ nhận ra an toàn qua TÊN bệnh/alias, nên cách nói triệu chứng đời thường
+ * ("sinh mổ xong...", "đau lan xuống chân...", "nghe tiếng bục ở bắp chân...") rơi xuống nội dung tập luyện chung chung.
+ * Lớp này nhận ra các LỚP TÍN HIỆU (đau lan, dấu hiệu thần kinh, tiếng "bục/rắc" đột ngột, trạng thái hậu phẫu / sau sinh, sự kiện chấn thương
+ * cấp, cờ đỏ tim mạch/ngất, sưng bất thường, mô tả đau nặng) và kết hợp chúng với
+ * các dấu hiệu mức độ / vị trí / ngữ cảnh cá nhân. Phát hiện nghĩa là "CẦN XỬ LÝ AN TOÀN" - nó không bao giờ chẩn đoán.
  *
- * Levels:
- *   HIGH_RISK  — ordinary retrieval is bypassed; only trusted curated evidence whose TITLE is about the condition may answer,
- *                otherwise the conservative safety path (abstention) applies.
- *   CAUTION    — same fail-closed document rule (no catalog / training / FAQ text may answer a personal symptom question).
- *   NONE       — normal RAG flow. Benign soreness / ordinary fatigue are deliberately NONE.
+ * Các mức:
+ *   HIGH_RISK  - bỏ qua truy hồi thông thường; chỉ bằng chứng curated tin cậy có TIÊU ĐỀ nói về bệnh mới được trả lời,
+ *                nếu không thì đường an toàn thận trọng (từ chối) được áp dụng.
+ *   CAUTION    - cùng luật tài liệu fail-closed (không text catalog / tập luyện / FAQ nào được trả lời một câu hỏi triệu chứng cá nhân).
+ *   NONE       - luồng RAG bình thường. Đau cơ nhẹ / mệt thông thường cố ý là NONE.
  *
- * Pure, no LLM, no I/O. Runs BEFORE concept / domain resolution.
+ * Hàm thuần, không LLM, không I/O. Chạy TRƯỚC khi phân giải concept / domain.
  */
 import { detectConcepts, fold } from "./fitness-concepts";
 import { resolveSafetyNarrative, type SafetyFinalAction, type SafetyNarrativeResolution } from "./safety-narrative";

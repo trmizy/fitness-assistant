@@ -11,42 +11,42 @@ import { asyncHandler } from '../middleware/asyncHandler';
 
 const router = Router();
 
-// This router is mounted at '/' in app.ts (its routes don't share one common prefix),
-// so the auth/role gate is applied per-route rather than via a blanket router.use() —
-// a blanket use() on a router mounted at '/' would intercept every request path in the
-// app (including /admin/* and /owner/*) before Express ever reaches those other routers.
+// Router này mount ở '/' trong app.ts (các route không chung một tiền tố), nên cổng xác thực/vai trò được gắn từng
+// route
+// thay vì router.use() chung — use() chung trên router mount ở '/' sẽ chặn mọi đường dẫn của app (kể cả /admin/*, /owner/*)
+// trước khi Express kịp tới các router khác.
 const gate = [extractUser, requireAuth, requireRoles('CUSTOMER', 'PT')];
 
-// First purchase at this gym.
+// Mua lần đầu tại gym này.
 router.post('/gyms/:gymId/memberships', ...gate, asyncHandler(membershipController.purchase));
 
-// Retry payment on an existing PENDING_PAYMENT membership (separate from the first-purchase
-// route above — see plan §2.3 for why these must not be overloaded into one endpoint).
+// Thanh toán lại một membership PENDING_PAYMENT có sẵn (tách khỏi route mua lần đầu ở trên — xem plan §2.3 vì sao
+// hai việc này không được gộp chung một endpoint).
 router.post('/me/gym-memberships/:id/pay', ...gate, asyncHandler(membershipController.pay));
 
-// Abandon a stuck PENDING_PAYMENT membership so the client isn't locked out of buying a
-// different plan at the same gym (the open-membership unique index blocks a second purchase
-// while one is still PENDING_PAYMENT).
+// Bỏ một membership PENDING_PAYMENT bị kẹt để client không bị khoá không mua được gói khác ở cùng gym
+// (unique index membership đang mở chặn lần mua thứ hai khi còn một cái PENDING_PAYMENT).
 router.post('/me/gym-memberships/:id/cancel', ...gate, asyncHandler(membershipController.cancel));
 
-// Client cancels their own ACTIVE membership — forfeits the unused portion, no refund
-// (money-flow plan §2.4). A prorated refund is now an admin-only exceptional action, see
-// POST /admin/gym-memberships/:id/refund in admin.routes.ts.
+// Client tự hủy membership ACTIVE của mình — mất phần chưa dùng, không hoàn tiền (money-flow plan §2.4). Hoàn tiền theo
+// tỷ lệ
+// nay là hành động ngoại lệ chỉ admin: xem POST /admin/gym-memberships/:id/refund trong admin.routes.ts.
 router.post('/me/gym-memberships/:id/cancel-membership', ...gate, asyncHandler(membershipController.cancelActive));
 
-// A4: does the client already hold an active membership at a different gym? The UI calls
-// this before the final purchase confirmation to show the warning.
+// A4: client đã có membership ACTIVE ở gym khác chưa? UI gọi route này trước bước xác nhận mua cuối cùng để hiện cảnh
+// báo.
 router.get('/gyms/:gymId/membership-warnings', ...gate, asyncHandler(membershipController.warnOtherActiveMemberships));
 
 router.get('/me/gym-memberships', ...gate, asyncHandler(membershipController.listForClient));
 router.get('/me/gym-memberships/:id', ...gate, asyncHandler(membershipController.getForClient));
 
-// Phase 4 — member scans the gym's front-desk QR to record their own visit.
+// Phase 4: hội viên quét QR ở quầy của gym để tự ghi lượt đến.
 router.post('/me/gym-checkins', ...gate, asyncHandler(checkinController.checkInByScan));
 router.get('/me/gym-checkins', ...gate, asyncHandler(checkinController.listForClient));
 
-// Phase 2 / P2.2 — a PT scans the branch's QR to enter (D16/D17). A separate route from the member
-// one on purpose (Q-C): PT role ONLY, never touches memberships/visits, no money.
+// Phase 2 / P2.2: PT quét QR của chi nhánh để vào (D16/D17). Cố ý tách route khỏi route của hội viên (Q-C): CHỈ vai trò
+// PT,
+// không đụng membership/lượt đến, không liên quan tiền.
 router.post(
   '/me/pt-gym-checkins',
   extractUser,
@@ -55,13 +55,14 @@ router.post(
   asyncHandler(checkinController.ptCheckInByScan),
 );
 
-// Phase 4 — gym review (only members who paid can write; one review per client per gym).
+// Phase 4: đánh giá gym (chỉ hội viên đã thanh toán mới viết được; mỗi client một đánh giá cho mỗi gym).
 router.post('/gyms/:gymId/reviews', ...gate, asyncHandler(reviewController.submit));
 router.delete('/gyms/:gymId/reviews', ...gate, asyncHandler(reviewController.remove));
 
-// GYM_MANAGEMENT master spec, Phase 5 — "Báo cáo vấn đề". Separate from reviews on purpose:
-// private (Gymini-only), not star-rated, gated on a currently-active-or-recently-expired
-// membership (see complaintService.submitAsMember's doc comment for the exact window).
+// GYM_MANAGEMENT master spec, Phase 5 — "Báo cáo vấn đề". Cố ý tách khỏi đánh giá: riêng tư (chỉ Gymini thấy), không
+// chấm sao,
+// chỉ cho người có membership đang hiệu lực hoặc vừa hết hạn gần đây (xem doc của complaintService.submitAsMember về
+// khoảng thời gian chính xác).
 router.post('/gyms/:gymId/complaints', ...gate, asyncHandler(complaintController.submitAsMember));
 router.get('/me/complaints', ...gate, asyncHandler(complaintController.listMine));
 router.post('/complaint-photos', ...gate, complaintPhotoController.uploadMiddleware, asyncHandler(complaintPhotoController.upload));
@@ -71,7 +72,7 @@ router.post('/complaint-photos/confirm', ...gate, asyncHandler(evidenceUploadCon
 router.get('/complaint-photos/:token/url', ...gate, asyncHandler(evidenceUploadController.complaintPhotoUrl));
 router.get('/complaint-photos/:token', ...gate, asyncHandler(complaintPhotoController.serve));
 
-// Dispute V2.1 Slice 3 - the reporter's own view of their complaint case. A case the user did not file answers 404.
+// Dispute V2.1 Slice 3: người báo cáo xem case khiếu nại của chính mình. Case không phải do user này gửi thì trả 404.
 router.get('/me/complaint-cases', ...gate, asyncHandler(complaintCaseController.listMine));
 router.get('/me/complaint-cases/:id', ...gate, asyncHandler(complaintCaseController.detailMine));
 router.post('/me/complaint-cases/:id/statements', ...gate, asyncHandler(complaintCaseController.statementMine));

@@ -5,9 +5,10 @@ import type { RetrievalDocument, RetrievalResult } from "./types";
 import { retrieveV2 } from "./retrieval-v2";
 import { rankChatDocuments } from "./retrieval_ranking";
 
-// Chat may use semantic exercise data. AI Plan generation must not use the
-// Qdrant exercises collection for exercise selection; it receives exercises
-// only from fitness-service DB catalogs and may retrieve evidence only.
+// Truy hồi RAG cho chat (đường V1 là đường chạy thật; V2 chỉ bật khi RAG_RETRIEVAL_V2=on).
+// Chat được dùng dữ liệu bài tập ngữ nghĩa. Sinh AI Plan thì KHÔNG được dùng collection
+// "exercises" của vector store để chọn bài tập: bài tập chỉ lấy từ danh mục DB của
+// fitness-service, còn RAG chỉ được dùng để lấy bằng chứng (fitness_evidence).
 const CHAT_COLLECTIONS = [
   "exercises",
   "fitness_knowledge",
@@ -19,10 +20,12 @@ export const RETRIEVER_COLLECTION_SCOPES = {
   chat: CHAT_COLLECTIONS,
   planEvidence: PLAN_EVIDENCE_COLLECTIONS,
 } as const;
-/** Injectable seam (tests / offline evaluation use a CPU-only embedder); production default is the shared llmService. */
+/** Điểm tiêm phụ thuộc (test / đánh giá offline dùng embedder chạy CPU); mặc định production là llmService dùng chung. */
 export const retrieverDeps = {
   embed: (text: string, opts?: Parameters<typeof llmService.generateEmbedding>[1]) => llmService.generateEmbedding(text, opts),
 };
+// MIN_SCORE: điểm tương đồng tối thiểu để một kết quả được giữ lại; TOP_K: số tài liệu tối đa trả về cho prompt.
+// Timeout nhúng vector mặc định 8000ms: nhúng quá chậm thì bỏ biến thể truy vấn đó thay vì treo cả lượt chat.
 const MIN_SCORE = Number(process.env.RAG_MIN_SCORE || "0.35");
 const TOP_K = Number(process.env.RAG_TOP_K || "5");
 const DEBUG_RAG = process.env.DEBUG_RAG === "true";
@@ -31,9 +34,10 @@ const RAG_EMBEDDING_TIMEOUT_MS = Number(
     process.env.EMBEDDING_TIMEOUT_MS ||
     "8000",
 );
-// Max chars for instructions field - long how-to text bloats the prompt without adding value for the LLM
+// Số ký tự tối đa của trường instructions - hướng dẫn dài làm phình prompt mà không giúp LLM thêm gì
 const INSTRUCTION_MAX_CHARS = 120;
 
+// Bản xem trước truy vấn cho log debug: che email và dãy số dài (>= 8 chữ số) rồi cắt 140 ký tự. Chỉ dùng cho log, không ảnh hưởng truy vấn thật.
 function safeQueryPreview(query: string): string {
   return query
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]")
@@ -75,12 +79,11 @@ function foldVietnameseForQuery(text: string): string {
     .replace(/[đĐ]/g, "d");
 }
 
-// Equipment values that require gym-only machines/free weights, observed in
-// the `exercises` collection's real payload (confirmed via direct Qdrant
-// scroll — this collection has its own equipment vocabulary, distinct from
-// fitness-service's DB enum used for plan generation). When a chat question
-// signals "home / no equipment", these are excluded via a Qdrant filter so
-// RAG doesn't surface a barbell/machine exercise as the answer.
+// Các giá trị equipment cần máy/tạ tự do chỉ có ở phòng gym, lấy từ payload thật của
+// collection `exercises` (đã xác nhận bằng scroll trực tiếp - collection này có bộ từ vựng
+// equipment riêng, khác enum DB của fitness-service dùng khi sinh plan). Khi câu hỏi chat
+// cho thấy "tập ở nhà / không dụng cụ", các giá trị này bị loại bằng filter của vector store
+// để RAG không đưa bài tạ đòn/máy ra làm câu trả lời.
 const GYM_ONLY_EQUIPMENT = [
   "Barbell",
   "Cable Machine",
@@ -90,6 +93,7 @@ const GYM_ONLY_EQUIPMENT = [
   "Treadmill",
 ];
 
+// Nhận diện câu hỏi tập ở nhà/không dụng cụ bằng regex trên văn bản đã bỏ dấu tiếng Việt.
 export function detectHomeOnlyConstraint(question: string): boolean {
   const q = foldVietnameseForQuery(question);
   return /(tap o nha|tai nha|khong co ta|khong co dung cu|khong dung cu|home workout|no equipment|bodyweight only|without equipment)/i.test(
@@ -97,6 +101,8 @@ export function detectHomeOnlyConstraint(question: string): boolean {
   );
 }
 
+// Mở rộng truy vấn bằng luật (không dùng LLM): với từng chủ đề nhận ra (giảm mỡ, tăng cơ, chấn thương, dụng cụ, thành phần cơ thể,
+// nhóm cơ...) thêm một biến thể có từ khoá tiếng Anh vì dữ liệu bằng chứng chủ yếu là tiếng Anh. Câu gốc luôn được giữ.
 function expandQueries(question: string): string[] {
   const variants = new Set<string>([question]);
   const q = foldVietnameseForQuery(question);
@@ -144,6 +150,8 @@ function expandQueries(question: string): string[] {
 
   return Array.from(variants);
 }
+// Chuyển payload thô của từng collection thành RetrievalDocument (pageContent + metadata) để đưa vào prompt.
+// Mỗi collection có schema payload riêng; collection lạ thì dump JSON và đánh dấu category "unknown".
 export function retrievalDocumentFromPayload(
   collection: string,
   payload: Record<string, unknown>,
@@ -281,11 +289,12 @@ export function retrievalDocumentFromPayload(
   };
 }
 
-/** RAG_RETRIEVAL_V2=on enables Phase 4.6 retrieval. Read per call so tests/eval can toggle it. */
+/** RAG_RETRIEVAL_V2=on bật truy hồi Phase 4.6. Đọc env ở mỗi lần gọi để test/eval bật tắt được. */
 export function ragRetrievalV2Enabled(): boolean {
   return (process.env.RAG_RETRIEVAL_V2 ?? "off").toLowerCase() === "on";
 }
 
+// Cầu nối sang retrieval-v2: nếu số chiều vector của collection lệch với vector truy vấn (khác model embedding) thì trả rỗng cho collection đó.
 async function retrieveForChatV2(question: string): Promise<RetrievalResult> {
   const store = getVectorStore();
   const out = await retrieveV2(question, {
@@ -302,6 +311,7 @@ async function retrieveForChatV2(question: string): Promise<RetrievalResult> {
   return result;
 }
 
+// Gộp trùng theo id (giữ điểm cao nhất), sắp giảm dần theo điểm, cắt TOP_K.
 function dedupeAndSort(docs: RetrievalDocument[]): RetrievalDocument[] {
   const byId = new Map<string, RetrievalDocument>();
   for (const doc of docs) {
@@ -315,18 +325,19 @@ function dedupeAndSort(docs: RetrievalDocument[]): RetrievalDocument[] {
     .slice(0, TOP_K);
 }
 
+// Tìm trong một collection, chỉ giữ kết quả có điểm >= MIN_SCORE. Mọi lỗi (collection chưa tồn tại, mạng...) đều
+// nuốt và trả [] để một collection hỏng không làm hỏng cả lượt truy hồi.
 async function searchCollection(
   collection: string,
   vector: number[],
   filter?: Record<string, unknown>,
 ): Promise<RetrievalDocument[]> {
   try {
-    // A collection built with a different embedding model (e.g. 768-dim
-    // nomic-embed-text vectors searched with a 1024-dim Bedrock Cohere query)
-    // can never match. Skip it with an explicit re-index error instead of
-    // letting Qdrant's per-query rejection disappear into an empty result.
-    // A failed check (network) falls through to the search, which reports
-    // the same failure the way it always has.
+    // Collection dựng bằng model embedding khác (vd vector 768 chiều của nomic-embed-text
+    // mà truy vấn bằng vector 1024 chiều của Bedrock Cohere) thì không bao giờ khớp được.
+    // Bỏ qua và log lỗi cần re-index rõ ràng, thay vì để việc vector store từ chối từng
+    // truy vấn biến mất thành kết quả rỗng khó hiểu. Nếu bước kiểm tra này lỗi (mạng)
+    // thì cứ chạy tiếp search, search sẽ báo cùng lỗi đó như trước.
     const store = getVectorStore();
     const dimension = await store.getIndexStatus(collection, vector.length).catch(() => null);
     if (dimension?.kind === "mismatch") {
@@ -385,8 +396,8 @@ async function searchCollection(
 
 export const retriever = {
   /**
-   * Retrieve evidence specifically from fitness_evidence collection using
-   * body-composition-specific queries generated by the rule engine.
+   * Lấy bằng chứng riêng từ collection fitness_evidence bằng các truy vấn thành phần cơ thể
+   * do rule engine sinh ra (dùng cho sinh plan, không đụng collection exercises). Tối đa 5 truy vấn, trả tối đa 4 tài liệu.
    */
   async retrieveEvidence(queries: string[]): Promise<RetrievalDocument[]> {
     if (queries.length === 0) return [];
@@ -418,7 +429,7 @@ export const retriever = {
   },
 
   async retrieveForChat(question: string): Promise<RetrievalResult> {
-    // Phase 4.6 — evidence-first, per-collection retrieval. Default OFF: with the flag unset this method is byte-identical to before.
+    // Phase 4.6 - truy hồi ưu tiên bằng chứng, theo từng collection. Mặc định TẮT: khi không đặt cờ thì hàm này chạy y như trước.
     if (ragRetrievalV2Enabled()) return retrieveForChatV2(question);
     const queries = expandQueries(question);
     const homeOnly = detectHomeOnlyConstraint(question);
@@ -435,8 +446,8 @@ export const retriever = {
 
     const collected: RetrievalDocument[] = [];
 
-    // Search all variants across chat collections concurrently. This is the
-    // only runtime path allowed to use qdrant:exercises.
+    // Tìm đồng thời mọi biến thể truy vấn trên các collection của chat. Đây là đường runtime
+    // duy nhất được phép dùng collection exercises (bản trong vector store).
     const searchPromises = queries.map(async (query) => {
       try {
         const vector = await retrieverDeps.embed(query, {
@@ -468,8 +479,8 @@ export const retriever = {
       }
     }
 
-    // Source-aware ranking (retrieval_ranking.ts): template-generated FAQ rows are tagged + capped, curated evidence is
-    // preferred, near-duplicate template rows collapse. Same TOP_K and MIN_SCORE as before.
+    // Xếp hạng theo nguồn (retrieval_ranking.ts): dòng FAQ sinh từ template được gắn nhãn + giới hạn số lượng, bằng chứng
+    // curated được ưu tiên, các dòng template gần trùng gộp lại. TOP_K và MIN_SCORE giữ nguyên như trước.
     const documents = rankChatDocuments(collected, TOP_K);
     if (documents.length === 0) {
       return {
@@ -490,10 +501,9 @@ export const retriever = {
   },
 
   /**
-   * Narrow, single-collection exercise search for the `search_exercise_library`
-   * tool call — the LLM supplies `equipment` explicitly (from the user's
-   * stated constraint), instead of `retrieveForChat`'s regex-based
-   * `detectHomeOnlyConstraint`.
+   * Tìm bài tập hẹp, chỉ trong một collection, cho tool call `search_exercise_library` -
+   * LLM truyền `equipment` tường minh (từ ràng buộc người dùng đã nói), thay vì dùng
+   * `detectHomeOnlyConstraint` dựa trên regex như `retrieveForChat`.
    */
   async searchExercises(
     query: string,

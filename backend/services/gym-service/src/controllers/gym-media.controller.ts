@@ -9,16 +9,18 @@ import { partnerS3 } from '../services/partner-s3.service';
 import { partnerService } from '../services/partner.service';
 
 /**
- * Listing Management B1 — the ONLY way a branch photo's bytes leave gym-service for an anonymous viewer.
+ * Listing Management B1 — đường DUY NHẤT để byte ảnh chi nhánh rời gym-service tới người xem ẩn danh.
  *
- * Replaces `express.static('/uploads/gym-photos')`: a static mount served every file in the directory regardless of what
- * the database said, so a photo that was withdrawn (RETIRED) or never approved (STAGED) stayed reachable by URL. Here
- * every request re-checks the row: the photo must be PUBLISHED and its branch publicly visible (`gymPublicWhere`) - or approved and only
- * temporarily closed (N15C-06, `gymDetailWhere`: the branch's direct-link page is reachable, so its photos are too).
- * Anything else is a plain 404 - the same answer for "no such photo", so nothing can be probed.
+ * Thay cho `express.static('/uploads/gym-photos')`: mount tĩnh phục vụ mọi tệp trong thư mục bất kể DB nói gì, nên ảnh
+ * đã rút (RETIRED) hoặc chưa duyệt (STAGED)
+ * vẫn truy cập được bằng URL. Ở đây mỗi request kiểm lại dòng dữ liệu: ảnh phải PUBLISHED và chi nhánh hiển thị công
+ * khai (`gymPublicWhere`) — hoặc đã duyệt và chỉ
+ * đóng tạm thời (N15C-06, `gymDetailWhere`: trang vào bằng link trực tiếp của chi nhánh vẫn truy cập được nên ảnh cũng
+ * vậy).
+ * Mọi trường hợp khác là 404 trơn — cùng câu trả lời với "không có ảnh này", nên không dò được gì.
  */
 
-/** Presigned GET lifetime for the redirect, and how long the viewer's cache may reuse the redirect itself. */
+/** Presigned GET sống 10 phút cho lần redirect; header Cache-Control cho phép phía người xem dùng lại chính redirect đó trong 5 phút. */
 const PRESIGN_SECONDS = 10 * 60;
 const CACHE_CONTROL = 'private, max-age=300';
 
@@ -29,10 +31,13 @@ function notFound(res: Response) {
 }
 
 /**
- * N13E-05 / N11D2-01 (14/11/2026): the photos of a TEMPORARILY_CLOSED branch are not public (the strict rule above), but the people who RUN the branch must still see them -
- * the owner pages list these URLs. An authenticated ADMIN, the partner's OWNER, or a MANAGER scoped to that branch may fetch a PUBLISHED photo of a branch that is APPROVED
- * and only temporarily closed. Everyone else (anonymous, customers, other partners, receptionists / accountants, permanently closed or unapproved branches) keeps the 404.
- * Optional auth: no Authorization header = the unchanged public path.
+ * N13E-05 / N11D2-01 (14/11/2026): ảnh của chi nhánh TEMPORARILY_CLOSED không công khai (quy tắc chặt ở trên), nhưng
+ * người VẬN HÀNH chi nhánh vẫn phải thấy —
+ * các trang của chủ gym liệt kê các URL này. ADMIN đã đăng nhập, OWNER của partner, hoặc MANAGER được gán chi nhánh đó
+ * được lấy ảnh PUBLISHED của chi nhánh APPROVED
+ * và chỉ đóng tạm thời. Mọi người khác (ẩn danh, khách hàng, partner khác, lễ tân / kế toán, chi nhánh đóng vĩnh viễn
+ * hoặc chưa duyệt) vẫn nhận 404.
+ * Xác thực tùy chọn: không có header Authorization = đường công khai như cũ.
  */
 async function canViewTemporarilyClosedPhoto(req: Request, gymId: string): Promise<boolean> {
   const user = req.user;
@@ -54,12 +59,13 @@ async function canViewTemporarilyClosedPhoto(req: Request, gymId: string): Promi
 async function findVisiblePublishedPhoto(where: Prisma.GymPhotoWhereInput, req?: Request) {
   const photo = await prisma.gymPhoto.findFirst({ where: { ...where, status: 'PUBLISHED' } });
   if (!photo) return null;
-  // N15C-06: public for an open branch AND for an approved, temporarily closed one (its direct-link page is reachable).
+  // N15C-06: công khai với chi nhánh đang mở VÀ chi nhánh đã duyệt nhưng đóng tạm thời (trang link trực tiếp của nó
+  // truy cập được).
   if (await isGymPhotoVisible(photo.gymId)) return photo;
   return req && (await canViewTemporarilyClosedPhoto(req, photo.gymId)) ? photo : null;
 }
 
-/** Streams a disk photo, refusing anything that would resolve outside the photo directory. */
+/** Stream ảnh trên đĩa, từ chối mọi đường dẫn thoát ra ngoài thư mục ảnh. */
 function sendDiskPhoto(res: Response, fileName: string) {
   const abs = path.resolve(PHOTO_DIR, path.basename(fileName));
   if (path.dirname(abs) !== PHOTO_DIR || !fs.existsSync(abs)) return notFound(res);
@@ -70,7 +76,7 @@ function sendDiskPhoto(res: Response, fileName: string) {
 }
 
 export const gymMediaController = {
-  /** GET /media/gym-photos/:photoId - S3 photo: 302 to a 10-minute presigned GET; disk photo: streamed. */
+  /** GET /media/gym-photos/:photoId — ảnh S3: 302 tới presigned GET 10 phút; ảnh trên đĩa: stream trực tiếp. */
   async servePhoto(req: Request, res: Response) {
     const photo = await findVisiblePublishedPhoto({ id: req.params.photoId }, req);
     if (!photo) return notFound(res);
@@ -87,7 +93,7 @@ export const gymMediaController = {
     }
   },
 
-  /** GET /uploads/gym-photos/:file - the old static URL (`fileName` of a disk photo), now a checked route. */
+  /** GET /uploads/gym-photos/:file — URL tĩnh cũ (`fileName` của ảnh trên đĩa), nay là route có kiểm tra. */
   async serveLegacyFile(req: Request, res: Response) {
     const photo = await findVisiblePublishedPhoto({ fileName: req.params.file, s3Key: null }, req);
     if (!photo) return notFound(res);

@@ -1,3 +1,4 @@
+// Theo dõi (trace) một lượt chat: tạo traceId và ghi log lúc bắt đầu (chỉ độ dài câu hỏi, không ghi nội dung) và lúc kết thúc (kèm thời gian chạy).
 import { logger } from "@gym-coach/shared";
 
 function makeTraceId(): string {

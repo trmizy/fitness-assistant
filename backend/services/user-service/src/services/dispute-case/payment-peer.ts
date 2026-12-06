@@ -1,8 +1,7 @@
 /**
- * E2E-isolated and dev-shared modes only: user-service must not run the CaseDecision executor, late-open reconciliation or D65-B unless payment-service - the other side of every
- * money step - evaluates the SAME runtime gate to the SAME verdict. payment-service answers GET /internal/dispute-runtime-verdict (service secret); this module asks at
- * startup and then every PEER_REFRESH_MS. "Unknown", "unreachable", "stale" (older than PEER_MAX_AGE_MS) and "different" all mean OFF. In test mode (NODE_ENV=test)
- * nothing is asked and nothing changes (the outbound guard of the tests would refuse the call anyway).
+ * Chỉ ở chế độ e2e-isolated và dev-shared: user-service không được chạy executor CaseDecision, đối soát late-open hay D65-B trừ khi payment-service (bên kia của mọi bước tiền) đánh giá CÙNG cổng runtime ra CÙNG kết luận.
+ * payment-service trả lời GET /internal/dispute-runtime-verdict (secret dịch vụ); module này hỏi lúc khởi động rồi mỗi PEER_REFRESH_MS. "Không biết", "không tới được", "cũ" (quá PEER_MAX_AGE_MS) và "khác" đều nghĩa là TẮT.
+ * Ở chế độ test (NODE_ENV=test) không hỏi gì và không đổi gì (chốt chặn lời gọi ra ngoài của test cũng sẽ từ chối).
  */
 import axios from "axios";
 import { installLambdaAdapter, serviceBaseUrl } from "../../clients/lambda-http.client";
@@ -57,7 +56,7 @@ function logPeer() {
   console.log(`[dispute-runtime-gate] user-service peer(payment)=${state.status === "checked" ? verdictSignature(state.payment as any) : state.status} ours=${verdictSignature(ours)} agrees=${a.agrees}${a.why ? ` (${a.why})` : ""}`);
 }
 
-/** Starts the monitor ONLY in e2e-isolated or dev-shared mode with an open gate; returns the stop function. */
+/** Chỉ khởi động monitor ở chế độ e2e-isolated hoặc dev-shared khi cổng đang mở; trả hàm dừng. */
 export function startPeerVerdictMonitor(env: NodeJS.ProcessEnv = process.env): () => void {
   const ours = evaluateRuntimeGate(env, env.DB_ISOLATION === "accepted");
   if ((ours.mode !== "e2e-isolated" && ours.mode !== "dev-shared") || !ours.open) return () => undefined;

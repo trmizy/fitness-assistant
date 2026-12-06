@@ -6,12 +6,11 @@ import { resultHref } from "./payments";
 import { takePendingCheckout } from "./pendingCheckout";
 
 /**
- * Phase 14.1 — once per signed-in client, brings back a checkout the app was killed in the middle
- * of (see pendingCheckout.ts). Renders nothing.
+ * Phase 14.1: một lần cho mỗi client đã đăng nhập, đưa lại checkout mà app bị kill giữa chừng
+ * (xem pendingCheckout.ts). Không render gì.
  *
- * Mounted inside the client workspace's guards, so it only ever runs for a signed-in client and the
- * record is matched against that exact user. If the gateway's deep link did make it through, the
- * result screen is already showing and this only clears the record.
+ * Được mount bên trong các guard của workspace client, nên chỉ chạy với client đã đăng nhập và bản ghi
+ * được so đúng với user đó. Nếu deep link của cổng đã tới nơi thì màn kết quả đang hiện sẵn và ở đây chỉ xoá bản ghi.
  */
 export function ResumePendingCheckout() {
   const { user } = useApp();
@@ -26,7 +25,7 @@ export function ResumePendingCheckout() {
     void takePendingCheckout(userId).then((transactionId) => {
       if (transactionId && !alreadyThere) router.navigate(resultHref(transactionId) as never);
     });
-    // Once per user, on the first render that has one — later path changes must not re-run it.
+    // Một lần cho mỗi user, ở lần render đầu có user; các lần đổi đường dẫn sau đó không được chạy lại.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 

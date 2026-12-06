@@ -1,10 +1,14 @@
 /**
- * Calls payment-service's wallet-transfer primitive to settle a training
- * package purchase. Mirrors gym-service's clients/payment.client.ts — same
- * shared primitive, third caller (after gym-membership and PT-contract).
+ * Gọi payment-service để thanh toán/giải ngân/hoàn tiền cho các giao dịch của ai-service: mua gói tập
+ * (wallet-transfer), mua Personalized Service (checkout cổng thanh toán, release, refund) và hoàn tiền một
+ * giao dịch. Giống clients/payment.client.ts của gym-service, cùng dùng primitive wallet-transfer dùng chung
+ * (người gọi thứ ba sau gym-membership và PT-contract). Mọi lời gọi đi qua requestService (Lambda invoke hoặc
+ * HTTP) kèm header `x-service-secret`.
  */
 import { requestService } from "./service-lambda.client";
 
+// Secret service-to-service gửi trong header `x-service-secret`. Nếu env INTERNAL_SERVICE_SECRET không đặt thì
+// rơi về giá trị mặc định công khai của dev; production phải đặt biến này.
 const INTERNAL_SERVICE_SECRET =
   process.env.INTERNAL_SERVICE_SECRET ||
   "dev_internal_service_secret_change_in_production";
@@ -53,11 +57,11 @@ export class PaymentClientError extends Error {
 
 export const paymentClient = {
   /**
-   * P0 cluster C2 — start a gateway checkout for a Personalized PT Service order. The buyer
-   * pays the gateway directly; the order activates only once payment-service's webhook
-   * confirms it (POST /internal/personalized-service/orders/:id/activate-after-payment) —
-   * never on this response. Replaces walletTransfer for this purchase type, which required a
-   * pre-funded wallet balance that no longer exists (wallet top-up is disabled).
+   * P0 cụm C2: mở checkout qua cổng thanh toán cho đơn Personalized PT Service. Người mua trả thẳng cho cổng;
+   * đơn chỉ được kích hoạt khi webhook của payment-service xác nhận
+   * (POST /internal/personalized-service/orders/:id/activate-after-payment), không bao giờ dựa vào response này.
+   * Thay cho walletTransfer ở loại mua này, vì walletTransfer cần số dư ví nạp sẵn mà nay không còn (đã tắt nạp ví).
+   * Lỗi từ payment-service được ném lại với `code` và `status` (mặc định 502).
    */
   async checkout(params: {
     orderId: string;
@@ -105,6 +109,7 @@ export const paymentClient = {
     }
   },
 
+  // Đọc một giao dịch (dùng khi đối soát trạng thái thanh toán).
   async getTransaction(transactionId: string): Promise<any> {
     const { data } = await requestService({
       service: "payment",
@@ -116,8 +121,10 @@ export const paymentClient = {
     return data.data;
   },
 
-  /** P0 cluster C3 — the buyer accepted (or auto-accept did): the PT and platform's full
-   * pending share for this order becomes withdrawable. */
+  /**
+   * P0 cụm C3: người mua đã chấp nhận (hoặc auto-accept): phần tiền đang treo (pending) của PT và nền tảng
+   * của đơn này trở thành rút được. Không bắt lỗi ở đây; người gọi tự xử lý và có thể gọi lại với cùng idempotencyKey.
+   */
   async releaseOrder(params: {
     transactionId: string;
     price: number;
@@ -145,9 +152,10 @@ export const paymentClient = {
     return data.data as OrderReleaseResult;
   },
 
-  /** P0 cluster C4/C5 — hands the client back refundAmount, pulling from pending first, then
-   * clawing back from available (falling back to a PartnerReceivable debt against the PT if
-   * even that comes up short — the client is always made whole). */
+  /**
+   * P0 cụm C4/C5: trả lại cho client `refundAmount`, trừ từ phần pending trước, rồi thu hồi từ phần available;
+   * nếu vẫn thiếu thì ghi một khoản nợ PartnerReceivable lên PT (client luôn được hoàn đủ).
+   */
   async refundOrder(params: {
     transactionId: string;
     refundAmount: number;
@@ -174,6 +182,8 @@ export const paymentClient = {
     });
     return data.data as OrderRefundResult;
   },
+  // Chuyển tiền ví client (người mua) sang ví PT (người bán) trong một bước. Chỉ dùng cho mua gói tập
+  // (TRAINING_PACKAGE_PURCHASE); trả `status` PAID hoặc FAILED. Người gọi phải truyền idempotencyKey.
   async walletTransfer(params: {
     payerOwnerId: string;
     receiverOwnerId: string;
@@ -181,11 +191,9 @@ export const paymentClient = {
     relatedEntityId: string;
     idempotencyKey: string;
     initiatedBy: string;
-    // Defaults preserve marketplace.service.ts's existing TrainingPackage
-    // purchase call, which never passed these. personalized-service.service.ts
-    // passes PERSONALIZED_SERVICE_PURCHASE explicitly — without this, every
-    // Personalized Service order was silently ledgered as a TrainingPackage
-    // purchase, which would corrupt payment-service's own reporting/reconciliation.
+    // Mặc định giữ nguyên lời gọi mua TrainingPackage hiện có của marketplace.service.ts (trước đây không truyền
+    // hai trường này). personalized-service.service.ts truyền PERSONALIZED_SERVICE_PURCHASE tường minh; nếu không,
+    // mọi đơn Personalized Service sẽ bị ghi sổ nhầm thành mua TrainingPackage, làm sai báo cáo/đối soát của payment-service.
     purpose?: "TRAINING_PACKAGE_PURCHASE" | "PERSONALIZED_SERVICE_PURCHASE";
     relatedEntityType?: "TRAINING_PACKAGE_PURCHASE" | "PERSONALIZED_SERVICE_PURCHASE";
   }): Promise<WalletTransferResult> {
@@ -194,14 +202,11 @@ export const paymentClient = {
       method: "POST",
       path: "/internal/payments/wallet-transfer",
       body: {
-        // Cụm C1: the payer always spends from their own CLIENT (personal) wallet regardless
-        // of what other role they hold — but the receiver here is never a client. Both of this
-        // function's callers (marketplace TrainingPackage purchase, and — until the C2/C3 fix
-        // — Personalized Service purchase) gate the seller behind assertApprovedPtSeller /
-        // assertApprovedPt first, so the receiver is always an approved PT. Crediting a
-        // "CLIENT"-type wallet keyed by the PT's own userId used to put their earnings
-        // somewhere GET /me/pt-wallet and POST /me/withdrawals (both hard-keyed to the PT
-        // wallet type) could never see or reach.
+        // Cụm C1: người trả luôn trừ từ ví CLIENT (cá nhân) của mình dù đang giữ role nào khác, còn người nhận không bao giờ
+        // là client: cả hai nơi gọi hàm này (mua TrainingPackage và, trước bản sửa C2/C3, mua Personalized Service) đều bắt
+        // seller qua assertApprovedPtSeller / assertApprovedPt trước, nên người nhận luôn là PT đã duyệt. Từng ghi có vào
+        // ví kiểu "CLIENT" theo userId của PT khiến GET /me/pt-wallet và POST /me/withdrawals (đều khoá cứng vào ví PT)
+        // không thấy hay rút được tiền đó.
         payerOwnerType: "CLIENT",
         payerOwnerId: params.payerOwnerId,
         receiverOwnerType: "PT",
@@ -220,13 +225,10 @@ export const paymentClient = {
     return data.data as WalletTransferResult;
   },
 
-  // Reuses payment-service's EXISTING generic partial-refund endpoint (the
-  // same one gym-service uses for early membership cancellation) — no new
-  // refund/escrow primitive. `idempotencyKey` should be deterministic per
-  // (order, amount) so a double-click or retry replays the same result
-  // instead of refunding twice; a genuinely different amount gets a new key
-  // and a fresh transaction, by design (lets an admin retry with a
-  // corrected amount after a legitimate failure).
+  // Dùng lại endpoint hoàn tiền một phần chung CÓ SẴN của payment-service (cùng endpoint gym-service dùng khi
+  // huỷ membership sớm), không tạo cơ chế refund/escrow mới. `idempotencyKey` nên xác định theo (đơn, số tiền)
+  // để bấm đúp hay thử lại sẽ nhận lại cùng kết quả thay vì hoàn hai lần; số tiền khác thì có key mới và giao dịch
+  // mới, có chủ đích (cho admin thử lại với số tiền đã sửa sau một lần lỗi hợp lệ). Lỗi được bọc thành PaymentClientError.
   async refundTransaction(
     originalTransactionId: string,
     params: { refundAmount: number; initiatedBy: string; reason: string; idempotencyKey: string },

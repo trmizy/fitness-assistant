@@ -2,29 +2,12 @@ import { normalizeAgentText } from "../services/fitness-agent-intent";
 import type { SemanticAmbiguity, SemanticInterpretation, SemanticReference } from "./schema";
 
 /**
- * V2.3A.7 phase 4/5 — TypeScript port of the offline, already-evaluated
- * deterministic reference-grounding guard
- * (training/semantic-qwen3-4b/scripts/reference_grounding_guard.py — see
- * docs/ai-training/qwen4b-v2-3a-deterministic-reference-grounding-guard.md
- * for the full design rationale and offline evaluation history). Pure,
- * synchronous, deterministic: no DB, no network, no LLM call, no mutable
- * global state. Frozen insertion point (V2.3A.6):
- * `interpretDeterministic()` in interpreter.ts, right after
- * `detectReferences()` computes `references`, before `ambiguities`/
- * `clarificationRequired`/the returned object are built.
+ * V2.3A.7 phase 4/5: bản port TypeScript của guard neo tham chiếu (reference-grounding) xác định offline đã được đánh giá (training/semantic-qwen3-4b/scripts/reference_grounding_guard.py: xem docs/ai-training/qwen4b-v2-3a-deterministic-reference-grounding-guard.md cho toàn bộ lý do thiết kế và lịch sử đánh giá offline). Thuần, đồng bộ, xác định: không DB, không mạng, không gọi LLM, không trạng thái toàn cục thay đổi được.
+ * Điểm chèn đã đóng băng (V2.3A.6): `interpretDeterministic()` trong interpreter.ts, ngay sau khi `detectReferences()` tính `references`, trước khi `ambiguities`/`clarificationRequired`/đối tượng trả về được dựng.
  *
- * REFERENCE_REPRESENTATION_V1_OPTION_B (V2.3A.3/A.4, frozen): `references`
- * holds only grounded targets. An ungrounded reference becomes
- * `references: []`; the attempt is recorded only via `ambiguities` +
- * `clarificationRequired`.
+ * REFERENCE_REPRESENTATION_V1_OPTION_B (V2.3A.3/A.4, đã đóng băng): `references` chỉ giữ các đích đã được neo. Một tham chiếu không neo được thành `references: []`; lần thử chỉ được ghi qua `ambiguities` + `clarificationRequired`.
  *
- * Guarded kinds: THIS_ITEM, PREVIOUS_STATE — the two kinds with no existing
- * grounding authority anywhere in the pipeline. ACCEPT_PROPOSAL/
- * LOWER_OPTION/HIGHER_OPTION/MIDDLE_OPTION already have a separate,
- * pre-existing authority in policy.ts (checked against `ctx.proposal`) that
- * this guard must not duplicate or conflict with. FIRST_ITEM/ORDINAL_ITEM
- * refer to a candidate list that is not visible text within one message
- * either (same single-turn constraint) — left untouched.
+ * Các kind được guard: THIS_ITEM, PREVIOUS_STATE: hai kind không có thẩm quyền neo nào khác trong pipeline. ACCEPT_PROPOSAL/LOWER_OPTION/HIGHER_OPTION/MIDDLE_OPTION đã có thẩm quyền riêng, có sẵn trong policy.ts (kiểm với `ctx.proposal`) mà guard này không được nhân đôi hay xung đột. FIRST_ITEM/ORDINAL_ITEM tham chiếu tới một danh sách ứng viên không thấy được dưới dạng văn bản trong một tin nhắn (cùng ràng buộc một-lượt): để nguyên.
  */
 
 export const GUARDED_REFERENCE_KINDS = ["THIS_ITEM", "PREVIOUS_STATE"] as const;
@@ -61,7 +44,7 @@ interface Candidate {
   span: string;
 }
 
-// ── domain keywords (what KIND of thing is this reference asking about?) ──
+// Từ khoá miền (tham chiếu này đang hỏi về LOẠI thứ gì?)
 const DOMAIN_PATTERNS: Record<ReferenceDomain, RegExp> = {
   PT: /\b(pt|huan luyen vien|hlv|coach)\b/,
   PROGRAM: /\b(chuong trinh|lich tap|thuc don|goi|plan)\b/,
@@ -69,7 +52,7 @@ const DOMAIN_PATTERNS: Record<ReferenceDomain, RegExp> = {
   NUMERIC: /\b(muc|so|level)\b/,
 };
 
-// ── candidate extraction patterns (what CONCRETE items are actually visible?) ──
+// Pattern trích ứng viên (những mục CỤ THỂ nào thật sự thấy được?)
 const DEICTIC_TAIL = "(?!\\s*(?:nay|do|kia|day)\\b)";
 
 const PT_CANDIDATE_RE = new RegExp(`\\b(?:pt|huan luyen vien|hlv|coach)\\s+${DEICTIC_TAIL}([a-z][a-z0-9]*)`, "g");
@@ -80,37 +63,29 @@ const PROGRAM_CANDIDATE_RE = new RegExp(
   "g",
 );
 
-// Small, explicit exercise vocabulary — a lexical AID for candidate
-// identification only; authority comes from the counting logic below, not
-// from this list by itself.
+// Từ vựng bài tập nhỏ, tường minh: chỉ là PHƯƠNG TIỆN từ vựng để nhận diện ứng viên; thẩm quyền đến từ logic đếm bên dưới, không từ chính danh sách này.
 const EXERCISE_VOCAB = [
   "squat", "deadlift", "bench", "leg press", "overhead press", "pull up", "push up",
   "row", "lunge", "plank", "curl", "shoulder press", "lat pulldown", "hip thrust",
 ];
 const EXERCISE_CANDIDATE_RE = new RegExp(`\\b(${EXERCISE_VOCAB.join("|")})\\b`, "g");
 
-// Ordinal markers consumed by the production ORDINAL_ITEM/FIRST_ITEM
-// detectors are not themselves numeric "value" candidates for a
-// NUMERIC-domain reference — stripped first.
+// Dấu thứ tự mà các bộ phát hiện ORDINAL_ITEM/FIRST_ITEM ở production đã dùng không tự là ứng viên "giá trị" số cho tham chiếu miền NUMERIC: được bỏ trước.
 const ORDINAL_MARKER_RE = /\bthu\s*(?:\d+|hai|ba|tu|nam|sau|bay)\b|\bso\s*\d+\b/g;
 const NUMERIC_CANDIDATE_RE = /\b\d+(?:[.,]\d+)?\b/g;
 
 const KEEP_DISAMBIGUATOR_RE = /\bgiu\s+([a-z0-9 ]{2,30}?)(?:[,.]|$| thi| nhung)/;
 
-// An "explicit named target" (sourceText already names something concrete,
-// e.g. "squat", "PT Lan") is self-grounded and must never be run through
-// candidate counting — only a BARE deictic phrase (the demonstrative word
-// with no identifying name attached, e.g. "cai do", "PT kia") genuinely
-// needs an antecedent check.
+// Một "đích có tên tường minh" (sourceText đã nêu thứ cụ thể, ví dụ "squat", "PT Lan") tự được neo và không bao giờ được chạy qua đếm ứng viên: chỉ cụm chỉ định TRẦN (từ chỉ định không kèm tên nhận diện, ví dụ "cai do", "PT kia") mới thật sự cần kiểm tiền ngữ.
 const BARE_DEICTIC_SUFFIX_RE = /\b(nay|do|kia|day|cu|vua roi|luc nay|truoc)\s*$/;
 
 function isBareDeictic(sourceTextNorm: string): boolean {
   return BARE_DEICTIC_SUFFIX_RE.test(sourceTextNorm.trim());
 }
 
-/** All concrete, nameable items visible in this one message, independent of
- * domain. Domain filtering happens separately so this stays one small
- * reusable extractor rather than one per domain. */
+/**
+ * Mọi mục cụ thể, gọi tên được thấy trong MỘT tin nhắn này, độc lập với miền. Việc lọc theo miền làm riêng để đây là một bộ trích nhỏ dùng lại được thay vì một bộ cho mỗi miền.
+ */
 function extractCandidates(messageNorm: string): Candidate[] {
   const out: Candidate[] = [];
   for (const m of messageNorm.matchAll(PT_CANDIDATE_RE)) out.push({ cls: "PT", span: m[0] });
@@ -128,13 +103,10 @@ function extractCandidates(messageNorm: string): Candidate[] {
   return out;
 }
 
-/** The domain a reference is itself asking about (type compatibility),
- * checked ONLY against the reference's own sourceText — never against
- * unrelated words elsewhere in the message (an earlier offline-guard
- * iteration fell back to whole-message scanning and produced a false
- * NUMERIC-domain match on an unrelated word; see the Python guard's own
- * history). Returns null for GENERIC (any candidate class is compatible —
- * a bare "cái đó/kia" with no domain noun at all). */
+/**
+ * Miền mà một tham chiếu tự hỏi tới (tương thích kiểu), chỉ kiểm với sourceText của chính tham chiếu: không bao giờ với từ không liên quan ở chỗ khác trong tin nhắn (một vòng guard offline trước đây từng quét cả tin nhắn và cho dương tính giả miền NUMERIC trên một từ không liên quan; xem lịch sử của guard Python).
+ * Trả null cho GENERIC (mọi lớp ứng viên đều tương thích: một "cái đó/kia" trần không có danh từ miền nào).
+ */
 function detectDomain(referenceSourceText: string): ReferenceDomain | null {
   const srcNorm = normalizeAgentText(referenceSourceText || "");
   for (const domain of Object.keys(DOMAIN_PATTERNS) as ReferenceDomain[]) {
@@ -163,28 +135,21 @@ export interface GroundingOutcome {
   references: SemanticReference[];
   decisions: GuardDecision[];
   activated: boolean;
-  /** Set only when `activated` — the one ambiguity entry to append (if the
-   * interpretation doesn't already carry a "reference"-field one). */
+  /**
+   * Chỉ đặt khi `activated`: mục mơ hồ DUY NHẤT cần thêm vào (nếu diễn giải chưa mang một mục trường "reference").
+   */
   ambiguityEntry?: SemanticAmbiguity;
-  /** Set only when `activated` — the confidence ceiling to apply (callers
-   * take `Math.min(existingConfidence, confidenceFloor)`). */
+  /**
+   * Chỉ đặt khi `activated`: trần độ tin cậy cần áp (nơi gọi lấy `Math.min(existingConfidence, confidenceFloor)`).
+   */
   confidenceFloor?: number;
 }
 
 /**
- * The core guard, operating on the primitive `references` array rather than
- * a full SemanticInterpretation — this is what lets it run INSIDE
- * `interpretDeterministic()` at the frozen insertion point (right after
- * `detectReferences()`), before `primaryIntent`/`confidence` are computed
- * from `references.length`, so every downstream computation in that
- * function consistently sees only GROUNDED references, never a reference
- * the guard is about to invalidate anyway. Pure, deterministic, no
- * LLM/DB/network call.
- *
- * @param references the candidate references to validate (e.g.
- *   `detectReferences(s)`'s output).
- * @param messageText the single visible user utterance the parser actually
- *   received — visible-context only, no hidden state.
+ * Guard lõi, hoạt động trên mảng nguyên thuỷ `references` thay vì cả SemanticInterpretation: nhờ vậy nó chạy được BÊN TRONG `interpretDeterministic()` tại điểm chèn đã đóng băng (ngay sau `detectReferences()`), trước khi `primaryIntent`/`confidence` được tính từ `references.length`, nên mọi phép tính phía sau trong hàm đó
+ * nhất quán chỉ thấy các tham chiếu ĐÃ NEO, không bao giờ một tham chiếu mà guard sắp vô hiệu hoá. Thuần, xác định, không gọi LLM/DB/mạng.
+ * @param references các tham chiếu ứng viên cần kiểm (ví dụ đầu ra của `detectReferences(s)`).
+ * @param messageText phát ngôn người dùng nhìn thấy được duy nhất mà parser thực sự nhận: chỉ ngữ cảnh nhìn thấy, không trạng thái ẩn.
  */
 export function groundReferences(references: SemanticReference[], messageText: string): GroundingOutcome {
   if (!Array.isArray(references) || references.length === 0) {
@@ -211,8 +176,7 @@ export function groundReferences(references: SemanticReference[], messageText: s
 
     const sourceNorm = normalizeAgentText(sourceText);
     if (!isBareDeictic(sourceNorm)) {
-      // sourceText already names something concrete; self-grounded (task's
-      // own "explicit named target" rule).
+      // sourceText đã nêu thứ cụ thể: tự được neo (quy tắc "đích có tên tường minh" của chính task).
       keptRefs.push(ref);
       decisions.push({ referenceIndex: i, kind, sourceText, domain: null, candidateCount: -1, reason: "REFERENCE_EXPLICIT_TARGET", invalidated: false });
       return;
@@ -255,11 +219,7 @@ export function groundReferences(references: SemanticReference[], messageText: s
     return { references: keptRefs, decisions, activated: false };
   }
 
-  // Bounded correction: callers touch only what's required to make the
-  // interpretation safely unresolved (references/ambiguities/
-  // clarificationRequired/confidence) — primaryIntent/entities/
-  // requestedAction/workflowIntent are deliberately left to the caller,
-  // untouched by this function.
+  // Chỉnh sửa có giới hạn: nơi gọi chỉ đụng cái cần thiết để làm diễn giải chưa-resolve một cách an toàn (references/ambiguities/clarificationRequired/confidence): primaryIntent/entities/requestedAction/workflowIntent cố ý được để cho nơi gọi, hàm này không đụng.
   const isUnreachable = invalidationReasons.includes("REFERENCE_NO_VISIBLE_TARGET") || invalidationReasons.includes("REFERENCE_TYPE_MISMATCH");
   const reasonText = isUnreachable
     ? "deterministic grounding guard: no visible candidate matches this reference"
@@ -275,12 +235,7 @@ export function groundReferences(references: SemanticReference[], messageText: s
 }
 
 /**
- * Thin wrapper around `groundReferences()` for callers that already hold a
- * full `SemanticInterpretation` (e.g. an offline replay over a model's
- * already-fully-formed JSON output) and want the same bounded-correction
- * shape the original offline Python guard produced. Not used by
- * `interpretDeterministic()` itself — see `groundReferences()`'s own doc
- * comment for why that call site needs the lower-level function instead.
+ * Wrapper mỏng quanh `groundReferences()` cho nơi gọi đã giữ cả một `SemanticInterpretation` (ví dụ phát lại offline trên JSON đầu ra đã đầy đủ của model) và muốn đúng dạng chỉnh sửa có giới hạn mà guard Python offline gốc tạo ra. Bản thân `interpretDeterministic()` không dùng: xem comment của `groundReferences()` vì sao chỗ gọi đó cần hàm mức thấp hơn.
  */
 export function validateReferenceGrounding(
   interpretation: SemanticInterpretation,

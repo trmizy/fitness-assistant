@@ -1,7 +1,7 @@
 /**
- * Shared building blocks of the branch-listing workflow (state machine in gym-listing.service.ts, apply + admin actions
- * in gym-listing-apply.service.ts). Everything here takes a `Db` so it runs on the shared client OR inside a transaction.
- * Mirrors user-service's pt-listing.helpers.ts.
+ * Các khối xây dựng chung của quy trình tin đăng chi nhánh (máy trạng thái trong gym-listing.service.ts, apply + hành
+ * động admin trong gym-listing-apply.service.ts). Mọi thứ ở đây nhận một `Db` để chạy trên client chung HOẶC trong một
+ * transaction. Phản chiếu pt-listing.helpers.ts của user-service.
  */
 import { randomUUID } from 'node:crypto';
 import { logger } from '@gym-coach/shared';
@@ -24,20 +24,20 @@ export const OPEN_STATUSES = ['DRAFT', 'PENDING'] as const;
 export const CLOSED_STATUSES = ['APPROVED', 'REJECTED', 'WITHDRAWN', 'CHANGES_REQUESTED', 'STALE'] as const;
 export const isOpen = (status: string) => (OPEN_STATUSES as readonly string[]).includes(status);
 
-/** Lifetime of a presigned GET handed out inside an authenticated preview / owner response. */
+/** Thời hạn của presigned GET đưa trong một response xem trước / của chủ gym đã xác thực. */
 export const STAGED_URL_TTL_SEC = 15 * 60;
 
 const PHOTO_ORDER = [{ sortOrder: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }] as const;
 
-// ── the branch + its published listing ─────────────────────────────────────────────────────────
+// ── chi nhánh + tin đăng đã xuất bản của nó ──
 
-/** Branch statuses that have a public listing to revise: APPROVED, and SUSPENDED (a suspended branch stays editable). */
+/** Các trạng thái chi nhánh có tin đăng công khai để sửa: APPROVED, và SUSPENDED (chi nhánh bị khóa vẫn sửa được). */
 export const LISTING_EDITABLE_STATUSES = ['APPROVED', 'SUSPENDED'] as const;
 
 /**
- * Whether a revision may exist for this branch (Ngài, Phase B2 follow-up): status APPROVED or SUSPENDED, and not permanently
- * closed (temporarily closed is fine). Anything else is 409 LISTING_NOT_AVAILABLE; a DRAFT branch (the wizard) is
- * 409 GYM_IS_DRAFT. `anyStatus` skips the check (read-only history).
+ * Chi nhánh này có thể có revision không (chủ dự án, Phase B2 follow-up): status APPROVED hoặc SUSPENDED, và chưa đóng
+ * vĩnh viễn (đóng tạm thì được). Mọi trường hợp khác là 409 LISTING_NOT_AVAILABLE; chi nhánh DRAFT (wizard) là 409
+ * GYM_IS_DRAFT. `anyStatus` bỏ qua phép kiểm (lịch sử chỉ đọc).
  */
 export function assertListingAvailable(
   gym: { status: string; operationalStatus: string },
@@ -55,9 +55,9 @@ export function assertListingAvailable(
 }
 
 /**
- * The branch of an OWNER-side listing request. A branch that is missing and a branch that belongs to somebody else
- * answer the same way (404), so the response cannot be used to find out which branch ids exist (swap test, plan B19).
- * See assertListingAvailable for the status rule.
+ * Chi nhánh của một request tin đăng phía CHỦ GYM. Chi nhánh không tồn tại và chi nhánh của người khác trả lời giống
+ * hệt (404), nên response không dùng để dò id chi nhánh nào tồn tại (swap test, plan B19). Quy tắc status: xem
+ * assertListingAvailable.
  */
 export async function requireOwnedListingGym(db: Db, gymId: string, ownerId: string, opts: { allowDraft?: boolean; anyStatus?: boolean } = {}) {
   const gym = await db.gym.findUnique({ where: { id: gymId } });
@@ -73,7 +73,7 @@ export async function requireGymExists(db: Db, gymId: string, opts: { allowDraft
   return gym;
 }
 
-/** Row lock on the branch: every apply / admin edit / amenity-resolution for one listing runs one after the other. */
+/** Khóa dòng chi nhánh: mọi lần apply / admin sửa / xử lý tiện ích cho một tin đăng chạy lần lượt. */
 export async function lockGym(db: Db, gymId: string) {
   const rows = await db.$queryRaw<{ id: string; owner_id: string; status: string; listing_version: number }[]>(Prisma.sql`
     SELECT id, owner_id, status::text AS status, listing_version FROM gyms WHERE id = ${gymId} FOR UPDATE`);
@@ -94,7 +94,7 @@ export interface PublishedState {
   amenities: GymAmenityWithAmenity[];
 }
 
-/** The published listing as a payload (the same shape a revision carries), read on `db`. */
+/** Tin đăng đã xuất bản dưới dạng payload (cùng dạng một revision mang), đọc trên `db`. */
 export async function loadPublished(db: Db, gymId: string): Promise<PublishedState> {
   const gym = await db.gym.findUniqueOrThrow({ where: { id: gymId } });
   const [photos, amenities] = await Promise.all([
@@ -103,7 +103,7 @@ export async function loadPublished(db: Db, gymId: string): Promise<PublishedSta
   ]);
   const payload: GymListingPayload = {
     description: gym.description && gym.description.trim() ? gym.description : null,
-    // The gym's amenity rows, DISABLED ones included: a revision that drops a disabled amenity is a real change.
+    // Các dòng tiện ích của gym, gồm cả DISABLED: một revision bỏ tiện ích đã tắt là một thay đổi thật.
     amenityIds: amenities.map((a) => a.amenityId),
     proposalIds: [],
     photoIds: photos.map((p) => p.id),
@@ -112,27 +112,26 @@ export async function loadPublished(db: Db, gymId: string): Promise<PublishedSta
   return { gym, listingVersion: gym.listingVersion, listingPublishedAt: gym.listingPublishedAt, payload, photos, amenities };
 }
 
-/** Parses a STORED payload (already validated once) back into the typed shape. */
+/** Parse payload ĐÃ LƯU (đã kiểm một lần) trở lại dạng có kiểu. */
 export function parseStoredPayload(raw: unknown): GymListingPayload {
   return gymListingPayloadSchema.parse(raw);
 }
 
-// ── payload validation against the database ────────────────────────────────────────────────────
+// ── kiểm payload với database ──
 
 export interface ValidateOptions {
-  /** DISABLED amenities that are allowed to stay because they already are on the branch (an admin direct edit that does not touch amenities). */
+  /** Tiện ích DISABLED được phép ở lại vì chi nhánh đã có sẵn (admin sửa trực tiếp mà không đụng tiện ích). */
   tolerateDisabledIds?: ReadonlySet<string>;
-  /** Status of the AMENITY_DISABLED refusal: 422 while editing, 409 at submit / apply (a rare race, plan §12.3). */
+  /** Status của lời từ chối AMENITY_DISABLED: 422 khi đang sửa, 409 lúc nộp / apply (race hiếm, plan §12.3). */
   disabledStatus?: 409 | 422;
 }
 
 /**
- * Validates the references in a payload and returns it normalized:
- *  - at most 20 photos (422 PHOTO_LIMIT), each one belonging to THIS branch and still STAGED/PUBLISHED
- *    (422 PHOTO_NOT_OWNED); the cover is one of them (first photo when none was chosen, null when there is none);
- *  - amenities exist (422 AMENITY_UNKNOWN) and are ACTIVE (AMENITY_DISABLED, with the list);
- *  - proposals are PENDING proposals of THIS branch's owner (422 PROPOSAL_NOT_OWNED).
- * A foreign id and a non-existent id answer the same way, so the response cannot be used to probe other branches.
+ * Kiểm các tham chiếu trong payload và trả về bản đã chuẩn hóa:
+ *  - tối đa 20 ảnh (422 PHOTO_LIMIT), mỗi ảnh thuộc chi nhánh NÀY và vẫn STAGED/PUBLISHED (422 PHOTO_NOT_OWNED); ảnh bìa là một trong số đó (ảnh đầu tiên khi chưa chọn, null khi không có);
+ *  - tiện ích tồn tại (422 AMENITY_UNKNOWN) và ACTIVE (AMENITY_DISABLED, kèm danh sách);
+ *  - đề xuất là đề xuất PENDING của chủ chi nhánh NÀY (422 PROPOSAL_NOT_OWNED).
+ * Id của người khác và id không tồn tại trả lời giống hệt, nên response không dùng để dò chi nhánh khác.
  */
 export async function validateRefs(
   db: Db,
@@ -199,10 +198,10 @@ export interface SystemAdjustment {
 }
 
 /**
- * Drops from a payload everything that no longer exists or is no longer usable (photo gone, amenity disabled, proposal
- * resolved) and says so. Used when a draft is created (from the published listing or from a closed revision), when a
- * draft is rebased, and for the DRAFT that follows a withdraw / request-changes / stale - a draft must never point at a
- * dead id. Photo rows are read FOR SHARE so the cleanup job (FOR UPDATE SKIP LOCKED) cannot remove one underneath us.
+ * Bỏ khỏi payload mọi thứ không còn tồn tại hoặc không còn dùng được (ảnh mất, tiện ích bị tắt, đề xuất đã quyết) và
+ * nói rõ điều đó. Dùng khi tạo bản nháp (từ tin đăng đã xuất bản hoặc từ một revision đã đóng), khi rebase bản nháp, và
+ * cho DRAFT theo sau withdraw / request-changes / stale — bản nháp không bao giờ được trỏ vào một id đã chết. Dòng ảnh
+ * được đọc FOR SHARE để job dọn dẹp (FOR UPDATE SKIP LOCKED) không xóa được một dòng ngay dưới tay ta.
  */
 export async function filterPayloadForDraft(
   db: Db,
@@ -211,7 +210,7 @@ export async function filterPayloadForDraft(
 ): Promise<{ payload: GymListingPayload; adjustments: SystemAdjustment[] }> {
   const adjustments: SystemAdjustment[] = [];
 
-  // photos
+  // ảnh
   let photoIds = payload.photoIds;
   if (photoIds.length > 0) {
     const alive = await db.$queryRaw<{ id: string }[]>(Prisma.sql`
@@ -225,7 +224,7 @@ export async function filterPayloadForDraft(
   let cover = payload.coverPhotoId && photoIds.includes(payload.coverPhotoId) ? payload.coverPhotoId : null;
   if (cover === null && photoIds.length > 0) cover = photoIds[0];
 
-  // amenities: unknown ids vanish silently-with-a-note, DISABLED ones are removed with the documented adjustment
+  // tiện ích: id không biết biến mất lặng lẽ kèm ghi chú, tiện ích DISABLED bị gỡ theo điều chỉnh đã mô tả
   let amenityIds = payload.amenityIds;
   if (amenityIds.length > 0) {
     const rows = await db.amenity.findMany({ where: { id: { in: amenityIds } }, select: { id: true, name: true, status: true } });
@@ -244,7 +243,7 @@ export async function filterPayloadForDraft(
     });
   }
 
-  // proposals: PENDING of this owner stay; a decided one is replaced by the amenity it produced
+  // đề xuất: PENDING của chủ gym này giữ nguyên; cái đã quyết được thay bằng tiện ích mà nó sinh ra
   let proposalIds: string[] = [];
   if (payload.proposalIds.length > 0) {
     const rows = await db.amenityProposal.findMany({
@@ -273,11 +272,11 @@ export async function filterPayloadForDraft(
   return { payload: { ...payload, amenityIds, proposalIds, photoIds, coverPhotoId: cover }, adjustments };
 }
 
-// ── writing revisions ──────────────────────────────────────────────────────────────────────────
+// ── ghi revision ──
 
 /**
- * Inserts an open DRAFT unless the branch already has an open revision (the partial unique index decides, atomically).
- * Returns the new id, or null when one already exists. No catching of unique violations.
+ * Chèn một DRAFT đang mở trừ khi chi nhánh đã có revision đang mở (unique index một phần quyết định, nguyên tử). Trả id
+ * mới, hoặc null khi đã có. Không bắt lỗi unique.
  */
 export async function insertDraft(
   db: Db,
@@ -317,19 +316,19 @@ export function assertCopyable(rev: { status: string; reviewedAt: Date | null; u
   }
 }
 
-// ── photo views ────────────────────────────────────────────────────────────────────────────────
+// ── view ảnh ──
 
 export interface PhotoView {
   id: string;
   status: string;
-  /** Stable /media URL for PUBLISHED, a short presigned GET for STAGED; null when the file cannot be linked. */
+  /** URL /media ổn định cho PUBLISHED, presigned GET ngắn hạn cho STAGED; null khi không tạo được link cho tệp. */
   url: string | null;
   expiresAt: string | null;
   isCover: boolean;
   sortOrder: number;
 }
 
-/** A photo as the OWNER / ADMIN sees it. RETIRED and DISCARDED photos never get a link. */
+/** Một ảnh như CHỦ GYM / ADMIN thấy. Ảnh RETIRED và DISCARDED không bao giờ có link. */
 export async function toPhotoView(p: { id: string; status: string; s3Key: string | null; isCover: boolean; sortOrder: number }): Promise<PhotoView> {
   if (p.status === 'PUBLISHED') {
     return { id: p.id, status: p.status, url: `/media/gym-photos/${p.id}`, expiresAt: null, isCover: p.isCover, sortOrder: p.sortOrder };
@@ -346,11 +345,11 @@ export async function toPhotoView(p: { id: string; status: string; s3Key: string
   }
 }
 
-// ── DTOs ───────────────────────────────────────────────────────────────────────────────────────
+// ── DTO ──
 
 type RevisionRow = Awaited<ReturnType<typeof prisma.gymListingRevision.findUniqueOrThrow>>;
 
-/** A revision as the OWNER sees it (no admin-only columns). */
+/** Một revision như CHỦ GYM thấy (không có cột chỉ dành cho admin). */
 export function toOwnerRevisionDto(rev: RevisionRow, currentListingVersion: number) {
   return {
     id: rev.id,
@@ -372,7 +371,7 @@ export function toOwnerRevisionDto(rev: RevisionRow, currentListingVersion: numb
   };
 }
 
-/** One history line (no payload): what the owner / admin lists show. */
+/** Một dòng lịch sử (không payload): thứ các danh sách của chủ gym / admin hiển thị. */
 export function toHistoryItem(rev: RevisionRow, opts: { admin: boolean }) {
   return {
     id: rev.id,
@@ -391,11 +390,11 @@ export function toHistoryItem(rev: RevisionRow, opts: { admin: boolean }) {
   };
 }
 
-// ── audit ──────────────────────────────────────────────────────────────────────────────────────
+// ── audit ──
 
 /**
- * The partner a branch's owner belongs to (PartnerAuditLog / PartnerUploadIntent need one). null for a legacy owner who
- * has no partner record and whose brand is not linked to one either.
+ * Partner mà chủ của một chi nhánh thuộc về (PartnerAuditLog / PartnerUploadIntent cần một cái). null với chủ gym cũ
+ * không có hồ sơ partner và brand cũng không liên kết với partner nào.
  */
 export async function resolvePartnerId(db: Db, owner: { ownerId: string; brandId?: string | null }): Promise<string | null> {
   const account = await db.gymPartnerAccount.findUnique({ where: { userId: owner.ownerId }, select: { partnerId: true } });
@@ -408,9 +407,9 @@ export async function resolvePartnerId(db: Db, owner: { ownerId: string; brandId
 }
 
 /**
- * PartnerAuditLog row INSIDE the caller's transaction (a failed audit write rolls the action back). A branch whose owner
- * has no partner record cannot be audited there (the table needs a partnerId): that is logged loudly instead, and the
- * revision row itself (actor, time, payload, previous_snapshot, reason) remains the history.
+ * Dòng PartnerAuditLog TRONG transaction của caller (ghi audit lỗi thì hành động rollback). Chi nhánh mà chủ không có
+ * hồ sơ partner thì không audit ở đó được (bảng cần partnerId): điều này được log lớn tiếng, và chính dòng revision
+ * (người thao tác, thời gian, payload, previous_snapshot, lý do) vẫn là lịch sử.
  */
 export async function recordPartnerAudit(
   tx: Prisma.TransactionClient,

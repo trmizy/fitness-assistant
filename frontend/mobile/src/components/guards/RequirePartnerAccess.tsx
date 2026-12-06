@@ -15,20 +15,19 @@ import { PartnerOnboardingWizard } from "../../features/gymOwner/PartnerOnboardi
 import { ApplicantHome } from "../../features/partnerApplication/ApplicantHome";
 
 /**
- * The gym-owner workspace's door. Web does this with `RootRedirect` + `RequireApprovedPartner`
- * driven by `GET /owner/application/status`; this is the same gate on the same value.
+ * Cổng vào workspace chủ gym. Web làm việc này bằng `RootRedirect` + `RequireApprovedPartner` dựa trên
+ * `GET /owner/application/status`; đây là cùng một cổng trên cùng một giá trị.
  *
- * Why a gate at all, when the server already refuses an applicant's operational calls: an
- * unguarded shell would render the dashboard, fire five requests, and paint five error cards —
- * telling a partner "something went wrong" when nothing did. The honest answer is "your
- * application is still being reviewed", and only the server's `accessState` knows that.
+ * Vì sao cần cổng khi server đã từ chối các lệnh vận hành của người mới nộp hồ sơ: một khung không có guard sẽ
+ * render dashboard, bắn năm request và vẽ năm thẻ lỗi, báo cho đối tác "có lỗi" trong khi không có lỗi nào.
+ * Câu trả lời đúng là "hồ sơ của bạn vẫn đang được xét duyệt", và chỉ `accessState` của server biết điều đó.
  *
- * Failing CLOSED is deliberate here, unlike `RequireOnboarding` which fails open: onboarding is a
- * UX nicety, this is an authorization boundary. If the status cannot be read, the workspace stays
- * shut and says so.
+ * Cố ý fail CLOSED ở đây, khác `RequireOnboarding` (fail open): onboarding chỉ là tiện ích UX, còn cổng này
+ * giữ cả workspace đóng khi chưa được duyệt. Đọc không được trạng thái thì workspace vẫn đóng và nói rõ như vậy.
+ * Đây vẫn chỉ là cổng giao diện; backend mới là nơi từ chối các lệnh /owner/* của tài khoản chưa được cấp quyền.
  *
- * The application and payout destinations are Phase 12's later clusters; until those screens
- * exist, this explains the state in plain Vietnamese rather than pretending to route somewhere.
+ * Tuỳ `accessState`, cổng hiện: wizard thiết lập nhận tiền, màn ứng viên (ApplicantHome), hoặc màn giải thích
+ * bị chặn (có nút đăng xuất).
  */
 export function RequirePartnerAccess({ children }: { children: ReactNode }) {
   const insets = useSafeAreaInsets();
@@ -39,13 +38,13 @@ export function RequirePartnerAccess({ children }: { children: ReactNode }) {
     queryKey: ["partner-access-status", user?.id ?? "guest"],
     queryFn: () => partnerApplicationService.status(),
     enabled: isAuthenticated && role === "gym_owner",
-    // Always re-read on mount: an approval that lands while the app is open must not leave the
-    // owner staring at "đang xét duyệt" until they reinstall.
+    // Luôn đọc lại khi mount: hồ sơ được duyệt lúc app đang mở không được để chủ gym nhìn mãi
+    // "đang xét duyệt" cho tới khi cài lại app.
     staleTime: 0,
     refetchOnMount: "always",
   });
 
-  // N15M-06: a revoke that lands while the app is open (any /owner/* call answers 403 PARTNER_ACCESS_REVOKED).
+  // N15M-06: quyền bị thu hồi lúc app đang mở (mọi lệnh /owner/* trả 403 PARTNER_ACCESS_REVOKED).
   const revokedLive = useRevokedAccessSignal(user?.id, isAuthenticated && role === "gym_owner");
 
   if (!isAuthenticated || role !== "gym_owner") return <>{children}</>;
@@ -87,7 +86,7 @@ export function RequirePartnerAccess({ children }: { children: ReactNode }) {
    */
   if (landing === "application" && state) return <ApplicantHome state={state} />;
 
-  // NE-12 — an explicit "no access" answer is final: say so plainly and let the person sign out.
+  // NE-12: câu trả lời "không có quyền" tường minh là kết luận cuối: nói rõ và cho người dùng đăng xuất.
   const denied = revokedLive ?? (statusQuery.isError && !statusQuery.data ? partnerAccessError(statusQuery.error) : null);
 
   const text = denied
@@ -128,7 +127,7 @@ export function RequirePartnerAccess({ children }: { children: ReactNode }) {
               <Button variant="secondary" onPress={() => void statusQuery.refetch()}>
                 {statusQuery.isRefetching ? "Đang kiểm tra…" : "Kiểm tra lại"}
               </Button>
-              {/* The trap in NE-12 was a dead end with no way out: signing out is always available here. */}
+              {/* NE-12 từng là ngõ cụt không có lối ra: ở đây luôn có nút đăng xuất. */}
               <Tappable accessibilityLabel="Đăng xuất" onPress={() => void logout()} className="p-2">
                 <Text className="font-body text-xs text-muted-foreground">Đăng xuất</Text>
               </Tappable>

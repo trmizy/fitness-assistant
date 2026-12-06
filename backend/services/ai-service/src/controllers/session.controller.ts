@@ -4,6 +4,7 @@ import { formatSuccessResponse, formatErrorResponse } from "../errors/api-error"
 import type { RenameSessionRequest, GetSessionsQuery } from "../schemas/session.schemas";
 
 export const sessionController = {
+  // Quản lý session chat của chính người dùng: danh sách, xem tin nhắn, đổi tên, lưu trữ. Mọi thao tác theo id đều kiểm session.userId === req.context.userId (404 nếu không có, 403 nếu của người khác).
   async list(req: Request, res: Response, next: NextFunction): Promise<void> {
     const { userId } = req.context;
     const { limit } = req.query as unknown as GetSessionsQuery;

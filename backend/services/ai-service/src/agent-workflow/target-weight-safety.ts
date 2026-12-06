@@ -1,33 +1,15 @@
 import { calculateBmi } from "../coach/fitness_calculations";
 
 /**
- * Contextual target-weight safety — Codex Conversational AI Coach
- * Evaluation #1's HIGH finding: a target weight of 30kg for a 180cm/80kg
- * profile passed `parseWeightKg()`'s absolute 25-300kg range check and was
- * confirmed and persisted, with no contextual gate at all.
+ * An toàn cân nặng mục tiêu theo ngữ cảnh: phát hiện HIGH của Codex Conversational AI Coach Evaluation #1: cân nặng mục tiêu 30kg với profile 180cm/80kg đã qua kiểm khoảng tuyệt đối 25-300kg của `parseWeightKg()` và được xác nhận rồi lưu, không có cổng ngữ cảnh nào.
  *
- * An audit before writing this file (see docs/conversational-ai-coach-
- * remediation-1.md §8-9) confirmed NO existing height-aware target-weight
- * safety predicate exists anywhere in this codebase. What exists is a
- * *rate*-vs-timeframe check (`assessTargetRealism` /
- * `MAX_SAFE_WEEKLY_RATE_PCT`, fitness-service's fitness-diagnosis.engine.ts)
- * that needs a `timeframeWeeks` this slot-collection step does not have
- * yet, and a BMI *upper* bound (`body_composition_rules.ts`'s
- * `BMI_OVERWEIGHT = 25`) used only to suppress LLM narration, never to
- * reject a value. Building a new, minimal, honestly-labeled floor is
- * therefore genuinely necessary here, not an arbitrary threshold invented
- * to pass one test case.
+ * Một lần audit trước khi viết file này (xem docs/conversational-ai-coach-remediation-1.md §8-9) xác nhận KHÔNG có predicate an toàn cân nặng mục tiêu nào nhận biết chiều cao ở bất cứ đâu trong codebase. Cái đang có là phép kiểm *tốc độ* so với thời gian (`assessTargetRealism` / `MAX_SAFE_WEEKLY_RATE_PCT`, fitness-diagnosis.engine.ts của fitness-service)
+ * cần một `timeframeWeeks` mà bước thu slot này chưa có, và một cận *trên* BMI (`BMI_OVERWEIGHT = 25` của `body_composition_rules.ts`) chỉ dùng để chặn lời diễn giải của LLM, không bao giờ để từ chối một giá trị. Nên việc dựng một sàn tối thiểu, mới, được gắn nhãn trung thực thực sự cần thiết ở đây, không phải một ngưỡng tuỳ ý bịa ra để qua một test case.
  *
- * This module does NOT diagnose disease. It only rejects a value that is
- * either (a) directionally inconsistent with the stated goal, or (b)
- * below the WHO's own globally-standard "underweight" BMI classification
- * for the person's real height — a widely-cited public-health convention,
- * not a Gymini-specific heuristic.
+ * Module này KHÔNG chẩn đoán bệnh. Nó chỉ từ chối một giá trị hoặc (a) ngược hướng với mục tiêu đã nêu, hoặc (b) dưới phân loại BMI "thiếu cân" chuẩn toàn cầu của chính WHO cho chiều cao thật của người đó: một quy ước y tế công cộng được trích dẫn rộng rãi, không phải heuristic riêng của Gymini.
  */
 
-// WHO BMI classification: BMI < 18.5 is classified underweight. This is a
-// named, citable, external clinical-body standard (World Health
-// Organization BMI categories), not an internally invented number.
+// Phân loại BMI của WHO: BMI < 18.5 là thiếu cân. Đây là một chuẩn của tổ chức y tế bên ngoài, có tên và trích dẫn được (các hạng mục BMI của Tổ chức Y tế Thế giới), không phải con số do nội bộ tự đặt.
 export const WHO_BMI_UNDERWEIGHT_THRESHOLD = 18.5;
 
 export type TargetWeightSafetyInput = {
@@ -44,8 +26,7 @@ export type TargetWeightSafetyResult =
 export function assessTargetWeightSafety(input: TargetWeightSafetyInput): TargetWeightSafetyResult {
   const { heightCm, currentWeightKg, targetWeightKg, goal } = input;
 
-  // Directional consistency — cheap, not a medical judgment, just internal
-  // coherence between the stated goal and the requested number.
+  // Nhất quán về hướng: rẻ, không phải phán đoán y khoa, chỉ là sự mạch lạc nội bộ giữa mục tiêu đã nêu và con số được yêu cầu.
   if (goal === "WEIGHT_LOSS" && targetWeightKg >= currentWeightKg) {
     return {
       verdict: "UNSAFE",

@@ -1,23 +1,23 @@
 /**
- * RAG ingest runner (M9.6-T5). Argument parsing + the ingest loop, with the vector store and the embedding function INJECTED, so it is fully testable offline and its `--dry-run` path
- * never imports (let alone calls) AWS, Bedrock, Cohere or OpenSearch: this file imports only rag-ingest-core and node. src/ingest.ts wires the real store / embedder lazily and only
- * when a non-dry run is requested.
+ * Runner ingest RAG (M9.6-T5). Phân tích tham số + vòng lặp ingest, với vector store và hàm embedding được TIÊM vào, nên test offline được hoàn toàn và đường `--dry-run`
+ * không bao giờ import (chứ đừng nói gọi) AWS, Bedrock, Cohere hay OpenSearch: file này chỉ import rag-ingest-core và node. src/ingest.ts nối store / embedder thật theo kiểu lazy và chỉ
+ * khi có yêu cầu chạy không phải dry-run.
  *
- *   --dataset=exercises,knowledge,faq,evidence | all   (legacy alias: --collection=<index name>)   default: demo → exercises,knowledge,evidence; full → exercises,knowledge,faq
- *   --profile=demo|full        demo = the small auditable demo corpus (see rag-ingest-core.ts); full = every valid record (the previous behaviour). Default full; --canary implies demo.
- *   --limit=N                  at most N documents PER DATASET (after selection, deterministic order)
- *   --dry-run                  parse, select, build the manifest; no store, no embedding, no AWS
- *   --check-empty              skip an index that already holds documents (an index whose count cannot be read is treated as populated: never risk a duplicate)
- *   --manifest=PATH            write the manifest JSON (also printed as a summary)
- *   --canary                   exactly ONE document of exactly ONE dataset, into `<index>_canary` (override with --index-suffix): proves mapping, stable id, upsert and read-after-write
- *   --index-suffix=SUFFIX      append to every index name
- *   --export-corpus=PATH       write the selected documents (id, key, text, payload, hashes — no vectors) as JSONL
- *   --corpus-file=PATH         ingest from a corpus exported earlier instead of reading the source files (reviewed, hash-checked input for the AWS window)
- *   --embed-price-per-1k=USD   override the assumed embedding price used for the cost estimate
- *   --verify                   after the writes: wait out NextGen's ~5 s read-after-write latency, count each index, and look up up to 3 ingested documents by their OWN vector — the top hit must be that
- *                              document's stable id (proves the document, the vector and the id round-trip). With --dry-run it is ignored.
- *   --ensure-empty-indexes     also create (mapping only, no documents) the index of a selected dataset that has no documents — e.g. fitness_faq in the demo profile, which V1 queries on every chat turn
- *   --yes                      required for any write against OpenSearch (the local Qdrant flow does not need it)
+ *   --dataset=exercises,knowledge,faq,evidence | all   (alias cũ: --collection=<tên index>)   mặc định: demo -> exercises,knowledge,evidence; full -> exercises,knowledge,faq
+ *   --profile=demo|full        demo = corpus demo nhỏ, kiểm toán được (xem rag-ingest-core.ts); full = mọi bản ghi hợp lệ (hành vi trước đây). Mặc định full; --canary ngầm hiểu demo.
+ *   --limit=N                  tối đa N document MỖI dataset (sau khi chọn, theo thứ tự tất định)
+ *   --dry-run                  parse, chọn, dựng manifest; không store, không embedding, không AWS
+ *   --check-empty              bỏ qua index đã có document (index không đếm được thì coi là đã có dữ liệu: không bao giờ liều tạo bản trùng)
+ *   --manifest=PATH            ghi manifest JSON (cũng in bản tóm tắt)
+ *   --canary                   đúng MỘT document của đúng MỘT dataset, vào `<index>_canary` (ghi đè bằng --index-suffix): kiểm chứng mapping, id ổn định, upsert và đọc-sau-ghi
+ *   --index-suffix=SUFFIX      nối vào mọi tên index
+ *   --export-corpus=PATH       ghi các document đã chọn (id, key, text, payload, hash - không có vector) ra JSONL
+ *   --corpus-file=PATH         ingest từ corpus đã export trước đó thay vì đọc file nguồn (đầu vào đã duyệt, có kiểm hash, cho cửa sổ AWS)
+ *   --embed-price-per-1k=USD   ghi đè giá embedding giả định dùng để ước lượng chi phí
+ *   --verify                   sau khi ghi: chờ độ trễ đọc-sau-ghi ~5 giây của NextGen, đếm từng index, và tra tối đa 3 document vừa ingest bằng CHÍNH vector của nó - hit đầu
+ *                              phải là id ổn định của document đó (chứng minh document, vector và id khớp nhau). Bị bỏ qua khi có --dry-run.
+ *   --ensure-empty-indexes     tạo cả index (chỉ mapping, không document) của dataset đã chọn mà không có document - vd fitness_faq ở profile demo, index V1 truy vấn ở mỗi lượt chat
+ *   --yes                      bắt buộc cho mọi thao tác ghi vào OpenSearch (luồng Qdrant cục bộ không cần)
  */
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
@@ -31,7 +31,7 @@ export interface IngestArgs {
   datasets: DatasetName[]; profile: IngestProfile; limit?: number; dryRun: boolean; checkEmpty: boolean; manifestPath?: string; canary: boolean; indexSuffix: string;
   exportCorpusPath?: string; corpusFile?: string; embedPricePer1k: number; yes: boolean; verify: boolean; ensureEmptyIndexes: boolean;
 }
-/** Assumed Cohere Embed v3 list price, USD per 1 000 input tokens. NOT verified against the AWS Pricing API — it only sizes the estimate. */
+/** Giá niêm yết Cohere Embed v3 giả định, USD cho mỗi 1.000 token đầu vào. CHƯA kiểm với AWS Pricing API - chỉ dùng để ước lượng chi phí. */
 export const DEFAULT_EMBED_PRICE_PER_1K_USD = 0.0001;
 
 export function parseIngestArgs(argv: string[]): IngestArgs {
@@ -82,9 +82,9 @@ export interface RunDeps {
 export interface IndexVerification { expected: number; count: number | null; countMatches: boolean | null; samples: Array<{ id: string; topHitId: string | null; similarity: number | null; ok: boolean }>; ok: boolean }
 export interface RunResult { manifest: IngestManifest; written: Record<string, number>; skipped: Record<string, string>; exportedCorpus?: string; verified?: Record<string, IndexVerification> }
 
-/** A corpus exported by --export-corpus, read back as loaded datasets (the file's own sha256 is the "source file" hash). */
+/** Corpus đã xuất bằng --export-corpus, đọc lại thành các dataset (sha256 của chính file làm hash "file nguồn"). */
 export function readCorpusFile(file: string): LoadedDataset[] { return parseCorpusText(fs.readFileSync(file, "utf8"), path.basename(file)); }
-/** Same as readCorpusFile for corpus text already in memory (the temp runner receives it in the invoke event). Every line's content hash is re-checked. */
+/** Như readCorpusFile nhưng cho text corpus đã có trong bộ nhớ (runner tạm nhận nó trong event invoke). Hash nội dung của từng dòng được kiểm lại; lệch thì ném lỗi. */
 export function parseCorpusText(raw: string, label: string): LoadedDataset[] {
   const file = label; const sha = createHash("sha256").update(raw).digest("hex"); const by = new Map<DatasetName, IngestDoc[]>();
   for (const line of raw.split("\n").filter(Boolean)) {
@@ -95,6 +95,8 @@ export function parseCorpusText(raw: string, label: string): LoadedDataset[] {
   return [...by.entries()].map(([dataset, docs]) => ({ dataset, sourceFile: `prepared-corpus:${label}`, sourceFileSha256: sha, docs, excluded: {}, totalSourceRecords: docs.length }));
 }
 
+// Vòng ingest: chọn document -> dựng manifest -> (không dry-run) tạo index nếu cần, embed và upsert theo lô (mặc định 64 document/lô, kiểm số chiều vector từng lô).
+// Ghi vào OpenSearch bắt buộc có --yes (requireConfirmation). Vector store và embedder đến từ deps nên test chạy offline.
 export async function runIngest(args: IngestArgs, deps: RunDeps = {}): Promise<RunResult> {
   const log = deps.log ?? ((l: string) => console.log(l)); const dimension = deps.dimension ?? 1024; const model = deps.embeddingModel ?? process.env.BEDROCK_EMBEDDING_MODEL ?? "cohere.embed-multilingual-v3";
   if (!args.dryRun && deps.requireConfirmation && !args.yes) throw new Error("Refusing to write: this run would write to OpenSearch (and call the embedding model). Re-run with --yes after reviewing the manifest (use --dry-run first).");

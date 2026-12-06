@@ -4,15 +4,15 @@ import { z } from "zod";
 import { logger } from "@gym-coach/shared";
 
 /**
- * Dispute Case slice 2 / S2.3 - READ-ONLY evidence for user-service's Case collector. Internal only: authenticated with the same shared secret as the
- * other /internal routes (x-internal-secret = INTERNAL_API_SECRET, compared in constant time), and NOT proxied by the gateway.
+ * Bằng chứng CHỈ ĐỌC cho collector hồ sơ tranh chấp của user-service. Chỉ dùng nội bộ: xác thực bằng cùng secret dùng chung như các
+ * route /internal khác (x-internal-secret = INTERNAL_API_SECRET, so sánh thời gian không đổi), và gateway KHÔNG proxy.
  *
  *   GET /internal/call-sessions?coachingSessionId=<uuid>
  *     -> { data: [{ id, status, startedAt, answeredAt, endedAt, endReason, callerId, calleeId, origin }] }
  *
- * Scope rules: the key is mandatory (no listing, no "all"), unknown query parameters are refused, at most MAX_ROWS rows come back, and ONLY these
- * fields are returned. Message content, the conversation id, the call type and the row timestamps are never returned (D-NEW-8: chat is not evidence yet).
- * A call row is what the SERVER observed of a connection (E1): it proves a connection existed, not that training happened.
+ * Phạm vi: khoá là bắt buộc (không liệt kê, không có "tất cả"), tham số query lạ bị từ chối, tối đa MAX_ROWS dòng,
+ * và CHỈ trả đúng các trường trên. Nội dung tin nhắn, id cuộc trò chuyện, loại cuộc gọi và timestamp của dòng không bao giờ được trả
+ * (chat chưa được coi là bằng chứng). Một dòng cuộc gọi là điều SERVER quan sát được về một kết nối: nó chứng minh có kết nối, không chứng minh buổi tập đã diễn ra.
  */
 export const MAX_ROWS = 50;
 
@@ -32,8 +32,10 @@ export interface InternalEvidenceDeps {
   findCallSessionsByCoachingSession: (coachingSessionId: string, take: number) => Promise<CallSessionEvidenceRow[]>;
 }
 
+// strict(): query có tham số ngoài coachingSessionId thì bị từ chối
 const callSessionsQuery = z.object({ coachingSessionId: z.string().uuid() }).strict();
 
+// So secret bằng timingSafeEqual (chỉ sau khi độ dài khớp, vì timingSafeEqual đòi hai buffer cùng độ dài)
 function secretOk(provided: unknown, expected: string | undefined): boolean {
   if (!expected || typeof provided !== "string") return false;
   const a = Buffer.from(provided);
@@ -41,6 +43,7 @@ function secretOk(provided: unknown, expected: string | undefined): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+// Chưa cấu hình INTERNAL_API_SECRET thì tắt endpoint (503); secret sai thì 401. Ở đây chỉ nhận INTERNAL_API_SECRET.
 function requireSecret(req: Request, res: Response, next: NextFunction): void {
   const expected = process.env.INTERNAL_API_SECRET;
   if (!expected) {
@@ -64,7 +67,7 @@ export function createInternalEvidenceRoutes(deps: InternalEvidenceDeps): Router
     }
     try {
       const rows = await deps.findCallSessionsByCoachingSession(parsed.data.coachingSessionId, MAX_ROWS);
-      // Whitelist again here, so a repository that returns more can never leak more.
+      // Lọc lại theo danh sách trường cho phép ở đây, để repository có trả thừa cũng không lộ thêm.
       res.set("Cache-Control", "no-store").json({
         data: rows.slice(0, MAX_ROWS).map((r) => ({
           id: r.id,

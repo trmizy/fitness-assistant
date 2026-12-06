@@ -1,11 +1,10 @@
 /**
- * GAP-21 (MOBILE_BACKEND_GAPS.md) — how the admin aggregates (`GET /admin/dashboard`,
- * `GET /admin/users`) label an auth-service account.
+ * Cách các màn tổng hợp của admin (`GET /admin/dashboard`, `GET /admin/users`) gắn nhãn một tài khoản
+ * của auth-service.
  *
- * Before this, both routes mapped every non-PT role to "Client" (so GYM_OWNER accounts showed as
- * clients and fell out of the dashboard's role breakdown entirely), and `/admin/users` hard-coded
- * `status: "Active"` even though auth-service already returns `isActive` — a locked account kept
- * showing as active. Kept in one place so the two routes cannot drift apart again.
+ * Trước đây cả hai route đều gộp mọi role không phải PT thành "Client" (nên tài khoản GYM_OWNER hiện như
+ * client và rơi khỏi phần chia theo role của dashboard), và `/admin/users` gán cứng `status: "Active"` dù
+ * auth-service đã trả `isActive`, nên tài khoản bị khoá vẫn hiện là đang hoạt động. Gom về một chỗ để hai route không lệch nhau nữa.
  */
 
 export type AdminAuthRole = "ADMIN" | "CUSTOMER" | "PT" | "GYM_OWNER";
@@ -23,14 +22,14 @@ export function adminRoleLabel(role: string | null | undefined): "Admin" | "PT" 
   }
 }
 
-/** `isActive` missing (older auth-service) means "not known to be locked" — the old default. */
+/** Thiếu `isActive` (auth-service cũ) nghĩa là "chưa biết bị khoá", tức mặc định như cũ là Active. */
 export function adminUserStatus(isActive: boolean | null | undefined): "Active" | "Inactive" {
   return isActive === false ? "Inactive" : "Active";
 }
 
 /**
- * Dashboard role breakdown. `isTrainer` keeps the existing rule (PT role, or a user-service profile
- * flagged `isPT`); gym owners get their own slice instead of vanishing.
+ * Phần chia theo role của dashboard. `isTrainer` giữ quy tắc hiện có (role PT, hoặc hồ sơ user-service được
+ * đánh dấu `isPT`); chủ phòng gym có phần riêng thay vì biến mất.
  */
 export function adminRoleBreakdown(
   users: { id: string; role: string }[],
@@ -43,8 +42,8 @@ export function adminRoleBreakdown(
   ];
 }
 
-// ── N-A-10: Vietnamese display labels. The English strings above ("Client", "Active", …) stay as
-// the stable codes the web and mobile admin clients key on; these are what an admin should READ.
+// ── Nhãn hiển thị tiếng Việt. Các chuỗi tiếng Anh ở trên ("Client", "Active", ...) giữ làm mã ổn định
+// mà client admin web và mobile dựa vào; các nhãn dưới đây mới là thứ admin ĐỌC.
 
 export type AdminRoleCode = "ADMIN" | "CUSTOMER" | "PT" | "GYM_OWNER";
 
@@ -73,7 +72,7 @@ export function adminStatusLabelVi(isActive: boolean | null | undefined): string
   return isActive === false ? "Đã khoá" : "Đang hoạt động";
 }
 
-/** "09/11/2026" (or "09/11" without the year) — fixed format, independent of the server's ICU/locale. */
+/** "09/11/2026" (hoặc "09/11" khi bỏ năm): định dạng cố định, không phụ thuộc ICU/locale của server. */
 export function adminDateVi(value: string | Date | null | undefined, withYear = true): string {
   if (value === null || value === undefined) return "";
   const d = value instanceof Date ? value : new Date(value);
@@ -83,12 +82,12 @@ export function adminDateVi(value: string | Date | null | undefined, withYear = 
   return withYear ? `${dd}/${mm}/${d.getFullYear()}` : `${dd}/${mm}`;
 }
 
-/** "14:05" — 24h, fixed format. */
+/** "14:05": 24 giờ, định dạng cố định. */
 export function adminTimeVi(value: Date = new Date()): string {
   return `${String(value.getHours()).padStart(2, "0")}:${String(value.getMinutes()).padStart(2, "0")}`;
 }
 
-/** "T6" — short Vietnamese month label for the user-growth chart. */
+/** "T6": nhãn tháng tiếng Việt ngắn cho biểu đồ tăng trưởng người dùng. */
 export function adminMonthLabelVi(date: Date): string {
   return `T${date.getMonth() + 1}`;
 }
@@ -102,14 +101,14 @@ const SERVICE_LABEL_VI: Record<string, string> = {
   chat: "Dịch vụ trò chuyện",
 };
 
-/** Vietnamese name of a monitored service by its key; unknown keys fall back to the given name. */
+/** Tên tiếng Việt của một service được giám sát theo khoá; khoá lạ thì dùng tên dự phòng được truyền vào. */
 export function adminServiceLabelVi(key: string, fallback: string): string {
   return SERVICE_LABEL_VI[key] ?? fallback;
 }
 
 /**
- * Dashboard role breakdown (Vietnamese names + the role code). Replaces the English
- * "Clients / Trainers / Gym owners" names; `isTrainer` keeps the existing trainer rule.
+ * Phần chia theo role của dashboard (tên tiếng Việt + mã role). Thay cho các tên tiếng Anh
+ * "Clients / Trainers / Gym owners"; `isTrainer` giữ quy tắc trainer hiện có.
  */
 export function adminRoleBreakdownVi(
   users: { id: string; role: string }[],

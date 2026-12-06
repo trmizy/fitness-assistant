@@ -1,14 +1,13 @@
 /**
- * E5 (Ngài, 05/11/2026) - the FORMAL obligation after a WON APPEAL.
+ * NGHĨA VỤ CHÍNH THỨC sau một kháng cáo THẮNG.
  *
- * user-service creates it ONLY when the approved appeal finding established BOTH an amount and a responsible party (validated there against the finding, never free text); otherwise the consequence
- * stays NEEDS_RECONCILIATION and nothing is created here. This module:
- *   - works from THAT contract's own context: the payment transaction must be a PT_CONTRACT payment whose related entity IS the contract the request names, must be PAID, and the amount must not
- *     exceed what the contract was paid;
- *   - writes ONE obligation (kind APPEAL_AWARD, owed to the CLIENT, owed = amount, paid 0, status OPEN, responsible_party, source_ref = the consequence) and ONE append-only event, in one transaction;
- *   - is IDEMPOTENT on APPEAL_OBLIGATION:<consequenceId>: the same request replays the stored obligation, the same key with a different body is refused 409 (never a second obligation, never overwritten);
- *   - moves NO money: no wallet, ledger entry, ledger operation, PartnerReceivable or holdback is touched. It cannot be paid by this module; it is settled by the existing FH-8 lifecycle
- *     (verified external payment) or by a decision of a person, exactly like every other unpaid obligation.
+ * user-service chỉ tạo nó khi phán quyết kháng cáo đã duyệt xác lập được CẢ số tiền lẫn bên chịu trách nhiệm (được kiểm ở đó theo phán quyết, không bao giờ là văn bản tự do); nếu không thì hệ quả vẫn ở NEEDS_RECONCILIATION
+ * và ở đây không tạo gì. Module này:
+ *   - làm việc từ chính bối cảnh của hợp đồng ĐÓ: giao dịch thanh toán phải là khoản PT_CONTRACT mà entity liên quan CHÍNH LÀ hợp đồng mà request nêu tên, phải PAID, và số tiền không được vượt quá số hợp đồng đã trả;
+ *   - ghi MỘT nghĩa vụ (kind APPEAL_AWARD, nợ CLIENT, owed = amount, paid 0, status OPEN, responsible_party, source_ref = hệ quả) và MỘT sự kiện chỉ-thêm, trong một transaction;
+ *   - IDEMPOTENT theo APPEAL_OBLIGATION:<consequenceId>: cùng request phát lại nghĩa vụ đã lưu, cùng khoá với body khác bị từ chối 409 (không bao giờ có nghĩa vụ thứ hai, không bao giờ bị ghi đè);
+ *   - KHÔNG di chuyển tiền: không đụng ví, dòng sổ cái, thao tác sổ cái, PartnerReceivable hay holdback. Module này không trả nó được; nó được settle bởi vòng đời sẵn có (trả ngoài có xác minh) hoặc bởi quyết định của một người,
+ *     đúng như mọi nghĩa vụ chưa trả khác.
  */
 import { Prisma } from '../generated/prisma';
 import { prisma } from '../repositories/prisma';
@@ -109,7 +108,7 @@ export async function createAppealAwardObligation(p: AppealObligationParams) {
   }
 }
 
-/** READ-ONLY: the live obligation of a consequence, or {found:false}. */
+/** CHỈ ĐỌC: nghĩa vụ sống của một hệ quả, hoặc {found:false}. */
 export async function readAppealAwardObligation(consequenceId: string) {
   const o = await prisma.contractUnpaidObligation.findUnique({ where: { key: keyOf(consequenceId) } });
   return o ? { found: true as const, ...view(o) } : { found: false as const };

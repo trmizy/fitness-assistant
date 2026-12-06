@@ -33,31 +33,21 @@ import {
 import { assertNotSynthetic } from "./synthetic-guard.util";
 
 /**
- * PT-suspension slice 4 — a client ends their own contract while its PT is restricted.
+ * Client tự kết thúc hợp đồng của mình khi PT của hợp đồng đang bị hạn chế.
  *
- * The client keeps calling the existing terminate endpoint with the reason they always send,
- * CLIENT_CANCELLED. The server — never the request — decides whether this is the no-penalty exit:
- * see {@link clientExitOverrideWhilePtRestricted} for the exact conditions. When they hold the
- * termination is settled as CLIENT_EXIT_DUE_TO_PT_RESTRICTION (payment-service: 100% of the unused
- * value back, no fee, no PT compensation, the PT is not at fault); otherwise it is the ordinary
- * client cancellation, byte for byte what it was before this slice.
+ * Client vẫn gọi endpoint terminate sẵn có với lý do họ luôn gửi, CLIENT_CANCELLED. SERVER, không phải request, quyết định đây có phải lần thoát không phí không:
+ * điều kiện chính xác xem {@link clientExitOverrideWhilePtRestricted}. Khi các điều kiện đó đúng thì việc kết thúc được tất toán là CLIENT_EXIT_DUE_TO_PT_RESTRICTION (payment-service:
+ * hoàn 100% phần chưa dùng, không phí, không đền cho PT, PT không có lỗi); nếu không thì là lần client huỷ thường, giống hệt trước đây.
  *
- * CONSISTENCY WITH A LIFT (the whole point of the shape below). "The PT is restricted" and "the
- * refund is priced as an exit" must be one fact, so the check and the money step run inside the SAME
- * critical section the suspend / lift / lock code uses to change the restriction: the PT's
- * transaction-scoped advisory lock (lockPt). The lock is taken first, the contract and the
- * restriction are re-read under it, and it is held until the money call and the guarded status write
- * are done. Therefore, for any lift racing an exit:
- *   · the lift commits first  → the exit's re-read finds no restriction → an ordinary CLIENT_CANCELLED
- *     (the request is processed as what it was; the PT is running again);
- *   · the exit takes the lock first → the lift waits for it; the contract is already CANCELLED when
- *     the lift runs, so it is not extended and not revived (closeEpisode only touches ACTIVE ones).
- * Phase 0 / D58: the PT lock is held for the DECISION only - the exit's terms are decided and RECORDED durably
- * (beginContractTermination: the recorded reason, the contract's CONTRACT_TERMINATION intent) inside it, and the payment-service
- * call is made AFTER the lock is released (completeContractTermination). Once recorded, the terms cannot change: a lift
- * that lands during the money call does not reprice the exit, and a retry (or the settlement sweep) completes the same ending.
- * Before this, a lift, a suspend and a booking for that PT waited for payment-service calls (20 s each, up to 3 attempts).
- * The lock is only a mutex: nothing here is written through the lock's own connection.
+ * NHẤT QUÁN VỚI MỘT LẦN GỠ HẠN CHẾ (toàn bộ lý do của cấu trúc bên dưới). "PT đang bị hạn chế" và "hoàn tiền được tính như một lần thoát" phải là một sự thật, nên bước kiểm tra và bước tiền
+ * chạy trong CÙNG đoạn găng mà code đình chỉ / gỡ / khoá dùng để đổi hạn chế: advisory lock theo transaction của PT (lockPt). Khoá được lấy trước, hợp đồng và hạn chế được đọc lại dưới khoá,
+ * và giữ tới khi lời gọi tiền và việc ghi trạng thái có điều kiện xong. Vì vậy với một lần gỡ đua với một lần thoát:
+ *   · lần gỡ commit trước  -> lần đọc lại của việc thoát không thấy hạn chế -> thành CLIENT_CANCELLED thường (request được xử lý đúng như nó là; PT đã chạy lại);
+ *   · lần thoát lấy khoá trước -> lần gỡ chờ nó; khi lần gỡ chạy hợp đồng đã CANCELLED nên không bị kéo dài hay hồi sinh (closeEpisode chỉ đụng hợp đồng ACTIVE).
+ * Khoá PT chỉ được giữ cho phần QUYẾT ĐỊNH: điều khoản của lần thoát được quyết định và GHI BỀN (beginContractTermination: lý do đã ghi, dòng ý định CONTRACT_TERMINATION của hợp đồng) bên trong nó,
+ * còn lời gọi payment-service được thực hiện SAU khi nhả khoá (completeContractTermination). Một khi đã ghi thì điều khoản không đổi: một lần gỡ rơi vào giữa lời gọi tiền không tính lại giá lần thoát,
+ * và lần thử lại (hoặc sweep tất toán) hoàn tất cùng một lần kết thúc. Trước đây một lần gỡ, một lần đình chỉ và một lần đặt lịch cho PT đó phải chờ các lời gọi payment-service (20 giây mỗi lần, tối đa 3 lần thử).
+ * Khoá chỉ là mutex: ở đây không ghi gì qua connection của chính khoá.
  */
 
 /** What the client-facing "Lý do" of the contract (and of each session called off) says. */
@@ -66,15 +56,13 @@ export const CLIENT_EXIT_CANCEL_REASON =
 
 export const SESSION_CANCELLED_CLIENT_EXIT = "SESSION_CANCELLED_CLIENT_EXIT_PT_RESTRICTED";
 
-/** Machine-readable refusal: the client expected the no-fee exit but the terms that now apply are different. */
+/** Từ chối có mã máy đọc được: client kỳ vọng lần thoát không phí nhưng điều khoản đang áp dụng đã khác. */
 export const PT_RESTRICTION_LIFTED = "PT_RESTRICTION_LIFTED";
 
 /**
- * The sessions a client's exit calls off as administrative: everything that has not happened yet.
- * NOT in this list, on purpose: the client's own "the PT never showed" report (Decision A / D52: the PT cannot answer
- * it any more, so the ending HOLDS it as a disputed session for the admin to rule - holdUnansweredNoShowReports),
- * PENDING_CLIENT_CONFIRMATION and DISPUTED. Those sessions keep their state and
- * their value is HELD (UNRESOLVED_SESSION_STATUSES) until the existing confirm / dispute / admin ruling decides.
+ * Các buổi mà lần thoát của client huỷ như gián đoạn hành chính: mọi thứ chưa diễn ra. CỐ Ý KHÔNG có trong danh sách: báo cáo "PT không tới" của chính client
+ * (PT không còn trả lời được nữa nên việc kết thúc GIỮ nó như buổi bị tranh chấp cho admin phán: holdUnansweredNoShowReports), PENDING_CLIENT_CONFIRMATION và DISPUTED. Các buổi đó giữ nguyên trạng thái
+ * và giá trị của chúng bị GIỮ (UNRESOLVED_SESSION_STATUSES) tới khi confirm / dispute / phán quyết admin sẵn có quyết định.
  */
 const SESSIONS_CALLED_OFF_ON_EXIT: SessionStatus[] = [SessionStatus.REQUESTED, SessionStatus.CONFIRMED];
 
@@ -83,9 +71,9 @@ export type ClientTerminationMode =
   | "EXIT_DUE_TO_PT_RESTRICTION"
   /** The conditions did not hold: the ordinary client cancellation, exactly as before. */
   | "ORDINARY"
-  /** The contract had already been ended as the exit (a repeated / concurrent request): same state, same ledger result. */
+  /** Hợp đồng đã được kết thúc bằng lần thoát này (request lặp lại / đồng thời): cùng trạng thái, cùng kết quả sổ cái. */
   | "ALREADY_EXITED"
-  /** Someone else ended the contract another way while this request was being processed; nothing was rewritten. */
+  /** Người khác đã kết thúc hợp đồng theo cách khác trong lúc request này đang xử lý; không ghi đè gì. */
   | "ALREADY_ENDED";
 
 export interface ClientTerminationOutcome {
@@ -97,22 +85,21 @@ export interface ClientTerminationOutcome {
   statusBefore: ContractStatus;
   restrictionId: string | null;
   sessionsClosed: number;
-  /** Sessions awaiting confirmation / disputed whose value payment-service HOLDS (0 on the ordinary path). */
+  /** Số buổi chờ xác nhận / bị tranh chấp mà payment-service GIỮ giá trị (0 ở đường thường). */
   unresolvedSessions: number;
-  /** True when this call finished an exit the server had accepted earlier, after the restriction had ended. */
+  /** True khi lần gọi này hoàn tất một lần thoát mà server đã chấp nhận trước đó, sau khi hạn chế đã kết thúc. */
   acceptedBeforeRelease: boolean;
 }
 
 /** Test seams — production passes none. */
 export interface ClientExitOptions {
-  /** Runs after the unlocked look decided the exit might apply, right before the lock is requested. */
+  /** Chạy sau khi lần xem không khoá quyết định lần thoát có thể áp dụng, ngay trước khi xin khoá. */
   beforeLock?: () => Promise<void>;
   /** Request metadata for the audit row. */
   audit?: { ipAddress?: string | null; userAgent?: string | null };
   /**
-   * The client was shown (and confirmed) the no-fee terms. If, under the lock, they no longer apply, nothing is
-   * cancelled and the request is refused with 409 PT_RESTRICTION_LIFTED + the terms that apply now - it is never
-   * quietly turned into an ordinary cancellation with a fee.
+   * Client đã được cho xem (và xác nhận) điều khoản không phí. Nếu dưới khoá điều khoản đó không còn áp dụng thì không huỷ gì và request bị từ chối 409 PT_RESTRICTION_LIFTED kèm điều khoản đang áp dụng:
+   * không bao giờ lặng lẽ biến thành một lần huỷ thường có phí.
    */
   expectNoPenalty?: boolean;
 }
@@ -132,10 +119,8 @@ export class ClientExitError extends Error {
 }
 
 /**
- * What cancelling right now would do - for the preview endpoint and the 409 body. It derives the terms with the
- * SAME decision (clientExitOverrideWhilePtRestricted) and the SAME terms helper (terminationTermsFor) that the
- * execution uses, and asks payment-service with exactly the reason and held-session count the terminate would
- * send, so the quote and the execution cannot disagree. Returns null when the contract has nothing to break down.
+ * Huỷ ngay lúc này sẽ làm gì, cho endpoint xem trước và body 409. Điều khoản được suy ra bằng CÙNG quyết định (clientExitOverrideWhilePtRestricted) và CÙNG helper điều khoản (terminationTermsFor) mà lần thực thi dùng,
+ * và hỏi payment-service đúng lý do và số buổi bị giữ mà lệnh terminate sẽ gửi, nên báo giá và thực thi không thể lệch nhau. Trả null khi hợp đồng không có gì để phân tích.
  */
 export async function previewClientExit(contractId: string): Promise<Record<string, any> | null> {
   const contract = await contractRepository.findById(contractId);
@@ -147,16 +132,13 @@ export async function previewClientExit(contractId: string): Promise<Record<stri
   const terms = reasonIfCancelledNow ? await terminationTermsFor(contract.id, reasonIfCancelledNow) : undefined;
   const breakdown = await moneyBreakdown(contract.id, terms);
   if (!breakdown) return null;
-  // B31: a contract that was never paid has nothing to refund. The formula still prices the (unpaid) price, which made
-  // an unpaid contract quote "you would get 2.700.000 back"; report no estimate instead, and say why. Paid contracts
-  // are untouched, and no settlement math changes (this is the preview only).
+  // Hợp đồng chưa từng được trả thì không có gì để hoàn. Công thức vẫn tính giá (chưa trả), từng khiến hợp đồng chưa trả báo "bạn nhận lại 2.700.000"; giờ không đưa ước tính nào và nói rõ vì sao.
+  // Hợp đồng đã trả không bị đổi, và không phép tính tất toán nào đổi (chỉ là bản xem trước).
   //
-  // C2-04: an ended contract (completed / expired / cancelled / rejected) cannot be cancelled again, so "what
-  // cancelling now would refund" has no meaning there; the formula would still print a number (it quoted 828.000
-  // on a contract already cancelled and refunded 920.000). Report none, and say why.
-  // C2-07: nothing has entered the system for an unpaid contract, so the PT must not be shown money as "still
-  // pending" for it. `stillPending` is null + `stillPendingAvailable:false` (not a zero that reads as a real amount).
-  // Preview only - settlement math is untouched; a paid, live contract is returned exactly as before.
+  // Hợp đồng đã kết thúc (hoàn thành / hết hạn / huỷ / từ chối) không huỷ lại được nên "huỷ ngay thì hoàn bao nhiêu" vô nghĩa; công thức vẫn in ra một con số (từng báo 828.000 trên hợp đồng đã huỷ và hoàn 920.000).
+  // Không đưa gì, và nói rõ vì sao.
+  // Hợp đồng chưa trả thì chưa có gì vào hệ thống, nên không được hiển thị cho PT khoản tiền "đang chờ" của nó: `stillPending` là null + `stillPendingAvailable:false` (không phải số 0 trông như số tiền thật).
+  // Chỉ là bản xem trước; hợp đồng đã trả và còn sống được trả đúng như trước.
   const ended = isContractEnded(contract);
   const refundEstimate = ended
     ? { refundIfCancelledNow: null, refundEstimateAvailable: false, refundEstimateUnavailableReason: "CONTRACT_ENDED" }
@@ -175,7 +157,7 @@ export async function previewClientExit(contractId: string): Promise<Record<stri
   };
 }
 
-/** The refusal of an expectNoPenalty request whose terms no longer hold, with the terms that hold now. */
+/** Từ chối một request expectNoPenalty mà điều khoản không còn đúng, kèm điều khoản đang đúng. */
 async function liftedError(contractId: string): Promise<ClientExitError> {
   const currentTerms = await previewClientExit(contractId).catch(() => null);
   return new ClientExitError(
@@ -194,7 +176,7 @@ function ptExitNoticeText(packageName: string, held: number): string {
   );
 }
 
-/** The hooks committed with the exit's status write: the PT's notice (stored with the status, pushed after the commit). */
+/** Các hook commit cùng lần ghi trạng thái của lần thoát: thông báo cho PT (lưu cùng trạng thái, đẩy sau khi commit). */
 function exitHooks(): TerminationHooks {
   const published: unknown[] = [];
   return {
@@ -209,20 +191,19 @@ function exitHooks(): TerminationHooks {
       });
       if (row) published.push(row);
     },
-    // Pushed only now, after the rows committed with the status; a crash before this loses the nudge, not the notice.
+    // Chỉ đẩy bây giờ, sau khi các dòng đã commit cùng trạng thái; sập trước đó mất lần đẩy, không mất thông báo.
     afterCommit: () => {
       published.forEach((n) => notificationService.publish(n));
     },
   };
 }
-// A sweep / retry that completes an exit the original request could not still commits the PT's notice with the status.
+// Sweep / lần thử lại hoàn tất một lần thoát mà request gốc không làm được vẫn commit thông báo cho PT cùng trạng thái.
 registerTerminationHooks(CLIENT_EXIT_DUE_TO_PT_RESTRICTION, exitHooks);
 
-/** A contract the exit already ended: replay the (idempotent) money call and report the stored state. */
+/** Hợp đồng mà lần thoát đã kết thúc: phát lại lời gọi tiền (idempotent) và báo trạng thái đã lưu. */
 async function replayIfAlreadyExited(row: NonNullable<Awaited<ReturnType<typeof contractRepository.findById>>>) {
   if (row.terminationReason !== CLIENT_EXIT_DUE_TO_PT_RESTRICTION) return null;
-  // The ledger call carries the stable CONTRACT_TERMINATE:<id> key, so payment-service replays the
-  // first result instead of refunding again; the status is final, so nothing is rewritten.
+  // Lời gọi sổ cái mang khoá ổn định CONTRACT_TERMINATE:<id> nên payment-service phát lại kết quả đầu thay vì hoàn lần nữa; trạng thái đã là cuối nên không ghi đè gì.
   const settled = await settleContractTermination(row.id, CLIENT_EXIT_DUE_TO_PT_RESTRICTION);
   return {
     mode: "ALREADY_EXITED" as const,
@@ -251,9 +232,8 @@ async function ordinaryCancellation(contractId: string, statusBefore: ContractSt
 }
 
 /**
- * Ends `contractId` on behalf of its client (who asked for CLIENT_CANCELLED). The caller has checked
- * the identity header; this re-checks that the caller is the contract's client and refuses
- * otherwise, so the exit cannot be reached by anyone else through this function either.
+ * Kết thúc `contractId` thay mặt client của nó (người yêu cầu CLIENT_CANCELLED). Bên gọi đã kiểm header danh tính; hàm này kiểm lại người gọi đúng là client của hợp đồng và từ chối nếu không,
+ * để không ai khác tới được lần thoát này qua hàm này.
  */
 export async function terminateAsClient(
   contractId: string,
@@ -268,10 +248,8 @@ export async function terminateAsClient(
   const replay = await replayIfAlreadyExited(first);
   if (replay) return replay;
 
-  // Unlocked look, only to avoid taking the PT lock for the ordinary case. It is never trusted: if it
-  // says "restricted" the real decision is re-made under the lock; if it says "not restricted" the
-  // request is simply processed as the ordinary cancellation it was at that moment (a suspension that
-  // starts a moment later does not change a request that was already being handled).
+  // Lần xem không khoá, chỉ để khỏi lấy khoá PT cho trường hợp thường. Không bao giờ được tin: nếu nó nói "bị hạn chế" thì quyết định thật được làm lại dưới khoá; nếu nói "không bị hạn chế" thì request
+  // đơn giản được xử lý như lần huỷ thường mà nó đã là lúc đó (một lần đình chỉ bắt đầu ngay sau không đổi một request đang được xử lý).
   const mayQualify =
     isLivePaidContract(first) && (hasFreshExitAcceptance(first) || (await getBlockingRestriction(first)) !== null);
   if (!mayQualify) {
@@ -279,8 +257,8 @@ export async function terminateAsClient(
     return ordinaryCancellation(contractId, first.status);
   }
 
-  // Outstanding session-level money steps (a release / compensation that failed earlier) are settled BEFORE the PT lock is
-  // taken, so the network is never waited on under it (the ending itself refuses to be recorded while one is outstanding).
+  // Các bước tiền cấp buổi còn dở (giải ngân / đền bù thất bại trước đó) được tất toán TRƯỚC khi lấy khoá PT, để không bao giờ chờ mạng dưới khoá
+  // (bản thân việc kết thúc từ chối được ghi khi còn bước dở).
   const sessionMoneyPlan = await settleUnsettledSessionMoneyFirst(contractId);
 
   await options.beforeLock?.();
@@ -330,10 +308,8 @@ export async function terminateAsClient(
       }
       const restrictionId = override.restriction?.id ?? fresh.clientExitRestrictionId ?? null;
 
-      // 1. Call off what is still open — before the money/status step, like the lock unwind: if
-      // anything below fails the contract is still ACTIVE and a retry finds it. Administrative:
-      // CANCELLED, quota kept, no no-show, no compensation, cancelledBy = SYSTEM (not the PT's id, so
-      // the idle-holdback "PT cancelled counts as activity" rule is not triggered).
+      // 1. Huỷ những gì còn mở, trước bước tiền / trạng thái như luồng gỡ khi khoá: nếu bên dưới có gì lỗi thì hợp đồng vẫn ACTIVE và lần thử lại tìm thấy nó. Hành chính:
+      // CANCELLED, giữ hạn mức, không no-show, không đền, cancelledBy = SYSTEM (không phải id của PT).
       const sessionsClosed = await ptDeactivationService.cancelOpenSessions(fresh, CLIENT_EXIT_CANCEL_REASON, {
         adminId: clientUserId,
         seq: null,
@@ -342,8 +318,7 @@ export async function terminateAsClient(
         statuses: SESSIONS_CALLED_OFF_ON_EXIT,
       });
 
-      // 2. RECORD the ending with the terms that were just decided (D58/D59): from here on the contract is ENDING, the
-      // terms are fixed, and the money call below can be made - and repeated by anybody - without this lock.
+      // 2. GHI NHẬN việc kết thúc với điều khoản vừa quyết định: từ đây hợp đồng là ENDING, điều khoản cố định, và lời gọi tiền bên dưới có thể được thực hiện (và bất kỳ ai lặp lại) mà không cần khoá này.
       const intent = await beginContractTermination(
         fresh.id,
         CLIENT_EXIT_DUE_TO_PT_RESTRICTION,
@@ -358,24 +333,20 @@ export async function terminateAsClient(
 
   if (decided.kind === "REPLAY") return (await replayIfAlreadyExited(decided.row))!;
   if (decided.kind === "NOT_APPLICABLE") {
-    // The terms the client confirmed no longer hold (lifted since the unlocked look): refuse, never reprice quietly.
+    // Điều khoản client đã xác nhận không còn đúng (đã gỡ hạn chế từ lần xem không khoá): từ chối, không bao giờ lặng lẽ tính lại giá.
     if (options.expectNoPenalty) throw await liftedError(contractId);
     return ordinaryCancellation(contractId, first.status);
   }
 
   const { fresh, override, restrictionId, sessionsClosed, intent } = decided;
 
-  // 3. The shared money path, OUTSIDE every lock. It sends payment-service exactly what every termination sends
-  // (used / compensated sessions, already-released amounts, the holdback arg) and NO amount; the refund is computed there
-  // from the ledger. Sessions awaiting confirmation / disputed are not called off: their value is HELD (the terminate body
-  // carries `unresolvedSessions`), and the PT's notice is stored in the SAME transaction as the status write, so a crash
-  // can neither lose it nor repeat it. If an ending with ANOTHER reason had already been recorded for this contract, that
-  // one is completed (its reason is never recomputed) and no exit notice is sent.
+  // 3. Đường tiền chung, NGOÀI mọi khoá. Gửi payment-service đúng thứ mọi lần kết thúc gửi (số buổi đã dùng / đã đền, số đã giải ngân, tham số holdback) và KHÔNG gửi số tiền nào; khoản hoàn được tính ở đó từ sổ cái.
+  // Các buổi chờ xác nhận / bị tranh chấp không bị huỷ: giá trị của chúng bị GIỮ (body terminate mang `unresolvedSessions`), và thông báo cho PT được lưu trong CÙNG transaction với lần ghi trạng thái nên sập không thể làm mất hay lặp nó.
+  // Nếu một lần kết thúc với lý do KHÁC đã được ghi cho hợp đồng này thì lần đó được hoàn tất (lý do của nó không bao giờ bị tính lại) và không gửi thông báo thoát.
   const settled = await completeContractTermination(intent, intent.reason === CLIENT_EXIT_DUE_TO_PT_RESTRICTION ? exitHooks() : undefined);
 
   if (!settled.statusWritten) {
-    // Someone else ended the contract between the recording and the write (e.g. the lock unwind), or it was an ending with
-    // another reason. The money call replayed its idempotent result; this call changed nothing and records nothing.
+    // Người khác đã kết thúc hợp đồng giữa lúc ghi nhận và lúc ghi (vd luồng gỡ khi khoá), hoặc đó là lần kết thúc với lý do khác. Lời gọi tiền phát lại kết quả idempotent của nó; lần gọi này không đổi và không ghi gì.
     const stored = settled.contract.terminationReason ?? intent.reason;
     return {
       mode: stored === CLIENT_EXIT_DUE_TO_PT_RESTRICTION ? "ALREADY_EXITED" : "ALREADY_ENDED",

@@ -1,12 +1,12 @@
 /**
- * Concurrent-login rule: one account may be signed in on at most TWO devices at once — one web
- * (computer) and one mobile (phone app). A new login on a platform signs out the previous session of
- * THAT platform only; the other platform is never touched.
+ * Quy tắc đăng nhập đồng thời: một tài khoản chỉ đăng nhập được tối đa trên HAI thiết bị cùng lúc, một web
+ * (máy tính) và một mobile (app điện thoại). Đăng nhập mới trên một nền tảng chỉ đá phiên cũ của CHÍNH nền
+ * tảng đó, nền tảng kia không bị đụng.
  *
- * The platform comes from the `X-Gymini-Client` header the mobile app attaches to every gateway request
- * (`mobile/<version>/<build>`; the web app sends none or `web/<version>`). Absent or unknown = web.
- * The header is client-controlled, which is fine: it only decides which of the caller's OWN two slots a
- * session occupies, never anyone else's.
+ * Nền tảng lấy từ header `X-Gymini-Client` mà app mobile gắn vào mọi request tới gateway
+ * (`mobile/<version>/<build>`; web không gửi hoặc gửi `web/<version>`). Thiếu hoặc không nhận ra thì coi là web.
+ * Header do client tự đặt cũng không sao: nó chỉ quyết định phiên chiếm chỗ nào trong hai chỗ CỦA CHÍNH người
+ * gọi, không bao giờ của người khác.
  */
 export type SessionPlatform = "web" | "mobile";
 

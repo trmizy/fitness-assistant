@@ -7,16 +7,15 @@ import { Preferences } from "../src/services/storage";
 import { INTRO_SEEN_KEY } from "./welcome";
 
 /**
- * Root redirect. Nothing renders at "/" — it exists only to send whoever arrives to the right
- * place. A signed-in user is decided synchronously: AppProvider has already finished restoring the
- * session before anything below it mounts (see src/services/session.ts), so `isAuthenticated` here
- * is a settled answer, never a loading one.
+ * Redirect gốc. Không render gì ở "/"; route này chỉ để đưa người mở app tới đúng chỗ. Người đã đăng nhập
+ * được quyết định đồng bộ: AppProvider đã khôi phục xong phiên trước khi bất cứ thứ gì bên dưới mount
+ * (xem src/services/session.ts), nên `isAuthenticated` ở đây là kết quả đã chốt chứ không phải đang tải.
  *
- * A signed-out one costs one storage read, to know whether the SH-02 intro has been seen on this
- * install. The read is deliberately not made for signed-in users: they never see the intro, and the
- * cold start to the dashboard is already the slowest path in the app (PERFORMANCE_BASELINE.md).
+ * Người chưa đăng nhập tốn một lần đọc storage để biết đã xem intro SH-02 trên bản cài này chưa. Lần đọc
+ * cố ý không làm với người đã đăng nhập: họ không bao giờ thấy intro, và cold start vào dashboard vốn đã là
+ * đường chậm nhất của app (PERFORMANCE_BASELINE.md).
  *
- * This replaced the Phase 2 debug screen.
+ * Route này thay cho màn debug của Phase 2.
  */
 export default function RootRedirect() {
   const { isAuthenticated, role } = useApp();
@@ -26,7 +25,7 @@ export default function RootRedirect() {
     if (isAuthenticated) return;
     let active = true;
     void Preferences.get({ key: INTRO_SEEN_KEY }).then(({ value }) => {
-      // A failed read returns null, which shows the intro — the harmless direction to be wrong in.
+      // Đọc lỗi trả null, khi đó hiện intro: hướng sai vô hại.
       if (active) setIntroSeen(value === "1");
     });
     return () => {
@@ -35,8 +34,7 @@ export default function RootRedirect() {
   }, [isAuthenticated]);
 
   if (isAuthenticated) return <Redirect href={ROLE_HOME[role]} />;
-  // One frame of the app's own background while the flag is read, rather than a login form that may
-  // be replaced a moment later by the intro.
+  // Một khung nền của app trong lúc đọc cờ, thay vì hiện form đăng nhập rồi vài khắc sau bị intro thay thế.
   if (introSeen === null) return null;
   return <Redirect href={introSeen ? "/login" : "/welcome"} />;
 }

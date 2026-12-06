@@ -2,12 +2,11 @@
  * Roadmap P2 "Canonical import framework"
  * (docs/features/CANONICAL_IMPORT_FRAMEWORK_IMPACT_ANALYSIS.md).
  *
- * A dedicated, name-only exercise matcher for imports. `detectDuplicate`
- * (exercise-duplicate-detector.ts, reused unchanged by Custom Exercises'
- * catalog dedup) compares full exercise records — equipment, muscles,
- * movement pattern. An imported CSV row only ever has a plain name
- * string (e.g. Hevy's `exercise_title`), so that tool doesn't apply here.
- * Pure, no Prisma — directly unit-testable.
+ * Bộ khớp bài tập chuyên dụng, chỉ theo tên, cho import. `detectDuplicate`
+ * (exercise-duplicate-detector.ts, được Custom Exercises dùng lại nguyên cho chống trùng
+ * catalog) so các bản ghi bài tập đầy đủ — thiết bị, cơ, movement pattern. Một dòng CSV import chỉ
+ * có một chuỗi tên thuần (vd `exercise_title` của Hevy), nên công cụ đó không áp dụng ở đây.
+ * Thuần, không Prisma — unit test trực tiếp được.
  */
 import { normalizeVietnamese } from "./normalizeVietnamese";
 
@@ -18,15 +17,12 @@ export interface MatchCandidate {
 }
 
 function normalizeName(name: string): string {
-  // Reuses normalizeVietnamese unchanged (already handles NFD accent
-  // stripping AND đ/Đ — which NFD alone does NOT decompose, since it's a
-  // distinct base letter, not a base+diacritic pair — see this codebase's
-  // own exercise-review.service.ts/exercise.service.ts search paths for
-  // the same reason this same helper is used there). A first version of
-  // this function reimplemented accent-stripping by hand and silently
-  // mis-normalized every đ/Đ in this catalog's many Vietnamese exercise
-  // names — caught by this file's own unit test, fixed by reusing the
-  // existing helper instead of a second, flawed copy.
+  // Dùng lại nguyên normalizeVietnamese (đã xử lý bỏ dấu NFD VÀ đ/Đ — thứ mà
+  // riêng NFD KHÔNG phân rã, vì nó là một chữ cái gốc riêng, không phải cặp gốc+dấu — xem các
+  // đường tìm kiếm exercise-review.service.ts/exercise.service.ts của chính codebase này về
+  // cùng lý do dùng cùng helper). Phiên bản đầu của hàm này tự cài bỏ dấu bằng tay và chuẩn hóa
+  // sai âm thầm mọi đ/Đ trong nhiều tên bài tập tiếng Việt của catalog này — bị chính unit
+  // test của file này bắt, sửa bằng dùng lại helper có sẵn thay vì một bản thứ hai có lỗi.
   return normalizeVietnamese(name)
     .replace(/[^a-z0-9\s]/g, " ")
     .replace(/\s+/g, " ")
@@ -44,21 +40,19 @@ function jaccard(a: Set<string>, b: Set<string>): number {
   return union === 0 ? 0 : intersection / union;
 }
 
-/** Minimum token-overlap score to surface a name as a candidate at all —
- * below this, a name is closer to unrelated than genuinely similar, and
- * showing it would just be noise the user has to dismiss. */
+/** Điểm chồng token tối thiểu để một tên được đưa ra làm ứng viên — dưới mức này,
+ * một tên gần với không liên quan hơn là thật sự giống, và hiện nó chỉ là nhiễu mà người
+ * dùng phải bỏ qua. */
 export const FUZZY_MATCH_THRESHOLD = 0.4;
-/** At or above this, the top candidate is confident enough to
- * pre-select (still shown for the user's explicit confirmation — never
- * auto-committed unconfirmed, per the roadmap's "no automatic
- * low-confidence mapping" rule). */
+/** Từ mức này trở lên, ứng viên đầu đủ tự tin để chọn sẵn (vẫn hiện cho người dùng xác
+ * nhận tường minh — không bao giờ tự commit khi chưa xác nhận, theo quy tắc "không ánh xạ tự
+ * động độ tin cậy thấp" của roadmap). */
 export const EXACT_MATCH_THRESHOLD = 0.999;
 
 /**
- * Ranks up to `limit` catalog exercises by name similarity to
- * `importedName`. An exact (post-normalization) match always scores 1
- * and sorts first. Returns an empty array when nothing clears
- * FUZZY_MATCH_THRESHOLD — an honest "no match", never a forced guess.
+ * Xếp hạng tối đa `limit` bài tập catalog theo độ giống tên với `importedName`. Một khớp chính xác
+ * (sau chuẩn hóa) luôn được 1 điểm và xếp đầu. Trả mảng rỗng khi không có gì vượt
+ * FUZZY_MATCH_THRESHOLD — một "không khớp" trung thực, không bao giờ một lần đoán ép.
  */
 export function matchExerciseName(
   importedName: string,

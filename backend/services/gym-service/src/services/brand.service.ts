@@ -7,19 +7,17 @@ function err(message: string, status: number) {
 
 export const brandService = {
   /**
-   * Vòng 4 / Phase C1 — a brand-new brand's name is not yet publicly shown anywhere (it has
-   * zero approved branches, so it can't appear on the public listing regardless), but it still
-   * starts life as "pending" rather than "approved" for consistency: `approvedName` is only
-   * ever set by an actual approval (the brand's first branch being approved, or the dedicated
-   * rename-approval action), never implicitly at creation time.
+   * Vòng 4 / Phase C1 — tên của một brand mới tinh chưa được hiển thị công khai ở đâu (nó chưa có chi nhánh nào được
+   * duyệt, nên không thể xuất hiện trong danh sách công khai), nhưng vẫn bắt đầu ở trạng thái "chờ" thay vì "đã duyệt"
+   * cho nhất quán: `approvedName` chỉ được đặt bởi một lần duyệt thật (chi nhánh đầu tiên của brand được duyệt, hoặc
+   * hành động duyệt đổi tên riêng), không bao giờ ngầm lúc tạo.
    */
   async createBrand(ownerId: string, data: { name: string; description?: string }) {
     if (!data.name?.trim()) throw err('Brand name is required', 400);
-    // One owner, one brand — gymService.createGym is the only normal path to a brand now (it
-    // auto-creates this owner's first and only one), and calls this itself exactly once,
-    // before any brand of theirs exists. This guard is for anything else that might still call
-    // straight in — an owner who already has a brand adds branches to it, they don't get a
-    // second one.
+    // Một chủ sở hữu, một brand — gymService.createGym là đường bình thường duy nhất tới brand hiện nay (nó tự tạo
+    // brand đầu tiên và duy nhất của chủ này), và tự gọi hàm này đúng một lần, trước khi brand nào của họ tồn tại.
+    // Guard này dành cho bất cứ thứ gì khác có thể còn gọi thẳng vào — chủ đã có brand thì thêm chi nhánh vào đó, không
+    // có brand thứ hai.
     const existing = await brandRepository.findByOwner(ownerId);
     if (existing.length > 0) {
       throw err('Bạn đã có thương hiệu — hãy thêm chi nhánh mới thay vì tạo thương hiệu khác', 409);
@@ -37,7 +35,7 @@ export const brandService = {
     return brandRepository.findByOwner(ownerId);
   },
 
-  /** Ownership check other services reuse before letting a gym join this brand. */
+  /** Kiểm quyền sở hữu mà các service khác dùng lại trước khi cho một gym gia nhập brand này. */
   async getOwnedBrand(brandId: string, ownerId: string) {
     const brand = await brandRepository.findById(brandId);
     if (!brand) throw err('Brand not found', 404);
@@ -51,10 +49,9 @@ export const brandService = {
   },
 
   /**
-   * Vòng 4 / Phase C1 — a rename never touches `approvedName` directly. It only ever moves
-   * `pendingName` (and the freely-editable `name`/`description`), so whatever is already
-   * publicly shown keeps showing until an admin explicitly approves the new name via
-   * approveRename below.
+   * Vòng 4 / Phase C1 — đổi tên không bao giờ đụng trực tiếp `approvedName`. Nó chỉ di chuyển `pendingName` (và
+   * `name`/`description` sửa tự do), nên thứ đang hiển thị công khai vẫn hiện cho tới khi admin duyệt tên mới tường
+   * minh qua approveRename bên dưới.
    */
   async updateBrand(
     brandId: string,
@@ -82,10 +79,9 @@ export const brandService = {
   },
 
   /**
-   * Vòng 4 / Phase C1 — the dedicated "Duyệt đổi tên thương hiệu" admin action. Distinct from
-   * a brand's first-ever approval (which piggybacks on gymService.setStatus approving the
-   * brand's first branch — see that function's own doc comment) because a later rename has no
-   * accompanying branch approval to ride along with.
+   * Vòng 4 / Phase C1 — hành động admin riêng "Duyệt đổi tên thương hiệu". Khác với lần duyệt đầu tiên của brand (đi
+   * chung với gymService.setStatus khi duyệt chi nhánh đầu tiên của brand — xem doc của hàm đó) vì một lần đổi tên sau
+   * đó không có lần duyệt chi nhánh nào đi kèm.
    */
   async approveRename(brandId: string, adminId: string) {
     const brand = await brandRepository.findById(brandId);

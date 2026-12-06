@@ -15,18 +15,16 @@ import { INVALID_AMOUNT_BODY, isValidWithdrawalAmount } from '../utils/withdrawa
 const router = Router();
 router.use(extractUser, requireAuth);
 
-/** History rows as stored plus the derived, additive `category` (see wallet-entry-category.ts). */
+/** Các dòng lịch sử như đã lưu cộng `category` suy ra, bổ sung (xem wallet-entry-category.ts). */
 async function historyFor(walletId: string) {
   const entries = await walletRepository.findLedgerEntriesWithPurpose(walletId);
   return entries.map(({ transaction, ...entry }) => ({ ...entry, category: classifyWalletEntry(entry, transaction) }));
 }
 
-// GET /me/wallet — always the CLIENT (buyer) wallet, regardless of the user's other roles.
-// Only CUSTOMER / PT may hold one: a GYM_OWNER (or any other role) is refused 403 and NO wallet is created (requireWalletHolderRole).
+// GET /me/wallet: luôn là ví CLIENT (người mua), bất kể các vai trò khác của user.
+// Chỉ CUSTOMER / PT được có ví: GYM_OWNER (hay vai trò khác) bị từ chối 403 và KHÔNG tạo ví (requireWalletHolderRole).
 //
-// A client wallet exists only to receive refunds and compensation now; purchases go straight
-// to a payment gateway. Both buckets are returned so the UI can say what is withdrawable and
-// what is still tied to a running contract.
+// Ví client giờ chỉ tồn tại để nhận hoàn tiền và bồi thường; mua hàng đi thẳng tới cổng thanh toán. Cả hai bucket được trả để UI nói được cái gì rút được và cái gì còn gắn với một hợp đồng đang chạy.
 router.get('/wallet', requireWalletHolderRole, async (req: Request, res: Response) => {
   const wallet = await walletService.getOrCreateWallet('CLIENT', req.user!.userId);
   res.json({ success: true, data: wallet });
@@ -40,12 +38,10 @@ router.get('/wallet/transactions', requireWalletHolderRole, async (req: Request,
 });
 
 /**
- * Wallet top-up is gone.
+ * Nạp ví đã bỏ.
  *
- * Clients pay each purchase at the gateway directly, so there is nothing to pre-fund; a
- * client wallet now only ever receives refunds and no-show compensation. The route stays,
- * answering 410, because an old cached bundle or a stale test kit that keeps calling it
- * deserves an explanation rather than a 404 that reads like a deployment fault.
+ * Client trả từng khoản mua thẳng ở cổng nên không có gì để nạp trước; ví client giờ chỉ nhận hoàn tiền và bồi thường no-show. Route vẫn giữ, trả 410, vì bundle cũ còn cache hay bộ test cũ
+ * vẫn gọi nó xứng đáng nhận một lời giải thích thay vì 404 trông như lỗi triển khai.
  */
 const topupGone = (_req: Request, res: Response) =>
   res.status(410).json({
@@ -59,9 +55,7 @@ const topupGone = (_req: Request, res: Response) =>
 router.post('/wallet/topup', topupGone);
 router.post('/wallet/topup/:transactionId/sync', topupGone);
 
-// GET /me/pt-wallet — always the PT earnings wallet. Gated by holding the PT role,
-// not by whether the wallet has any transaction history — a PT with zero earnings
-// still gets a real 0.00 balance, not an error.
+// GET /me/pt-wallet: luôn là ví thu nhập PT. Được chặn bằng việc giữ vai trò PT, không phải bằng việc ví có lịch sử giao dịch hay không: PT chưa có thu nhập vẫn nhận số dư 0.00 thật, không phải lỗi.
 router.get('/pt-wallet', async (req: Request, res: Response) => {
   if (req.user!.role !== 'PT') {
     return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'PT role required' } });
@@ -70,8 +64,8 @@ router.get('/pt-wallet', async (req: Request, res: Response) => {
   return res.json({ success: true, data: wallet });
 });
 
-// GET /me/pt-wallet/contracts - FH-9: the PT's money PER CONTRACT, derived from the ledger (read only): value, expected income, pending
-// (not earned), earned, held back (earned, not withdrawable) and when it comes back. Always the caller's own wallet.
+// GET /me/pt-wallet/contracts: tiền của PT THEO TỪNG HỢP ĐỒNG, suy ra từ sổ cái (chỉ đọc): giá trị, thu nhập dự kiến, pending (chưa kiếm), đã kiếm, bị giữ (đã kiếm, không rút được) và khi nào về.
+// Luôn là ví của chính người gọi.
 router.get('/pt-wallet/contracts', async (req: Request, res: Response) => {
   if (req.user!.role !== 'PT') {
     return res.status(403).json({ success: false, error: { code: 'FORBIDDEN', message: 'PT role required' } });
@@ -94,21 +88,17 @@ router.get('/pt-wallet/transactions', async (req: Request, res: Response) => {
   return res.json({ success: true, data: await historyFor(wallet.id) });
 });
 
-// Money-flow plan 5.3 — self-service withdrawal requests for the two owner types payment-service
-// itself can authenticate: CLIENT (refund/compensation-sourced balance only) and PT (their
-// earnings wallet). GYM goes through gym-service's owner-verified proxy instead — see
-// internal.routes.ts's /withdrawals/gym/:gymId.
+// Yêu cầu rút tự phục vụ cho hai loại chủ ví mà chính payment-service xác thực được: CLIENT (chỉ phần có nguồn hoàn tiền/bồi thường) và PT (ví thu nhập). GYM đi qua proxy đã xác minh chủ sở hữu của
+// gym-service thay thế, xem /withdrawals/gym/:gymId trong internal.routes.ts.
 const withdrawalRequestSchema = z.object({
   amount: z.string().min(1),
   payoutInfo: z.string().min(1),
 });
 
 /**
- * Which of the caller's OWN wallets a /me/withdrawals call is about. A PT is also a client: refunds and compensation land in the CLIENT
- * wallet (GET /me/wallet), teaching income in the PT wallet, so the caller names the wallet with `wallet: "CLIENT" | "PT"` (body on POST,
- * query on GET). Absent -> the historical default (role PT -> PT, otherwise CLIENT), so an old app build behaves exactly as before.
- * The wallet is always keyed by req.user.userId, never by anything the client sends. A CUSTOMER may only use CLIENT (403 otherwise);
- * any other value is 400.
+ * Lời gọi /me/withdrawals nói về ví nào trong các ví CỦA CHÍNH người gọi. PT cũng là client: hoàn tiền và bồi thường vào ví CLIENT (GET /me/wallet), thu nhập dạy học vào ví PT, nên caller gọi tên ví bằng
+ * `wallet: "CLIENT" | "PT"` (body với POST, query với GET). Vắng -> mặc định lịch sử (vai trò PT -> PT, còn lại CLIENT), để bản app cũ chạy y như trước. Ví luôn khoá theo req.user.userId, không bao giờ theo
+ * thứ client gửi. CUSTOMER chỉ được dùng CLIENT (403 nếu khác); giá trị khác là 400.
  */
 export function resolveWithdrawalWallet(
   role: string | undefined,

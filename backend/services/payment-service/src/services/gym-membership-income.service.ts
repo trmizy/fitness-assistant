@@ -2,33 +2,29 @@ import { Prisma } from '../generated/prisma';
 import { prisma } from '../repositories/prisma';
 
 /**
- * Owner analytics, read-only: what a gym's wallet ledger says it earned from MEMBERSHIP sales, per Vietnam calendar day.
+ * Phân tích cho chủ gym, chỉ đọc: sổ cái ví của gym ghi nó kiếm được bao nhiêu từ bán MEMBERSHIP, theo từng ngày lịch Việt Nam.
  *
- * The ledger is the only source: nothing here knows a commission rate or recomputes a split. `settleContractPayment` already wrote the
- * gym's share (gross price minus the platform's cut) as a PENDING credit tagged with the membership's payment transaction, and every later
- * movement of that same money (referral commission to a PT, release to AVAILABLE, refund draw, appeal supplement) is another entry of the
- * same wallet tagged with the same transaction. So, per transaction, the net of ALL the gym wallet's movements on it is what the gym
- * really holds / received; summed per day it is a net-income series.
+ * Sổ cái là nguồn duy nhất: ở đây không gì biết tỷ lệ hoa hồng hay tính lại một phép chia. `settleContractPayment` đã ghi phần của gym (giá gộp trừ phần nền tảng) thành một khoản ghi có PENDING gắn
+ * giao dịch thanh toán của membership, và mọi chuyển động sau đó của cùng số tiền (hoa hồng giới thiệu cho PT, release sang AVAILABLE, rút để hoàn, bổ sung kháng cáo) là một dòng khác của cùng ví gắn cùng giao dịch.
+ * Nên với mỗi giao dịch, tổng ròng của MỌI chuyển động của ví gym trên nó là số gym thật sự giữ / nhận; cộng theo ngày thành chuỗi thu nhập ròng.
  *
- *   net                = SUM(credit - debit) of the gym wallet's entries on GYM_MEMBERSHIP transactions, by the entry's `created_at` VN day.
- *                        Release PENDING -> AVAILABLE nets to ~0 on its day (a debit of the pending bucket and a credit of the available one);
- *                        a refund / appeal supplement shows as a NEGATIVE on the day it happened. It never includes a withdrawal (that is
- *                        a WITHDRAWAL transaction) nor a PT-contract share (that is a PT_CONTRACT transaction).
- *   gymShare           = the "gym share" PENDING credits = the gym's part of the price at sale (price minus the platform cut).
- *   grossPrice         = what the client paid for those same sales (`payment_transactions.amount`).
- *   feeAtSale          = grossPrice - gymShare, taken from the two ledger/transaction facts above (the platform's cut at sale).
- *   referralCommission = PENDING debits "referral commission" = the part of the gym's share moved to the referring PT.
- *   adjustments        = net - (gymShare - referralCommission): everything else (refund draws, clawback returns, appeal supplement).
+ *   net                = SUM(credit - debit) các dòng ví gym trên giao dịch GYM_MEMBERSHIP, theo ngày VN của `created_at`.
+ *                        Release PENDING -> AVAILABLE ròng ~0 trong ngày của nó (debit bucket pending và credit bucket available);
+ *                        hoàn tiền / bổ sung kháng cáo hiện là số ÂM vào ngày xảy ra. Không bao giờ gồm khoản rút (đó là giao dịch WITHDRAWAL) hay phần hợp đồng PT (đó là giao dịch PT_CONTRACT).
+ *   gymShare           = các khoản ghi có PENDING "gym share" = phần của gym trong giá lúc bán (giá trừ phần nền tảng).
+ *   grossPrice         = số client đã trả cho cũng các lần bán đó (`payment_transactions.amount`).
+ *   feeAtSale          = grossPrice - gymShare, lấy từ hai dữ kiện sổ cái/giao dịch ở trên (phần nền tảng lúc bán).
+ *   referralCommission = các khoản debit PENDING "referral commission" = phần của gym chuyển cho PT giới thiệu.
+ *   adjustments        = net - (gymShare - referralCommission): mọi thứ còn lại (rút để hoàn, hoàn lại clawback, bổ sung kháng cáo).
  *
- * Left out on purpose: the platform repaying itself from the gym's income ("gym debt recovered from income" legs). That is a debt
- * settlement of a past advance, not a membership sale, and its own wallet row says so.
+ * Cố ý bỏ ra: nền tảng tự thu nợ từ thu nhập của gym (các chân "gym debt recovered from income"). Đó là việc thanh toán một khoản ứng trước đây, không phải bán membership, và dòng ví của nó tự nói vậy.
  *
- * Description matching mirrors wallet-entry-category.ts (`— gym share`, `— referral commission`, the gym-debt fragment); a test settles a real
- * membership through settleContractPayment so a changed wording fails loudly instead of silently zeroing the chart.
+ * Việc khớp mô tả phản chiếu wallet-entry-category.ts (`— gym share`, `— referral commission`, mảnh gym-debt); một test settle một membership thật qua settleContractPayment để câu chữ đổi sẽ lỗi ồn ào
+ * thay vì lặng lẽ làm biểu đồ về 0.
  */
 
 export const GYM_INCOME_TIME_ZONE = 'Asia/Ho_Chi_Minh';
-/** One call covers at most this many days of ledger (gym-service caps its ranges at 92 inclusive days). */
+/** Một lời gọi bao tối đa chừng này ngày sổ cái (gym-service giới hạn khoảng của nó 92 ngày tính cả hai đầu). */
 export const GYM_INCOME_MAX_RANGE_MS = 93 * 24 * 60 * 60 * 1000;
 
 const GYM_DEBT_FRAGMENT = '— gym debt recovered from income';
@@ -48,9 +44,9 @@ export interface GymMembershipIncome {
   gymId: string;
   from: string;
   to: string;
-  /** false = the gym has no wallet yet (never sold a paid membership): every number is 0, nothing was created. */
+  /** false = gym chưa có ví (chưa bán membership trả phí nào): mọi số bằng 0, không tạo gì. */
   walletFound: boolean;
-  /** Only the days that have at least one entry, ascending. The caller zero-fills its own calendar. */
+  /** Chỉ những ngày có ít nhất một dòng, tăng dần. Caller tự điền 0 cho lịch của nó. */
   daily: GymIncomeDay[];
   totals: Omit<GymIncomeDay, 'date'>;
 }
@@ -85,7 +81,7 @@ function toDay(r: Row): GymIncomeDay {
 }
 
 export const gymMembershipIncomeService = {
-  /** READ-ONLY: never creates the wallet (unlike getOrCreateWallet). `start` inclusive, `end` exclusive, both instants. */
+  /** CHỈ ĐỌC: không bao giờ tạo ví (khác getOrCreateWallet). `start` bao gồm, `end` không bao gồm, cả hai là thời điểm. */
   async forGym(gymId: string, start: Date, end: Date): Promise<GymMembershipIncome> {
     const wallet = await prisma.wallet.findUnique({
       where: { ownerType_ownerId: { ownerType: 'GYM', ownerId: gymId } },
@@ -97,7 +93,7 @@ export const gymMembershipIncomeService = {
       return { ...base, walletFound: false, daily: [], totals: zero };
     }
 
-    // wallet_ledger_entries.created_at is timestamp(3) WITHOUT zone holding UTC wall-clock (how Prisma writes a Date): declare it UTC, then move it to VN.
+    // wallet_ledger_entries.created_at là timestamp(3) KHÔNG múi giờ chứa giờ UTC (cách Prisma ghi một Date): khai nó là UTC rồi đổi sang giờ VN.
     const rows = await prisma.$queryRaw<Row[]>(Prisma.sql`
       SELECT to_char((e.created_at AT TIME ZONE 'UTC') AT TIME ZONE ${GYM_INCOME_TIME_ZONE}, 'YYYY-MM-DD') AS day,
              (COUNT(DISTINCT e.transaction_id) FILTER (WHERE e.entry_type = 'CREDIT' AND e.bucket = 'PENDING' AND e.description LIKE '% — gym share'))::int AS sales,

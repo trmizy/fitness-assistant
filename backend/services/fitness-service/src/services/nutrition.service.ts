@@ -1,3 +1,5 @@
+// Service dinh dưỡng: nhật ký ăn (NutritionLog), NutritionGoal (nguồn chuẩn của calo/macro), NutritionProgram (thực đơn suy ra từ goal
+// qua sourceGoalId), hoàn thành bữa ăn, tổng hợp theo ngày và gợi ý/thay thế món. Số "đã ăn" luôn tính một chỗ (getDailyTask).
 import { nutritionRepository } from "../repositories/nutrition.repository";
 import type { CreateNutritionDto } from "../models/fitness.models";
 import type { UpsertNutritionGoalDto } from "../models/fitness.models";
@@ -42,25 +44,23 @@ function sumNutritionItems(items: any[]) {
 }
 
 /**
- * Found 2026-09-07 (AI agent food-substitution work): addMealItem/
- * updateMealItem/deleteMealItem each write the single NutritionProgramMealItem
- * row but never touched the parent NutritionProgramMeal.calories/proteinGrams/
- * carbGrams/fatGrams or NutritionProgramDay.totalCalories/... rollup columns —
- * so any edit (manual, or via the new AI substitute action) left those stored
- * totals stale, and the frontend (CurrentNutritionProgram.tsx, NutritionPage.tsx)
- * displays those stored fields directly, not a client-side re-sum. This is a
- * real, pre-existing gap, independent of the agent feature — it just would
- * have been directly exposed by it.
+ * Phát hiện 2026-09-07 (việc thay thế món do AI agent): addMealItem/
+ * updateMealItem/deleteMealItem đều chỉ ghi một dòng NutritionProgramMealItem
+ * mà không cập nhật các cột tổng của NutritionProgramMeal.calories/proteinGrams/
+ * carbGrams/fatGrams hay NutritionProgramDay.totalCalories/... — nên mọi lần sửa
+ * (thủ công, hoặc qua action thay thế món mới của AI) để các tổng đã lưu bị cũ,
+ * trong khi frontend (CurrentNutritionProgram.tsx, NutritionPage.tsx) hiển thị
+ * thẳng các field đã lưu đó, không cộng lại phía client. Đây là lỗ hổng thật, có
+ * sẵn từ trước, độc lập với tính năng agent — chỉ là nó sẽ bị lộ ra ngay.
  *
- * At PLAN CREATION time (createProgramFromPlan below) the day/meal totals are
- * trusted verbatim from the AI-generated payload rather than summed — a
- * deliberate "trust the source, it already did the math" choice for that one
- * path. Any edit AFTER creation breaks that trust, so it must be re-derived
- * from the real items, not left stale or re-copied from the edit request.
+ * Lúc TẠO plan (createProgramFromPlan bên dưới) tổng ngày/bữa được tin nguyên văn
+ * từ payload do AI sinh thay vì cộng lại — một lựa chọn có chủ ý "tin nguồn, nó đã
+ * tính rồi" cho riêng đường đó. Mọi lần sửa SAU khi tạo phá vỡ sự tin cậy ấy, nên
+ * phải tính lại từ các item thật, không để cũ hay sao chép lại từ request sửa.
  *
- * Call within the same transaction as the item mutation that triggered it,
- * passing the mealId whose item just changed — recomputes that meal from its
- * live items, then that meal's day from ALL of the day's now-current meals.
+ * Gọi trong cùng transaction với thay đổi item đã kích hoạt nó, truyền mealId của
+ * bữa vừa đổi item — tính lại bữa đó từ các item hiện có, rồi tính lại ngày của bữa
+ * đó từ TẤT CẢ các bữa hiện hành của ngày.
  */
 async function recomputeMealAndDayTotals(tx: any, mealId: string): Promise<void> {
   const meal = await tx.nutritionProgramMeal.findUnique({
@@ -79,9 +79,9 @@ async function recomputeMealAndDayTotals(tx: any, mealId: string): Promise<void>
     },
   });
 
-  // Re-fetch ALL of the day's meals fresh (not the `meal` object above,
-  // which is now stale for this one meal after the update just above it) so
-  // the day total reflects the meal we just recomputed plus every sibling.
+  // Đọc lại TẤT CẢ các bữa của ngày (không dùng object `meal` ở trên, vốn đã cũ
+  // với bữa này sau lần cập nhật ngay trước đó) để tổng ngày phản ánh bữa vừa tính
+  // lại cộng mọi bữa anh em.
   const freshMeals = await tx.nutritionProgramMeal.findMany({ where: { dayId: meal.dayId } });
   const dayTotals = sumNutritionItems(freshMeals);
   await tx.nutritionProgramDay.update({
@@ -119,16 +119,14 @@ function normalizePlanMealItem(item: any) {
 }
 
 /**
- * AI Nutrition Cycle Engine (Gymini) — "how much do I have left today"
- * (spec §XI/§XXV). `target` prefers the active plan's own daily targets
- * (what the user is actually following this specific day) and falls back
- * to the standing NutritionGoal prescription when there's no plan for this
- * date (spec §IV: nutrition must be usable even before any plan/InBody
- * exists — the deterministic goal alone is enough to compute this).
- * `remaining` is intentionally signed (can go negative) rather than
- * clamped at 0 — the frontend decides how to phrase "you're over target"
- * vs. hiding a negative number; this function only computes, never
- * presents (spec §IX's determinism/AI-presentation split).
+ * AI Nutrition Cycle Engine (Gymini) — "hôm nay tôi còn bao nhiêu"
+ * (spec §XI/§XXV). `target` ưu tiên mục tiêu theo ngày của chính plan đang chạy
+ * (cái người dùng thật sự theo trong ngày đó) và rơi về đơn NutritionGoal đang
+ * có khi ngày này không có plan (spec §IV: dinh dưỡng phải dùng được cả khi chưa có
+ * plan/InBody — chỉ goal tất định là đủ để tính). `remaining` cố ý có dấu (có thể
+ * âm) thay vì kẹp ở 0 — frontend quyết định diễn đạt "bạn đã vượt mục tiêu" hay ẩn
+ * số âm; hàm này chỉ tính, không bao giờ trình bày (tách tất định/trình bày AI của
+ * spec §IX).
  */
 function buildDailySummary(
   target: { calories: number; protein: number; carbs: number; fat: number } | null,
@@ -204,9 +202,9 @@ export const nutritionService = {
     return { message: "Nutrition log deleted" };
   },
 
-  // PATCH /nutrition/:id - owner-only partial update of a snapshot row.
-  // NutritionLog stores macros directly (not auto-computed from Food), so we accept
-  // edits on the snapshot fields consistent with create. We do NOT recompute macros.
+  // PATCH /nutrition/:id - cập nhật một phần, chỉ chủ sở hữu, trên dòng snapshot.
+  // NutritionLog lưu macro trực tiếp (không tự tính từ Food), nên chấp nhận sửa các
+  // field snapshot giống lúc tạo. KHÔNG tính lại macro.
   async updateLog(id: string, userId: string, data: any) {
     const existing = await nutritionRepository.findOne(id, userId);
     if (!existing) throw { status: 404, message: "Nutrition log not found" };
@@ -219,11 +217,11 @@ export const nutritionService = {
   },
 
   async upsertGoal(userId: string, data: UpsertNutritionGoalDto) {
-    // Root-cause fix (AI-nutrition bug report): never persist a target
-    // whose own macros don't add up to its own calorie figure — this is
-    // the exact "3000 kcal next to 150P/200C/65F (=1985 kcal)" case. The
-    // client must reconcile before saving; we compute the actual number so
-    // the error message is directly actionable instead of a generic 400.
+    // Sửa tận gốc (báo cáo lỗi AI-nutrition): không bao giờ lưu một mục tiêu mà
+    // macro của chính nó không cộng ra đúng con số calo của nó — đúng trường hợp
+    // "3000 kcal bên cạnh 150P/200C/65F (=1985 kcal)". Client phải tự đối chiếu
+    // trước khi lưu; ta tính con số thực để thông báo lỗi dùng được ngay thay vì
+    // một 400 chung chung.
     const check = checkNutritionGoalMacroConsistency(
       data.calories,
       data.protein,
@@ -238,34 +236,31 @@ export const nutritionService = {
         computedCalories: check.computedCalories,
       };
     }
-    // Safety-floor audit (2026-09-07) — this manual self-edit path is a
-    // direct client-typed number, previously with no floor at all (only
-    // `.positive()` in the Zod schema); see assertCalorieFloor's own doc
-    // comment for the full inconsistency this closes.
+    // Safety-floor audit (2026-09-07) — đường tự sửa thủ công này là con số do client
+    // tự gõ, trước đây hoàn toàn không có sàn (chỉ `.positive()` trong schema Zod);
+    // xem doc của assertCalorieFloor về toàn bộ chỗ không nhất quán mà việc này đóng lại.
     assertCalorieFloor(data.calories, "CLIENT");
     const goal = await nutritionRepository.upsertGoal(userId, data);
 
-    // Goal <-> Plan sync gap (docs/audit/nutrition-ai-current-flow-audit.md,
-    // câu 6): saving a new goal never touches the active program, so tell
-    // the caller right away whether the (now possibly-stale) active plan
-    // still matches — the UI can show a warning immediately instead of the
-    // user only finding out later. This call is read-only — it never
-    // archives/regenerates the plan itself.
+    // Khoảng hở đồng bộ Goal <-> Plan (docs/audit/nutrition-ai-current-flow-audit.md,
+    // câu 6): lưu một goal mới không bao giờ đụng tới program đang active, nên báo
+    // ngay cho caller plan active (giờ có thể đã cũ) còn khớp hay không — UI hiện
+    // cảnh báo tức thì thay vì người dùng phát hiện muộn. Lời gọi này chỉ đọc —
+    // không bao giờ tự archive/tạo lại plan.
     const planConsistency = await nutritionGoalPlanConsistencyService.compute(userId);
 
     return { goal, planConsistency };
   },
 
-  // Phase 2 — minimal version-history view (spec: "Current/Previous/Changed
-  // date/Reason"). The repository query already existed (Phase 1) but was
-  // never surfaced by a route — this is that missing wiring, not new
-  // versioning logic.
+  // Phase 2 — xem lịch sử phiên bản tối giản (spec: "Current/Previous/Changed
+  // date/Reason"). Truy vấn repository đã có sẵn (Phase 1) nhưng chưa route nào
+  // dùng — đây là phần nối còn thiếu đó, không phải logic phiên bản mới.
   async getGoalHistory(userId: string) {
     return nutritionRepository.findGoalHistoryByUserId(userId);
   },
 
-  // Goal <-> Plan sync gap (docs/audit/nutrition-ai-current-flow-audit.md,
-  // câu 6) — read-only.
+  // Khoảng hở đồng bộ Goal <-> Plan (docs/audit/nutrition-ai-current-flow-audit.md,
+  // câu 6) — chỉ đọc.
   async getGoalPlanConsistency(userId: string) {
     return nutritionGoalPlanConsistencyService.compute(userId);
   },
@@ -474,9 +469,9 @@ export const nutritionService = {
   },
 
   /**
-   * Delete a planned meal from the program.
-   * COMPLETED or PARTIAL -> blocked. PENDING / SKIPPED -> allowed.
-   */
+     * Xóa một bữa đã lên kế hoạch khỏi program.
+     * COMPLETED hoặc PARTIAL -> bị chặn. PENDING / SKIPPED -> cho phép.
+     */
   async deletePlanMeal(mealId: string, userId: string) {
     const { prisma } = await import("../repositories/prisma");
 
@@ -506,10 +501,10 @@ export const nutritionService = {
   },
 
   /**
-   * Deactivate / archive the active nutrition program with business-rule enforcement.
-   * - No COMPLETED/PARTIAL meals -> full archive, remove pending completions
-   * - Any COMPLETED/PARTIAL meal -> soft archive only (keep history)
-   */
+     * Vô hiệu hóa / archive program dinh dưỡng đang active, có áp quy tắc nghiệp vụ.
+     * - Không có bữa COMPLETED/PARTIAL -> archive hẳn, xóa các completion đang chờ
+     * - Có bất kỳ bữa COMPLETED/PARTIAL -> chỉ archive mềm (giữ lịch sử)
+     */
   async deactivateNutritionProgram(programId: string, userId: string) {
     const { prisma } = await import("../repositories/prisma");
 
@@ -558,16 +553,16 @@ export const nutritionService = {
   },
 
   /**
-   * Return a per-day nutrition summary for the given month range.
-   * Used by the calendar to colour each day.
-   */
+     * Trả tóm tắt dinh dưỡng theo từng ngày trong khoảng tháng được yêu cầu.
+     * Dùng cho lịch để tô màu từng ngày.
+     */
   async getMonthlySummary(userId: string, startDate: string, endDate: string) {
     const { prisma } = await import("../repositories/prisma");
 
     const start = new Date(startDate + "T00:00:00");
     const end = new Date(endDate + "T23:59:59");
 
-    // Fetch all meal completions in the range
+    // Lấy mọi completion của bữa ăn trong khoảng
     const completions = await prisma.nutritionMealCompletion.findMany({
       where: {
         userId,
@@ -589,7 +584,7 @@ export const nutritionService = {
       },
     });
 
-    // Group by date string
+    // Gom theo chuỗi ngày
     const byDate: Record<
       string,
       {
@@ -602,7 +597,7 @@ export const nutritionService = {
     > = {};
 
     for (const c of completions) {
-      // logDate is stored as UTC date-only; convert back to YYYY-MM-DD
+      // logDate lưu dạng ngày UTC (date-only); đổi lại thành YYYY-MM-DD
       const d = c.logDate instanceof Date ? c.logDate : new Date(c.logDate);
       const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
       if (!byDate[key])
@@ -620,7 +615,7 @@ export const nutritionService = {
       byDate[key].calories += c.consumedCalories ?? 0;
     }
 
-    // Convert to array of { date, status, ... }
+    // Chuyển thành mảng { date, status, ... }
     return Object.entries(byDate).map(([date, v]) => {
       let status = "pending";
       const acted = v.completed + v.partial + v.skipped;
@@ -643,11 +638,11 @@ export const nutritionService = {
   },
 
   /**
-   * Map a calendar date to a day number within the plan.
-   * Returns null if the date is before startDate OR after the last plan day.
-   * Does NOT cycle - each plan day is tied to a specific calendar date.
-   * @param totalDays - number of days in the plan (e.g. 7)
-   */
+     * Ánh xạ một ngày lịch sang số thứ tự ngày trong plan.
+     * Trả null nếu ngày nằm trước startDate HOẶC sau ngày cuối của plan.
+     * KHÔNG lặp vòng — mỗi ngày của plan gắn với một ngày lịch cụ thể.
+     * @param totalDays - số ngày của plan (vd 7)
+     */
   getDayNumberForDate(
     startDate: Date,
     selectedDate: Date,
@@ -669,7 +664,7 @@ export const nutritionService = {
     return diffDays + 1; // Day 1 ... Day N
   },
 
-  /** Return today's (or any date's) nutrition task from the active program. */
+  /** Trả nhiệm vụ dinh dưỡng của hôm nay (hoặc ngày bất kỳ) từ program đang active. */
   async getDailyTask(userId: string, dateStr: string) {
     const { prisma } = await import("../repositories/prisma");
 
@@ -722,19 +717,18 @@ export const nutritionService = {
       ]);
     }
 
-    // AI Nutrition Cycle Engine (Gymini) — the standing NutritionGoal is the
-    // dailySummary target fallback whenever there's no active plan (or the
-    // selected date falls outside it), and the sole target when there's no
-    // plan at all (spec §IV: Nutrition must be usable from profile alone).
+    // AI Nutrition Cycle Engine (Gymini) — NutritionGoal đang có là mục tiêu dự phòng
+    // của dailySummary khi không có plan active (hoặc ngày đang chọn nằm ngoài plan),
+    // và là mục tiêu duy nhất khi hoàn toàn không có plan (spec §IV: dinh dưỡng phải
+    // dùng được chỉ từ profile).
     const activeGoal = await nutritionRepository.findGoalByUserId(userId);
     const goalTarget = activeGoal
       ? { calories: activeGoal.calories, protein: activeGoal.protein, carbs: activeGoal.carbs, fat: activeGoal.fat }
       : null;
 
     if (!program) {
-      // No structured plan at all — every logged item for the day came
-      // through the free-text diary (NutritionLog), never merged into any
-      // meal's items above.
+      // Hoàn toàn không có plan có cấu trúc — mọi món đã log trong ngày đều đến từ
+      // nhật ký văn bản tự do (NutritionLog), không bao giờ được gộp vào items của bữa nào ở trên.
       const allLogTotals = sumNutritionItems(dailyLogs.map(normalizeLogMealItem));
       return {
         hasProgram: false,
@@ -757,7 +751,7 @@ export const nutritionService = {
     const repeatEnabled: boolean = (program as any).repeatEnabled === true;
     const totalDays = program.days.length || 7;
 
-    // Shared UTC millisecond values for date comparison
+    // Các giá trị mili-giây UTC dùng chung để so sánh ngày
     const startMs = Date.UTC(
       startDate.getFullYear(),
       startDate.getMonth(),
@@ -770,7 +764,7 @@ export const nutritionService = {
     );
     const diffDays = Math.round((selMs - startMs) / (1000 * 60 * 60 * 24));
 
-    // Check endDate bounds first
+    // Kiểm tra giới hạn endDate trước
     if (endDate) {
       const endMs = Date.UTC(
         endDate.getFullYear(),
@@ -809,15 +803,15 @@ export const nutritionService = {
       }
     }
 
-    // Map date to day number
+    // Ánh xạ ngày sang số thứ tự ngày
     let dayNumber: number | null;
     if (diffDays < 0) {
       dayNumber = null; // before plan starts
     } else if (repeatEnabled) {
-      // Cycle every 7 days (or totalDays)
+      // Lặp mỗi 7 ngày (hoặc totalDays)
       dayNumber = (diffDays % totalDays) + 1;
     } else {
-      // Strict: only within the plan's 7-day window
+      // Nghiêm ngặt: chỉ trong cửa sổ 7 ngày của plan
       dayNumber = this.getDayNumberForDate(startDate, selectedDate, totalDays);
     }
 
@@ -891,11 +885,10 @@ export const nutritionService = {
       totalCarb = 0,
       totalFat = 0;
 
-    // AI Nutrition Cycle Engine (Gymini) — every meal-type key this day's
-    // plan actually has a slot for; a NutritionLog entry logged under any
-    // OTHER meal type (e.g. "snack" when the plan has no snack) never gets
-    // merged into `items` above, so it must be added to dailySummary's
-    // consumed total separately below, or it silently vanishes.
+    // AI Nutrition Cycle Engine (Gymini) — mọi khóa loại bữa mà plan của ngày này
+    // thật sự có chỗ; một NutritionLog ghi dưới loại bữa KHÁC (vd "snack" khi plan
+    // không có bữa phụ) không bao giờ được gộp vào `items` ở trên, nên phải được cộng
+    // riêng vào tổng đã ăn của dailySummary bên dưới, nếu không sẽ biến mất âm thầm.
     const matchedMealTypeKeys = new Set(
       (day.meals as any[]).map(
         (meal: any) =>
@@ -918,22 +911,18 @@ export const nutritionService = {
       const plannedTotals = sumNutritionItems(planItems);
       const tableTotals = sumNutritionItems(items);
 
-      // Unify-the-two-write-paths fix (found auditing "log food after
-      // marking a meal complete"): upsertMealCompletion freezes
-      // consumedCalories/etc at the moment it's called, computed from
-      // whatever NutritionLog rows existed for this mealType+date THEN. A
-      // NutritionLog created afterwards for the SAME mealType+date (the
-      // free-text "Add food" form, or applyFoodSuggestion's "Thêm bữa
-      // này") already shows up in `items`/`tableTotals` above (so the UI
-      // looks like it was recorded) but was previously invisible to
-      // consumedTotals — logging food after completing a meal silently
-      // undercounted it. Never rewritten in place (that would risk
-      // clobbering an explicit overrideCalories the user typed, which
-      // isn't distinguishable from a percent-derived figure on this row)
-      // — instead, anything logged strictly after the completion's own
-      // last write is treated as a pure addition on top of the frozen
-      // snapshot, using the exact same raw rows (pre-normalization, so
-      // their real createdAt survives) that built logItems above.
+      // Sửa lỗi hợp nhất hai đường ghi (tìm ra khi audit "log món sau khi đánh dấu bữa
+      // hoàn thành"): upsertMealCompletion đóng băng consumedCalories/... tại thời
+      // điểm nó được gọi, tính từ các dòng NutritionLog tồn tại cho mealType+ngày LÚC
+      // ĐÓ. Một NutritionLog tạo SAU cho CÙNG mealType+ngày (form "Add food" văn bản tự
+      // do, hay "Thêm bữa này" của applyFoodSuggestion) đã hiện trong `items`/
+      // `tableTotals` ở trên (nên UI trông như đã ghi) nhưng trước đây vô hình với
+      // consumedTotals — log món sau khi hoàn thành bữa bị đếm thiếu âm thầm. Không
+      // bao giờ ghi đè tại chỗ (có nguy cơ đè mất overrideCalories người dùng đã gõ,
+      // vốn không phân biệt được với con số suy từ phần trăm trên dòng này) — thay vào
+      // đó, mọi thứ log NGAY SAU lần ghi cuối của chính completion được coi là phần
+      // cộng thêm thuần túy trên snapshot đã đóng băng, dùng đúng các dòng thô (trước
+      // chuẩn hóa, nên createdAt thật còn nguyên) đã dựng logItems ở trên.
       const rawLogsForMeal = dailyLogs.filter(
         (log: any) => String(log.mealType || "").toLowerCase() === mealTypeKey,
       );
@@ -947,24 +936,22 @@ export const nutritionService = {
           ? sumNutritionItems(loggedAfterCompletion.map(normalizeLogMealItem))
           : { calories: 0, protein: 0, carbs: 0, fat: 0 };
 
-      // AI Nutrition Cycle Engine (Gymini) — canonical PLANNED-vs-CONSUMED
-      // rule (Phase 2 §III/§IX). `tableTotals` is what's PLANNED/LISTED for
-      // this meal; how much of it actually counts as CONSUMED depends on
-      // completion status, computed once here and reused by both
-      // `dailySummary` and `actualProgress` so they can never disagree:
-      //   SKIPPED            -> 0, regardless of listed items (explicit
-      //                          "I did not eat this" overrides the list)
+      // AI Nutrition Cycle Engine (Gymini) — quy tắc chuẩn PLANNED-so-với-CONSUMED
+      // (Phase 2 §III/§IX). `tableTotals` là phần ĐÃ LÊN KẾ HOẠCH/liệt kê của bữa này;
+      // phần được tính là ĐÃ ĂN phụ thuộc trạng thái hoàn thành, tính một lần ở đây và
+      // dùng lại cho cả `dailySummary` lẫn `actualProgress` để chúng không bao giờ lệch:
+      //   SKIPPED            -> 0, bất kể các món được liệt kê (lời khai rõ
+      //                          "tôi không ăn bữa này" ghi đè danh sách)
       //   COMPLETED / PARTIAL -> completion.consumedCalories/Protein/Carbs/Fat
-      //                          (already scaled by percentConsumed or the
-      //                          user's own override at upsertMealCompletion
-      //                          time — the canonical, single-computed figure;
-      //                          summing tableTotals again here would double count
-      //                          a PARTIAL meal, or ignore an explicit override)
-      //                          PLUS anything logged after that snapshot
-      //                          was frozen (see extraSinceCompletion above).
-      //   no completion / PENDING -> tableTotals (provisional: items were
-      //                          added but the user hasn't explicitly marked
-      //                          the meal one way or the other yet)
+      //                          (đã được co giãn theo percentConsumed hoặc giá trị
+      //                          người dùng tự đặt lúc upsertMealCompletion — con số
+      //                          chuẩn, tính một lần; cộng tableTotals lần nữa ở đây sẽ
+      //                          đếm đôi bữa PARTIAL, hoặc bỏ qua override tường minh)
+      //                          CỘNG thêm mọi thứ được log sau khi snapshot đó bị
+      //                          đóng băng (xem extraSinceCompletion ở trên).
+      //   không có completion / PENDING -> tableTotals (tạm thời: các món đã được
+      //                          thêm nhưng người dùng chưa đánh dấu rõ bữa này
+      //                          theo hướng nào)
       const consumedTotals =
         completion && completion.status === "SKIPPED"
           ? { calories: 0, protein: 0, carbs: 0, fat: 0 }
@@ -1069,17 +1056,14 @@ export const nutritionService = {
     };
   },
 
-  // AI Nutrition Cycle Engine (Gymini) — Phase 2 §III/§IX/canonical source
-  // of truth. Reuses getDailyTask's dailySummary (already the single
-  // correct consumed-totals computation, respecting SKIPPED/PARTIAL/
-  // COMPLETED completion status so nothing is double-counted) for each of
-  // the last `days` calendar days, so any consumer that needs "how much did
-  // this user actually eat recently" (AI chat context, adherence, a future
-  // trends chart) reads the EXACT same numbers the Nutrition dashboard
-  // shows — never a second, independently-aggregated total that can
-  // silently drift from it (the AI chat's own nutritionHistory context
-  // previously only ever read raw NutritionLog rows, missing anything
-  // logged via the structured meal-item flow entirely).
+  // AI Nutrition Cycle Engine (Gymini) — Phase 2 §III/§IX/nguồn sự thật chuẩn.
+  // Dùng lại dailySummary của getDailyTask (vốn là phép tính tổng đã ăn duy nhất
+  // đúng, tôn trọng trạng thái SKIPPED/PARTIAL/COMPLETED nên không đếm đôi) cho từng
+  // trong `days` ngày lịch gần nhất, để mọi nơi cần "người dùng thật sự ăn bao
+  // nhiêu gần đây" (ngữ cảnh chat AI, adherence, biểu đồ xu hướng sau này) đọc ĐÚNG
+  // các con số mà dashboard Nutrition hiển thị — không bao giờ là một tổng gộp thứ
+  // hai, độc lập, có thể âm thầm lệch (nutritionHistory của chat AI trước đây chỉ đọc
+  // dòng NutritionLog thô, bỏ sót hoàn toàn mọi thứ log qua luồng món có cấu trúc).
   async getDailyConsumptionHistory(userId: string, days: number) {
     const clampedDays = Math.max(1, Math.min(30, Math.trunc(days) || 7));
     const today = new Date();
@@ -1113,16 +1097,16 @@ export const nutritionService = {
   },
 
   // AI Nutrition Cycle Engine (Gymini) — spec §XII/§XIII. `budgetLevelOverride`
-  // lets a caller who already has the profile loaded skip the extra
-  // cross-service round trip; omitted, this falls back to the user's saved
-  // UserProfile.nutritionBudgetLevel (defaulting to NORMAL if never set).
+  // cho caller đã có sẵn profile bỏ qua một lượt gọi cross-service thêm; nếu bỏ qua,
+  // hàm rơi về UserProfile.nutritionBudgetLevel đã lưu của người dùng (mặc định
+  // NORMAL nếu chưa đặt).
   async getFoodSuggestions(userId: string, dateStr: string, budgetLevelOverride?: string) {
     const daily = await this.getDailyTask(userId, dateStr);
     const remainingCalories = daily.dailySummary?.remainingCalories ?? 0;
     const remainingProtein = daily.dailySummary?.remainingProtein ?? 0;
 
-    // One profile fetch covers budget, region, and dietary preference —
-    // never three separate cross-service round trips for one page load.
+    // Một lần lấy profile cho cả ngân sách, vùng miền và chế độ ăn — không bao giờ ba
+    // lượt gọi cross-service riêng cho một lần tải trang.
     const profile = await fetchUserProfile(userId);
 
     let budgetLevel = (budgetLevelOverride?.toUpperCase() as BudgetLevel | undefined) ?? undefined;
@@ -1144,13 +1128,12 @@ export const nutritionService = {
     };
   },
 
-  // Smart Substitute variants (Production Hardening report §16) — swap ONE
-  // food item for a different one, cheaper, higher-protein, or vegetarian.
-  // Region + dietaryPreference come from the SAME profile snapshot pattern
-  // as getFoodSuggestions above; an explicit per-call override lets the
-  // frontend preview "what if I were in Miền Trung" without changing the
-  // user's saved profile (used by the Settings-less quick-try flow, if
-  // any — today only the saved profile value is actually sent).
+  // Các biến thể Smart Substitute (Production Hardening report §16) — đổi MỘT món
+  // sang món khác rẻ hơn, nhiều protein hơn, hoặc chay. Vùng miền + dietaryPreference
+  // lấy từ cùng mẫu snapshot profile như getFoodSuggestions ở trên; một ghi đè theo
+  // từng lần gọi cho phép frontend xem trước "nếu tôi ở Miền Trung" mà không đổi
+  // profile đã lưu (dùng cho luồng thử nhanh không cần Settings, nếu có — hiện
+  // chỉ giá trị profile đã lưu thật sự được gửi).
   async getFoodSubstitute(
     userId: string,
     item: { foodId?: string | null; foodName: string; quantityG: number; calories: number; protein: number },
@@ -1177,17 +1160,15 @@ export const nutritionService = {
   },
 
   // AI Nutrition Cycle Engine (Gymini) — Phase 2 §VI "Add this suggestion":
-  // a suggested combo isn't tied to any specific planned meal slot (it's
-  // "what to eat next", not "what's for breakfast"), so this logs it via
-  // the free-text NutritionLog path (one row per item) rather than
-  // requiring a NutritionProgramMealItem/mealId — works identically for a
-  // user with or without an active NutritionProgram, and is already
-  // correctly picked up by getDailyTask's canonical dailySummary (either
-  // merged into a matching planned meal, or counted via the unmatched-logs
-  // path — see nutrition-daily-summary.integration.test.ts). Never a fake
-  // success: each item is a real, separately-persisted NutritionLog row;
-  // if any single insert fails the caller gets a real error, not a
-  // best-effort partial silently reported as success.
+  // một combo gợi ý không gắn với ô bữa cụ thể nào đã lên kế hoạch (là "ăn gì tiếp",
+  // không phải "bữa sáng có gì"), nên ghi nó qua đường NutritionLog văn bản tự do
+  // (một dòng cho mỗi món) thay vì đòi NutritionProgramMealItem/mealId — chạy giống
+  // nhau cho người dùng có hoặc không có NutritionProgram active, và được dailySummary
+  // chuẩn của getDailyTask nhặt đúng (hoặc gộp vào bữa khớp đã lên kế hoạch, hoặc đếm
+  // qua đường log không khớp — xem nutrition-daily-summary.integration.test.ts).
+  // Không bao giờ giả thành công: mỗi món là một dòng NutritionLog thật được lưu riêng;
+  // nếu một lần insert nào lỗi thì caller nhận lỗi thật, không phải một kết quả một
+  // phần "best-effort" bị âm thầm báo là thành công.
   async applyFoodSuggestion(
     userId: string,
     dateStr: string,
@@ -1215,10 +1196,10 @@ export const nutritionService = {
     return created;
   },
 
-  /** Mark a meal as COMPLETED / PARTIAL / SKIPPED for a given date.
-   *  If `overrideCalories` is provided, it takes precedence over percentConsumed.
-   *  percentConsumed can exceed 100 (e.g. 120 = ate 20% more than planned).
-   */
+  /** Đánh dấu một bữa là COMPLETED / PARTIAL / SKIPPED cho một ngày.
+     *  Nếu có `overrideCalories` thì nó ưu tiên hơn percentConsumed.
+     *  percentConsumed có thể vượt 100 (vd 120 = ăn nhiều hơn kế hoạch 20%).
+     */
   async upsertMealCompletion(
     userId: string,
     mealId: string,
@@ -1235,7 +1216,7 @@ export const nutritionService = {
   ) {
     const { prisma } = await import("../repositories/prisma");
 
-    // Verify meal ownership
+    // Xác minh quyền sở hữu bữa ăn
     const meal = await prisma.nutritionProgramMeal.findFirst({
       where: { id: mealId },
       include: {
@@ -1272,7 +1253,7 @@ export const nutritionService = {
       ...dailyLogs.map(normalizeLogMealItem),
     ]);
 
-    // percentConsumed can be 0-999 (e.g. 120 = ate 20% more than planned)
+    // percentConsumed có thể từ 0-999 (vd 120 = ăn nhiều hơn kế hoạch 20%)
     const rawPct =
       body.status === "SKIPPED"
         ? 0
@@ -1289,7 +1270,7 @@ export const nutritionService = {
     let consumedFat: number;
 
     if (body.overrideCalories !== undefined && body.overrideCalories >= 0) {
-      // User entered actual calories directly - use overrides, compute pct from calories
+      // Người dùng nhập thẳng calo thực tế - dùng giá trị ghi đè, tính phần trăm từ calo
       consumedCalories = Math.round(body.overrideCalories);
       consumedProtein =
         body.overrideProtein !== undefined
@@ -1304,7 +1285,7 @@ export const nutritionService = {
           ? Math.round(body.overrideFat * 10) / 10
           : 0;
     } else {
-      // Percentage mode - multiply planned macros by factor
+      // Chế độ phần trăm - nhân macro kế hoạch với hệ số
       const factor = pct / 100;
       consumedCalories = Math.round((mealTotals.calories ?? 0) * factor);
       consumedProtein = roundMacro((mealTotals.protein ?? 0) * factor);
@@ -1340,7 +1321,7 @@ export const nutritionService = {
     return { completion, mealId, date: dateStr };
   },
 
-  /** Remove a meal completion (undo / reset to PENDING). */
+  /** Xóa một completion của bữa ăn (hoàn tác / đặt lại về PENDING). */
   async deleteMealCompletion(userId: string, mealId: string, dateStr: string) {
     const { prisma } = await import("../repositories/prisma");
 
@@ -1414,16 +1395,15 @@ export const nutritionService = {
       }
     }
 
-    // Goal <-> Plan sync gap (docs/audit/nutrition-ai-current-flow-audit.md,
-    // câu 6): record which goal was active at import time, purely for
-    // traceability — nutrition-goal-plan-consistency.service.ts uses this
-    // to detect "this plan's association is stale" even when the numbers
-    // still coincidentally match. Never blocks import if there's no active
-    // goal (activeGoal stays null, sourceGoalId stays null on the program).
+    // Khoảng hở đồng bộ Goal <-> Plan (docs/audit/nutrition-ai-current-flow-audit.md,
+    // câu 6): ghi lại goal nào đang active lúc import, chỉ để truy vết —
+    // nutrition-goal-plan-consistency.service.ts dùng nó để phát hiện "liên kết của
+    // plan này đã cũ" kể cả khi các con số vẫn tình cờ khớp. Không bao giờ chặn import
+    // khi không có goal active (activeGoal giữ null, sourceGoalId giữ null trên program).
     const activeGoal = await nutritionRepository.findGoalByUserId(userId);
 
-    // Idempotent under concurrency: UNIQUE (user_id, source_plan_id) turns a lost check-then-create race (two simultaneous
-    // saves of the same AI plan, e.g. an in-flight worker and an ai-service recovery replay) into alreadyExists, not an error.
+    // Idempotent khi đồng thời: UNIQUE (user_id, source_plan_id) biến một race check-rồi-tạo bị thua (hai lần lưu đồng thời cùng một plan AI,
+    // vd một worker đang chạy và một lần phát lại recovery của ai-service) thành alreadyExists, không phải lỗi.
     try {
     return await prisma.$transaction(async (tx) => {
       const existing = await tx.nutritionProgram.findFirst({

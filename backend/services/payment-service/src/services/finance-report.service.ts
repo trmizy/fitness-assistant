@@ -6,7 +6,7 @@ import { PLATFORM_REVENUE_ID } from './wallet.service';
 export type FinanceGroupBy = 'day' | 'week' | 'month' | 'quarter' | 'year';
 
 export interface FinanceBucket {
-  /** Bucket start, ISO — the client renders the label (dd/MM, "Tuần …", "Thg …", "Quý …"). */
+  /** Đầu kỳ, ISO: client tự dựng nhãn (dd/MM, "Tuần …", "Thg …", "Quý …"). */
   period: string;
   income: string;
   expense: string;
@@ -21,17 +21,13 @@ export interface FinanceOverviewReport {
   buckets: FinanceBucket[];
   totals: { income: string; expense: string; netRevenue: string; transactionCount: number };
   /**
-   * B29: the platform's revenue wallet RIGHT NOW (same figures the admin dashboard and the
-   * reconciliation report show — read from `buildReconciliationReport`, not recomputed). Not
-   * period-bound: `available` is money already earned and released, `pending` is commission
-   * the platform has been promised but that is still held (e.g. an unfinished contract) —
-   * kept apart from `netRevenue`, which only ever counts realized revenue.
+   * Ví doanh thu của nền tảng NGAY LÚC NÀY (cùng số liệu mà dashboard admin và báo cáo đối soát hiển thị, đọc từ `buildReconciliationReport`, không tính lại). Không gắn với kỳ: `available` là tiền đã kiếm
+   * và đã release, `pending` là hoa hồng nền tảng đã được hứa nhưng vẫn đang giữ (ví dụ hợp đồng chưa xong); tách khỏi `netRevenue`, vốn chỉ đếm doanh thu đã thực hiện.
    */
   platformRevenue: { available: string; pending: string; asOf: string };
   /**
-   * Test/seed/eval accounts whose transactions were left out of buckets/totals (2026-11-08). null = no filter applied
-   * (local stack, or auth-service unreadable). platformRevenue is the live wallet balance and is NOT filtered — money
-   * already in the wallet cannot be un-counted, only reported.
+   * Số tài khoản test/seed/eval bị loại khỏi bucket/tổng. null = không áp bộ lọc (stack local, hoặc không đọc được auth-service). platformRevenue là số dư ví tại thời điểm đó và KHÔNG bị lọc:
+   * tiền đã nằm trong ví không thể bị bỏ đếm, chỉ báo cáo được.
    */
   excludedTestAccounts: number | null;
 }
@@ -70,17 +66,14 @@ interface BucketSumRow {
  *     luồng hợp đồng/hội viên dù sổ cái có doanh thu. Ví REVENUE mọi luồng đều ghi qua sổ cái
  *     nên không cần cộng thêm bảng commissions (sẽ tính trùng).
  *
- * `date_trunc`'s first argument here is a query parameter, not a literal — Postgres accepts a
- * text expression there so this is safe from injection despite looking like it needs a literal;
- * `isFinanceGroupBy` still whitelists the caller-supplied value before it ever reaches this
- * function, matching the enum-in/enum-out shape used everywhere else money is queried in this
- * service.
+ * Tham số đầu tiên của `date_trunc` ở đây là tham số truy vấn chứ không phải literal: Postgres chấp nhận biểu thức text ở đó nên an toàn khỏi injection dù trông như cần literal; `isFinanceGroupBy`
+ * vẫn whitelist giá trị do caller đưa vào trước khi nó tới hàm này, cùng dạng enum-vào/enum-ra dùng ở mọi nơi khác truy vấn tiền trong service này.
  */
 export async function buildFinanceOverview(params: {
   from: Date;
   to: Date;
   groupBy: FinanceGroupBy;
-  /** ids of test accounts to leave out (payer or PT side); undefined/null = no filter */
+  /** id các tài khoản test cần loại (bên người trả hoặc PT); undefined/null = không lọc */
   excludeUserIds?: string[] | null;
 }): Promise<FinanceOverviewReport> {
   const { from, to, groupBy } = params;

@@ -2,20 +2,20 @@ import type { Server } from "node:http";
 import { logger } from "@gym-coach/shared";
 
 /**
- * Graceful shutdown (Phase 0 / D58 unit 4, audit O1).
+ * Tắt máy êm (graceful shutdown).
  *
- * `SIGTERM` used to be `prisma.$disconnect(); process.exit(0)`: every rolling deployment was a hard kill in the middle of
- * whatever money step was in flight (the D57 crash windows G1/G2/R1-R4). Now a termination signal
- *   1. stops the periodic jobs (no new tick starts),
- *   2. stops accepting connections and lets the requests already being served finish (idle keep-alive connections are closed,
- *      busy ones get `Connection: close` on their response),
- *   3. waits for the sweeps / jobs that are running right now,
- *   4. - all bounded by SHUTDOWN_GRACE_MS (default 30 s: payment-service calls are bounded at 10-20 s) - and only then closes
- *      the database pool and exits (code 0; code 1 when the deadline cut something off).
- * Everything a stopped process leaves behind is a durable intent row that the next instance's sweep repeats with the same key
- * (see contract-payout.service.ts) - the shutdown narrows the window, it is not what makes recovery correct.
+ * `SIGTERM` trước đây là `prisma.$disconnect(); process.exit(0)`: mỗi lần rolling deploy là một cú giết cứng giữa lúc một bước tiền
+ * đang chạy. Giờ tín hiệu tắt sẽ:
+ *   1. dừng các job định kỳ (không tick mới nào bắt đầu),
+ *   2. ngừng nhận kết nối và để các request đang phục vụ chạy xong (kết nối keep-alive rảnh bị đóng, kết nối đang bận nhận
+ *      `Connection: close` trên response),
+ *   3. chờ các sweep / job đang chạy,
+ *   4. tất cả bị chặn bởi SHUTDOWN_GRACE_MS (mặc định 30 giây: lời gọi payment-service bị giới hạn 10-20 giây), rồi mới đóng pool DB và thoát
+ *      (mã 0; mã 1 khi hết hạn mà còn việc bị cắt ngang).
+ * Mọi thứ một tiến trình bị dừng để lại là các dòng ý định bền mà sweep của instance kế tiếp lặp lại với cùng khoá (xem contract-payout.service.ts):
+ * tắt máy êm chỉ thu hẹp khoảng hở, không phải thứ làm việc khôi phục đúng.
  *
- * Infrastructure still has to give the container `terminationGracePeriodSeconds` >= SHUTDOWN_GRACE_MS + a few seconds.
+ * Hạ tầng vẫn phải cho container `terminationGracePeriodSeconds` >= SHUTDOWN_GRACE_MS cộng thêm vài giây.
  */
 
 const inflightJobs = new Set<Promise<unknown>>();
@@ -25,7 +25,7 @@ export function isShuttingDown(): boolean {
   return shuttingDown;
 }
 
-/** Register a running job / sweep so a shutdown waits for it. Returns the same promise. */
+/** Đăng ký một job / sweep đang chạy để lúc tắt máy chờ nó. Trả lại chính promise đó. */
 export function trackJob<T>(job: Promise<T>): Promise<T> {
   inflightJobs.add(job);
   const done = () => {
@@ -41,7 +41,7 @@ export function inflightJobCount(): number {
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-/** Waits until every tracked job has finished, or `ms` elapsed. Returns true when none is left. */
+/** Chờ cho tới khi mọi job được theo dõi chạy xong, hoặc hết `ms`. Trả true khi không còn job nào. */
 export async function waitForJobs(ms: number): Promise<boolean> {
   const until = Date.now() + ms;
   while (inflightJobs.size > 0 && Date.now() < until) {

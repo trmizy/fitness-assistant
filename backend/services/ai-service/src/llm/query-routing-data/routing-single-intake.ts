@@ -1,9 +1,9 @@
 /**
- * Phase 4.7R6A.2 — SINGLE-annotator (A01-only) intake helpers.
+ * Phase 4.7R6A.2 - hàm hỗ trợ tiếp nhận MỘT người gán nhãn (chỉ A01).
  *
- * One real human annotator is NOT inter-annotator evidence. Nothing here computes agreement, kappa, disagreement or
- * adjudication, and the authoritative two-human `human-intake` gate is deliberately left untouched (still fail-closed
- * without A02). These helpers only validate structure and provenance and never modify labels.
+ * Một người gán nhãn thật KHÔNG phải bằng chứng đồng thuận giữa người gán nhãn. Không có gì ở đây tính độ đồng thuận, kappa, bất đồng hay
+ * phân xử, và cổng `human-intake` hai người có thẩm quyền cố ý để nguyên (vẫn fail-closed
+ * khi thiếu A02). Các hàm này chỉ kiểm cấu trúc và nguồn gốc và không bao giờ sửa nhãn.
  */
 import type { Check } from "./routing-provenance";
 
@@ -28,7 +28,7 @@ export function validateAttestation(md: string, annotatorId: string): Check {
   return errors.length ? { ok: false, code: "INDEPENDENT_HUMAN_PROVENANCE_REQUIRED", errors } : { ok: true, errors: [] };
 }
 
-/** a provenance note that mentions a model / assistant touching the file is acceptable ONLY if it states labels were not changed */
+/** ghi chú nguồn gốc nhắc tới model / trợ lý đã đụng vào file CHỈ chấp nhận được khi nó nêu rõ nhãn không bị đổi */
 export function checkNormalizationDisclosure(notes: string | undefined): Check {
   if (!notes) return { ok: true, errors: [] };
   if (!/(chatgpt|openai|claude|qwen|assistant|llm|gpt)/i.test(notes)) return { ok: true, errors: [] };
@@ -42,7 +42,7 @@ const DOMAINS = new Set(["STRENGTH", "HYPERTROPHY", "CATALOG", "RECOVERY", "NUTR
 const TAGS = new Set(["PERSONAL_CURRENT", "RECENT_EVENT", "SYMPTOM", "FUNCTIONAL_LIMITATION", "EXPECTED_TRAINING_RESPONSE", "GENERAL_KNOWLEDGE", "UNCERTAIN"]);
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 
-/** secondary-field checks (domain / tags / uncertain / timestamp); primary labels are never touched here */
+/** kiểm tra trường phụ (domain / tags / uncertain / timestamp); nhãn chính không bao giờ bị đụng ở đây */
 export function auditSecondaryFields(rows: Array<Record<string, string>>): Check {
   const errors: string[] = [];
   for (const r of rows) {
@@ -54,7 +54,7 @@ export function auditSecondaryFields(rows: Array<Record<string, string>>): Check
   return errors.length ? { ok: false, errors } : { ok: true, errors: [] };
 }
 
-/** purely descriptive counts; not a quality measure */
+/** chỉ là số đếm mô tả; không phải thước đo chất lượng */
 export function descriptiveCounts(rows: Array<Record<string, string>>, column: string): Record<string, number> {
   const c: Record<string, number> = {};
   for (const r of rows) c[r[column]] = (c[r[column]] ?? 0) + 1;

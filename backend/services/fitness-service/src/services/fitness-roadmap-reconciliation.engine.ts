@@ -1,15 +1,15 @@
 /**
- * Gymini Adaptive Forecast Reconciliation — deterministic, pure module
- * comparing a completed phase's ORIGINAL forecast against what actually
- * happened. See docs/GYMINI_ADAPTIVE_FORECAST_RECONCILIATION_DESIGN.md §10.
+ * Gymini Adaptive Forecast Reconciliation — module thuần, tất định, so sánh
+ * forecast GỐC của một phase đã hoàn thành với những gì thật sự xảy ra. Xem
+ * docs/GYMINI_ADAPTIVE_FORECAST_RECONCILIATION_DESIGN.md §10.
  *
- * Architectural boundary (design doc §10 / master task §13): this module
- * answers "what happened relative to forecast?" — it has ZERO knowledge
- * of CycleAssessment.decision (KEEP/PROGRESS/ADJUST/DELOAD/REBUILD) and
- * never influences it. CycleAssessment (cycle-decision.engine.ts,
- * unchanged, untouched) remains the sole authority for "what should we
- * do next?" This module takes plain data in and returns plain data out —
- * no Prisma client, no I/O, no AI call.
+ * Ranh giới kiến trúc (design doc §10 / master task §13): module này trả lời "so với
+ * forecast thì đã xảy ra gì?" — nó KHÔNG biết gì về CycleAssessment.decision
+ * (KEEP/PROGRESS/ADJUST/DELOAD/REBUILD) và không bao giờ ảnh hưởng nó.
+ * CycleAssessment (cycle-decision.engine.ts, không đổi) vẫn là thẩm quyền duy nhất cho
+ * "tiếp theo nên làm gì?". Module nhận dữ liệu thường và trả dữ liệu thường — không
+ * Prisma client, không I/O, không gọi AI. Forecast chỉ là kịch bản không ràng buộc,
+ * số đo thực tế mới là thứ được dùng để so.
  */
 
 import type { PhaseForecastResult } from "./fitness-roadmap-forecast.engine";
@@ -19,11 +19,11 @@ export type ReconciliationStatus = "ON_TRACK" | "AHEAD_OF_FORECAST" | "BEHIND_FO
 export interface ActualPhaseOutcome {
   weightKg: number | null;
   bodyFatPct: number | null;
-  /** ISO date of the actual measurement used — null if none found. */
+  /** Ngày ISO của số đo thực tế được dùng — null nếu không tìm thấy. */
   measuredAt: string | null;
-  /** 0-1, from the phase's own (most recent) TrainingCycle.latestAssessment.computedMetrics — reused, never re-derived. */
+  /** 0-1, từ TrainingCycle.latestAssessment.computedMetrics (mới nhất) của chính phase — dùng lại, không tính lại. */
   adherenceRate: number | null;
-  /** 0-1, same source. */
+  /** 0-1, cùng nguồn. */
   strengthProgressScore: number | null;
 }
 
@@ -48,18 +48,18 @@ function roundTo(value: number, decimals: number) {
   return Math.round(value * f) / f;
 }
 
-/** Ahead/on-track/behind thresholds, applied to the RATIO of actual
- * progress to expected progress (design doc §10). Deliberately never
- * classifies from weight alone — the adherence/strength escape hatches
- * below guarantee "weight behind but adherence/strength strong" is never
- * auto-labeled a failure (master task §12's own worked example). */
+/** Ngưỡng ahead/on-track/behind, áp lên TỈ LỆ giữa tiến độ thực tế và tiến độ
+ * kỳ vọng (design doc §10): nhanh hơn >= 1.15, đúng nhịp >= 0.85. Cố ý không bao giờ
+ * phân loại chỉ từ cân nặng — các lối thoát theo adherence (>= 0.85) / sức mạnh
+ * (>= 0.5) bên dưới bảo đảm "cân nặng chậm nhưng adherence/sức mạnh tốt" không bao giờ
+ * tự động bị gắn là thất bại (ví dụ điển hình của master task §12). */
 const AHEAD_RATIO_THRESHOLD = 1.15;
 const ON_TRACK_RATIO_FLOOR = 0.85;
 const STRONG_ADHERENCE_THRESHOLD = 0.85;
 const STRONG_PERFORMANCE_THRESHOLD = 0.5;
-/** Below this, an expected delta is treated as "no real directional
- * expectation" (a MAINTENANCE/DIET_BREAK/RECOMPOSITION phase) — status
- * is judged as stable-as-expected rather than dividing by ~0. */
+/** Dưới mức này (kg), delta kỳ vọng được coi là "không có kỳ vọng theo hướng thật"
+ * (phase MAINTENANCE/DIET_BREAK/RECOMPOSITION) — trạng thái được đánh giá là ổn định
+ * như kỳ vọng thay vì chia cho ~0. */
 const NEGLIGIBLE_EXPECTED_DELTA_KG = 0.3;
 
 export function reconcilePhase(
@@ -100,9 +100,9 @@ export function reconcilePhase(
 
   let status: ReconciliationStatus;
   if (Math.abs(expectedDeltaKg) < NEGLIGIBLE_EXPECTED_DELTA_KG) {
-    // A maintenance-style phase expected roughly no change — judge by
-    // how close the actual result stayed to the expected end weight,
-    // not a ratio (which is meaningless near zero).
+    // Phase kiểu duy trì kỳ vọng gần như không đổi — đánh giá theo mức kết quả thực
+    // tế giữ gần cân nặng cuối kỳ vọng đến đâu (trong 2 lần ngưỡng), không phải tỉ lệ
+    // (vô nghĩa khi gần 0).
     status = Math.abs(weight.delta) <= NEGLIGIBLE_EXPECTED_DELTA_KG * 2 ? "ON_TRACK" : "BEHIND_FORECAST";
     reasonCodes.push("MAINTENANCE_STYLE_PHASE_COMPARISON");
   } else {
@@ -136,8 +136,8 @@ export function reconcilePhase(
   };
 }
 
-// ── Deterministic Vietnamese explanation for why a forecast changed
-// (master task §23) — template-based, never raw AI reasoning. ──
+// ── Giải thích tiếng Việt tất định cho việc vì sao forecast đổi
+// (master task §23) — dựa trên mẫu, không bao giờ là lập luận thô của AI. ──
 
 export type ForecastChangeReasonCode =
   | "FORECAST_UPDATED_FROM_NEW_WEIGHT"
@@ -154,9 +154,9 @@ const FORECAST_CHANGE_REASON_LABEL: Record<ForecastChangeReasonCode, string> = {
   MEASUREMENT_STALE: "dữ liệu cơ thể gần nhất đã khá lâu",
 };
 
-/** Deterministic, template-based — never the model's own free-text
- * reasoning (master task §23/§24: never blames the user, always frames
- * this as a data/forecast comparison). */
+/** Tất định, dựa trên mẫu — không bao giờ là lập luận tự do của model (master
+ * task §23/§24: không đổ lỗi cho người dùng, luôn trình bày như một phép so sánh
+ * dữ liệu/forecast). */
 export function buildForecastChangeExplanation(codes: ForecastChangeReasonCode[]): string {
   if (codes.length === 0) return "";
   const parts = codes.map((c) => FORECAST_CHANGE_REASON_LABEL[c]);

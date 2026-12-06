@@ -1,6 +1,6 @@
 /**
- * Pure comparison of two branch-listing payloads: what the admin sees as the "diff" of a revision, what the audit row
- * stores, and what decides NO_CHANGES at submit. No I/O.
+ * So sánh thuần hai payload tin đăng chi nhánh: thứ admin thấy là "diff" của một revision, thứ dòng audit lưu, và thứ
+ * quyết định NO_CHANGES lúc nộp. Không I/O.
  */
 import type { GymListingPayload } from './gym-listing.schemas';
 
@@ -9,7 +9,7 @@ export interface FieldChange {
   path: string;
   before: unknown;
   after: unknown;
-  /** For list fields: ids that appear / disappear (order-insensitive), so a UI can show "+2 / -1" without diffing. */
+  /** Với trường danh sách: id xuất hiện / biến mất (không phụ thuộc thứ tự), để UI hiện "+2 / -1" mà không phải tự diff. */
   added?: string[];
   removed?: string[];
 }
@@ -34,7 +34,7 @@ export function diffPayloads(before: GymListingPayload, after: GymListingPayload
   const proposals = setChange('proposalIds', before.proposalIds, after.proposalIds);
   if (proposals) changes.push(proposals);
 
-  // Photos: the ORDER is part of the listing, so a reorder is a change.
+  // Ảnh: THỨ TỰ là một phần của tin đăng, nên sắp xếp lại là một thay đổi.
   if (JSON.stringify(before.photoIds) !== JSON.stringify(after.photoIds)) {
     const b = new Set(before.photoIds);
     const a = new Set(after.photoIds);

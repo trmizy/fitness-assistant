@@ -1,22 +1,22 @@
 /**
- * Phase 4.7R5 — shared runtime for the two small query ROUTERS (personal-safety, programming-domain).
+ * Phase 4.7R5 - runtime dùng chung cho hai ROUTER truy vấn nhỏ (an toàn cá nhân, miền lập chương trình).
  *
- * Routers only: they output a routing bucket, never a diagnosis, prescription, scientific claim, source choice or state change.
- * Inference is pure TypeScript over a JSON artifact (weights / bias / Platt calibration / threshold). No pickle, no sklearn,
- * no LLM, no GPU. Any load / validation / inference failure yields `null` so callers fall back to the deterministic path.
+ * Chỉ là router: chúng chỉ xuất ra một nhóm định tuyến, không bao giờ là chẩn đoán, đơn thuốc, khẳng định khoa học, lựa chọn nguồn hay thay đổi trạng thái.
+ * Suy luận là TypeScript thuần trên một artifact JSON (trọng số / bias / hiệu chỉnh Platt / ngưỡng). Không pickle, không sklearn,
+ * không LLM, không GPU. Mọi lỗi tải / kiểm tra / suy luận cho ra `null` để caller rơi về đường tất định.
  */
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 
-/** accent-folded, lower-cased, alphanumeric-only token string (accented and unaccented typing map to the same features) */
+/** chuỗi token đã bỏ dấu, chữ thường, chỉ chữ-số (gõ có dấu và không dấu ánh xạ về cùng đặc trưng) */
 export function foldQuery(s: string): string {
   return s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
 }
 
 export interface TfidfModel { vocab: Record<string, number>; idf: number[] }
 
-/** word 1-2-grams + char 3-4-grams of padded words. With `model === null` returns raw term counts keyed by feature name (for df). */
+/** unigram + bigram từ và 3-4-gram ký tự của từ đã đệm. Với `model === null` trả số đếm thô theo tên đặc trưng (để tính df). */
 export function tfidfFeatures(text: string, model: null): Map<string, number>;
 export function tfidfFeatures(text: string, model: TfidfModel): Map<number, number>;
 export function tfidfFeatures(text: string, model: TfidfModel | null): Map<string, number> | Map<number, number> {
@@ -63,7 +63,7 @@ export interface RouterArtifact {
 
 export interface LoadedRouter {
   artifact: RouterArtifact;
-  /** sha256 of the artifact file bytes (reported in telemetry-free diagnostics / freeze records) */
+  /** sha256 của byte file artifact (báo cáo trong chẩn đoán không telemetry / bản ghi đóng băng) */
   fileHash: string;
   needsEmbedding: boolean;
 }

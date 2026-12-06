@@ -2,10 +2,10 @@ import { authServiceClient } from "../../clients/auth-service.client";
 import { caseError } from "./errors";
 
 /**
- * The person a case is assigned to must be a REAL, active ADMIN account (auth-service says so; an outage fails closed). The same check, with the same
- * codes, as the late-open hand-over (late-open-reconciliation.service.ts assertRealAdmin). Role-based only: the system has no finer admin permissions.
+ * Người được giao một hồ sơ phải là tài khoản ADMIN THẬT, đang hoạt động (auth-service xác nhận; sự cố thì fail-closed). Cùng kiểm tra, cùng mã lỗi với bước bàn giao late-open
+ * (assertRealAdmin trong late-open-reconciliation.service.ts). Chỉ theo vai trò: hệ thống không có quyền admin mịn hơn.
  *
- * The lookup is a replaceable seam so a suite that has no auth-service can answer it; the default is the real internal auth-service call.
+ * Việc tra cứu là một điểm có thể thay thế để bộ test không có auth-service vẫn trả lời được; mặc định là lời gọi nội bộ thật tới auth-service.
  */
 export type AdminAccountLookup = (userId: string) => Promise<{ role?: string; isActive?: boolean } | null>;
 
@@ -32,7 +32,7 @@ export async function assertRealAdmin(userId: string): Promise<void> {
   if (user.role !== "ADMIN" || user.isActive === false) throw caseError(422, "ASSIGNEE_NOT_ADMIN", "Người được giao phải là quản trị viên đang hoạt động");
 }
 
-/** INT-01: ACTIVE ADMIN accounts for the assignee / hand-over picker. Names only (no email); auth-service is the only source; an outage is a 503. */
+/** Các tài khoản ADMIN đang ACTIVE cho ô chọn người được giao / bàn giao. Chỉ tên (không email); auth-service là nguồn duy nhất; sự cố là 503. */
 export type AdminDirectoryLookup = () => Promise<Array<{ id: string; firstName?: string | null; lastName?: string | null }>>;
 
 const httpDirectory: AdminDirectoryLookup = async () => {

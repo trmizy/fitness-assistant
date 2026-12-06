@@ -1,9 +1,8 @@
 /**
- * Turns whatever a gateway put in its "amount" field into a whole-VND digit string, or null when the value cannot be
- * trusted as a payment amount: absent, negative, fractional, in exponent notation, not a number, or beyond what a JS
- * number holds exactly. Gateways report amounts as JSON numbers (ZaloPay) or as strings; both are
- * accepted, nothing is guessed. UNITS are the caller's business: this takes a figure that is already in whole VND
- * (VNPay's x100 figure goes through vnpayMinorToVnd first; ZaloPay reports plain VND).
+ * Đổi giá trị cổng đặt trong field "amount" thành chuỗi chữ số VNĐ nguyên, hoặc null khi giá trị không đáng tin
+ * làm số tiền thanh toán: thiếu, âm, có phần lẻ, dạng mũ, không phải số, hoặc vượt mức số JS biểu diễn chính xác.
+ * Cổng báo số tiền dạng số JSON (ZaloPay) hoặc chuỗi; nhận cả hai, không đoán gì thêm. ĐƠN VỊ là việc của
+ * caller: hàm này nhận con số đã là VNĐ nguyên (số x100 của VNPay phải qua vnpayMinorToVnd trước; ZaloPay báo VNĐ thường).
  */
 export function parseGatewayAmountVnd(value: unknown): string | null {
   if (typeof value === 'number') {

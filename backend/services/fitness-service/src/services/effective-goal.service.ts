@@ -1,13 +1,13 @@
 /**
- * Effective goal — the ONE answer to "what is this user's body goal right now?" for the engines that size calories
- * and judge a cycle (docs/goal-coherence/GOAL_COHERENCE_AUDIT_AND_DESIGN_20261121.md, owner decision 21/11:
- * "the current phase of an ACTIVE roadmap wins; the profile goal is the long-term intent").
+ * Effective goal — MỘT câu trả lời duy nhất cho "mục tiêu cơ thể của người dùng này lúc này là gì?" với các engine tính calo
+ * và đánh giá cycle (docs/goal-coherence/GOAL_COHERENCE_AUDIT_AND_DESIGN_20261121.md, quyết định của chủ sản phẩm 21/11:
+ * "phase hiện tại của roadmap ACTIVE thắng; mục tiêu profile là ý định dài hạn").
  *
- * Derived on read, never stored: there is no new column and no second source of truth. A roadmap spans several
- * phases (fat loss -> maintenance -> lean gain), which one profile enum cannot express; the engines used to read
- * UserProfile.goal only, so a MUSCLE_GAIN profile under a FAT_LOSS roadmap was sized with a surplus (found by a real run).
+ * Suy ra lúc đọc, không bao giờ lưu: không có cột mới và không có nguồn sự thật thứ hai. Một roadmap trải nhiều
+ * phase (giảm mỡ -> duy trì -> tăng nạc), điều mà một enum profile không biểu diễn được; các engine trước đây chỉ đọc
+ * UserProfile.goal, nên profile MUSCLE_GAIN dưới roadmap FAT_LOSS bị tính calo thặng dư (phát hiện qua một lần chạy thật).
  *
- * Fallback is always the profile goal, so a user with no ACTIVE roadmap behaves exactly as before.
+ * Dự phòng luôn là mục tiêu profile, nên người dùng không có roadmap ACTIVE hành xử đúng như trước.
  */
 import { prisma } from "../repositories/prisma";
 import type { Goal } from "./nutrition-bootstrap.engine";
@@ -17,16 +17,16 @@ export type EffectiveGoalSource = "ROADMAP_PHASE" | "PROFILE" | "NONE";
 export interface EffectiveGoal {
   goal: Goal | null;
   source: EffectiveGoalSource;
-  /** the active phase that decided it (ROADMAP_PHASE only) */
+  /** phase active đã quyết định (chỉ với ROADMAP_PHASE) */
   phaseType: string | null;
   roadmapId: string | null;
 }
 
 /**
- * RoadmapPhaseType -> engine Goal. The inverse of fitness-roadmap.service's mapGoalTypeToFallbackPhaseType.
- * Energy-neutral phases map to MAINTENANCE (no deficit, no surplus). RECOMPOSITION is MAINTENANCE as the cautious
- * default (decision still open with the owner): it must never silently become a deficit or a surplus.
- * Unknown values map to MAINTENANCE, never to a deficit/surplus.
+ * RoadmapPhaseType -> Goal của engine. Nghịch đảo của mapGoalTypeToFallbackPhaseType trong fitness-roadmap.service.
+ * Các phase trung tính về năng lượng ánh xạ về MAINTENANCE (không thâm hụt, không thặng dư). RECOMPOSITION là MAINTENANCE
+ * như mặc định thận trọng (quyết định còn mở với chủ sản phẩm): nó không bao giờ được lặng lẽ thành thâm hụt hay thặng dư.
+ * Giá trị không biết ánh xạ về MAINTENANCE, không bao giờ về thâm hụt/thặng dư.
  */
 export function goalForPhaseType(phaseType: string | null | undefined): Goal {
   switch (phaseType) {
@@ -48,7 +48,7 @@ export function goalForPhaseType(phaseType: string | null | undefined): Goal {
 
 type Db = Pick<typeof prisma, "roadmapPhase">;
 
-/** The user's effective goal: the ACTIVE phase of their ACTIVE roadmap, else the profile goal. */
+/** Mục tiêu hiệu lực của người dùng: phase ACTIVE của roadmap ACTIVE của họ, không thì mục tiêu profile. */
 export async function resolveEffectiveGoal(userId: string, profileGoal: string | null | undefined, db: Db = prisma): Promise<EffectiveGoal> {
   const phase = await db.roadmapPhase.findFirst({
     where: { status: "ACTIVE", roadmap: { userId, status: "ACTIVE", archivedAt: null } },
@@ -60,8 +60,8 @@ export async function resolveEffectiveGoal(userId: string, profileGoal: string |
 }
 
 /**
- * The goal a cycle should be judged against. A roadmap-linked cycle follows its own phase (this also repairs cycles
- * that were snapshotted from the profile before this existed); a legacy/manual cycle keeps its own snapshot.
+ * Mục tiêu mà một cycle nên được đánh giá theo. Cycle gắn roadmap theo phase của chính nó (điều này cũng sửa các cycle
+ * đã snapshot từ profile trước khi có cơ chế này); cycle cũ/thủ công giữ snapshot riêng của nó.
  */
 export async function resolveCycleGoal(cycle: { goal: string | null; roadmapPhaseId?: string | null }, db: Db = prisma): Promise<string | null> {
   if (cycle.roadmapPhaseId) {

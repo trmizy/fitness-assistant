@@ -71,7 +71,7 @@ type ProbeResult = {
   timestamp: string;
   error: string | null;
   optional?: boolean; // true = down state doesn't lower health score
-  /** Vietnamese display name (N-A-10); `name` stays the English identifier. */
+  /** Tên hiển thị tiếng Việt; `name` vẫn là định danh tiếng Anh. */
   label?: string;
 };
 
@@ -81,7 +81,7 @@ type AuthUser = {
   firstName: string | null;
   lastName: string | null;
   role: "ADMIN" | "CUSTOMER" | "PT" | "GYM_OWNER";
-  // auth-service has returned this all along; GAP-21 — the aggregates now read it.
+  // auth-service vốn đã trả trường này; các màn tổng hợp của admin giờ đọc nó.
   isActive?: boolean;
   createdAt: string;
   updatedAt: string;
@@ -108,15 +108,12 @@ const MONITOR_SERVICES: ProbeService[] = [
 function serviceUnavailable(serviceName: string) {
   return (err: Error, _req: Request, res: Response) => {
     logger.error({ error: `${serviceName} proxy error`, message: err.message });
-    // For a WebSocket-upgrade proxy (chatSocketProxy — anything with
-    // `ws: true`), http-proxy's ws-incoming error path calls this with the raw duplex socket
-    // in place of `res`, which has no .status()/.json(). Calling it unconditionally used to
-    // throw a TypeError straight out of a raw socket 'error' event — Node treats that as an
-    // uncaught exception and crashes the ENTIRE gateway process, taking down every route for
-    // every user, not just the one WebSocket connection that failed. Confirmed reproducing
-    // this exactly: chat-service was briefly unreachable during a routine container restart,
-    // chatSocketProxy's WS error fired, and the whole gateway went down until restarted by
-    // hand — nothing about it was specific to chat-service or to that one restart.
+    // Với proxy WebSocket (chatSocketProxy, được server.ts chuyển upgrade bằng tay), đường lỗi của http-proxy gọi hàm này
+    // với duplex socket thô thay cho `res`, mà socket không có .status()/.json(). Gọi vô điều kiện từng ném TypeError
+    // ngay trong sự kiện 'error' của socket thô; Node coi đó là uncaught exception và làm SẬP CẢ tiến trình gateway,
+    // kéo theo mọi route của mọi user chứ không chỉ kết nối WebSocket lỗi. Đã gặp đúng như vậy: chat-service tạm không
+    // liên lạc được lúc khởi động lại container, lỗi WS của chatSocketProxy nổ ra và cả gateway chết cho tới khi
+    // khởi động lại bằng tay.
     if (typeof (res as Response)?.status === "function") {
       (res as Response).status(503).json({
         success: false,
@@ -143,7 +140,7 @@ async function probeServices(): Promise<ProbeResult[]> {
       const healthEndpoint = service.healthPath ?? "/health";
 
       try {
-        // Optional services get a shorter timeout so they can't stall the dashboard.
+        // Service tuỳ chọn có timeout ngắn hơn (2 giây, so với 5 giây) để không làm chậm dashboard.
         const response = await axios.get(`${service.url}${healthEndpoint}`, {
           timeout: service.optional ? 2000 : 5000,
           validateStatus: () => true,
@@ -151,7 +148,7 @@ async function probeServices(): Promise<ProbeResult[]> {
 
         const latencyMs = Date.now() - started;
         const body = response.data || {};
-        // A service with a non-standard health path may answer plain text; the rest return JSON { status: 'ok' | 'healthy' }
+        // Service có đường health khác chuẩn có thể trả text thường; các service còn lại trả JSON { status: 'ok' | 'healthy' }
         const isHealthy =
           response.status < 400 &&
           (service.healthPath
@@ -199,7 +196,7 @@ function buildMonitorSummary(probes: ProbeResult[]) {
   const healthyCount = probes.filter((s) => s.status === "healthy").length;
   const degradedCount = probes.filter((s) => s.status === "degraded").length;
   const downCount = probes.filter((s) => s.status === "down").length;
-  // Optional services don't count against the core health score
+  // Service tuỳ chọn không tính vào điểm sức khoẻ lõi
   const coreProbes = probes.filter((s) => !s.optional);
   const coreHealthy = coreProbes.filter((s) => s.status === "healthy").length;
   const healthScore =
@@ -213,7 +210,7 @@ function buildMonitorSummary(probes: ProbeResult[]) {
       level: s.status === "down" ? "error" : "warning",
       service: adminServiceLabelVi(s.key, s.name),
       serviceKey: s.key,
-      // N-A-10: our own fixed phrases are Vietnamese; a raw network error text is passed through.
+      // Các câu cố định của hệ thống là tiếng Việt; text lỗi mạng thô được chuyển nguyên văn.
       message: s.error || "Chưa rõ nguyên nhân",
       time: adminTimeVi(new Date(s.timestamp)),
     }));
@@ -256,25 +253,25 @@ router.get(
   },
 );
 
-// B30: user-service read-only internal endpoint returning how many coaching sessions are scheduled
-// today (Vietnam day). Expected body: { count: number } (also accepts { data: { count } }).
+// Endpoint nội bộ chỉ đọc của user-service trả số buổi tập được lên lịch hôm nay (theo ngày Việt Nam).
+// Body mong đợi: { count: number } (cũng nhận { data: { count } }).
 const USER_SERVICE_SESSIONS_TODAY_COUNT_URL = `${USER_SERVICE_URL}/internal/admin/sessions/today-count`;
 
 /**
- * N-A-05: PT applications that wait for an ADMIN decision. SUBMITTED is what the "Hôm nay" queue
- * lists; UNDER_REVIEW is an application an admin has opened but not decided. NEEDS_MORE_INFO waits
- * for the applicant, so it is deliberately not counted.
+ * Đơn đăng ký PT đang chờ ADMIN quyết định. SUBMITTED là loại hiện trong hàng chờ "Hôm nay";
+ * UNDER_REVIEW là đơn admin đã mở nhưng chưa quyết định. NEEDS_MORE_INFO đang chờ người nộp đơn
+ * nên cố ý không được đếm.
  */
 export const PT_APPLICATION_PENDING_ADMIN_STATUSES = ["SUBMITTED", "UNDER_REVIEW"] as const;
 
-/** `X-Total-Count` of a paged `/pt-applications/admin` answer, or null when absent/garbled. */
+/** `X-Total-Count` của response `/pt-applications/admin` có phân trang, hoặc null nếu thiếu/sai dạng. */
 export function parsePendingPtTotal(headers: any): number | null {
   const raw = headers?.["x-total-count"];
   if (typeof raw !== "string" || !/^\d{1,9}$/.test(raw)) return null;
   return Number(raw);
 }
 
-/** A non-negative integer count, or null when the upstream gave anything else (never a guess). */
+/** Số đếm là số nguyên không âm, hoặc null khi upstream trả thứ khác (không bao giờ đoán). */
 export function parseSessionsTodayCount(body: any): number | null {
   const raw = body?.count ?? body?.data?.count;
   return typeof raw === "number" && Number.isInteger(raw) && raw >= 0 ? raw : null;
@@ -305,23 +302,21 @@ router.get(
             timeout: 6000,
           }),
           probeServices(),
-          // Platform-wide money state — the dashboard is the admin's landing page, and
-          // "where is the money" is the first thing they ask; it was previously nowhere
-          // in this aggregation at all, not just missing from the frontend render.
+          // Trạng thái tiền toàn nền tảng: dashboard là trang đầu của admin, và "tiền đang ở đâu" là câu họ hỏi trước tiên;
+          // trước đây phần này không có trong tổng hợp, không chỉ là thiếu ở phần hiển thị frontend.
           axios.get(`${PAYMENT_SERVICE_URL}/admin/payments/reconciliation`, {
             headers: authHeader ? { Authorization: authHeader } : undefined,
             timeout: 6000,
             validateStatus: () => true, // 409 (unbalanced) is still data we want to show
           }),
-          // B30: coaching sessions scheduled today (Vietnam day) — owned by user-service. Read-only
-          // internal endpoint; any failure leaves the KPI null rather than showing a wrong number.
+          // Số buổi tập hôm nay (ngày Việt Nam) do user-service sở hữu. Endpoint nội bộ chỉ đọc; lỗi thì KPI để null
+          // thay vì hiện số sai.
           axios.get(USER_SERVICE_SESSIONS_TODAY_COUNT_URL, {
             headers: { "x-service-secret": INTERNAL_SERVICE_SECRET },
             timeout: 4000,
           }),
-          // N-A-05: PT applications waiting for an admin decision (PtApplication rows, the model the
-          // admin queue reads) — one count per status, taken from the X-Total-Count header of a
-          // one-row page so the application payloads never cross the gateway.
+          // Đơn đăng ký PT đang chờ admin quyết định (các dòng PtApplication, model mà hàng chờ của admin đọc): mỗi trạng thái
+          // một lần đếm, lấy từ header X-Total-Count của một trang chỉ có một dòng nên dữ liệu đơn không đi qua gateway.
           ...PT_APPLICATION_PENDING_ADMIN_STATUSES.map((status) =>
             axios.get(`${USER_SERVICE_URL}/pt-applications/admin`, {
               headers: authHeader ? { Authorization: authHeader } : undefined,
@@ -395,7 +390,7 @@ router.get(
           "Admin dashboard sessions-today upstream failed — KPI left null",
         );
       }
-      // null (not 0) when any status count could not be read: "0 waiting" and "couldn't ask" differ.
+      // null (không phải 0) khi có số đếm trạng thái không đọc được: "0 đang chờ" và "không hỏi được" là hai chuyện khác nhau.
       const pendingPtCounts = pendingPtResults.map((r) =>
         r.status === "fulfilled" ? parsePendingPtTotal(r.value?.headers) : null,
       );
@@ -413,7 +408,7 @@ router.get(
       const sortedUsers = [...users].sort(
         (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt),
       );
-      // Last 6 calendar months, keyed by year+month (a bare month name collided across years).
+      // 6 tháng dương lịch gần nhất, khoá theo năm+tháng (tên tháng trần từng trùng giữa các năm).
       const monthBuckets: { key: string; label: string }[] = [];
       for (let i = 5; i >= 0; i -= 1) {
         const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
@@ -439,7 +434,7 @@ router.get(
 
 
       const monitorSummary = buildMonitorSummary(probes);
-      // N-A-10: every alert text is Vietnamese (the dashboard shows it to the admin as written).
+      // Mọi nội dung cảnh báo là tiếng Việt (dashboard hiện cho admin nguyên văn).
       const warn = (service: string, message: string) => ({
         level: "warning",
         service,
@@ -478,12 +473,12 @@ router.get(
           [u.firstName, u.lastName].filter(Boolean).join(" ") ||
           u.email.split("@")[0],
         email: u.email,
-        // `role` / `status` stay the codes the admin clients key on; the *Label fields are for reading.
+        // `role` / `status` giữ là các mã mà client admin dựa vào; các trường *Label là để đọc.
         role: adminRoleLabel(u.role),
         roleCode: adminRoleCode(u.role),
         roleLabel: adminRoleLabelVi(u.role),
         joined: adminDateVi(u.createdAt, false),
-        // GAP-21: was "Pending" for every PT (meaningless for an approved trainer).
+        // Trước đây là "Pending" cho mọi PT (vô nghĩa với một trainer đã được duyệt).
         status: adminUserStatus(u.isActive),
         statusCode: adminStatusCode(u.isActive),
         statusLabel: adminStatusLabelVi(u.isActive),
@@ -515,7 +510,7 @@ router.get(
             pendingPT,
           },
           userGrowth,
-          // GAP-21: gym owners used to fall outside every slice.
+          // Chủ phòng gym trước đây nằm ngoài mọi phần chia.
           roleData: adminRoleBreakdownVi(users, (u) => u.role === "PT" || ptSet.has(u.id)),
           systemAlerts: alerts,
           recentUsers,
@@ -530,8 +525,8 @@ router.get(
             healthyCount: monitorSummary.healthyCount,
             serviceCount: monitorSummary.serviceCount,
           },
-          // null (not zeros) when payment-service didn't answer, so the UI can tell "no
-          // money on the platform yet" apart from "couldn't reach payment-service".
+          // null (không phải số 0) khi payment-service không trả lời, để UI phân biệt được "nền tảng chưa có tiền"
+          // với "không liên lạc được payment-service".
           money: reconRes?.data?.data
             ? {
                 escrow: reconRes.data.data.escrow,
@@ -557,14 +552,11 @@ router.get(
   },
 );
 
-// ── Admin: User Management list ──────────────────────────────────────────────
-// Aggregates auth-service (name/email/role/createdAt) with user-service
-// (isPT flag, contract count) into a single normalized list for the admin UI.
-//
-// FIX5-ADMIN-PERF: with `page` / `limit` the filtering (role, status, search, partnerRole, id) and the
-// slicing happen in the database (auth-service) and only that page is enriched and mapped — 37k accounts
-// used to be pulled, mapped one by one (4 Intl date calls per row) and sliced here, ~30 s. Without them
-// the answer is still ONE page (page 1, ADMIN_USERS_BARE_PAGE_SIZE rows) with X-Total-Count: no caller gets the full list.
+// Admin: danh sách quản lý người dùng.
+// Gộp auth-service (tên/email/role/createdAt) với user-service (cờ isPT, số hợp đồng) thành một danh sách chuẩn hoá cho UI admin.
+// Có `page` / `limit` thì việc lọc (role, status, search, partnerRole, id) và cắt trang diễn ra trong database (auth-service) và
+// chỉ trang đó được bổ sung và map; trước đây kéo về 37k tài khoản, map từng dòng (4 lần gọi Intl ngày mỗi dòng) rồi cắt ở đây, mất ~30 giây.
+// Không có chúng thì kết quả vẫn là MỘT trang (trang 1, ADMIN_USERS_BARE_PAGE_SIZE dòng) kèm X-Total-Count: không nơi gọi nào lấy được danh sách đầy đủ.
 const ADMIN_USERS_DATE_LONG = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
 const ADMIN_USERS_DATE_SHORT = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
 
@@ -576,13 +568,12 @@ function mapAdminUserRow(u: AuthUser, contractSummary: Record<string, number>) {
     id: u.id,
     name,
     email: u.email,
-    // `role` / `status` / `joined` / `lastActive` keep their legacy shape: the web and mobile
-    // admin clients key on / parse them. N-A-10: the *Code, *Label (Vietnamese) and ISO
-    // fields below are what to read or display without translating.
+    // `role` / `status` / `joined` / `lastActive` giữ dạng cũ: client admin web và mobile dựa vào / parse chúng.
+    // Các trường *Code, *Label (tiếng Việt) và ISO bên dưới là thứ để đọc hoặc hiển thị mà không cần dịch.
     role: adminRoleLabel(u.role),
     roleCode: adminRoleCode(u.role),
     roleLabel: adminRoleLabelVi(u.role),
-    // GAP-21: from auth-service isActive (disable/enable), not a hard-coded "Active".
+    // Lấy từ isActive của auth-service (khoá/mở khoá), không gán cứng "Active".
     status: adminUserStatus(u.isActive),
     statusCode: adminStatusCode(u.isActive),
     statusLabel: adminStatusLabelVi(u.isActive),
@@ -606,15 +597,15 @@ router.get(
       const authHeader = req.headers.authorization;
       const authHeaders = authHeader ? { Authorization: authHeader } : undefined;
 
-      // N-A-06: validate search / status / page / limit up front — a bad value is the caller's
-      // mistake (400), never silently ignored. No such parameter = the whole list, as before.
+      // Kiểm tra search / status / page / limit ngay từ đầu: giá trị sai là lỗi của người gọi (400), không bỏ qua lặng lẽ.
+      // Không có tham số nào thì mặc định là trang đầu như đã mô tả ở trên.
       const usersQuery = parseAdminUsersQuery(req.query as Record<string, unknown>);
       if (isAdminUsersQueryError(usersQuery)) {
         res.status(400).json({ success: false, error: usersQuery });
         return;
       }
 
-      // A rejected filter (auth-service answers 400) is the caller's mistake, not an outage.
+      // Bộ lọc bị từ chối (auth-service trả 400) là lỗi của người gọi, không phải sự cố.
       const badFilter = (reason: any) => {
         res.status(400).json({
           success: false,
@@ -637,9 +628,8 @@ router.get(
         let total = 0;
         try {
           if (usersQuery.partnerRole) {
-            // The partner roles (owner / manager / receptionist / accountant) live in gym-service, not on
-            // the auth account: filtering by one reads the (small) GYM_OWNER set, resolves its roles and
-            // pages that in memory.
+            // Role đối tác (owner / manager / receptionist / accountant) nằm ở gym-service, không ở tài khoản auth: lọc theo
+            // một role đọc tập GYM_OWNER (nhỏ), tra role của chúng rồi phân trang trong bộ nhớ.
             const owners = await axios.get(`${AUTH_SERVICE_URL}/auth/users`, {
               headers: authHeaders,
               params: { role: "GYM_OWNER", ...common },
@@ -657,7 +647,7 @@ router.get(
                 partnerRoleById.set(row.userId, row.partnerRole);
               }
             }
-            // A GYM_OWNER login with no partner account is a legacy owner (gym-service answers null).
+            // Tài khoản GYM_OWNER không có tài khoản đối tác là owner cũ (gym-service trả null), coi như OWNER.
             const matching = all.filter((u) => (partnerRoleById.get(u.id) ?? "OWNER") === usersQuery.partnerRole);
             total = matching.length;
             rows = matching.slice((page - 1) * limit, page * limit);
@@ -676,8 +666,8 @@ router.get(
             if (typeof r.data?.total === "number") {
               total = r.data.total;
             } else {
-              // An auth-service that predates paging ignores page/limit and answers every account
-              // (no `total`): filter and slice here instead, exactly as the gateway always did.
+              // auth-service cũ chưa hỗ trợ phân trang sẽ bỏ qua page/limit và trả mọi tài khoản (không có `total`):
+              // khi đó lọc và cắt trang ở đây, như gateway vẫn làm từ trước.
               const picked = selectAdminUsersPage(
                 rows.map((u) => mapAdminUserRow(u, {})),
                 usersQuery,
@@ -692,7 +682,7 @@ router.get(
           throw err;
         }
 
-        // Contract counts for just the ids on this page (<= 200). A failure here degrades to 0, as before.
+        // Số hợp đồng chỉ cho các id trên trang này (<= 200). Lỗi ở đây thì hạ về 0, như trước.
         let contractSummary: Record<string, number> = {};
         if (rows.length > 0) {
           try {
@@ -735,7 +725,7 @@ router.get(
   },
 );
 
-// ── Admin: Update user role ───────────────────────────────────────────────────
+// Admin: đổi role của user
 router.patch(
   "/admin/users/:userId/role",
   authMiddleware,
@@ -763,7 +753,7 @@ router.patch(
       res.status(status).json({
         success: false,
         error: {
-          // Keep a specific upstream code (e.g. CANNOT_CHANGE_OWN_ROLE) instead of masking it.
+          // Giữ nguyên mã lỗi cụ thể từ upstream (vd CANNOT_CHANGE_OWN_ROLE) thay vì che đi.
           code: error?.response?.data?.code || "UPDATE_ROLE_FAILED",
           message: error?.response?.data?.error || "Failed to update user role",
         },
@@ -772,21 +762,21 @@ router.patch(
   },
 );
 
-// Admin disable/enable user (BUG-002, BUG-025, BUG-026). Proxies to auth-service.
+// Admin khoá / mở khoá user. Chuyển sang auth-service.
 for (const action of ["disable", "enable"] as const) {
   router.patch(
     `/admin/users/:userId/${action}`,
     authMiddleware,
     requireRoles("ADMIN"),
-    // The gateway does not parse bodies globally (it streams them to the proxied services), so
-    // this route parses its own — a few KB at most, just the optional `reason`.
+    // Gateway không parse body toàn cục (nó chuyển luồng body thẳng cho các service), nên route này tự parse body của mình:
+    // tối đa vài KB, chỉ có `reason` tuỳ chọn.
     json({ limit: "4kb" }),
     async (req, res) => {
       try {
         const authHeader = req.headers.authorization;
         const { userId } = req.params;
-        // Only `reason` is passed on (never the whole body: auth-service reads `isActive` from it).
-        // The acting admin is taken from the forwarded Authorization header by auth-service.
+        // Chỉ `reason` được chuyển đi (không chuyển cả body: auth-service đọc `isActive` từ đó).
+        // Admin thực hiện được auth-service lấy từ header Authorization đã chuyển tiếp.
         const reason = typeof req.body?.reason === "string" ? req.body.reason : undefined;
         const response = await axios.patch(
           `${AUTH_SERVICE_URL}/auth/users/${userId}/${action}`,
@@ -803,7 +793,7 @@ for (const action of ["disable", "enable"] as const) {
         res.status(status).json({
           success: false,
           error: {
-            // Keep a specific upstream code (CANNOT_DISABLE_SELF, LAST_ADMIN) instead of masking it.
+            // Giữ nguyên mã lỗi cụ thể từ upstream (CANNOT_DISABLE_SELF, LAST_ADMIN) thay vì che đi.
             code:
               error?.response?.data?.code ||
               (action === "disable" ? "DISABLE_USER_FAILED" : "ENABLE_USER_FAILED"),
@@ -815,8 +805,8 @@ for (const action of ["disable", "enable"] as const) {
   );
 }
 
-// Protected — AI observability admin endpoints (admin only, proxied to AI service)
-// Registered BEFORE the generic /ai proxy so /admin/ai/* is matched first.
+// Cần đăng nhập, chỉ admin: các endpoint quan sát AI (proxy sang AI service).
+// Đăng ký TRƯỚC proxy /ai chung để /admin/ai/* được khớp trước.
 router.use(
   "/admin/ai",
   authMiddleware,
@@ -847,7 +837,7 @@ router.use(
   }),
 );
 
-// Protected — Auth role management (admin only)
+// Cần đăng nhập, chỉ admin: quản lý role của tài khoản
 router.use(
   "/auth/users/:userId/role",
   authMiddleware,
@@ -859,7 +849,7 @@ router.use(
   }),
 );
 
-// Protected — Auth user management (admin only)
+// Cần đăng nhập, chỉ admin: quản lý người dùng của auth
 router.use(
   "/auth/users",
   authMiddleware,
@@ -871,15 +861,15 @@ router.use(
   }),
 );
 
-// Đối tác Gym tự đăng ký (công khai): giới hạn tần suất THEO IP, store Redis khi có — xem
+// Đối tác Gym tự đăng ký (công khai): giới hạn tần suất THEO IP, dùng store Redis khi có, xem
 // partnerApplicationRateLimit.middleware.ts. Đặt TRƯỚC proxy /auth bên dưới; trần theo EMAIL
 // nằm ở auth-service. `start` gửi email nên chặt hơn hẳn.
 router.post("/auth/partner-applications/start", partnerApplicationStartLimiter);
 router.use("/auth/partner-applications", partnerApplicationLimiter);
 
-// Apply authRateLimiter only to sensitive credential / OTP / email-spam endpoints;
-// session lifecycle endpoints (/auth/verify, /auth/refresh, /auth/logout, GET/PATCH /auth/me) remain
-// covered by the global rateLimiter (100 req / 60s).
+// Chỉ áp authRateLimiter cho các endpoint nhạy cảm (thông tin đăng nhập / OTP / dễ bị spam email);
+// các endpoint vòng đời phiên (/auth/verify, /auth/refresh, /auth/logout, GET/PATCH /auth/me) vẫn chịu
+// rateLimiter chung (mặc định 100 req / 60 giây).
 const SENSITIVE_AUTH_RATE_LIMIT_PATHS = [
   "/auth/login",
   "/auth/register",
@@ -889,10 +879,10 @@ const SENSITIVE_AUTH_RATE_LIMIT_PATHS = [
   "/auth/password-reset/request",
 ];
 router.post(SENSITIVE_AUTH_RATE_LIMIT_PATHS, authRateLimiter);
-// Change password requires the current password -> password-guessing surface, keep the strict limiter.
+// Đổi mật khẩu đòi mật khẩu hiện tại nên là chỗ có thể bị dò mật khẩu: giữ limiter chặt.
 router.patch("/auth/me/password", authRateLimiter);
 
-// Public — Auth Service
+// Công khai: Auth Service
 router.use(
   "/auth",
   createProxyMiddleware({
@@ -902,7 +892,7 @@ router.use(
   }),
 );
 
-// Protected — PT registration (only customer/admin can trigger)
+// Cần đăng nhập: đăng ký làm PT (chỉ customer/admin kích hoạt được)
 router.use(
   "/profile/me/become-pt",
   authMiddleware,
@@ -915,11 +905,10 @@ router.use(
   }),
 );
 
-// Protected — Admin-only user-service endpoints. Previously only had
-// authMiddleware (any logged-in Client/PT/Gym Owner could call
-// /profile/admin/contracts/summary and /profile/admin/stats and read
-// platform-wide contract/OCR data). Registered before the general
-// /profile mount below so Express matches this more specific prefix first.
+// Cần đăng nhập, chỉ admin: các endpoint của user-service dành riêng cho admin. Trước đây chỉ có authMiddleware
+// (bất kỳ Client/PT/Gym Owner đã đăng nhập nào cũng gọi được /profile/admin/contracts/summary và
+// /profile/admin/stats và đọc dữ liệu hợp đồng/OCR của toàn nền tảng). Đăng ký trước mount /profile chung bên dưới
+// để Express khớp prefix cụ thể hơn này trước.
 router.use(
   "/profile/admin",
   authMiddleware,
@@ -932,7 +921,7 @@ router.use(
   }),
 );
 
-// Protected — User Service
+// Cần đăng nhập: User Service
 router.use(
   "/profile",
   authMiddleware,
@@ -944,7 +933,7 @@ router.use(
   }),
 );
 
-// Protected — Fitness Service (workouts)
+// Cần đăng nhập: Fitness Service (bài tập)
 router.use(
   "/workouts",
   authMiddleware,
@@ -954,7 +943,7 @@ router.use(
   }),
 );
 
-// Protected — Fitness Service (training cycles)
+// Cần đăng nhập: Fitness Service (chu kỳ tập)
 router.use(
   "/training-cycles",
   authMiddleware,
@@ -964,9 +953,8 @@ router.use(
   }),
 );
 
-// Protected — Fitness Service (FitnessRoadmap + RoadmapPhase — long-horizon
-// journey orchestration on top of training cycles, see
-// docs/fitness-roadmap-phase-integration-plan.md).
+// Cần đăng nhập: Fitness Service (FitnessRoadmap + RoadmapPhase, điều phối hành trình dài hạn trên các chu kỳ tập,
+// xem docs/fitness-roadmap-phase-integration-plan.md).
 router.use(
   "/fitness-roadmaps",
   authMiddleware,
@@ -976,12 +964,9 @@ router.use(
   }),
 );
 
-// Protected — Fitness Service (PT/coach client data + plan assignment —
-// Phase 6 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md). authMiddleware
-// only identifies the caller; coach.service.ts does the real per-request
-// authorization check against Contract.status===ACTIVE — no role gate here
-// since PT-ness is relationship-scoped (this PT + this client), not a
-// blanket role permission.
+// Cần đăng nhập: Fitness Service (dữ liệu khách của PT/coach + giao giáo án). authMiddleware chỉ xác định người gọi;
+// coach.service.ts mới kiểm tra quyền thật theo từng request dựa trên Contract.status===ACTIVE. Ở đây không có
+// chặn theo role vì quyền của PT gắn với quan hệ (PT này + khách này), không phải quyền theo role chung.
 router.use(
   "/coach",
   authMiddleware,
@@ -991,8 +976,8 @@ router.use(
   }),
 );
 
-// Protected — Fitness Service (Workout Plan Review & Approval: client submits the current program to a PT, PT decides).
-// authMiddleware only identifies the caller; plan-review.service.ts re-derives owner / assigned PT / ACTIVE contract on every call.
+// Cần đăng nhập: Fitness Service (duyệt giáo án: client gửi chương trình hiện tại cho PT, PT quyết định).
+// authMiddleware chỉ xác định người gọi; plan-review.service.ts tính lại chủ sở hữu / PT được giao / hợp đồng ACTIVE ở mỗi lần gọi.
 router.use(
   "/plan-reviews",
   authMiddleware,
@@ -1002,7 +987,7 @@ router.use(
   }),
 );
 
-// Protected — Fitness Service (nutrition)
+// Cần đăng nhập: Fitness Service (dinh dưỡng)
 router.use(
   "/nutrition",
   authMiddleware,
@@ -1012,11 +997,9 @@ router.use(
   }),
 );
 
-// Protected — Fitness Service (roadmap P2 canonical import framework +
-// P2.1 Hevy import). No body-parser in front of this proxy (same as every
-// other fitness-service route above) — the raw request stream is
-// forwarded unconsumed, so fitness-service's own route-scoped 15mb
-// express.json() limit (app.ts) is the only size limit that applies.
+// Cần đăng nhập: Fitness Service (khung import chuẩn của roadmap P2 + import Hevy P2.1). Không có body-parser
+// đứng trước proxy này (như mọi route fitness-service ở trên): luồng request thô được chuyển đi chưa đọc, nên giới hạn
+// duy nhất áp dụng là express.json() 15mb riêng của route ở fitness-service (app.ts).
 router.use(
   "/imports",
   authMiddleware,
@@ -1026,8 +1009,7 @@ router.use(
   }),
 );
 
-// Protected — Fitness Service (roadmap P2.5 JSON/CSV export). Read-only,
-// GET-only — no request body to worry about either way.
+// Cần đăng nhập: Fitness Service (xuất JSON/CSV của roadmap P2.5). Chỉ đọc, chỉ GET nên không có body cần lo.
 router.use(
   "/exports",
   authMiddleware,
@@ -1037,7 +1019,7 @@ router.use(
   }),
 );
 
-// Protected — Fitness Service (roadmap P2.6 workout template sharing/import).
+// Cần đăng nhập: Fitness Service (chia sẻ/import mẫu bài tập của roadmap P2.6).
 router.use(
   "/templates",
   authMiddleware,
@@ -1047,7 +1029,7 @@ router.use(
   }),
 );
 
-// Protected — Fitness Service (stats)
+// Cần đăng nhập: Fitness Service (thống kê)
 router.use(
   "/stats",
   authMiddleware,
@@ -1057,7 +1039,7 @@ router.use(
   }),
 );
 
-// Public — Exercises (no auth needed to browse)
+// Công khai: Exercises (xem không cần đăng nhập)
 router.use(
   "/exercises",
   createProxyMiddleware({
@@ -1066,10 +1048,9 @@ router.use(
   }),
 );
 
-// Equipment catalog + per-user equipment (gym-onboarding project). Every
-// real caller (onboarding wizard, Profile → Training Setup) is already
-// authenticated, so — unlike /exercises — the whole prefix is gated here
-// rather than leaving the catalog GET publicly reachable for no benefit.
+// Danh mục thiết bị + thiết bị của từng user (dự án onboarding phòng gym). Mọi nơi gọi thật (wizard onboarding,
+// Profile -> Training Setup) đều đã đăng nhập, nên khác /exercises, cả prefix được chặn ở đây thay vì để GET danh mục
+// công khai mà không có lợi gì.
 router.use(
   "/equipment",
   authMiddleware,
@@ -1079,7 +1060,7 @@ router.use(
   }),
 );
 
-// Protected — Food search (Fitness Service)
+// Cần đăng nhập: tìm thực phẩm (Fitness Service)
 router.use(
   "/food",
   authMiddleware,
@@ -1089,8 +1070,8 @@ router.use(
   }),
 );
 
-// Dedicated SSE streaming route for /plans/explain/stream.
-// Keep this before the generic /plans proxy so plan explanations are not buffered.
+// Route SSE riêng cho /plans/explain/stream.
+// Giữ trước proxy /plans chung để phần giải thích kế hoạch không bị buffer.
 router.post(
   "/plans/explain/stream",
   authMiddleware,
@@ -1178,7 +1159,7 @@ router.post(
   },
 );
 
-// Protected — Plans (AI Service)
+// Cần đăng nhập: Plans (AI Service)
 router.post(
   "/plans/nutrition/:planId/save-to-nutrition",
   authMiddleware,
@@ -1290,18 +1271,15 @@ router.use(
   }),
 );
 
-// Cost-aware limiter for real LLM calls — matches both /ai/ask and
-// /ai/ask/stream (Express `use()` does prefix matching), registered before
-// both so it applies regardless of which route below actually handles the
-// request. Every other /ai/* endpoint (sessions, memories, feedback) stays
-// on the flat global limiter — those are cheap CRUD, not LLM calls.
+// Limiter tính theo chi phí cho các lời gọi LLM thật: khớp cả /ai/ask và /ai/ask/stream (`use()` của Express khớp theo
+// prefix), đăng ký trước cả hai để áp dụng bất kể route nào bên dưới xử lý request. Mọi endpoint /ai/* khác
+// (sessions, memories, feedback) vẫn dùng limiter chung: đó là CRUD rẻ, không phải lời gọi LLM.
 router.use("/ai/ask", aiAskRateLimiter);
 
-// Dedicated SSE streaming route for /ai/ask/stream.
-// http-proxy-middleware v2 buffers chunked responses, which breaks SSE.
-// This route uses Node's native http module to pipe the response without buffering.
-// Body is collected manually (not piped) to avoid stream-state issues after async authMiddleware.
-// MUST be registered BEFORE the generic /ai proxy below.
+// Route SSE riêng cho /ai/ask/stream.
+// http-proxy-middleware v2 buffer response chunked, làm hỏng SSE. Route này dùng module http gốc của Node để chuyển response
+// mà không buffer. Body được thu thủ công (không pipe) để tránh lỗi trạng thái stream sau authMiddleware bất đồng bộ.
+// PHẢI đăng ký TRƯỚC proxy /ai chung bên dưới.
 router.post("/ai/ask/stream", authMiddleware, (req: Request, res: Response) => {
   const userId = req.headers["x-user-id"];
   const userEmail = req.headers["x-user-email"];
@@ -1312,8 +1290,8 @@ router.post("/ai/ask/stream", authMiddleware, (req: Request, res: Response) => {
   const isHttps = AI_SERVICE_URL.startsWith("https");
   const transport = isHttps ? https : http;
 
-  // Collect request body before forwarding. authMiddleware is async so the req
-  // stream may be in an uncertain state — reading it explicitly is safer than piping.
+  // Thu body request trước khi chuyển đi. authMiddleware là async nên stream req có thể ở trạng thái không chắc chắn;
+  // đọc tường minh an toàn hơn pipe.
   const bodyChunks: Buffer[] = [];
   req.on("data", (chunk: Buffer) => bodyChunks.push(chunk));
   req.on("end", () => {
@@ -1383,7 +1361,7 @@ router.post("/ai/ask/stream", authMiddleware, (req: Request, res: Response) => {
   });
 });
 
-// Protected — AI Service
+// Cần đăng nhập: AI Service
 router.use(
   "/ai",
   authMiddleware,
@@ -1410,7 +1388,7 @@ router.use(
   }),
 );
 
-// Protected — Chat Service (REST). Socket.IO has its own mount below.
+// Cần đăng nhập: Chat Service (REST). Socket.IO có mount riêng bên dưới.
 router.use(
   "/chat",
   authMiddleware,
@@ -1433,31 +1411,25 @@ router.use(
       }
       proxyReq.setHeader("x-internal-token", INTERNAL_SERVICE_SECRET);
     },
-    // A message sent over REST is announced on the gateway socket too — see chatRestRelay.ts.
+    // Tin nhắn gửi qua REST cũng được báo trên socket của gateway, xem chatRestRelay.ts.
     onProxyRes: (proxyRes, req) => relayRestChatMessage(proxyRes, req as typeof req & { originalUrl?: string }),
     onError: serviceUnavailable("Chat service"),
   }),
 );
 
-// Chat Socket.IO over the gateway — mirrors the "/chat-socket.io" proxy in
-// frontend/web/vite.config.ts. chat-service runs a SEPARATE Socket.IO server from
-// the gateway's own, and both default to the same "/socket.io" path, so chat gets a
-// distinct prefix here that is rewritten back to the real path upstream.
-//
-// Why this exists: a client that can only reach ONE origin (the Expo app pointed at a single
-// gateway URL / tunnel, or the web app served through one tunnel) cannot also open a direct
-// connection to chat-service on :3005. Routing chat's websocket through the gateway
-// keeps that setup down to one public URL. No authMiddleware: Socket.IO carries its
-// own token in the connection handshake, which chat-service verifies itself.
-//
-// `ws` stays OFF on purpose. With `ws: true` http-proxy-middleware subscribes ITSELF to the raw
-// server's "upgrade" event on the first plain HTTP request that reaches this middleware — and
-// because this proxy has no path context of its own (the "/chat-socket.io" prefix is Express's
-// mount, which a raw upgrade never passes through), that listener claims EVERY upgrade,
-// including the gateway's own "/socket.io". One unauthenticated polling GET here was enough to
-// break realtime for everyone until the gateway restarted ("Invalid WebSocket frame: RSV1 must
-// be clear", 6/10). server.ts forwards "/chat-socket.io" upgrades explicitly via `.upgrade`,
-// which works without the option.
+// Socket.IO của chat qua gateway, tương ứng proxy "/chat-socket.io" trong frontend/web/vite.config.ts.
+// chat-service chạy một server Socket.IO RIÊNG khác của gateway, và cả hai mặc định cùng đường dẫn "/socket.io",
+// nên chat dùng một prefix khác ở đây rồi được viết lại về đường dẫn thật khi gửi lên upstream.
+// Lý do có route này: client chỉ tới được MỘT origin (app Expo trỏ vào một URL gateway / tunnel, hoặc web phục vụ qua
+// một tunnel) không thể đồng thời mở kết nối trực tiếp tới chat-service ở :3005. Đưa websocket của chat qua gateway
+// giúp mô hình đó chỉ cần một URL công khai. Không có authMiddleware: Socket.IO mang token trong handshake kết nối,
+// và chat-service tự xác thực nó.
+// `ws` cố ý để TẮT. Với `ws: true`, http-proxy-middleware tự đăng ký vào sự kiện "upgrade" của server thô ở request
+// HTTP thường đầu tiên tới middleware này, và vì proxy này không có ngữ cảnh đường dẫn riêng (prefix "/chat-socket.io"
+// là mount của Express, mà upgrade thô không đi qua), listener đó nhận MỌI upgrade, kể cả "/socket.io" của chính gateway.
+// Chỉ một GET polling không xác thực ở đây cũng đủ làm hỏng realtime của mọi người cho tới khi khởi động lại gateway
+// ("Invalid WebSocket frame: RSV1 must be clear"). server.ts chuyển upgrade "/chat-socket.io" tường minh qua `.upgrade`,
+// cách này chạy được mà không cần tuỳ chọn đó.
 export const chatSocketProxy = createProxyMiddleware({
   target: CHAT_SERVICE_URL,
   changeOrigin: true,
@@ -1467,7 +1439,7 @@ export const chatSocketProxy = createProxyMiddleware({
 });
 router.use("/chat-socket.io", chatSocketProxy);
 
-// Protected — Contracts (User Service)
+// Cần đăng nhập: Contracts (User Service)
 router.use(
   "/contracts",
   authMiddleware,
@@ -1478,12 +1450,10 @@ router.use(
   }),
 );
 
-// Protected — PT's own service-package CRUD (User Service). Found missing
-// while building the PT Coaching Workspace E2E suite: pt_service_package.routes.ts
-// (mounted at /me/service-packages in user-service) had no gateway entry at
-// all, so the real app — anything going through the gateway, i.e. every
-// real browser session — could never reach it; PTProfilePage.tsx's package
-// management UI was silently unreachable in the real running stack.
+// Cần đăng nhập: CRUD gói dịch vụ của chính PT (User Service). Phát hiện thiếu khi dựng bộ E2E cho PT Coaching Workspace:
+// pt_service_package.routes.ts (mount ở /me/service-packages trong user-service) không có mục nào ở gateway, nên app thật,
+// tức mọi phiên trình duyệt đi qua gateway, không bao giờ tới được nó; phần quản lý gói trong PTProfilePage.tsx bị cô lập
+// âm thầm trên stack đang chạy.
 router.use(
   "/me/service-packages",
   authMiddleware,
@@ -1494,7 +1464,7 @@ router.use(
   }),
 );
 
-// Protected — Availability (User Service)
+// Cần đăng nhập: Availability (User Service)
 router.use(
   "/availability",
   authMiddleware,
@@ -1505,7 +1475,7 @@ router.use(
   }),
 );
 
-// Protected — Sessions (User Service)
+// Cần đăng nhập: Sessions (User Service)
 router.use(
   "/sessions",
   authMiddleware,
@@ -1516,7 +1486,7 @@ router.use(
   }),
 );
 
-// Admin — disputed sessions (User Service). user-service re-checks the ADMIN role itself.
+// Admin: các buổi bị tranh chấp (User Service). user-service tự kiểm tra lại role ADMIN.
 router.use(
   "/admin/sessions",
   authMiddleware,
@@ -1528,8 +1498,8 @@ router.use(
   }),
 );
 
-// Dispute Case (slice 1) — admin side: intake, evidence, assessment, finding, proposal, four-eyes approval (User Service).
-// user-service re-checks the ADMIN role itself and takes the acting admin from the verified token.
+// Hồ sơ tranh chấp (slice 1), phía admin: tiếp nhận, bằng chứng, đánh giá, kết luận, đề xuất, duyệt bốn mắt (User Service).
+// user-service tự kiểm tra lại role ADMIN và lấy admin thực hiện từ token đã xác thực.
 router.use(
   "/admin/dispute-cases",
   authMiddleware,
@@ -1541,9 +1511,9 @@ router.use(
   }),
 );
 
-// Late-open (D77 OPEN) reconciliation — admin side, four-eyes (User Service). The gateway only gates by role and forwards; user-service re-checks ADMIN,
-// takes the acting admin from the verified token and refuses every mutating route (409 LATE_OPEN_RECONCILIATION_DISABLED) while its fail-closed flag is off,
-// which is the case in every environment except the isolated test one. Proxying the route does not turn anything on.
+// Đối chiếu mở muộn (D77 OPEN), phía admin, bốn mắt (User Service). Gateway chỉ chặn theo role và chuyển tiếp; user-service
+// kiểm tra lại ADMIN, lấy admin thực hiện từ token đã xác thực và từ chối mọi route ghi (409 LATE_OPEN_RECONCILIATION_DISABLED)
+// khi cờ fail-closed của nó đang tắt, tức mọi môi trường trừ môi trường test cô lập. Proxy route này không bật thêm gì.
 router.use(
   "/admin/late-open-reconciliations",
   authMiddleware,
@@ -1555,8 +1525,8 @@ router.use(
   }),
 );
 
-// D65-B — admin resolution of the money held for a NO_SHOW session (User Service): propose / approve / list / detail. ADMIN only at the gateway;
-// user-service re-checks ADMIN, the conflict of interest and four-eyes, and takes the acting admin from the verified token.
+// D65-B: admin xử lý khoản tiền đang giữ của buổi NO_SHOW (User Service): đề xuất / duyệt / danh sách / chi tiết. Gateway chỉ cho ADMIN;
+// user-service kiểm tra lại ADMIN, xung đột lợi ích và bốn mắt, và lấy admin thực hiện từ token đã xác thực.
 router.use(
   "/admin/unconfirmed-session-resolutions",
   authMiddleware,
@@ -1568,8 +1538,8 @@ router.use(
   }),
 );
 
-// Dispute Case (slice 1) — party side: the client / PT of a case reads their own redacted view and submits statements and
-// evidence metadata. Any authenticated user may reach it; user-service answers only for a party of the case.
+// Hồ sơ tranh chấp (slice 1), phía các bên: client / PT của một hồ sơ đọc bản đã che của chính mình và nộp lời khai cùng
+// metadata bằng chứng. Bất kỳ user đã đăng nhập nào cũng tới được route; user-service chỉ trả lời cho bên thuộc hồ sơ.
 router.use(
   "/dispute-cases",
   authMiddleware,
@@ -1580,8 +1550,8 @@ router.use(
   }),
 );
 
-// Admin — temporary PT suspension: suspend / lift / history / list / justify (User Service). The
-// gateway gates by role; user-service re-checks ADMIN and takes the acting admin from the verified token.
+// Admin: tạm đình chỉ PT: đình chỉ / gỡ / lịch sử / danh sách / giải trình (User Service). Gateway chặn theo role;
+// user-service kiểm tra lại ADMIN và lấy admin thực hiện từ token đã xác thực.
 router.use(
   "/admin/pts",
   authMiddleware,
@@ -1593,9 +1563,9 @@ router.use(
   }),
 );
 
-// Admin — PT listing management (User Service): review queue, approve / reject / request-changes, direct edit,
-// physique-photo retire, history. The gateway gates by role; user-service re-checks ADMIN and takes the acting admin
-// from the verified token. Only the /pts sub-prefix is declared here: /admin/listings/gyms belongs to gym-service.
+// Admin: quản lý tin đăng PT (User Service): hàng chờ duyệt, duyệt / từ chối / yêu cầu sửa, sửa trực tiếp, gỡ ảnh thể hình,
+// lịch sử. Gateway chặn theo role; user-service kiểm tra lại ADMIN và lấy admin thực hiện từ token đã xác thực.
+// Ở đây chỉ khai báo prefix con /pts: /admin/listings/gyms thuộc gym-service.
 router.use(
   "/admin/listings/pts",
   authMiddleware,
@@ -1607,9 +1577,9 @@ router.use(
   }),
 );
 
-// Public — PT physique photos (User Service). No auth, GET/HEAD only: the service answers 404 unless the photo is
-// PUBLISHED and its trainer is publicly visible, otherwise a 302 to a short presigned URL. Anything but a read
-// never reaches the service.
+// Công khai: ảnh thể hình của PT (User Service). Không cần đăng nhập, chỉ GET/HEAD: service trả 404 trừ khi ảnh đã
+// PUBLISHED và trainer đang hiển thị công khai, còn lại trả 302 tới một presigned URL ngắn hạn. Mọi phương thức khác
+// ngoài đọc không bao giờ tới service.
 router.use(
   "/media/pt-physique",
   (req, res, next) => {
@@ -1626,9 +1596,9 @@ router.use(
   }),
 );
 
-// Public — gym branch photos (Gym Service). No auth, GET/HEAD only: the service answers 404 unless the photo is
-// PUBLISHED and its branch is publicly visible, otherwise a 302 to a short presigned URL (or streams a disk photo).
-// Anything but a read never reaches the service.
+// Công khai: ảnh chi nhánh gym (Gym Service). Không cần đăng nhập, chỉ GET/HEAD: service trả 404 trừ khi ảnh đã
+// PUBLISHED và chi nhánh đang hiển thị công khai, còn lại trả 302 tới một presigned URL ngắn hạn (hoặc stream ảnh trên đĩa).
+// Mọi phương thức khác ngoài đọc không bao giờ tới service.
 router.use(
   "/media/gym-photos",
   (req, res, next) => {
@@ -1645,7 +1615,7 @@ router.use(
   }),
 );
 
-// Protected — Notifications (User Service)
+// Cần đăng nhập: Notifications (User Service)
 router.use(
   "/notifications",
   authMiddleware,
@@ -1656,7 +1626,7 @@ router.use(
   }),
 );
 
-// Protected — InBody (User Service)
+// Cần đăng nhập: InBody (User Service)
 router.use(
   "/inbody",
   authMiddleware,
@@ -1664,22 +1634,18 @@ router.use(
     target: USER_SERVICE_URL,
     changeOrigin: true,
     pathRewrite: { "^/inbody": "/inbody" },
-    // OCR image extraction can run for tens of seconds.
+    // Trích xuất ảnh bằng OCR có thể chạy hàng chục giây.
     timeout: 180000,
     proxyTimeout: 180000,
     onError: serviceUnavailable("User service"),
   }),
 );
 
-// Public (signature-gated, not session-gated) — PT application document
-// downloads. Loaded via plain <img src=...>, which cannot attach an
-// Authorization header, so this must NOT sit behind authMiddleware — it is
-// registered before the general /pt-applications mount below so Express
-// matches this more specific path first. Authorization is enforced by
-// user-service itself via a short-lived HMAC signature in the URL's
-// exp/sig query params (see ptDocumentUrl.util.ts) — those are only ever
-// handed out by the already auth-gated getMe/getById/listApplications
-// responses, never guessable/forgeable without the server-side secret.
+// Công khai (chặn bằng chữ ký, không phải phiên đăng nhập): tải tài liệu đơn đăng ký PT. Được nạp bằng thẻ <img src=...>
+// thường, không gắn được header Authorization, nên route này KHÔNG được đặt sau authMiddleware. Đăng ký trước mount
+// /pt-applications chung bên dưới để Express khớp đường dẫn cụ thể hơn này trước. Quyền được user-service tự kiểm bằng
+// chữ ký HMAC ngắn hạn trong query exp/sig của URL (xem ptDocumentUrl.util.ts); URL đó chỉ được phát ra trong các response
+// getMe/getById/listApplications đã qua kiểm tra đăng nhập, và không đoán/giả được nếu không có secret phía server.
 router.use(
   "/pt-applications/documents",
   createProxyMiddleware({
@@ -1690,7 +1656,7 @@ router.use(
   }),
 );
 
-// Protected — PT Applications (User Service)
+// Cần đăng nhập: PT Applications (User Service)
 router.use(
   "/pt-applications",
   authMiddleware,
@@ -1702,12 +1668,10 @@ router.use(
   }),
 );
 
-// Public — gym branch photo gallery (Gym Service). Must be registered BEFORE the blanket
-// `/uploads` → USER_SERVICE_URL route below, since Express matches path prefixes in
-// registration order and this is a more specific sub-path of it.
-// GYM_BRANCH_FORM_SPEC.md, Phase 3 — Step 5 "Photos": these are genuinely public (marketing
-// gallery), same exposure level as a profile photo — unlike complaint-photos/verification
-// documents, which stay behind an authenticated serve route with no static mount at all.
+// Công khai: bộ ảnh chi nhánh gym (Gym Service). Phải đăng ký TRƯỚC route `/uploads` -> USER_SERVICE_URL bao trùm bên dưới,
+// vì Express khớp prefix theo thứ tự đăng ký và đây là đường con cụ thể hơn của nó.
+// Bước 5 "Photos" của form chi nhánh: các ảnh này thực sự công khai (thư viện marketing), cùng mức lộ ra như ảnh hồ sơ;
+// khác với complaint-photos / tài liệu xác minh vốn chỉ phục vụ qua route có xác thực và không có mount tĩnh nào.
 router.use(
   "/uploads/gym-photos",
   createProxyMiddleware({
@@ -1717,7 +1681,7 @@ router.use(
   }),
 );
 
-// Public — Uploads (User Service)
+// Công khai: Uploads (User Service)
 router.use(
   "/uploads",
   createProxyMiddleware({
@@ -1727,7 +1691,7 @@ router.use(
   }),
 );
 
-// Public — Locations (User Service)
+// Công khai: Locations (User Service)
 router.use(
   "/locations",
   createProxyMiddleware({
@@ -1738,10 +1702,9 @@ router.use(
   }),
 );
 
-// Protected — PT's own training-location CRUD (Phase 2 discovery/scheduling).
-// Same gap as above: user-service mounts this at the top level
-// (app.use("/pt/training-locations", ...)), so it needs its own explicit proxy
-// route. PTProfilePage.tsx already calls it — it was 404ing in the running app.
+// Cần đăng nhập: CRUD địa điểm tập của chính PT (khám phá/lên lịch giai đoạn 2). Cùng lỗ hổng như trên: user-service mount
+// ở cấp cao nhất (app.use("/pt/training-locations", ...)) nên cần một route proxy tường minh. PTProfilePage.tsx đã gọi
+// route này và bị 404 trên app đang chạy.
 router.use(
   "/pt/training-locations",
   authMiddleware,
@@ -1753,9 +1716,9 @@ router.use(
   }),
 );
 
-// ── Payment Service proxy routes ─────────────────────────────────────────────
+// Các route proxy của Payment Service
 
-// Payment: client history (auth required)
+// Payment: lịch sử của client (cần đăng nhập)
 router.use(
   '/me/payments',
   authMiddleware,
@@ -1766,8 +1729,8 @@ router.use(
   }),
 );
 
-// Wallet: client wallet + top-up (auth required). payment-service serves these under /me
-// and enforces its own auth via the gateway-injected x-user-* headers.
+// Ví: ví client + nạp tiền (cần đăng nhập). payment-service phục vụ các route này dưới /me và tự kiểm tra
+// đăng nhập bằng header x-user-* mà gateway đã gắn.
 router.use(
   '/me/wallet',
   authMiddleware,
@@ -1778,8 +1741,8 @@ router.use(
   }),
 );
 
-// PT earnings wallet (auth required). PT-role enforcement lives in payment-service
-// (returns 403 for non-PT), so no requireRoles here — match the existing route policy.
+// Ví thu nhập của PT (cần đăng nhập). Việc kiểm tra role PT nằm ở payment-service (trả 403 cho người không phải PT),
+// nên không có requireRoles ở đây, khớp với chính sách route hiện có.
 router.use(
   '/me/pt-wallet',
   authMiddleware,
@@ -1790,7 +1753,7 @@ router.use(
   }),
 );
 
-// Payment: provider webhook (no auth — signature verified in payment-service)
+// Payment: webhook từ nhà cung cấp (không cần đăng nhập, chữ ký được payment-service xác minh)
 router.post(
   '/payments/webhook/:provider',
   createProxyMiddleware({
@@ -1799,7 +1762,7 @@ router.post(
     onError: serviceUnavailable('Payment service (webhook)'),
   }),
 );
-// FH E2E: VNPay IPN is GET
+// VNPay IPN là GET
 router.get(
   '/payments/webhook/:provider',
   createProxyMiddleware({
@@ -1809,24 +1772,22 @@ router.get(
   }),
 );
 
-// VNPay's own return-URL handler (no auth — this is VNPay redirecting the payer's browser
-// back, not an authenticated app call; the query string is itself signature-verified inside
-// payment-service). Previously reachable only by hitting payment-service's port 3007
-// directly — fine on the same LAN, unreachable through the tunnel, which only forwards port
-// 3000. Proxying it here means the SAME tunneled gateway URL now doubles as the return
-// address (see app.ts's x-public-base-url, threaded into VNPAY_RETURN_URL at checkout time).
+// Route nhận return-URL của VNPay (không đăng nhập: đây là VNPay chuyển trình duyệt người trả tiền quay về, không phải
+// lời gọi có xác thực của app; chính query string được xác minh chữ ký trong payment-service). Trước đây chỉ tới được
+// bằng cách gọi thẳng cổng 3007 của payment-service: ổn trong cùng mạng LAN nhưng không tới được qua tunnel vốn chỉ
+// chuyển cổng 3000. Proxy ở đây giúp CÙNG một URL gateway qua tunnel làm luôn địa chỉ quay về
+// (xem x-public-base-url ở app.ts, được đưa vào VNPAY_RETURN_URL lúc checkout).
 router.get(
   '/payments/vnpay/return',
   createProxyMiddleware({ target: PAYMENT_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Payment service') }),
 );
-// Same reachability reasoning, for VNPAY_SIMULATE=true's local stand-in checkout page.
+// Cùng lý do về khả năng tới được, cho trang checkout giả lập cục bộ khi VNPAY_SIMULATE=true.
 router.get(
   '/payments/vnpay/sim',
   createProxyMiddleware({ target: PAYMENT_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Payment service') }),
 );
 
-// Withdrawal self-service (money-flow plan 5.3) — PT or CLIENT, payment-service infers which
-// wallet from the caller's role via the gateway-injected x-user-role header.
+// Tự rút tiền (PT hoặc CLIENT): payment-service suy ra ví nào từ role của người gọi qua header x-user-role mà gateway gắn.
 router.use(
   '/me/withdrawals',
   authMiddleware,
@@ -1837,7 +1798,7 @@ router.use(
   }),
 );
 
-// Payment: admin endpoints
+// Payment: các endpoint admin
 router.use(
   '/admin/payments',
   authMiddleware,
@@ -1849,14 +1810,14 @@ router.use(
   }),
 );
 
-// ── Gym Service proxy routes ──────────────────────────────────────────────────
-// Method-split: public GET routes have no auth; writes are gated by role.
-// /internal/* is never proxied here — service-secret-only, reachable on the Docker
-// network only (see payment-service's equivalent boundary).
+// Các route proxy của Gym Service
+// Tách theo phương thức: GET công khai không cần đăng nhập; các thao tác ghi chặn theo role.
+// /internal/* không bao giờ được proxy ở đây: chỉ dùng service-secret, chỉ tới được trong mạng Docker
+// (giống ranh giới tương ứng của payment-service).
 
-// Public — browse gyms/plans/trainers (gym-service itself filters to APPROVED/ACTIVE/PUBLIC)
+// Công khai: duyệt gym/gói/trainer (chính gym-service lọc về APPROVED/ACTIVE/PUBLIC)
 router.get('/gyms', createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service') }));
-// [seed-discovery] Route cụ thể đặt TRƯỚC /gyms/:id để params matcher không nuốt /gyms/search và /gyms/brand-options.
+// Route cụ thể đặt TRƯỚC /gyms/:id để bộ khớp tham số không nuốt /gyms/search và /gyms/brand-options.
 router.post('/gyms/search', createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service') }));
 router.get('/gyms/brand-options', createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service') }));
 // [/seed-discovery]
@@ -1865,21 +1826,21 @@ router.get('/gyms/:gymId/plans', createProxyMiddleware({ target: GYM_SERVICE_URL
 router.get('/gyms/:gymId/trainers', createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service') }));
 router.get('/gyms/:gymId/reviews', createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service') }));
 
-// Client — first purchase + retry/cancel/list (CUSTOMER or PT acting as buyer)
+// Client: mua lần đầu + thử lại/huỷ/danh sách (CUSTOMER hoặc PT đóng vai người mua)
 router.post(
   '/gyms/:gymId/memberships',
   authMiddleware,
   requireRoles('CUSTOMER', 'PT'),
   createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service') }),
 );
-// A4: checked before the purchase-confirmation dialog (money-flow plan §2.6).
+// Được kiểm tra trước hộp thoại xác nhận mua.
 router.get(
   '/gyms/:gymId/membership-warnings',
   authMiddleware,
   requireRoles('CUSTOMER', 'PT'),
   createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service') }),
 );
-// Gym review write/delete — only a logged-in buyer (gym-service verifies they actually purchased).
+// Viết/xoá đánh giá gym: chỉ người mua đã đăng nhập (gym-service xác minh họ thực sự đã mua).
 router.post(
   '/gyms/:gymId/reviews',
   authMiddleware,
@@ -1898,15 +1859,15 @@ router.use(
   requireRoles('CUSTOMER', 'PT'),
   createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service') }),
 );
-// Member scans the gym's front-desk QR to record their own visit.
+// Hội viên quét QR ở quầy lễ tân của gym để ghi lượt tập của chính mình.
 router.use(
   '/me/gym-checkins',
   authMiddleware,
   requireRoles('CUSTOMER', 'PT'),
   createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service') }),
 );
-// Phase 2 (D16/D17/D70): a PT scans the branch QR to record their own on-site presence. Distinct
-// path from /me/gym-checkins (Q-C) and PT-only here; gym-service re-checks the PT role itself.
+// PT quét QR chi nhánh để ghi sự có mặt của chính mình tại chỗ. Đường dẫn khác /me/gym-checkins và chỉ dành cho PT ở đây;
+// gym-service tự kiểm tra lại role PT.
 router.use(
   '/me/pt-gym-checkins',
   authMiddleware,
@@ -1914,9 +1875,8 @@ router.use(
   createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service') }),
 );
 
-// GYM_MANAGEMENT master spec, Phase 5 — "Báo cáo vấn đề" (private, never public — distinct
-// from the review route above). Multipart upload proxies through unmodified — gym-service's
-// own multer parses it, the gateway has no reason to touch the body.
+// Báo cáo vấn đề (riêng tư, không bao giờ công khai, khác với route đánh giá ở trên). Upload multipart được proxy
+// nguyên vẹn: multer của gym-service tự parse, gateway không có lý do đụng vào body.
 router.post(
   '/gyms/:gymId/complaints',
   authMiddleware,
@@ -1935,7 +1895,7 @@ router.use(
   requireRoles('CUSTOMER', 'PT'),
   createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service') }),
 );
-// Dispute V2.1 Slice 3 - the reporter's own complaint case (gym-service answers 404 for a case the caller did not file).
+// Hồ sơ khiếu nại của chính người báo cáo (gym-service trả 404 với hồ sơ mà người gọi không nộp).
 router.use(
   '/me/complaint-cases',
   authMiddleware,
@@ -1943,7 +1903,7 @@ router.use(
   createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service') }),
 );
 
-// PT — gym affiliation invitations
+// PT: lời mời liên kết với gym
 router.use(
   '/pt/gym-invitations',
   authMiddleware,
@@ -1957,7 +1917,7 @@ router.use(
   createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service') }),
 );
 
-// PT ↔ gym revenue-share negotiation (money-flow plan §1.3/F3). PT-initiated side.
+// PT <-> gym: thương lượng chia doanh thu, phía PT khởi xướng.
 router.post(
   '/gyms/:gymId/collaborations',
   authMiddleware,
@@ -1976,23 +1936,23 @@ router.delete(
   requireRoles('PT'),
   createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service') }),
 );
-// Shared by PT and GYM_OWNER — gym-service dispatches on the caller's own role.
+// PT và GYM_OWNER dùng chung: gym-service phân nhánh theo role của chính người gọi.
 router.get(
   '/me/collaborations',
   authMiddleware,
   requireRoles('PT', 'GYM_OWNER'),
   createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service') }),
 );
-// Public — which gyms a trainer has an accepted partnership with.
+// Công khai: trainer có hợp tác đã được chấp nhận với những gym nào.
 router.get(
   '/pt/:ptUserId/gyms',
   createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service') }),
 );
 
-// Quản lý đối tác phòng tập (Phase 3) — người nhận thư mời chưa có tài khoản, nên không
-// thể gắn authMiddleware. Cùng shape với /gyms public phía trên.
-// logLevel 'silent': the proxy library's own error line prints the raw URL, which holds the
-// invitation token. serviceUnavailable still logs the failure, without the path.
+// Quản lý đối tác phòng tập: người nhận thư mời chưa có tài khoản nên không gắn authMiddleware được.
+// Cùng dạng với /gyms công khai ở trên.
+// logLevel 'silent': dòng lỗi của chính thư viện proxy in URL thô, trong đó có token lời mời.
+// serviceUnavailable vẫn ghi lỗi, nhưng không kèm đường dẫn.
 router.get(
   '/partner-invitations/:token',
   createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, logLevel: 'silent', onError: serviceUnavailable('Gym service') }),
@@ -2002,7 +1962,7 @@ router.post(
   createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, logLevel: 'silent', onError: serviceUnavailable('Gym service') }),
 );
 
-// C10 - the Gym's evidence / explanation surface of a gym complaint case (gym-service re-checks the branch scope; there is no deciding route behind it).
+// Phần bằng chứng / giải trình của Gym trong hồ sơ khiếu nại gym (gym-service kiểm tra lại phạm vi chi nhánh; không có route quyết định nào đằng sau).
 router.use(
   '/owner/complaint-cases',
   authMiddleware,
@@ -2010,34 +1970,31 @@ router.use(
   createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service') }),
 );
 
-// Owner — gym/plan/membership/wallet management (gym-service verifies per-row ownership)
+// Owner: quản lý gym/gói/hội viên/ví (gym-service xác minh quyền sở hữu từng dòng)
 router.use(
   '/owner/gyms',
   authMiddleware,
   requireRoles('GYM_OWNER'),
   createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service') }),
 );
-// Owner — brand (chain) CRUD. Sibling path outside the /owner/gyms prefix above, so — same
-// gotcha as /owner/collaborations below — it needs its own explicit declaration or it 404s
-// at the gateway despite working fine directly against gym-service.
+// Owner: CRUD brand (chuỗi). Đường dẫn anh em nằm ngoài prefix /owner/gyms ở trên, nên cũng như
+// /owner/collaborations bên dưới, cần khai báo tường minh riêng, nếu không sẽ 404 ở gateway dù gọi thẳng gym-service vẫn chạy.
 router.use(
   '/owner/brands',
   authMiddleware,
   requireRoles('GYM_OWNER'),
   createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service') }),
 );
-// GYM_BRANCH_FORM_SPEC.md, Phase 3 — Step 6 "Verification". `/owner/branch-documents/:token`
-// (private serve route) is a sibling path outside `/owner/gyms` — same gotcha as
-// `/owner/brands` above.
+// Bước 6 "Verification" của form chi nhánh. `/owner/branch-documents/:token` (route phục vụ riêng tư) là đường dẫn
+// anh em nằm ngoài `/owner/gyms`, cùng lưu ý như `/owner/brands` ở trên.
 router.use(
   '/owner/branch-documents',
   authMiddleware,
   requireRoles('GYM_OWNER'),
   createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service') }),
 );
-// `/owner/gyms/:gymId/collaborations` (invite a PT) is already covered by the blanket
-// `/owner/gyms` proxy above. `/owner/collaborations/:id` (respond/terminate) is a sibling
-// path outside that prefix and needs its own declaration (money-flow plan §1.3/F3).
+// `/owner/gyms/:gymId/collaborations` (mời PT) đã nằm trong proxy `/owner/gyms` bao trùm ở trên.
+// `/owner/collaborations/:id` (phản hồi/chấm dứt) là đường anh em nằm ngoài prefix đó và cần khai báo riêng.
 router.use(
   '/owner/collaborations',
   authMiddleware,
@@ -2074,7 +2031,7 @@ router.use(
   createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service') }),
 );
 
-// Admin — gym approval
+// Admin: duyệt gym
 router.use(
   '/admin/gyms',
   authMiddleware,
@@ -2082,8 +2039,8 @@ router.use(
   createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service (admin)') }),
 );
 
-// Admin — brand moderation (Vòng 4 / Phase C1). Sibling path outside /admin/gyms above, same
-// gotcha as /owner/brands: needs its own explicit declaration or it 404s at the gateway.
+// Admin: kiểm duyệt brand. Đường dẫn anh em nằm ngoài /admin/gyms ở trên, cùng lưu ý như /owner/brands:
+// cần khai báo tường minh riêng, nếu không sẽ 404 ở gateway.
 router.use(
   '/admin/brands',
   authMiddleware,
@@ -2091,8 +2048,7 @@ router.use(
   createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service (admin)') }),
 );
 
-// Admin — exceptional membership refund (money-flow plan §2.4). Separate prefix from
-// /admin/gyms above, needs its own declaration.
+// Admin: hoàn tiền ngoại lệ cho gói hội viên. Prefix riêng, tách khỏi /admin/gyms ở trên, cần khai báo riêng.
 router.use(
   '/admin/gym-memberships',
   authMiddleware,
@@ -2121,7 +2077,7 @@ router.use(
   createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service (admin)') }),
 );
 
-// GYM_MANAGEMENT master spec, Phase 5 — Khiếu nại/Vi phạm, admin side.
+// Khiếu nại/vi phạm, phía admin.
 router.use(
   '/admin/complaints',
   authMiddleware,
@@ -2134,7 +2090,7 @@ router.use(
   requireRoles('ADMIN'),
   createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service (admin)') }),
 );
-// Dispute V2.1 Slice 3 - gym complaint CASE layer (admin workspace). gym-service re-checks the role and refuses every write unless its own fail-closed flag is on.
+// Lớp HỒ SƠ khiếu nại gym (không gian làm việc của admin). gym-service kiểm tra lại role và từ chối mọi thao tác ghi trừ khi cờ fail-closed của chính nó đang bật.
 router.use(
   '/admin/complaint-cases',
   authMiddleware,
@@ -2142,7 +2098,7 @@ router.use(
   createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service (admin)') }),
 );
 
-// GYM_BRANCH_FORM_SPEC.md, Phase 3 — Step 6 "Verification", admin defense-in-depth serve.
+// Bước 6 "Verification", phục vụ tài liệu cho admin (phòng thủ nhiều lớp).
 router.use(
   '/admin/branch-documents',
   authMiddleware,
@@ -2150,10 +2106,10 @@ router.use(
   createProxyMiddleware({ target: GYM_SERVICE_URL, changeOrigin: true, onError: serviceUnavailable('Gym service (admin)') }),
 );
 
-// Listing Management B2 — branch listing moderation and the amenity catalogue (Gym Service). Sibling prefixes outside
-// /admin/gyms and /owner/gyms, so each needs its own explicit declaration or it 404s at the gateway. The gateway only
-// gates by role; gym-service re-checks ADMIN / GYM_OWNER and takes the actor from the verified token.
-// (/admin/listings/pts belongs to user-service and is declared above; /owner/gyms/:id/listing/* is covered by /owner/gyms.)
+// Quản lý tin đăng chi nhánh (B2): kiểm duyệt tin đăng của chi nhánh và danh mục tiện ích (Gym Service). Các prefix anh em nằm ngoài
+// /admin/gyms và /owner/gyms, nên mỗi cái cần khai báo tường minh riêng, nếu không sẽ 404 ở gateway. Gateway chỉ
+// chặn theo role; gym-service kiểm tra lại ADMIN / GYM_OWNER và lấy người thực hiện từ token đã xác thực.
+// (/admin/listings/pts thuộc user-service và được khai báo ở trên; /owner/gyms/:id/listing/* đã nằm trong /owner/gyms.)
 router.use(
   '/admin/listings/gyms',
   authMiddleware,

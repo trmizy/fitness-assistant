@@ -11,30 +11,28 @@ import { callRepository } from "../repositories/call.repository";
 import { callErrorText, VALID_CALL_TYPES } from "../utils/callErrors";
 import { CALL_RING_SECONDS, displayName, pushIncomingCall, pushMissedCall } from "../services/push-relay";
 
-// Track ring timeouts: callSessionId → timeout handle
+// Báo hiệu cuộc gọi (WebRTC) qua Socket.IO: khởi tạo, nhận, từ chối, trao đổi offer/answer/ICE, kết thúc, vào/ra phòng buổi tập.
+// Theo dõi timer đổ chuông: callSessionId -> timer
 const ringTimeouts = new Map<string, NodeJS.Timeout>();
 
-// Track reconnect grace timers: userId → { callSessionId, timeout }
+// Theo dõi timer chờ nối lại: userId -> { callSessionId, timeout }
 export const graceTimers = new Map<
   string,
   { callSessionId: string; timeout: NodeJS.Timeout; otherUserId?: string }
 >();
 
-// STUN alone only helps two peers on simple/compatible NATs find each other directly — it
-// does nothing when either side is behind symmetric NAT (the default on most mobile carrier
-// networks) or a restrictive firewall. Confirmed reproducing exactly that: a real phone
-// (mobile data) calling a real laptop (a different home network) failed with "ice_failed"
-// every time with STUN-only servers, even though signaling (initiate/accept) worked fine —
-// TURN (a relay both sides CAN reach) is what's missing, not a signaling bug.
+// Chỉ có STUN thì hai peer chỉ tìm thấy nhau khi NAT đơn giản/tương thích; không giúp được khi một bên sau
+// NAT đối xứng (mặc định ở đa số mạng di động) hoặc tường lửa chặt. Đã gặp đúng trường hợp này: điện thoại
+// thật (dữ liệu di động) gọi laptop thật (mạng nhà khác) luôn lỗi "ice_failed" khi chỉ có STUN dù báo hiệu
+// (initiate/accept) chạy tốt; thứ thiếu là TURN (relay cả hai đều tới được), không phải lỗi báo hiệu.
 function staticIceServers(): any[] {
   const servers: any[] = [
     { urls: "stun:stun.l.google.com:19302" },
     { urls: "stun:stun1.l.google.com:19302" },
   ];
-  // TURN_URL takes a comma-separated list (same convention as CORS_ORIGIN elsewhere) since a
-  // real TURN deployment publishes several transports (UDP/TCP/TLS on different ports) for
-  // reliability across different network restrictions — one URL is rarely enough in practice.
-  // This is the fallback path — see getIceServers() below for the primary one.
+  // TURN_URL nhận danh sách phân cách bằng dấu phẩy (như CORS_ORIGIN ở nơi khác) vì một TURN thật công bố nhiều
+  // kiểu truyền (UDP/TCP/TLS, nhiều cổng) để chịu được các giới hạn mạng khác nhau; một URL hiếm khi đủ.
+  // Đây là đường dự phòng, đường chính là getIceServers() bên dưới.
   if (process.env.TURN_URL) {
     const urls = process.env.TURN_URL.split(",").map((u) => u.trim()).filter(Boolean);
     if (urls.length > 0) {
@@ -50,20 +48,18 @@ function staticIceServers(): any[] {
 
 const METERED_DOMAIN = process.env.METERED_DOMAIN;
 const METERED_API_KEY = process.env.METERED_API_KEY;
-// Metered issues time-limited TURN credentials (not a fixed username/password) valid for
-// roughly 24h — refetching well before that (6h) means a credential handed to a client is
-// never close to its own expiry mid-call, at the cost of one cheap HTTP call per 6h, not
-// per call.
+// Metered cấp credential TURN có thời hạn (không phải username/password cố định), sống khoảng 24 giờ; lấy lại
+// sớm hơn nhiều (mỗi 6 giờ) để credential giao cho client không gần hết hạn giữa cuộc gọi, với giá là một
+// lời gọi HTTP nhẹ mỗi 6 giờ chứ không phải mỗi cuộc gọi.
 const METERED_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 let meteredCache: { servers: any[]; fetchedAt: number } | null = null;
 
 /**
- * Own (non-shared) TURN credentials from metered.ca, fetched fresh and cached — replaces the
- * Open Relay Project's free shared credentials, which are public/well-known and can be rate-
- * limited or exhausted by unrelated traffic with no way to tell from this side. Falls back to
- * the static TURN_URL/STUN-only servers (staticIceServers) if Metered isn't configured, the
- * fetch fails, or the response isn't the array of ICE servers it's documented to return — a
- * broken TURN fetch must never be the reason a call can't even try to connect.
+ * Credential TURN riêng (không dùng chung) từ metered.ca, lấy mới và cache; thay cho credential miễn phí dùng
+ * chung của Open Relay Project vốn công khai, có thể bị giới hạn hoặc cạn bởi lưu lượng không liên quan mà phía
+ * này không biết. Rơi về TURN_URL/chỉ-STUN (staticIceServers) nếu chưa cấu hình Metered, lời gọi lỗi, hoặc
+ * response không phải mảng ICE server như tài liệu mô tả: lỗi lấy TURN không bao giờ được là lý do cuộc gọi
+ * không thể thử kết nối.
  */
 async function getIceServers(): Promise<any[]> {
   if (!METERED_DOMAIN || !METERED_API_KEY) return staticIceServers();
@@ -86,12 +82,12 @@ async function getIceServers(): Promise<any[]> {
     logger.error(error, "Failed to fetch Metered TURN credentials");
   }
 
-  // A stale-but-still-plausible cached credential beats none at all if this fetch failed but
-  // an earlier one (within the process's lifetime) succeeded.
+  // Credential cache cũ nhưng còn hợp lý vẫn hơn không có gì nếu lần lấy này lỗi mà một lần trước đó
+  // (trong đời tiến trình) đã thành công.
   return meteredCache?.servers ?? staticIceServers();
 }
 
-/** Call states in which a dropped participant may come back into the same call. */
+/** Các trạng thái cuộc gọi mà người vừa rớt kết nối được phép quay lại cùng cuộc gọi. */
 const REJOINABLE_STATUSES: string[] = ["ACCEPTED", "CONNECTING", "ACTIVE"];
 
 function clearRingTimeout(callSessionId: string) {
@@ -102,12 +98,12 @@ function clearRingTimeout(callSessionId: string) {
   }
 }
 
-// "callSessionId:socketId" of every call:accept a socket has already sent. Only the few seconds in which a duplicate can
-// still arrive matter, so entries expire instead of being tracked for the call's whole life.
+// "callSessionId:socketId" của mọi call:accept mà một socket đã gửi, để bỏ qua bản gửi trùng. Chỉ vài giây mà bản trùng
+// còn có thể tới là quan trọng, nên mục hết hạn sau 2 phút thay vì theo dõi suốt đời cuộc gọi.
 const ACCEPT_SEEN_TTL_MS = 2 * 60 * 1000;
 const acceptsSeen = new Map<string, number>();
 
-/** Sync (no await before it): marks this socket's accept of the call as seen; false when it had already been seen. */
+/** Đồng bộ (không await trước nó): đánh dấu lần accept của socket này cho cuộc gọi là đã thấy; trả false nếu đã thấy rồi. */
 function markAcceptSeen(callSessionId: string, socketId: string): boolean {
   const now = Date.now();
   for (const [k, at] of acceptsSeen) if (now - at > ACCEPT_SEEN_TTL_MS) acceptsSeen.delete(k);
@@ -121,21 +117,17 @@ function forgetAcceptSeen(callSessionId: string, socketId: string): void {
   acceptsSeen.delete(`${callSessionId}:${socketId}`);
 }
 
-/** Test hook. */
+/** Chỉ để test. */
 export function __resetAcceptsSeenForTests(): void {
   acceptsSeen.clear();
 }
 
 /**
- * True only for the two real participants of a call. Shared by every
- * signaling-relay event (ice_candidate, media_toggle, ...) so the check
- * lives in exactly one place — see the regression this fixed: computing
- * `targetId` via `user.id === call.callerId ? call.calleeId : call.callerId`
- * with no membership check first falsely resolves to `call.callerId` for
- * ANY third party too (since "not the caller" is also true for someone who
- * isn't the callee), letting an unrelated authenticated user inject fake
- * signaling into someone else's active call just by guessing/knowing its
- * callSessionId.
+ * True chỉ với hai người tham gia thật của cuộc gọi. Mọi sự kiện chuyển tiếp báo hiệu (ice_candidate,
+ * media_toggle, ...) dùng chung hàm này để việc kiểm tra nằm đúng một chỗ. Lỗi đã sửa: tính `targetId` bằng
+ * `user.id === call.callerId ? call.calleeId : call.callerId` mà không kiểm tra thành viên trước thì bên thứ ba
+ * bất kỳ cũng bị coi là `call.callerId` (vì "không phải caller" cũng đúng với người không phải callee), khiến một
+ * user đã đăng nhập không liên quan chèn được báo hiệu giả vào cuộc gọi của người khác chỉ cần biết callSessionId.
  */
 export function isCallParticipant(
   userId: string,
@@ -145,9 +137,9 @@ export function isCallParticipant(
 }
 
 /**
- * The system line posted into the conversation when a CHAT call ends or is missed. Shown verbatim
- * by web and mobile (Vietnamese UI); the 📞 is web's only icon for these bubbles. Duration runs from
- * the first `call:connected` (startedAt) — a call that never connected reads 0:00.
+ * Dòng hệ thống đăng vào cuộc trò chuyện khi cuộc gọi CHAT kết thúc hoặc nhỡ. Web và mobile hiển thị nguyên
+ * văn (giao diện tiếng Việt); 📞 là icon duy nhất web dùng cho các bong bóng này. Thời lượng tính từ lần
+ * `call:connected` đầu tiên (startedAt); cuộc gọi chưa từng kết nối hiện 0:00.
  */
 export function callLogContent(
   call: { callType: string; startedAt?: Date | null; endedAt?: Date | null },
@@ -163,13 +155,14 @@ export function callLogContent(
   return `📞 Cuộc gọi ${kind} đã kết thúc (${durationMins}:${durationSecs.toString().padStart(2, "0")})`;
 }
 
+// Đăng dòng nhật ký cuộc gọi vào cuộc trò chuyện (chỉ cuộc gọi CHAT) rồi phát tới cả hai bên
 async function emitCallLogMessage(io: Server, call: any, isMissed: boolean = false, isRejected: boolean = false) {
   if (!call.conversationId || call.origin !== CallOrigin.CHAT) return;
   try {
     const content = callLogContent(call, isMissed, isRejected);
     const msg = await chatRepository.createMessage(call.conversationId, "system", content);
-    
-    // Map senderId → authorId for frontend
+
+    // Đổi senderId thành authorId cho frontend
     const payload = {
       id: msg.id,
       authorId: msg.senderId,
@@ -190,12 +183,12 @@ export function registerCallHandlers(
   user: { id: string; email: string },
   tokenSource?: { ensureFresh(): Promise<string | null> },
 ) {
-  // CALL-01: never the handshake token captured at connect time (it expires ~15 min later and user-service re-verifies it
-  // on every call). The live socket passes its SocketAuth, which keeps a refreshed, re-verified token.
+  // Không dùng token handshake chụp lúc kết nối (hết hạn sau ~15 phút mà user-service xác thực lại ở mỗi lần gọi).
+  // Socket thật truyền SocketAuth của nó, nơi giữ token đã làm mới và đã xác thực lại.
   const getAuthToken = async (): Promise<string | null> =>
     tokenSource ? tokenSource.ensureFresh() : ((socket.handshake.auth?.token as string | undefined) ?? null);
 
-  // ── Initiate a call ──────────────────────────────────────────
+  // Bắt đầu cuộc gọi: kiểm tra đầu vào, join token (cuộc gọi buổi tập) hoặc quyền gọi từ chat, rồi tạo và báo cho callee
   socket.on(
     "call:initiate",
     async (payload: {
@@ -229,13 +222,13 @@ export function registerCallHandlers(
           socket.emit("call:error", { message: callErrorText("Missing required fields") });
           return;
         }
-        // N13H-07: a call to yourself would ring your own tabs, block your real calls and log a "nhỡ" line.
+        // Gọi cho chính mình sẽ làm đổ chuông các tab của mình, chặn các cuộc gọi thật và để lại dòng "nhỡ".
         if (calleeId === user.id) {
           socket.emit("call:error", { message: callErrorText("You cannot call yourself") });
           return;
         }
 
-        // Verify join token for session calls
+        // Cuộc gọi buổi tập bắt buộc có join token hợp lệ
         if (isSessionCall) {
           if (!joinToken) {
             socket.emit("call:error", {
@@ -250,10 +243,8 @@ export function registerCallHandlers(
             calleeId,
           );
           if (!check.valid) {
-            // DIAGNOSTIC (2026-09-05): the client-facing message is intentionally generic,
-            // but that meant the ACTUAL reason (expired / user-mismatch / session-mismatch /
-            // bad signature — see joinToken.ts's `reason`) was never logged anywhere,
-            // making a real "can't join my own session" report unactionable from logs alone.
+            // Thông báo gửi client cố ý chung chung, nên lý do THẬT (hết hạn / sai user / sai buổi / sai chữ ký,
+            // xem `reason` ở joinToken.ts) được ghi vào log để điều tra khi có báo "không vào được buổi của mình".
             logger.warn(
               {
                 userId: user.id,
@@ -270,20 +261,15 @@ export function registerCallHandlers(
           }
         }
 
-        // Permission check. SESSION-linked calls already proved everything this would
-        // re-check (identity, session membership, and that the window was open a moment
-        // ago) via verifyJoinToken above — skipped here on purpose, not merely redundant
-        // with it: canInitiateCallFromSession forwards `authToken`, which is
-        // socket.handshake.auth.token captured ONCE at connect time and never refreshed
-        // for the socket's whole lifetime. An open room is deliberately long-lived (up to
-        // the room's own duration, "ra vào tự do" — leave and rejoin freely) — every rejoin
-        // after the user's ~15-minute access token has since expired would otherwise fail
-        // this check with a stale-token 401 ("Failed to verify session"), even though the
-        // join token used above was minted seconds earlier by the very same REST call that
-        // re-validates the room's window every time. The only case this stops catching is a
-        // room closing in the last few minutes of a joinToken's own 10-minute lifetime —
-        // narrower and far less harmful than legitimately joined users being locked out of
-        // their own already-open room.
+        // Kiểm tra quyền gọi. Cuộc gọi SESSION đã chứng minh mọi thứ mà bước này kiểm lại (danh tính, thuộc buổi
+        // tập, và khung giờ vừa mở) qua verifyJoinToken ở trên, nên cố ý bỏ qua ở đây, không chỉ vì thừa:
+        // canInitiateCallFromSession chuyển `authToken` là socket.handshake.auth.token chụp MỘT lần lúc kết nối và
+        // không bao giờ được làm mới trong đời socket. Phòng mở cố ý sống lâu (tới hết thời lượng phòng, ra vào
+        // tự do); mọi lần vào lại sau khi access token ~15 phút đã hết hạn sẽ lỗi kiểm tra này với 401 token cũ
+        // ("Failed to verify session"), dù join token ở trên vừa được cấp vài giây trước bởi chính lời gọi REST đã
+        // kiểm lại khung giờ của phòng mỗi lần. Trường hợp duy nhất không còn bị bắt là phòng đóng trong vài phút
+        // cuối của 10 phút sống của joinToken, hẹp và đỡ hại hơn nhiều so với việc người đã vào hợp lệ bị khoá khỏi
+        // phòng đang mở của chính mình.
         if (origin !== "SESSION") {
           const authToken = await getAuthToken();
           if (!authToken) {
@@ -302,15 +288,12 @@ export function registerCallHandlers(
           }
         }
 
-        // Open-room redesign: a SESSION call has no "ring" at all — either side may arrive
-        // first and simply waits in the room for the other, for as long as the room's own
-        // window (already enforced by joinSession/verifyJoinToken before this point) stays
-        // open. The offline-callee-is-a-missed-call and 30s-ring-timeout rules below exist
-        // ONLY to model a real phone-style ring, which a CHAT call still is.
-        // Mobile E2: an offline callee used to make this a MISSED call on the spot. It now rings
-        // like any other for CALL_RING_SECONDS while a phone push ("X đang gọi…") wakes the
-        // callee's phone; opening the app within the ring finds the call via call:sync below.
-        // If nobody answers, the ring timeout marks it missed exactly as for an online callee.
+        // Cuộc gọi SESSION hoàn toàn không "đổ chuông": bên nào đến trước thì chờ trong phòng, chừng nào khung giờ
+        // của phòng (đã kiểm ở joinSession/verifyJoinToken trước đây) còn mở. Các quy tắc "callee offline thì nhỡ"
+        // và hết chuông 30 giây ở dưới CHỈ để mô phỏng chuông kiểu điện thoại, thứ mà cuộc gọi CHAT vẫn là.
+        // Callee offline trước đây khiến cuộc gọi bị đánh dấu NHỠ ngay; nay vẫn đổ chuông như thường trong
+        // CALL_RING_SECONDS trong khi một push ("X đang gọi…") đánh thức điện thoại của callee; mở app trong
+        // lúc đó sẽ tìm thấy cuộc gọi qua call:sync bên dưới. Không ai nghe thì timer đổ chuông đánh dấu nhỡ như với callee online.
 
         const result = await callService.initiateCall({
           conversationId: conversationId || undefined,
@@ -326,12 +309,10 @@ export function registerCallHandlers(
           return;
         }
 
-        // Session-linked: a room for this coaching session already exists (either the other
-        // party is waiting inside it, or this is the SAME person rejoining after a earlier
-        // leave/disconnect — the row is never ended just because one side stepped out, see
-        // call:leave_room below). `isCaller` tells the client which role it plays on THIS
-        // row — fixed for the row's whole lifetime, since call:offer/call:answer are only
-        // ever relayed caller→callee / callee→caller, never the other way, even on a rejoin.
+        // Buổi tập: phòng của buổi này đã tồn tại (bên kia đang chờ trong đó, hoặc chính người này vào lại sau khi
+        // rời/rớt; dòng không bao giờ bị kết thúc chỉ vì một bên bước ra, xem call:leave_room bên dưới).
+        // `isCaller` cho client biết vai của nó trên dòng NÀY, cố định suốt đời dòng, vì call:offer/call:answer
+        // chỉ được chuyển caller->callee / callee->caller, không bao giờ ngược lại, kể cả khi vào lại.
         if ("existingCall" in result && result.existingCall) {
           const existing = result.existingCall;
           const isCaller = user.id === existing.callerId;
@@ -341,9 +322,8 @@ export function registerCallHandlers(
             iceServers: await getIceServers(),
             isCaller,
           });
-          // The rejoining/joining party is the CALLEE — only the CALLER may ever send an
-          // offer, so the still-present (or previously-present) caller needs an explicit
-          // nudge to (re)negotiate; they have no other way to learn this arrival happened.
+          // Bên vào là CALLEE; chỉ CALLER mới được gửi offer, nên caller (còn ở đó hoặc đã từng ở đó) cần được
+          // báo rõ để (đàm phán lại), vì họ không còn cách nào khác biết có người vừa đến.
           if (!isCaller) {
             io.to(`user:${existing.callerId}`).emit("call:peer_rejoined", {
               callSessionId: existing.id,
@@ -359,12 +339,11 @@ export function registerCallHandlers(
         const call = result.call!;
         const iceServers = await getIceServers();
 
-        // The caller's real name (it used to be their email) — shown on the ringing screen and
-        // as the push title.
+        // Tên thật của người gọi (trước đây là email), hiện ở màn hình đổ chuông và làm tiêu đề push.
         const callerName = (await displayName(user.id)) ?? user.email;
 
         if (!isSessionCall) {
-          // Notify callee (all tabs via user room) — a genuine ring, CHAT-origin only.
+          // Báo cho callee (mọi tab qua room của user): đổ chuông thật, chỉ với cuộc gọi CHAT.
           io.to(`user:${calleeId}`).emit("call:incoming", {
             callSessionId: call.id,
             callerId: user.id,
@@ -374,14 +353,13 @@ export function registerCallHandlers(
             conversationId: call.conversationId,
             iceServers,
           });
-          // …and to their phone, which may be asleep or have the app closed (E2).
+          // ...và tới điện thoại của họ, có thể đang ngủ hoặc đã đóng app.
           pushIncomingCall(call, callerName);
         }
 
-        // Confirm to caller. For a SESSION call this is the FIRST person in the room — they
-        // are always this row's caller (isCaller: true), and simply wait; nothing is sent to
-        // the other party at all (no ring — they'll see the room whenever they open it
-        // themselves, same as walking into an empty, already-open Meet/Teams meeting).
+        // Xác nhận với caller. Với cuộc gọi SESSION đây là người ĐẦU TIÊN trong phòng: luôn là caller của dòng
+        // này (isCaller: true) và chỉ chờ; không gửi gì cho bên kia (không đổ chuông, họ thấy phòng khi tự mở,
+        // giống bước vào một cuộc họp Meet/Teams trống đã mở sẵn).
         socket.emit("call:initiated", {
           callSessionId: call.id,
           iceServers,
@@ -389,8 +367,8 @@ export function registerCallHandlers(
         });
 
         if (!isSessionCall) {
-          // 30s ring timeout — CHAT-origin only; a SESSION room has no timeout of its own
-          // here, its ENTIRE lifetime is bounded by the room window enforced above instead.
+          // Hết chuông sau CALL_RING_SECONDS (30 giây), chỉ với cuộc gọi CHAT; phòng SESSION không có timer riêng ở
+          // đây, TOÀN BỘ vòng đời của nó bị chặn bởi khung giờ phòng đã kiểm ở trên.
           const timeout = setTimeout(async () => {
             ringTimeouts.delete(call.id);
             const missed = await callService.markMissed(call.id);
@@ -420,25 +398,25 @@ export function registerCallHandlers(
     },
   );
 
-  // ── Accept a call ────────────────────────────────────────────
+  // Nhận cuộc gọi (chỉ callee). Ai nhận trước thắng; các tab khác của callee được báo "đã nhận ở nơi khác".
   socket.on(
     "call:accept",
     async ({ callSessionId }: { callSessionId: string }) => {
       try {
-        // Idempotent accept: a second `call:accept` for the same call from the SAME socket (double tap on "Chấp nhận",
-        // a client retry) used to lose the first-accept-wins race AGAINST ITSELF and fall into the "accepted elsewhere"
-        // branch below, which told the very socket holding the live call that someone else took it -> the callee tore
-        // its call down while the caller had already been told "accepted" and was sending an offer. Decided
-        // synchronously, before any await, so two accepts that arrive back to back cannot both get past it.
+        // Nhận idempotent: `call:accept` lần hai cho cùng cuộc gọi từ CHÍNH socket đó (bấm đúp "Chấp nhận", client
+        // thử lại) trước đây thua cuộc đua ai-nhận-trước-thắng CHỐNG LẠI CHÍNH NÓ và rơi vào nhánh "đã nhận ở nơi
+        // khác" bên dưới, báo cho chính socket đang giữ cuộc gọi là người khác đã nhận -> callee tự huỷ cuộc gọi trong
+        // khi caller đã được báo "accepted" và đang gửi offer. Quyết định đồng bộ, trước mọi await, để hai accept liên
+        // tiếp không thể cùng lọt qua.
         if (!markAcceptSeen(callSessionId, socket.id)) {
           logger.info({ callSessionId, by: user.id }, "Duplicate call:accept from the same socket ignored");
           return;
         }
         const result = await callService.acceptCall(callSessionId, user.id);
         if ("error" in result) {
-          if (!result.alreadyHandled) forgetAcceptSeen(callSessionId, socket.id); // a real failure may be retried
+          if (!result.alreadyHandled) forgetAcceptSeen(callSessionId, socket.id); // lỗi thật thì cho phép thử lại
           if (result.alreadyHandled) {
-            // Multi-tab: this tab lost the race (first accept wins, see callRepository.claimRinging)
+            // Nhiều tab: tab này thua cuộc đua (ai nhận trước thắng, xem callRepository.claimRinging)
             const message = callErrorText("Call accepted on another device");
             socket.emit("call:accepted_elsewhere", { callSessionId, message });
             socket.emit("call:error", { message });
@@ -452,13 +430,13 @@ export function registerCallHandlers(
         const call = result.call!;
         const iceServers = await getIceServers();
 
-        // Notify caller
+        // Báo cho caller
         io.to(`user:${call.callerId}`).emit("call:accepted", {
           callSessionId,
           iceServers,
         });
 
-        // Notify other callee sockets (multi-tab: dismiss incoming modal)
+        // Báo các socket khác của callee (nhiều tab: tắt modal cuộc gọi đến)
         const calleeSockets = onlineUsers.get(user.id);
         if (calleeSockets) {
           for (const sid of calleeSockets) {
@@ -477,7 +455,7 @@ export function registerCallHandlers(
     },
   );
 
-  // ── Reject a call ────────────────────────────────────────────
+  // Từ chối cuộc gọi (chỉ callee): báo caller và ghi dòng "bị từ chối" vào chat
   socket.on(
     "call:reject",
     async ({ callSessionId }: { callSessionId: string }) => {
@@ -502,7 +480,7 @@ export function registerCallHandlers(
     },
   );
 
-  // ── Cancel a call (caller hangs up before answer) ────────────
+  // Huỷ cuộc gọi (caller dập máy trước khi có người nghe)
   socket.on(
     "call:cancel",
     async ({ callSessionId }: { callSessionId: string }) => {
@@ -519,11 +497,11 @@ export function registerCallHandlers(
         io.to(`user:${call.calleeId}`).emit("call:cancelled", {
           callSessionId,
         });
-        // The caller hung up before an answer — to the callee that is a missed call; this
-        // replaces the "đang gọi" push still sitting in their shade.
+        // Caller dập máy trước khi có người nghe: với callee đó là cuộc gọi nhỡ; push này thay thế push
+        // "đang gọi" còn nằm trên thanh thông báo của họ.
         pushMissedCall(call, (await displayName(user.id)) ?? user.email);
-        // C3-07: …and the conversation gets the same "nhỡ" system line a ring timeout writes (reject keeps its own
-        // "bị từ chối" wording). Voice/video wording comes from callLogContent; a non-CHAT call is skipped inside.
+        // ...và cuộc trò chuyện nhận cùng dòng hệ thống "nhỡ" như khi hết chuông (từ chối giữ cách viết "bị từ chối"
+        // riêng). Chữ thoại/video lấy từ callLogContent; cuộc gọi không phải CHAT bị bỏ qua bên trong.
         await emitCallLogMessage(io, call, true);
 
         logger.info({ callSessionId, cancelledBy: user.id }, "Call cancelled");
@@ -534,7 +512,7 @@ export function registerCallHandlers(
     },
   );
 
-  // ── SDP Offer (caller → callee) ─────────────────────────────
+  // SDP offer (caller -> callee): chỉ đúng caller của cuộc gọi mới gửi được, nếu không thì bị bỏ qua
   socket.on(
     "call:offer",
     async ({ callSessionId, sdp }: { callSessionId: string; sdp: any }) => {
@@ -553,7 +531,7 @@ export function registerCallHandlers(
     },
   );
 
-  // ── SDP Answer (callee → caller) ────────────────────────────
+  // SDP answer (callee -> caller): chỉ đúng callee của cuộc gọi mới gửi được
   socket.on(
     "call:answer",
     async ({ callSessionId, sdp }: { callSessionId: string; sdp: any }) => {
@@ -571,10 +549,10 @@ export function registerCallHandlers(
     },
   );
 
-  // ── A client (re)attached its call listeners — anything ringing for it? ──
-  // Mobile E2: the phone woken by the "đang gọi" push connects AFTER call:incoming went out to
-  // an empty room, so it asks. Pull, not push-on-connect: the server cannot know when the
-  // client's listeners are attached, and an event sent before that is simply lost.
+  // Client (gắn lại) listener cuộc gọi: có cuộc gọi nào đang đổ chuông cho nó không?
+  // Điện thoại được đánh thức bởi push "đang gọi" kết nối SAU khi call:incoming đã gửi vào room trống, nên nó hỏi.
+  // Kéo chứ không đẩy khi kết nối: server không biết lúc nào listener của client đã gắn xong, và sự kiện gửi
+  // trước đó sẽ mất.
   socket.on("call:sync", async () => {
     try {
       const since = new Date(Date.now() - CALL_RING_SECONDS * 1000);
@@ -594,10 +572,10 @@ export function registerCallHandlers(
     }
   });
 
-  // ── Peer connection established (either side) ───────────────
-  // Sent by a client when its RTCPeerConnection reaches "connected" — the moment media really
-  // flows, which is what the call-log duration should measure (not accept, not the SDP answer:
-  // a call whose ICE never connects must log 0:00). Nothing is relayed; it only records.
+  // Kết nối peer đã thiết lập (bên nào cũng gửi được).
+  // Client gửi khi RTCPeerConnection của nó đạt "connected", lúc media thực sự chạy, và đó là mốc thời lượng
+  // trong nhật ký cuộc gọi cần đo (không phải lúc nhận, không phải lúc có SDP answer: cuộc gọi mà ICE không bao
+  // giờ nối được phải ghi 0:00). Không chuyển tiếp gì, chỉ ghi nhận.
   socket.on(
     "call:connected",
     async ({ callSessionId }: { callSessionId: string }) => {
@@ -611,7 +589,7 @@ export function registerCallHandlers(
     },
   );
 
-  // ── ICE Candidate relay ──────────────────────────────────────
+  // Chuyển tiếp ICE candidate cho bên kia (chỉ hai người tham gia cuộc gọi mới gửi được)
   socket.on(
     "call:ice_candidate",
     async ({
@@ -637,7 +615,7 @@ export function registerCallHandlers(
     },
   );
 
-  // ── End call (hangup) ────────────────────────────────────────
+  // Kết thúc cuộc gọi (dập máy): báo bên kia và ghi dòng nhật ký cuộc gọi vào chat
   socket.on(
     "call:end",
     async ({
@@ -676,13 +654,11 @@ export function registerCallHandlers(
     },
   );
 
-  // ── Leave an open-room session (without ending it for the other party) ──
-  // The SESSION-call counterpart to call:end/call:cancel: unlike a CHAT call, one side
-  // stepping out of an open room must never end it for whoever's left — they may still be
-  // there, or may join later, right up until the room's own window closes (settled entirely
-  // by user-service's room-close-resolution sweep, not by anything here). No DB status
-  // change at all: the row stays exactly as it was, so a later rejoin finds the SAME
-  // "existingCall" and reconnects into it rather than starting a fresh one.
+  // Rời phòng buổi tập open-room (không kết thúc phòng với bên kia).
+  // Tương ứng của call:end/call:cancel cho cuộc gọi SESSION: khác cuộc gọi CHAT, một bên bước ra khỏi phòng mở
+  // không bao giờ được kết thúc phòng với người còn lại, họ có thể vẫn ở đó hoặc vào sau, cho tới khi khung giờ
+  // của phòng đóng (do sweep đóng phòng của user-service xử lý hoàn toàn, không phải ở đây). Không đổi trạng
+  // thái trong DB: dòng giữ nguyên, nên lần vào lại sau tìm thấy CÙNG "existingCall" và nối lại thay vì tạo mới.
   socket.on(
     "call:leave_room",
     async ({ callSessionId }: { callSessionId: string }) => {
@@ -705,7 +681,7 @@ export function registerCallHandlers(
     },
   );
 
-  // ── Media toggle (mute/camera) ───────────────────────────────
+  // Báo cho bên kia biết mic/camera được bật hay tắt
   socket.on(
     "call:media_toggle",
     async ({
@@ -735,10 +711,10 @@ export function registerCallHandlers(
     },
   );
 
-  // ── Rejoin after disconnect (grace period) ───────────────────
-  // The reconnect itself already cancelled the grace timer (socket/index.ts) and told the peer, so by the time a
-  // client sends this the timer is usually gone. A participant of a still-live call is therefore accepted too,
-  // and the peer is (re)told — a repeat is harmless, the clients just mark the peer present (N13H-08).
+  // Vào lại sau khi rớt kết nối (thời gian chờ nối lại).
+  // Chính lần kết nối lại đã huỷ timer chờ (socket/index.ts) và báo bên kia, nên lúc client gửi sự kiện này thì
+  // timer thường đã mất. Vì vậy người tham gia của một cuộc gọi còn sống cũng được chấp nhận, và bên kia được báo
+  // (lại); báo lặp không hại gì, client chỉ đánh dấu đối phương có mặt.
   socket.on(
     "call:rejoin",
     async ({ callSessionId }: { callSessionId: string }) => {

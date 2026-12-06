@@ -1,14 +1,13 @@
 /**
- * Date helpers ported VERBATIM from the web client so the two apps read the same wire values the
- * same way. These look trivial and are not: `WorkoutSchedule.date` and the InBody records carry a
- * Y-M-D *label*, not an instant, and reading them with a plain `new Date(...)` shifts the label by
- * a day for anyone east/west of UTC. Web learned that the hard way (see
- * `pages/client/schedule-lock.utils.ts`'s doc comment); this file exists so mobile never relearns
- * it screen by screen.
+ * Các hàm xử lý ngày port NGUYÊN VĂN từ web để hai app đọc cùng giá trị từ API theo cùng một cách. Trông đơn giản
+ * nhưng không phải vậy: `WorkoutSchedule.date` và các bản ghi InBody mang một *nhãn* Y-M-D chứ không phải một thời
+ * điểm, và đọc bằng `new Date(...)` thường sẽ lệch nhãn đi một ngày với người ở phía đông/tây UTC. Web đã gặp lỗi
+ * này (xem comment trong `pages/client/schedule-lock.utils.ts`); file này có để mobile không phải học lại
+ * ở từng màn.
  */
 
-/** `Date` → the `YYYY-MM-DD` string the API expects for date-only query params. Local fields on
- * purpose: the caller means "today where the user is", not "today in UTC". */
+/** `Date` -> chuỗi `YYYY-MM-DD` mà API mong đợi cho tham số query chỉ có ngày. Cố ý dùng các trường theo giờ
+ * máy: nơi gọi muốn nói "hôm nay ở chỗ người dùng", không phải "hôm nay theo UTC". */
 export function toDateInputValue(date: Date): string {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -16,9 +15,8 @@ export function toDateInputValue(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
-/** Re-materialize a date-only API value at LOCAL midnight, for calendar arithmetic and sorting.
- * Reads the Y-M-D digits straight out of the string rather than letting `new Date` apply a
- * timezone to what was never an instant. */
+/** Dựng lại giá trị chỉ-có-ngày của API thành 00:00 GIỜ MÁY, để tính toán lịch và sắp xếp. Đọc thẳng các chữ
+ * số Y-M-D từ chuỗi thay vì để `new Date` áp múi giờ lên thứ vốn không phải một thời điểm. */
 export function parseApiDateOnly(value: string | Date): Date {
   if (typeof value === "string") {
     const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
@@ -31,7 +29,7 @@ export function parseApiDateOnly(value: string | Date): Date {
   return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
 }
 
-/** "Th 4, 17/09" — the short schedule label used on the dashboard and the training screen. */
+/** "Th 4, 17/09": nhãn lịch ngắn dùng ở dashboard và màn tập luyện. */
 export function formatScheduleDate(value: string | Date): string {
   return parseApiDateOnly(value).toLocaleDateString("vi-VN", {
     weekday: "short",
@@ -41,10 +39,9 @@ export function formatScheduleDate(value: string | Date): string {
 }
 
 /**
- * Stable `YYYY-MM-DD` sort key for an InBody record. Priority: `dateOnly` → `date` → `createdAt`.
- * Manual entry and OCR both produce `DD/MM/YYYY` and `DD-MM-YYYY` in the wild, so both are
- * normalized here. A missing/unparseable date returns `9999-12-31` so it sorts to the END rather
- * than masquerading as the newest measurement.
+ * Khoá sắp xếp `YYYY-MM-DD` ổn định cho một bản ghi InBody. Thứ tự ưu tiên: `dateOnly` -> `date` -> `createdAt`.
+ * Nhập tay và OCR đều có thể ra `DD/MM/YYYY` lẫn `DD-MM-YYYY` ngoài thực tế nên cả hai được chuẩn hoá ở đây.
+ * Ngày thiếu/không đọc được trả `9999-12-31` để rơi xuống CUỐI thay vì giả làm lần đo mới nhất.
  */
 export function inBodyDateKey(record: any): string {
   const raw = record?.dateOnly ?? record?.date ?? record?.createdAt;
@@ -58,7 +55,7 @@ export function inBodyDateKey(record: any): string {
   return "9999-12-31";
 }
 
-/** Newest-first, matching the web dashboard: date key descending, `createdAt` breaking ties. */
+/** Mới nhất trước, khớp dashboard web: khoá ngày giảm dần, `createdAt` phân định khi bằng nhau. */
 export function sortInBodyNewestFirst<T>(records: T[]): T[] {
   return [...records].sort((a: any, b: any) => {
     const cmp = inBodyDateKey(b).localeCompare(inBodyDateKey(a));
@@ -67,10 +64,10 @@ export function sortInBodyNewestFirst<T>(records: T[]): T[] {
   });
 }
 
-/** Monday-based start of the week containing `date`, at local midnight. */
+/** Đầu tuần (thứ Hai) của tuần chứa `date`, lúc 00:00 giờ máy. */
 export function startOfWeek(date: Date): Date {
   const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  // getDay(): 0 = Sunday. Vietnamese weeks start Monday, so Sunday is day 7, not day 0.
+  // getDay(): 0 = Chủ nhật. Tuần của người Việt bắt đầu từ thứ Hai nên Chủ nhật là ngày 7, không phải ngày 0.
   const weekdayFromMonday = (d.getDay() + 6) % 7;
   d.setDate(d.getDate() - weekdayFromMonday);
   return d;
@@ -82,9 +79,9 @@ export function addDays(date: Date, days: number): Date {
   return d;
 }
 
-/** "Chào buổi sáng" / "Chào buổi chiều" / "Chào buổi tối" — the dashboard's greeting line. */
+/** "Chào buổi sáng" / "Chào buổi chiều" / "Chào buổi tối": dòng chào ở dashboard. */
 export function greetingForHour(hour: number): string {
-  // Caught on device at 00:42: past midnight is still "tối" to a person, not "sáng".
+  // Phát hiện trên máy thật lúc 00:42: qua nửa đêm người ta vẫn nói "tối" chứ không phải "sáng".
   if (hour < 4) return "Chào buổi tối,";
   if (hour < 11) return "Chào buổi sáng,";
   if (hour < 18) return "Chào buổi chiều,";

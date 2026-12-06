@@ -8,14 +8,14 @@ function err(message: string, status: number, code?: string) {
 }
 
 /**
- * THE ONLY WRITER of `gyms.facilities` (Listing Management B4). The column is a mirror, for apps installed before the
- * amenity catalogue: exactly the slugs of the branch's ACTIVE SYSTEM amenities in `gym_amenities` (a SYSTEM slug is a
- * `GymFacility` enum label; CUSTOM amenities have no enum value and appear only in `amenities[]`). Ordered by the
- * catalogue's sort_order.
+ * NƠI GHI DUY NHẤT của `gyms.facilities` (Listing Management B4). Cột này là bản phản chiếu cho app cài trước khi có
+ * danh mục tiện ích: đúng các slug của tiện ích SYSTEM đang ACTIVE của chi nhánh trong `gym_amenities` (slug SYSTEM là
+ * nhãn enum `GymFacility`; tiện ích CUSTOM không có giá trị enum và chỉ xuất hiện trong `amenities[]`). Sắp theo
+ * sort_order của danh mục.
  *
- * Allowed callers: the transaction that applies a listing revision, the admin direct edit, the admin enable/disable of a
- * catalogue amenity (re-syncs the branches using it), and - for a DRAFT branch only - the wizard facility write below.
- * Must run inside a transaction; it marks that transaction as an event-aware writer (it UPDATEs `gyms`).
+ * Caller được phép: transaction apply một revision tin đăng, admin sửa trực tiếp, admin bật/tắt một tiện ích danh mục
+ * (đồng bộ lại các chi nhánh dùng nó), và — chỉ với chi nhánh DRAFT — lần ghi tiện nghi của wizard bên dưới. Phải chạy
+ * trong một transaction; nó đánh dấu transaction đó là writer có ghi sự kiện (nó UPDATE `gyms`).
  */
 export async function syncFacilitiesMirrorTx(tx: Tx, gymId: string): Promise<void> {
   await withCompatWriter(tx);
@@ -32,10 +32,10 @@ export async function syncFacilitiesMirrorTx(tx: Tx, gymId: string): Promise<voi
 }
 
 /**
- * DRAFT-branch wizard write: the owner's facility selection (GymFacility labels = SYSTEM amenity slugs) becomes the
- * branch's SYSTEM rows in `gym_amenities`, then the mirror is re-synced. CUSTOM amenities already attached to the
- * branch are left alone. A slug whose catalogue row is DISABLED cannot be attached (422 AMENITY_DISABLED).
- * Duplicates in the input collapse. The caller has already established that the gym is a DRAFT owned by the caller.
+ * Lần ghi tiện nghi của wizard cho chi nhánh DRAFT: lựa chọn tiện nghi của chủ gym (nhãn GymFacility = slug tiện ích
+ * SYSTEM) thành các dòng SYSTEM của chi nhánh trong `gym_amenities`, rồi bản phản chiếu được đồng bộ lại. Tiện ích
+ * CUSTOM đã gắn vào chi nhánh được để nguyên. Slug có dòng danh mục DISABLED thì không gắn được (422 AMENITY_DISABLED).
+ * Trùng lặp trong đầu vào được gộp. Caller đã xác lập gym là bản DRAFT của chính họ.
  */
 export async function replaceDraftSystemAmenitiesTx(tx: Tx, gymId: string, slugs: readonly string[]): Promise<void> {
   const wanted = [...new Set(slugs)];

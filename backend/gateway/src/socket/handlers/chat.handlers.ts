@@ -9,6 +9,8 @@ import {
 import { chatRoom } from "../rooms";
 import { getSocketUser } from "../socketAuth";
 
+// Chat qua Socket.IO của gateway. Gateway không tự lưu tin: nó chuyển sang chat-service bằng chính token của người dùng
+// nên chat-service vẫn là nơi kiểm tra thành viên và lưu tin.
 const CHAT_SERVICE_URL =
   process.env.CHAT_SERVICE_URL || "http://localhost:3005";
 
@@ -32,8 +34,8 @@ function readConversationId(payload: ConversationPayload): string | null {
 }
 
 /**
- * `message` keeps the short code older clients match on ("Failed to send message" is what the mobile app maps
- * to its own Vietnamese toast); `detail` is the Vietnamese sentence meant for the person, when there is one.
+ * `message` giữ mã ngắn mà client cũ so khớp ("Failed to send message" là chuỗi app mobile ánh xạ sang toast
+ * tiếng Việt của nó); `detail` là câu tiếng Việt dành cho người dùng, nếu có.
  */
 function emitChatError(socket: Socket, message: string, detail?: string) {
   socket.emit(SERVER_EVENTS.chatError, detail ? { message, detail } : { message });
@@ -45,6 +47,7 @@ function ackOnce(ack: unknown, ok: boolean) {
   if (typeof ack === "function") (ack as NonNullable<Ack>)({ ok });
 }
 
+// Kiểm tra quyền vào cuộc trò chuyện bằng cách đọc thử 1 tin qua chat-service với token của user: 2xx nghĩa là được phép
 async function verifyConversationAccess(
   socket: Socket,
   conversationId: string,
@@ -64,12 +67,13 @@ async function verifyConversationAccess(
   return status >= 200 && status < 300;
 }
 
-/** The Vietnamese sentence chat-service attached to a refusal (locked account, too long, ...), if any. */
+/** Câu tiếng Việt mà chat-service gắn kèm khi từ chối (tài khoản bị khoá, quá dài, ...), nếu có. */
 function detailFrom(err: unknown): string | undefined {
   const detail = (err as { detail?: unknown })?.detail;
   return typeof detail === "string" && detail ? detail : undefined;
 }
 
+// Gửi tin sang chat-service (timeout 10 giây); chat-service từ chối thì ném lỗi kèm lý do trong `detail`
 async function forwardMessageToChatService(
   socket: Socket,
   conversationId: string,
@@ -106,9 +110,9 @@ async function forwardMessageToChatService(
 }
 
 /**
- * Everything a conversation room hears about a new message. Shared by the socket send path below
- * and the REST relay (chatRestRelay.ts), so a message sent over REST — the mobile app's fallback
- * while its socket is down — reaches the recipient live exactly like a socket-sent one.
+ * Mọi thứ một room cuộc trò chuyện nhận được khi có tin mới. Dùng chung cho đường gửi qua socket bên dưới
+ * và REST relay (chatRestRelay.ts), nên tin gửi qua REST (đường dự phòng của app mobile khi socket rớt) cũng
+ * tới người nhận ngay như tin gửi qua socket. Phát cả tên sự kiện mới và tên cũ để mọi bản client đều nhận được.
  */
 export function broadcastChatMessage(io: Server, message: ChatMessagePayload) {
   const room = chatRoom(message.conversationId);
@@ -147,8 +151,8 @@ export function registerChatHandlers(io: Server, socket: Socket) {
           ...Array.from(socket.data.activeChatRooms || []),
           conversationId,
         ]);
-        // The client waits for this after a reconnect before it re-reads the thread, so nothing
-        // sent between that read and the room join can be missed.
+        // Sau khi kết nối lại, client chờ ack này rồi mới đọc lại cuộc trò chuyện, để không sót tin nào gửi giữa
+        // lúc đọc và lúc vào room.
         ackOnce(ack, true);
       } catch (err) {
         logger.warn(
@@ -217,8 +221,8 @@ export function registerChatHandlers(io: Server, socket: Socket) {
   socket.on(CLIENT_EVENTS.chatTyping, (payload: TypingPayload) => {
     const conversationId = readConversationId(payload);
     if (!conversationId) return;
-    // Only a socket whose join was accepted (membership verified by chat-service) may relay typing;
-    // otherwise a refused outsider could still ping the real participants.
+    // Chỉ socket đã được chấp nhận vào room (chat-service đã xác minh là thành viên) mới được chuyển tín hiệu đang gõ;
+    // nếu không, người ngoài bị từ chối vẫn gửi được tín hiệu tới người tham gia thật.
     if (!socket.rooms.has(chatRoom(conversationId))) return;
 
     const user = getSocketUser(socket);

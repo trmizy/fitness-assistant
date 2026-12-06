@@ -9,8 +9,8 @@ const INTERNAL_SERVICE_SECRET =
 const headers = { 'x-service-secret': INTERNAL_SERVICE_SECRET };
 
 export const profileClient = {
-  /** Resolves a PT's referral code (money-flow plan §2.1) to their userId, or null if unknown —
-   * an invalid code is an ordinary user-input case for the caller to surface, not an error. */
+  /** Đổi mã giới thiệu của PT (money-flow plan §2.1) ra userId, hoặc null nếu không biết —
+   * mã sai là tình huống nhập liệu bình thường để caller báo lại, không phải lỗi. */
   async resolveReferralCode(code: string): Promise<string | null> {
     try {
       if (process.env.USER_LAMBDA_NAME) {
@@ -43,10 +43,10 @@ export const profileClient = {
   },
 
   /**
-   * D15c — the member's profile photo (the only thing the front desk gets from the profile), for the PHOTO_MATCH identity
-   * check. Reads user-service's existing internal profile route but KEEPS ONLY `photoUrl`: the rest of that payload
-   * (body metrics, goals, health data) is dropped here and never reaches a response. Fail-closed: any failure or an empty
-   * photo is `null` = "no photo on file", which makes PHOTO_MATCH unavailable rather than silently allowed.
+   * D15c — ảnh hồ sơ của hội viên (thứ duy nhất quầy lễ tân lấy từ profile), cho bước xác minh danh tính PHOTO_MATCH.
+   * Đọc route profile nội bộ có sẵn của user-service nhưng CHỈ GIỮ `photoUrl`: phần còn lại của payload (chỉ số cơ thể,
+   * mục tiêu, dữ liệu sức khỏe) bị bỏ ngay ở đây và không bao giờ vào response. Fail-closed: mọi lỗi hoặc ảnh rỗng đều
+   * là `null` = "chưa có ảnh", khiến PHOTO_MATCH không dùng được thay vì lặng lẽ được phép.
    */
   async getProfilePhotoUrl(userId: string): Promise<string | null> {
     try {

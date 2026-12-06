@@ -13,7 +13,8 @@ function Splash() {
   );
 }
 
-/** Chỉ cho ứng viên (chưa được duyệt) vào vùng /partner/application. Chủ gym đã duyệt được đưa về workspace của họ. */
+/** Chỉ cho ứng viên (chưa được duyệt) vào vùng /partner/application. Chủ gym đã duyệt được đưa về workspace của họ.
+ *  Chỉ là lớp UX; việc cho/không cho thao tác thật do backend quyết định. */
 export function RequirePartnerApplicant({ children }: { children: ReactNode }) {
   const { data, isLoading, isError } = useGymOwnerAccessState();
   if (isLoading) return <Splash />;

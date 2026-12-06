@@ -108,7 +108,6 @@ function assertEditable(ctx: PartnerContext) {
   }
 }
 
-/** Khoá dòng partner để tuần tự hoá các thao tác cùng hồ sơ (2 tab, bấm đúp). */
 /** Bốn link mạng xã hội của thương hiệu, cùng một hình dạng cho mọi nơi trả ra. */
 export function socialOf(brand: { facebookUrl: string | null; instagramUrl: string | null; tiktokUrl: string | null; youtubeUrl: string | null }) {
   return {
@@ -119,18 +118,22 @@ export function socialOf(brand: { facebookUrl: string | null; instagramUrl: stri
   };
 }
 
+/** Khoá dòng partner (SELECT … FOR UPDATE) để tuần tự hoá các thao tác cùng hồ sơ (2 tab, bấm đúp). */
 export async function lockPartner(tx: Tx, partnerId: string) {
-  // Every transaction in this file (and partner-upload) that writes gym_partners / gyms starts here, so this is also
-  // where it declares itself an event-aware writer (see repositories/compat-writer.ts).
+  // Mọi transaction trong file này (và partner-upload) có ghi gym_partners / gyms đều bắt đầu từ đây, nên đây cũng là
+  // chỗ khai báo "writer có ghi sự kiện" (xem repositories/compat-writer.ts).
   await withCompatWriter(tx);
   await tx.$queryRaw`SELECT id FROM gym_partners WHERE id = ${partnerId} FOR UPDATE`;
 }
 
 /**
- * Listing Management B3 - closes a transaction of an application request: a new client (`X-Gymini-Listing-Flow: 2`) marks the
- * application flow version 2 (never downgraded); an old client (no header) leaves its legacy-compat evidence - the ACCEPTED event
- * AND `legacy_client_at` = the same now(), in this very transaction (plan 12.15 item 4). `legacyNoAmenities` is the application's
- * "arrived without amenities" state when this action decided it.
+ * Listing Management B3 — khép một transaction của request hồ sơ: client mới (`X-Gymini-Listing-Flow: 2`) đánh dấu hồ
+ * sơ
+ * là flow version 2 (không bao giờ hạ xuống); client cũ (không có header) để lại bằng chứng legacy-compat — sự kiện
+ * ACCEPTED
+ * VÀ `legacy_client_at` cùng một mốc now(), ngay trong transaction này. `legacyNoAmenities` là trạng thái "hồ sơ đến mà
+ * không
+ * có tiện ích" khi hành động này quyết định được.
  */
 export async function finishApplicationTx(
   tx: Tx,
@@ -154,7 +157,7 @@ export async function finishApplicationTx(
   if (legacyNoAmenities === false) await clearLegacyNoAmenitiesTx(tx, 'GYM_PARTNER', partnerId);
 }
 
-/** One save step of the wizard (PUT /owner/application/*): lock the application, do the write, then finishApplicationTx - one transaction. */
+/** Một bước lưu của wizard (PUT /owner/application/*): khoá hồ sơ, ghi dữ liệu, rồi finishApplicationTx — gói trong một transaction. */
 function saveStep<T>(
   partnerId: string,
   actorUserId: string,
@@ -170,7 +173,7 @@ function saveStep<T>(
   });
 }
 
-/** A request that changed nothing (an already-submitted application, a bootstrap that found the account) still leaves its evidence. */
+/** Request không đổi gì (hồ sơ đã nộp rồi, bootstrap thấy tài khoản có sẵn) vẫn để lại bằng chứng. */
 async function recordNoop(partnerId: string, actorUserId: string, compat: ListingCompat, action: LegacyCompatAction) {
   await prisma.$transaction(async (tx) => {
     await lockPartner(tx, partnerId);
@@ -179,10 +182,12 @@ async function recordNoop(partnerId: string, actorUserId: string, compat: Listin
 }
 
 /**
- * Submit / resubmit gate (plan 4, 12.8): a new client, a flow-2 application, or an old client once LISTING_LEGACY_CLIENT_COMPAT is
- * off needs >= 1 amenity on the DRAFT branch (ACTIVE catalogue rows + the owner's PENDING proposals) - otherwise 422 AMENITIES_REQUIRED.
- * An old client with the flag on is accepted with 0 (the caller marks legacy_no_amenities). Runs under the partner lock, after the
- * flow version of a new client was recorded. Returns the amenity total.
+ * Chốt chặn khi nộp / nộp lại: client mới, hồ sơ flow-2, hoặc client cũ khi LISTING_LEGACY_CLIENT_COMPAT đã tắt đều cần
+ * >= 1 tiện ích ở chi nhánh DRAFT (dòng catalogue ACTIVE + đề xuất PENDING của chủ gym), nếu không trả 422
+ * AMENITIES_REQUIRED.
+ * Client cũ khi cờ còn bật được nhận với 0 tiện ích (caller sẽ đánh dấu legacy_no_amenities). Chạy dưới khoá partner,
+ * sau khi
+ * flow version của client mới đã được ghi. Trả về tổng số tiện ích.
  */
 async function requireAmenitiesForSubmitTx(tx: Tx, partnerId: string, ownerId: string, compat: ListingCompat): Promise<number> {
   await markApplicationFlowTx(tx, partnerId, compat);
@@ -194,7 +199,7 @@ async function requireAmenitiesForSubmitTx(tx: Tx, partnerId: string, ownerId: s
   return total;
 }
 
-/** The business transaction rolled back with AMENITIES_REQUIRED: an old client's refusal still leaves its REJECTED_422 event (own transaction). */
+/** Transaction nghiệp vụ đã rollback vì AMENITIES_REQUIRED: client cũ bị từ chối vẫn để lại sự kiện REJECTED_422 (ghi bằng transaction riêng). */
 async function recordRejectedAmenities(e: unknown, partnerId: string, actorUserId: string, compat: ListingCompat, action: LegacyCompatAction) {
   if ((e as { code?: string })?.code !== 'AMENITIES_REQUIRED' || compat.newClient) return;
   await recordLegacyRejectedEvent({
@@ -207,7 +212,7 @@ async function recordRejectedAmenities(e: unknown, partnerId: string, actorUserI
   });
 }
 
-/** The branch's amenity selection as the applicant sees it: the chosen catalogue rows and the own proposals bound to the branch. */
+/** Tiện ích của chi nhánh như ứng viên thấy: các dòng catalogue đã chọn và đề xuất riêng gắn với chi nhánh (bỏ đề xuất đã huỷ). */
 async function loadAmenityState(db: Tx | typeof prisma, gym: { id: string; ownerId: string } | null) {
   if (!gym) return { amenities: [] as ReturnType<typeof amenityDto>[], amenityProposals: [] as ReturnType<typeof proposalDto>[], amenityCount: 0, pendingCount: 0 };
   const [rows, proposals] = await Promise.all([
@@ -229,7 +234,8 @@ async function loadAmenityState(db: Tx | typeof prisma, gym: { id: string; owner
 }
 
 /**
- * Luôn đủ các loại giấy tờ của hồ sơ tự đăng ký (APPLICATION_DOC_TYPES, kể cả chưa từng đụng tới), kèm các cột mới của hồ sơ tự đăng ký.
+ * Luôn đủ các loại giấy tờ của hồ sơ tự đăng ký (APPLICATION_DOC_TYPES, kể cả chưa từng đụng tới), kèm các cột mới của
+ * hồ sơ tự đăng ký.
  * `partnerDiligenceService.listDocuments` cố ý không dùng ở đây: nó trả dòng "ảo" không có các cột
  * files/version/reviewNote nên không cho ta kiểu chung.
  */
@@ -411,8 +417,10 @@ export const partnerApplicationService = {
         // Lý do/ghi chú của admin chỉ hiện khi có nghĩa với ứng viên.
         rejectedAt: state === 'REJECTED' ? partner.rejectedAt : null,
         rejectionReason: state === 'REJECTED' ? partner.rejectionReason : null,
-        // B13 (Ngài chốt): khi TỪ CHỐI, ứng viên chỉ thấy rejectionReason - ghi chú nội bộ của admin (verificationNotes,
-        // nhập ở ô "adminNote" lúc từ chối) KHÔNG bao giờ ra phía ứng viên. Khi YÊU CẦU CHỈNH SỬA thì verificationNotes là
+        // B13 (đã chốt): khi TỪ CHỐI, ứng viên chỉ thấy rejectionReason - ghi chú nội bộ của admin
+        // (verificationNotes,
+        // nhập ở ô "adminNote" lúc từ chối) KHÔNG bao giờ ra phía ứng viên. Khi YÊU CẦU CHỈNH SỬA thì verificationNotes
+        // là
         // bản tóm tắt dành cho ứng viên (requestChanges ghi) nên vẫn hiện.
         adminNote: state === 'CHANGES_REQUESTED' ? partner.verificationNotes : null,
       },
@@ -436,7 +444,8 @@ export const partnerApplicationService = {
             locationNote: gym.locationNote,
           }
         : null,
-      // Listing Management B3: the selection of the DRAFT branch (catalogue rows + own proposals) and how the application got here.
+      // Listing Management B3: lựa chọn tiện ích của chi nhánh DRAFT (dòng catalogue + đề xuất riêng) và hồ sơ này đi
+      // theo flow nào.
       amenities: amenityState.amenities,
       amenityProposals: amenityState.amenityProposals,
       applicationFlowVersion: partner.applicationFlowVersion,
@@ -447,6 +456,7 @@ export const partnerApplicationService = {
           category: p.category,
           sortOrder: p.sortOrder,
           isCover: p.isCover,
+          // Ảnh chi nhánh nháp xem qua link ký 300 giây; lỗi ký thì trả null thay vì làm hỏng cả hồ sơ.
           url: p.s3Key ? await partnerS3.presignGet({ key: p.s3Key, contentType: undefined, attachment: false, expiresSec: 300 }).catch(() => null) : null,
         })),
       ),
@@ -545,9 +555,10 @@ export const partnerApplicationService = {
     const name = data.name?.trim();
     if (!name) throw appError('Hãy đặt tên thương hiệu', 400, 'BRAND_NAME_REQUIRED');
 
-    // One transaction with the partner locked (saveStep): two tabs creating the brand at once run one after the other, and the
-    // legacy-compat evidence is written together with the brand. UNIQUE(gym_brands.owner_id) still holds: the partner's brand, else
-    // the owner's existing one, else a new one.
+    // Một transaction có khoá partner (saveStep): hai tab cùng tạo brand sẽ chạy lần lượt, và bằng chứng legacy-compat
+    // được ghi
+    // cùng brand. UNIQUE(gym_brands.owner_id) vẫn đúng: dùng brand của partner, nếu chưa có thì brand sẵn có của chủ
+    // gym, nếu chưa có nữa mới tạo mới.
     return saveStep(partnerId, ownerId, compat, async (tx) => {
       const partner = await tx.gymPartner.findUnique({ where: { id: partnerId } });
       if (!partner) throw appError('Không tìm thấy hồ sơ', 404, 'NOT_FOUND');
@@ -555,6 +566,7 @@ export const partnerApplicationService = {
       let brand = partner.brandId
         ? await tx.gymBrand.findUnique({ where: { id: partner.brandId } })
         : await tx.gymBrand.findFirst({ where: { ownerId }, orderBy: { createdAt: 'desc' } });
+      // Brand tìm được phải thuộc đúng chủ gym đang đăng nhập.
       if (brand && brand.ownerId !== ownerId) throw appError('Not authorized — you do not own this brand', 403);
       if (brand) {
         brand = await tx.gymBrand.update({
@@ -641,7 +653,7 @@ export const partnerApplicationService = {
             address: '',
             status: 'DRAFT',
             wizardStep: 1,
-            // Listing Management B3: the branch of an application started by a new client is a flow-2 branch.
+            // Listing Management B3: chi nhánh của hồ sơ do client mới bắt đầu là chi nhánh flow-2.
             ...createdFlowVersionData(compat),
             brand: { connect: { id: partner.brandId } },
           },
@@ -681,10 +693,14 @@ export const partnerApplicationService = {
   },
 
   /**
-   * Bước Tiện ích (Listing Management B3, plan 6.4): PUT /owner/application/amenities. The selection of the application's single DRAFT
-   * branch - `amenityIds` (catalogue, authoritative when present), `proposals` (new custom ones, bound to that DRAFT branch by the
-   * plan 12.3 owner algorithm) and/or `proposalIds` (own PENDING ones to keep). Saving it empty is allowed (it is a draft step); the
-   * requirement is enforced at submit / resubmit and by the admin approve blockers. One transaction with the compat evidence.
+   * Bước Tiện ích (Listing Management B3): PUT /owner/application/amenities. Lưu lựa chọn tiện ích cho chi nhánh DRAFT
+   * duy nhất của
+   * hồ sơ — `amenityIds` (catalogue, có thì lấy làm chuẩn), `proposals` (đề xuất tự đặt mới, gắn vào chi nhánh DRAFT
+   * theo thuật toán
+   * owner) và/hoặc `proposalIds` (đề xuất PENDING của chính mình muốn giữ). Lưu rỗng vẫn được (đây là bước nháp); yêu
+   * cầu tối thiểu
+   * chỉ được kiểm khi nộp / nộp lại và ở các điều kiện chặn khi admin duyệt. Cùng một transaction với bằng chứng
+   * compat.
    */
   async saveAmenities(ctx: PartnerContext, input: AmenitySelectionInput, compat: ListingCompat = LEGACY_NO_HEADER) {
     const { partnerId, ownerId } = requireApplicantOwner(ctx);
@@ -722,14 +738,15 @@ export const partnerApplicationService = {
     // Điều khoản: chấp nhận ngay tại bước Xem lại (D2), lưu phiên bản đã ký.
     let partner = await partnerRepository.findPartnerById(partnerId);
     if (opts.acceptTerms && !partner?.termsAcceptedAt) {
+      // Ghi nhận ứng viên đã đồng ý điều khoản (kèm phiên bản điều khoản hiện hành).
       await partnerRepository.updatePartner(partnerId, {
         termsAcceptedVersion: onboardingService.currentTermsVersion(),
         termsAcceptedAt: new Date(),
       });
     }
 
-    // Anything else missing is a 400 listing everything (AMENITIES included when it is required of this client); when ONLY the amenities
-    // are missing the answer is the dedicated 422 AMENITIES_REQUIRED, decided under the lock inside the transaction below.
+    // Thiếu bất cứ mục nào khác thì trả 400 liệt kê hết; nếu CHỈ thiếu tiện ích thì trả 422 AMENITIES_REQUIRED riêng,
+    // được quyết định dưới khoá trong transaction bên dưới.
     const missing = await this.missingFor(ctx, compat);
     if (missing.some((m) => m.section !== 'AMENITIES')) {
       throw appError('Hồ sơ chưa đầy đủ', 400, 'APPLICATION_INCOMPLETE', {
@@ -743,6 +760,8 @@ export const partnerApplicationService = {
         await lockPartner(tx, partnerId);
         const amenityTotal = await requireAmenitiesForSubmitTx(tx, partnerId, ownerId, compat);
         const res = await tx.gymPartner.updateMany({
+          // Điều kiện trạng thái nằm trong chính câu UPDATE: bấm đúp / hai tab chỉ có một request chuyển được trạng
+          // thái (count === 1).
           where: { id: partnerId, status: 'PROSPECT', verificationStatus: 'NOT_VERIFIED', source: 'SELF_SERVICE' },
           data: { verificationStatus: 'IN_REVIEW', submittedAt: new Date(), verificationNotes: null },
         });
@@ -846,6 +865,7 @@ export const partnerApplicationService = {
         );
       }
       const res = await tx.gymPartner.updateMany({
+        // Chỉ chuyển từ NEEDS_INFO sang IN_REVIEW; request thứ hai (count !== 1) chỉ ghi bằng chứng no-op.
         where: { id: partnerId, status: 'PROSPECT', verificationStatus: 'NEEDS_INFO' },
         data: { verificationStatus: 'IN_REVIEW', submittedAt: new Date() },
       });

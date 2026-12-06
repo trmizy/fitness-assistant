@@ -11,10 +11,11 @@ function assertSaleWindowValid(saleStartAt?: Date | null, saleEndAt?: Date | nul
   }
 }
 
-/** Single source of truth for "can this plan be bought right now" — the public listing
- * filters on the same rule at the DB level (plan.repository.ts); this is for the one-record
- * check at purchase time, where a plan the client already has open in a tab must be
- * re-validated rather than trusted. */
+/**
+ * Nguồn sự thật duy nhất cho "gói này mua được ngay bây giờ không" — danh sách công khai lọc theo cùng quy tắc ở cấp DB
+ * (plan.repository.ts); hàm này dành cho phép kiểm một bản ghi lúc mua, nơi gói mà client đã mở sẵn trong một tab phải
+ * được kiểm lại chứ không được tin.
+ */
 export function isPlanOnSale(plan: { saleStartAt: Date | null; saleEndAt: Date | null }, now = new Date()): boolean {
   if (plan.saleStartAt && now < plan.saleStartAt) return false;
   if (plan.saleEndAt && now > plan.saleEndAt) return false;
@@ -22,9 +23,8 @@ export function isPlanOnSale(plan: { saleStartAt: Date | null; saleEndAt: Date |
 }
 
 /**
- * One owner, one brand — a plan is sold by the brand, not any one branch (see
- * GymMembershipPlan's own schema doc comment). Ownership here is always checked through
- * brandService.getOwnedBrand, never a specific gym.
+ * Một chủ sở hữu, một brand — gói do brand bán, không phải một chi nhánh nào (xem doc của GymMembershipPlan trong
+ * schema). Quyền sở hữu ở đây luôn được kiểm qua brandService.getOwnedBrand, không bao giờ qua một gym cụ thể.
  */
 export const planService = {
   async listActiveByBrand(brandId: string) {

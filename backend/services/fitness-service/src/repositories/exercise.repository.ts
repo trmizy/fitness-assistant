@@ -2,11 +2,9 @@ import { logger } from "@gym-coach/shared";
 import { prisma } from "./prisma";
 import { redisClient } from "./redis";
 
-// N1 — this cache is optional-by-design (every read already falls through to
-// Prisma on a miss), but a Redis error from get/setEx was previously
-// unhandled here and propagated to the caller as a request failure. Best-
-// effort, same fail-soft pattern already used by training-cycle.service.ts's
-// cache calls and this file's own create() cache invalidation below.
+// N1 — cache này tùy chọn theo thiết kế (mọi lần đọc đều rơi về Prisma khi miss), nhưng một lỗi Redis từ
+// get/setEx trước đây không được xử lý ở đây và lan lên caller thành lỗi request. Best-effort, cùng mẫu
+// fail-soft đã dùng cho các lời gọi cache của training-cycle.service.ts và việc xóa cache trong create() của chính file này bên dưới.
 async function cacheGet(key: string): Promise<string | null> {
   try {
     return await redisClient.get(key);
@@ -73,9 +71,8 @@ export const exerciseRepository = {
           orderBy: { type: "asc" },
         }),
         prisma.exercise.findMany({ select: { muscleGroupsActivated: true } }),
-        // Product Completeness pass — Exercise Library difficulty/logging-mode
-        // filters (spec §16), same distinct-values convention as the fields
-        // above.
+        // Product Completeness pass — bộ lọc độ khó/chế độ log của Exercise Library
+        // (spec §16), cùng quy ước giá trị riêng biệt như các field ở trên.
         prisma.exercise.findMany({
           distinct: ["difficultyLevel"],
           select: { difficultyLevel: true },
@@ -115,12 +112,11 @@ export const exerciseRepository = {
     return exercise;
   },
 
-  // Product Completeness pass — Exercise Detail page's "Aliases if
-  // available" / "Media/license attribution" (spec §17). A separate cache
-  // key/method rather than widening findById's `include`: findById's other
-  // caller (getMuscleMap's existence check) only ever reads `.exerciseName`
-  // and shouldn't pay for aliases/sources on every muscle-map lookup, and a
-  // shared cache key with two different shapes would be a real footgun.
+  // Product Completeness pass — "Aliases if available" / "Media/license attribution" của trang
+  // Exercise Detail (spec §17). Một khóa cache/method riêng thay vì nới `include` của findById:
+  // caller khác của findById (kiểm tra tồn tại của getMuscleMap) chỉ đọc `.exerciseName` và không
+  // nên trả giá alias/source ở mỗi lần tra bản đồ cơ, và một khóa cache dùng chung với hai hình dạng
+  // khác nhau sẽ là một cái bẫy thật.
   async findByIdWithDetails(id: string) {
     const cacheKey = `exercise-detail:${id}`;
     const cached = await cacheGet(cacheKey);
@@ -147,7 +143,7 @@ export const exerciseRepository = {
 
   async create(data: any) {
     const created = await prisma.exercise.create({ data });
-    // Best-effort cache invalidation — keyspace is small, easier to nuke patterns.
+    // Xóa cache best-effort — không gian khóa nhỏ, xóa theo pattern cho dễ.
     try {
       const keys = await redisClient.keys("exercises:*");
       if (keys.length) await redisClient.del(keys);
@@ -155,12 +151,9 @@ export const exerciseRepository = {
     return created;
   },
 
-  // Gate 6 (exercise/anatomy data-expansion roadmap) — real ExerciseMuscle
-  // links for the muscle-map UI, with primary/secondary role intact
-  // (impossible to get from the legacy flat muscleGroupsActivated
-  // column). Returns [] for an exercise with no mapping yet — the UI's
-  // job to render an explicit "chưa có dữ liệu" state for that, never
-  // guessed from the exercise name.
+  // Gate 6 (lộ trình mở rộng dữ liệu bài tập/giải phẫu) — các liên kết ExerciseMuscle thật cho UI bản
+  // đồ cơ, giữ nguyên vai trò chính/phụ (không thể có từ cột phẳng muscleGroupsActivated cũ). Trả []
+  // cho bài chưa có ánh xạ — việc của UI là hiển thị trạng thái "chưa có dữ liệu" tường minh, không bao giờ đoán từ tên bài.
   async findMuscleLinks(exerciseId: string) {
     return prisma.exerciseMuscle.findMany({
       where: { exerciseId },
@@ -173,13 +166,11 @@ export const exerciseRepository = {
     return prisma.muscle.findMany({ orderBy: [{ anatomyRegion: "asc" }, { code: "asc" }] });
   },
 
-  // Product Completeness pass — Muscle Library detail page's "related
-  // exercises" list. `:muscleId` in the route can be either the Muscle's
-  // uuid `id` or its stable `code` (the Muscle Library list page links by
-  // `code` since that's what GET /exercises/muscles already keys its rows
-  // on) — resolve either the same way GET /exercises/:id/muscle-map already
-  // treats the ExerciseMuscle table as the one source of truth for muscle
-  // mapping, never the legacy muscleGroupsActivated array.
+  // Product Completeness pass — danh sách "bài tập liên quan" của trang chi tiết Muscle Library.
+  // `:muscleId` trong route có thể là `id` uuid của Muscle hoặc `code` ổn định của nó (trang danh sách Muscle
+  // Library liên kết theo `code` vì GET /exercises/muscles khóa các dòng của nó theo đó) — resolve cả hai theo
+  // cùng cách GET /exercises/:id/muscle-map đã xem bảng ExerciseMuscle là nguồn sự thật duy nhất cho ánh xạ cơ,
+  // không bao giờ là mảng muscleGroupsActivated cũ.
   findMuscleByIdOrCode(idOrCode: string) {
     return prisma.muscle.findFirst({
       where: { OR: [{ id: idOrCode }, { code: idOrCode }] },
@@ -190,9 +181,8 @@ export const exerciseRepository = {
     muscleId: string,
     options?: { skip?: number; take?: number },
   ) {
-    // Same visibility gate as the public GET /exercises browse path
-    // (exercise.service.ts's listExercises): PUBLISHED + SYSTEM only, never
-    // another user's USER_CUSTOM exercise.
+    // Cùng cổng khả năng nhìn thấy như đường duyệt GET /exercises công khai
+    // (listExercises của exercise.service.ts): chỉ PUBLISHED + SYSTEM, không bao giờ USER_CUSTOM của người khác.
     const where = {
       status: "PUBLISHED",
       source: "SYSTEM",
@@ -212,11 +202,9 @@ export const exerciseRepository = {
     ]);
     const exercises = rows.map(({ muscleLinks, ...exercise }) => ({
       ...exercise,
-      // Whether this exercise trains the muscle as a primary or secondary
-      // mover — a muscle can only have one role per exercise
-      // (`@@unique([exerciseId, muscleId, role])` isn't quite that, but in
-      // practice seed data never double-links the same pair with both
-      // roles), so the first (only) match is authoritative.
+      // Bài này tập cơ đó với vai trò chính hay phụ — một cơ chỉ có một vai trò cho mỗi bài
+      // (`@@unique([exerciseId, muscleId, role])` không hẳn là vậy, nhưng thực tế dữ liệu seed không bao
+      // giờ liên kết cùng một cặp với cả hai vai trò), nên lần khớp đầu tiên (duy nhất) là chuẩn.
       muscleRole: muscleLinks[0]?.role ?? null,
     }));
     return { exercises, total };

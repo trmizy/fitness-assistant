@@ -6,12 +6,9 @@ import contractReadRoutes from "./contract-read.routes";
 const router = Router();
 
 /**
- * Money-flow redesign plan 2.3 — locks a route with zero real callers left anywhere in the
- * monorepo (frontend/web, backend services, scripts — audited in
- * legacy-contract-endpoints.test.ts's header comment) without deleting the controller/service
- * code behind it yet, per the plan's explicit "khoá endpoint cũ (410), chưa xoá" instruction.
- * 410 Gone rather than 404, so a caller who DOES still exist somewhere gets a clear signal this
- * was intentionally retired, not that the URL was mistyped.
+ * Khoá một route không còn nơi nào gọi trong monorepo (frontend/web, các service backend, scripts; danh sách đã rà ở đầu
+ * legacy-contract-endpoints.test.ts), nhưng chưa xoá code controller/service phía sau. Trả 410 Gone chứ không phải 404, để nếu
+ * vẫn còn caller nào đó thì biết rõ endpoint bị gỡ có chủ đích chứ không phải gõ nhầm URL.
  */
 function gone(newPath: string) {
   return (_req: Request, res: Response) => {
@@ -22,7 +19,7 @@ function gone(newPath: string) {
   };
 }
 
-// ── New contract request flow ─────────────────────────────────────
+// ── Luồng yêu cầu hợp đồng: client gửi yêu cầu, PT chấp nhận/từ chối, hai bên có thể huỷ. Mọi route đi qua authMiddleware ──
 router.post(
   "/request",
   authMiddleware,
@@ -44,71 +41,65 @@ router.patch(
   contractController.cancelContract as any,
 );
 
-// ── Phase 3 read-only: GET /gym-options, GET /:id/checkout-context (must precede /:id) ──
+// ── Các route chỉ đọc: GET /gym-options, GET /:id/checkout-context (phải khai báo trước /:id) ──
 router.use(contractReadRoutes);
 
-// ── Relationship check (for call permission) ─────────────────────
+// ── Kiểm tra quan hệ giữa hai user (để cấp quyền gọi) ─────────────────────
 router.get(
   "/check-relationship",
   authMiddleware,
   contractController.checkRelationship as any,
 );
 
-// ── PT earnings ───────────────────────────────────────────────────
+// ── Thu nhập của PT ───────────────────────────────────────────────────
 router.get(
   "/pt/earnings",
   authMiddleware,
   contractController.getEarnings as any,
 );
 
-// ── PT endpoints ──────────────────────────────────────────────────
-// Retired (money-flow plan 2.3) — zero real callers found; the PT-facing flow is entirely
-// POST /contracts/request (client requests) now. contractController.create/contractService.create
-// still exist, unreferenced by any route, kept for the follow-up cleanup pass.
+// ── Route phía PT ──────────────────────────────────────────────────
+// Đã gỡ: không còn caller nào; luồng bên PT giờ hoàn toàn là POST /contracts/request (client gửi yêu cầu).
+// contractController.create/contractService.create vẫn còn nhưng không route nào dùng, chờ đợt dọn dẹp sau.
 router.post("/", authMiddleware, gone("POST /contracts/request"));
 router.get("/pt", authMiddleware, contractController.getByPT as any);
 
-// ── Client endpoints ──────────────────────────────────────────────
+// ── Route phía client ──────────────────────────────────────────────
 router.get("/client", authMiddleware, contractController.getByClient as any);
 
-// ── PDF (must be before /:id to avoid route conflict) ───
+// ── PDF (phải đứng trước /:id để không bị route /:id bắt mất) ───
 router.get(
   "/:id/pdf",
   authMiddleware,
   contractController.getContractPdf as any,
 );
 
-// ── Shared endpoints ──────────────────────────────────────────────
+// ── Route dùng chung; quyền xem (chỉ hai bên hoặc ADMIN) được kiểm trong controller ──
 router.get("/:id", authMiddleware, contractController.getById as any);
-// Retired (money-flow plan 2.3) — zero real callers; every status transition now has its own
-// endpoint (accept/reject/cancel/terminate below), each with the reason-specific validation a
-// generic "set any status" endpoint cannot enforce.
+// Đã gỡ: mỗi bước chuyển trạng thái giờ có endpoint riêng (accept/reject/cancel/terminate), mỗi cái kiểm tra riêng theo lý do
+// mà một endpoint "đặt trạng thái tuỳ ý" không ép được.
 router.patch("/:id/status", authMiddleware, gone("PATCH /:id/accept, /:id/reject, /:id/cancel, or POST /:id/terminate"));
-// Retired (money-flow plan 2.3) — zero real callers, and no supported replacement: editing a
-// contract's description/notes/terms after creation is not currently exposed by any UI.
+// Đã gỡ, không có route thay thế: sửa mô tả/ghi chú/điều khoản của hợp đồng sau khi tạo hiện không có giao diện nào dùng.
 router.put("/:id", authMiddleware, gone("no replacement — contract details are not editable after creation"));
-// Retired (money-flow plan 2.3) — the MOST dangerous of this group: it incremented
-// usedSessions directly, bypassing the entire session lifecycle (booking, PT/client
-// confirmation, and money release). Zero real callers found. The real flow is
-// POST /sessions to book, then POST /sessions/:id/confirm.
+// Đã gỡ, và là route NGUY HIỂM NHẤT trong nhóm này: nó tăng thẳng usedSessions, bỏ qua toàn bộ vòng đời buổi tập (đặt lịch,
+// PT/client xác nhận, giải ngân). Luồng đúng là POST /sessions để đặt, rồi POST /sessions/:id/confirm.
 router.post("/:id/session", authMiddleware, gone("POST /sessions, then POST /sessions/:id/confirm"));
 
-// Phase 4 — client pays a PENDING_PAYMENT contract via wallet
+// Client thanh toán hợp đồng đang PENDING_PAYMENT (hợp đồng chỉ ACTIVE khi cổng thanh toán xác nhận, không phải ở route này)
 router.post("/:id/pay", authMiddleware, contractController.pay as any);
-// Roadmap P4.1 "Notifications/reminders" — PT-only, enforced service-side
-// in contractService.sendFeedback (contract.ptUserId !== ptUserId -> 403).
+// PT gửi nhận xét cho client: chỉ PT của hợp đồng, được ép ở service (contractService.sendFeedback trả 403 nếu ptUserId không khớp).
 router.post("/:id/feedback", authMiddleware, contractController.sendFeedback as any);
 
-// Money view of a contract: what has been released, what is still pending, and what the
-// client would get back if they cancelled right now. Read-only, both parties may see it.
+// Bảng tiền của hợp đồng: đã giải ngân bao nhiêu, còn chờ bao nhiêu, và client sẽ nhận lại bao nhiêu nếu huỷ ngay bây giờ.
+// Chỉ đọc, hai bên của hợp đồng (và ADMIN) xem được.
 router.get(
   "/:id/money-breakdown",
   authMiddleware,
   contractController.moneyBreakdown as any,
 );
 
-// End a contract and settle everyone. The reason selects the refund formula — see
-// docs/money-flow.md — so it is required and validated server-side.
+// Kết thúc hợp đồng và tất toán cho các bên. Lý do quyết định công thức hoàn tiền nên bắt buộc và được kiểm ở server
+// (controller giới hạn lý do nào mỗi vai trò được chọn).
 router.post(
   "/:id/terminate",
   authMiddleware,

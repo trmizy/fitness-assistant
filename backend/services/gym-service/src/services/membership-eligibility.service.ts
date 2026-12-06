@@ -1,39 +1,36 @@
 import { prisma } from '../repositories/prisma';
 
 /**
- * Phase 3 / P3.1 - "does this client hold a usable gym membership?", read-only.
+ * Phase 3 / P3.1 — "client này có membership gym dùng được không?", chỉ đọc.
  *
- * ONE definition of "active". `checkin.service.ts` (the physical door) and the internal lookup
- * API below both call the predicates in this file, so "can walk in" and "counts as a member for
- * a PT contract" cannot drift apart. A membership is active when ALL of:
- *   - status is ACTIVE (EXPIRED / CANCELLED / PENDING_PAYMENT / PENDING_ISSUE never count; the
- *     schema has no freeze state),
- *   - it has started (stacked renewal: a paid membership whose start date is still in the future is
- *     UPCOMING, not active - it is reported separately in `upcoming` and never lets anyone in),
- *   - its end date, when it has one, has not passed (check-in lazy-expires such a row; the
- *     lookup treats it as inactive without writing - this module never mutates),
- *   - it has visits left, when it has a visit limit (null limit = unlimited).
+ * MỘT định nghĩa của "active". `checkin.service.ts` (cửa vật lý) và API tra cứu nội bộ bên dưới đều gọi các predicate
+ * trong file này, nên "vào cửa được" và "tính là hội viên cho hợp đồng PT" không thể lệch nhau. Một membership là
+ * active khi TẤT CẢ đều đúng:
+ *   - status là ACTIVE (EXPIRED / CANCELLED / PENDING_PAYMENT / PENDING_ISSUE không bao giờ tính; schema không có trạng thái đóng băng),
+ *   - nó đã bắt đầu (gia hạn xếp chồng: membership đã trả mà ngày bắt đầu còn ở tương lai là UPCOMING, không phải active — được báo riêng trong `upcoming` và không bao giờ cho ai vào),
+ *   - ngày kết thúc, nếu có, chưa qua (check-in lazy-expire dòng như vậy; tra cứu coi nó không active mà không ghi — module này không bao giờ thay đổi dữ liệu),
+ *   - còn lượt, nếu có giới hạn lượt (giới hạn null = không giới hạn).
  *
- * Membership is BRAND-level: a plan belongs to a brand and a membership bought at any branch is
- * valid at every branch of that brand (membership.service.ts, GymMembershipPlan doc comment).
- * A gym with no brand matches nothing (same as check-in).
+ * Membership là cấp BRAND: gói thuộc một brand và membership mua ở bất kỳ chi nhánh nào đều dùng được ở mọi chi nhánh
+ * của brand đó (membership.service.ts, doc của GymMembershipPlan). Gym không có brand thì không khớp gì (giống
+ * check-in).
  *
- * Deliberately NOT part of "active": the branch's own status/operational status (check-in
- * additionally requires the scanned branch to be APPROVED+OPEN - that is about the door, not
- * about whether the client is a member) and the anti double-scan cooldown.
+ * Cố ý KHÔNG thuộc "active": status/operational status của chính chi nhánh (check-in còn yêu cầu chi nhánh được quét
+ * phải APPROVED+OPEN — đó là chuyện của cửa, không phải chuyện client có là hội viên hay không) và cooldown chống quét
+ * đúp.
  */
 
-/** True when an end date exists and is already behind `now` (check-in: "lazy-expire"). */
+/** True khi có ngày kết thúc và đã nằm sau `now` (check-in: "lazy-expire"). */
 export function hasPassedEndDate(endDate: Date | null | undefined, now: Date = new Date()): boolean {
   return endDate != null && endDate < now;
 }
 
-/** True when the membership has no visit limit or has not used it up yet. */
+/** True khi membership không giới hạn lượt hoặc chưa dùng hết. */
 export function hasVisitsLeft(totalVisits: number | null | undefined, usedVisits: number): boolean {
   return totalVisits == null || usedVisits < totalVisits;
 }
 
-/** True when there is no start date (legacy row) or it is not after `now`. A stacked renewal has a future start. */
+/** True khi không có ngày bắt đầu (dòng cũ) hoặc nó không sau `now`. Gia hạn xếp chồng có ngày bắt đầu ở tương lai. */
 export function hasStarted(startDate: Date | null | undefined, now: Date = new Date()): boolean {
   return startDate == null || startDate <= now;
 }
@@ -50,7 +47,7 @@ export function isMembershipActive(m: MembershipActivityFields, now: Date = new 
   return m.status === 'ACTIVE' && hasStarted(m.startDate, now) && !hasPassedEndDate(m.endDate, now) && hasVisitsLeft(m.totalVisits, m.usedVisits);
 }
 
-/** Paid (ACTIVE) but its period has not begun yet: the stacked renewal queued behind the current membership. */
+/** Đã trả (ACTIVE) nhưng kỳ chưa bắt đầu: gia hạn xếp chồng đang chờ sau membership hiện tại. */
 export function isMembershipUpcoming(m: MembershipActivityFields, now: Date = new Date()): boolean {
   return m.status === 'ACTIVE' && !hasStarted(m.startDate, now) && !hasPassedEndDate(m.endDate, now) && hasVisitsLeft(m.totalVisits, m.usedVisits);
 }
@@ -60,7 +57,7 @@ export interface ActiveMembershipInfo {
   brandId: string;
   planId: string;
   planName: string;
-  /** The branch it was bought at - attribution only; the membership is valid brand-wide. */
+  /** Chi nhánh mua nó — chỉ để ghi nhận nguồn; membership dùng được trong cả brand. */
   purchaseGymId: string;
   startDate: string | null;
   endDate: string | null;
@@ -70,16 +67,16 @@ export interface ActiveMembershipInfo {
 
 export interface ActiveMembershipLookup {
   clientId: string;
-  /** Echo of the branch queried, when the lookup was by branch. */
+  /** Nhắc lại chi nhánh được hỏi, khi tra cứu theo chi nhánh. */
   gymId: string | null;
-  /** Brand the answer is about (resolved from the branch); null when no brand applies. */
+  /** Brand mà câu trả lời nói về (suy ra từ chi nhánh); null khi không có brand nào áp dụng. */
   brandId: string | null;
   hasActiveMembership: boolean;
-  /** Newest active membership of the scope (same preference as check-in), or null. */
+  /** Membership active mới nhất của phạm vi (cùng ưu tiên với check-in), hoặc null. */
   membership: ActiveMembershipInfo | null;
-  /** Every active membership of the scope, newest first. */
+  /** Mọi membership active của phạm vi, mới nhất trước. */
   memberships: ActiveMembershipInfo[];
-  /** Paid memberships of the scope whose period has not started yet (stacked renewals), soonest start first. Never counts as active. */
+  /** Các membership đã trả của phạm vi mà kỳ chưa bắt đầu (gia hạn xếp chồng), bắt đầu sớm nhất trước. Không bao giờ tính là active. */
   upcoming: ActiveMembershipInfo[];
 }
 
@@ -140,9 +137,8 @@ async function loadActive(clientId: string, brandId: string | null, now: Date): 
 
 export const membershipEligibilityService = {
   /**
-   * The client's active memberships, narrowed by branch (-> its brand) or by brand. Throws a
-   * 404-status error when the branch does not exist. A branch without a brand answers
-   * `hasActiveMembership: false` with `brandId: null`.
+   * Các membership active của client, thu hẹp theo chi nhánh (-> brand của nó) hoặc theo brand. Ném lỗi status 404 khi
+   * chi nhánh không tồn tại. Chi nhánh không có brand trả `hasActiveMembership: false` với `brandId: null`.
    */
   async lookup(clientId: string, scope: MembershipScope, now: Date = new Date()): Promise<ActiveMembershipLookup> {
     let gymId: string | null = null;
@@ -171,9 +167,8 @@ export const membershipEligibilityService = {
   },
 
   /**
-   * Every branch the client can train at through an active membership: all APPROVED branches of
-   * every brand they hold an active membership at. Feeds pt-discovery's "same gym" label, which
-   * compares against PT training locations (branch ids).
+   * Mọi chi nhánh client tập được nhờ một membership active: tất cả chi nhánh APPROVED của mọi brand mà họ có
+   * membership active. Nuôi nhãn "cùng gym" của pt-discovery, so với địa điểm tập của PT (id chi nhánh).
    */
   async activeGymIds(clientId: string, now: Date = new Date()): Promise<string[]> {
     const active = await loadActive(clientId, null, now);

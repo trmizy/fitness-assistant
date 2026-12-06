@@ -8,7 +8,8 @@ interface JoinTokenPayload {
   exp: number;
 }
 
-// Fail fast at module load
+// Kiểm tra join token của buổi tập: token dạng `<payload base64url>.<chữ ký HMAC-SHA256>`, ký bằng INTERNAL_API_SECRET.
+// Thiếu secret thì ném lỗi ngay lúc nạp module (fail fast).
 const SECRET_VERIFY = process.env.INTERNAL_API_SECRET;
 if (!SECRET_VERIFY) {
   throw new Error(
@@ -22,6 +23,8 @@ function getSecret(): string {
   return s;
 }
 
+// Kiểm tra theo thứ tự: chữ ký (so sánh thời gian không đổi), mục đích JOIN_COACHING_SESSION, hạn dùng, rồi khớp
+// userId / sessionId / người nhận cuộc gọi với giá trị mong đợi. Lỗi parse bất kỳ đều coi là không hợp lệ.
 export function verifyJoinToken(
   token: string,
   expectedUserId: string,

@@ -7,14 +7,13 @@ import { PARTY_SUBMIT_STATUSES, evidenceVisibleTo, gymSafePayload, statementVisi
 import { contentHashOf } from './canonical';
 
 /**
- * C10 (Ngài approved) - the GYM'S role in a gym case: PROVIDE EVIDENCE AND AN EXPLANATION, within ITS BRANCH SCOPE, and nothing else.
- *   who      an OWNER, or a MANAGER whose scoped branches include the gym, of the partner that owns the gym (gym.ownerId == the partner principal). Receptionists and
- *            accountants have no access. The scope comes from the partner context the owner router already resolved; the branch is re-checked on every call.
- *   sees     the complaint text it must answer, its own branch / membership / check-in records, what it submitted itself, and what an admin explicitly shared with it.
- *            Never the member's identity, documents or statements, never findings / proposals / approvals / money / the investigation.
- *   does     write an explanation (statement, role GYM) and attach evidence (declared hash, not verified). That is all.
- *   never    decide (no assess / finding / proposal / approval / execute / appeal / assign / share): there is no route for them, and GYM_CAN_DECIDE is false.
- * Writes go through the same fail-closed flag and the same lock / CAS / event / idempotency wrapper as every other write.
+ * C10 (chủ dự án duyệt) — vai trò của GYM trong một gym case: CUNG CẤP BẰNG CHỨNG VÀ GIẢI TRÌNH, trong PHẠM VI CHI
+ * NHÁNH CỦA NÓ, không gì khác.
+ *   ai       một OWNER, hoặc một MANAGER có chi nhánh được gán gồm gym đó, của partner sở hữu gym (gym.ownerId == principal của partner). Lễ tân và kế toán không có quyền. Phạm vi lấy từ ngữ cảnh partner mà router owner đã phân giải; chi nhánh được kiểm lại ở mỗi lần gọi.
+ *   thấy     nội dung khiếu nại mà nó phải trả lời, các bản ghi chi nhánh / membership / check-in của chính nó, thứ nó tự nộp, và thứ admin chủ động chia sẻ cho nó. Không bao giờ là danh tính, giấy tờ hay lời khai của hội viên, không bao giờ là finding / đề xuất / duyệt / tiền / phần điều tra.
+ *   làm      viết một giải trình (lời khai, vai trò GYM) và đính kèm bằng chứng (hash khai báo, chưa xác minh). Chỉ vậy.
+ *   không bao giờ  quyết định (không đánh giá / finding / đề xuất / duyệt / thực thi / kháng nghị / gán / chia sẻ): không có route cho chúng, và GYM_CAN_DECIDE là false.
+ * Mọi lần ghi đi qua cùng cờ fail-closed và cùng lớp bọc khóa / CAS / sự kiện / idempotency như mọi lần ghi khác.
  */
 export interface GymScope {
   principalUserId: string; // the partner owner's userId (== gym.ownerId of every branch of the partner)
@@ -59,7 +58,7 @@ export const explainerService = {
         issueType: r.complaint.issueType,
         progress: partyProgressLabel(r.status, r.execStatus, 'GYM', infos.get(r.id) ?? null),
         canSubmit: gymCaseEnabled() && PARTY_SUBMIT_STATUSES.includes(r.status as CaseStatus),
-        /** N15A-07: true only while the admin is waiting for THIS gym (asked and not answered yet); `canSubmit` merely says the case accepts input */
+        /** N15A-07: true chỉ khi admin đang chờ gym NÀY (đã hỏi và chưa trả lời); `canSubmit` chỉ nói case nhận đầu vào */
         awaitingYou: infos.get(r.id) ? infos.get(r.id)!.pendingParties.includes('GYM') : false,
         respondBy: r.deadlines[0]?.dueAt ?? null,
         createdAt: r.createdAt,
@@ -77,7 +76,8 @@ export const explainerService = {
       prisma.gymCaseDeadline.findFirst({ where: { caseId, partyRole: 'GYM', status: 'OPEN' } }),
     ]);
     const evidence = evidenceAll.filter((e) => e.submittedRole === 'GYM' || evidenceVisibleTo(e, kind, actor.id, c.gymId, shares));
-    // a branch teammate's submission counts as the Gym's own: visibility of "mine" is by gym role, not by the single login
+    // bài nộp của đồng nghiệp cùng chi nhánh được tính là của chính Gym: khả năng thấy "của tôi" theo vai trò gym,
+    // không theo từng tài khoản đăng nhập
     const gymAuthored = new Set(statementsAll.filter((s) => s.partyRole === 'GYM').map((s) => s.id));
     const statements = statementsAll.filter((s) => gymAuthored.has(s.id) || statementVisibleTo(s, kind, actor.id, shares));
     await logAccess(prisma, [{ caseId, viewer: actor, action: 'VIEW_CASE' }, ...evidence.map((e) => ({ caseId, viewer: actor, action: 'VIEW_EVIDENCE' as const, evidenceId: e.id }))]);

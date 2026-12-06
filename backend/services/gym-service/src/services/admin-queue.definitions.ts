@@ -1,25 +1,21 @@
 import { prisma } from '../repositories/prisma';
 
 /**
- * Admin work queues - ONE definition per queue (bug B40).
+ * Hàng đợi công việc của admin — MỘT định nghĩa cho mỗi hàng đợi (bug B40).
  *
- * Before this module the same word meant different things on different admin screens:
- *   - "Hồ sơ chờ thẩm định" (Partners page) counted EVERY non-rejected PROSPECT - including applicants who were still
- *     filling the wizard or had been sent back for changes - while "Hồ sơ đối tác" (Duyệt) counted only the
- *     applications waiting for the admin (IN_REVIEW). 9 vs 4 for the same data.
- *   - "Tên thương hiệu chờ duyệt" counted any non-null pendingName; the branch-moderation screen ignores a pendingName
- *     equal to the approved name.
+ * Trước module này cùng một từ mang nghĩa khác nhau trên các màn admin khác nhau:
+ *   - "Hồ sơ chờ thẩm định" (trang Đối tác) đếm MỌI PROSPECT chưa bị từ chối — gồm cả người nộp còn đang điền wizard hoặc đã bị trả về chỉnh sửa — trong khi "Hồ sơ đối tác" (Duyệt) chỉ đếm hồ sơ đang chờ admin (IN_REVIEW). 9 so với 4 trên cùng dữ liệu.
+ *   - "Tên thương hiệu chờ duyệt" đếm mọi pendingName khác null; màn kiểm duyệt chi nhánh bỏ qua pendingName bằng tên đã duyệt.
  *
- * The definitions below are the single source for `partnerDiligenceService.queue()` and `.overviewStats()`:
+ * Các định nghĩa dưới đây là nguồn duy nhất cho `partnerDiligenceService.queue()` và `.overviewStats()`:
  *
- *   applicationsAwaitingReview  self-service application SUBMITTED and NOT DECIDED   = verificationStatus IN_REVIEW
- *                               (same number as GET /admin/partners/applications -> counts.IN_REVIEW)
- *   legacyProspectsAwaitingReview  admin-created PROSPECT not rejected and not yet verified (the retired provisioning
- *                               flow; kept so those rows do not vanish from the queue)
- *   applicationsWaitingApplicant   self-service application sent back (NEEDS_INFO): the APPLICANT's turn, not the admin's
- *   branchesFirstApproval       branch with status PENDING_REVIEW (first approval)
- *   branchRenames               APPROVED-before branch whose pending name/address differs from the live one
- *   brandRenames                brand whose pendingName differs from approvedName
+ *   applicationsAwaitingReview     hồ sơ tự đăng ký ĐÃ NỘP và CHƯA QUYẾT ĐỊNH   = verificationStatus IN_REVIEW
+ *                                  (cùng số với GET /admin/partners/applications -> counts.IN_REVIEW)
+ *   legacyProspectsAwaitingReview  PROSPECT do admin tạo, chưa bị từ chối và chưa được xác minh (luồng cấp tài khoản đã gỡ; giữ để các dòng đó không biến mất khỏi hàng đợi)
+ *   applicationsWaitingApplicant   hồ sơ tự đăng ký bị trả về (NEEDS_INFO): LƯỢT của NGƯỜI NỘP, không phải của admin
+ *   branchesFirstApproval          chi nhánh có status PENDING_REVIEW (duyệt lần đầu)
+ *   branchRenames                  chi nhánh từng được APPROVED mà tên/địa chỉ đang chờ khác với bản đang hiển thị
+ *   brandRenames                   brand có pendingName khác approvedName
  */
 export interface AdminQueueCounts {
   applicationsAwaitingReview: number;
@@ -30,15 +26,15 @@ export interface AdminQueueCounts {
   brandRenames: number;
 }
 
-/** A pending name equal to the live one is not a request - same rule as the admin apps' brandRenameQueue(). */
+/** Tên chờ duyệt bằng tên đang hiển thị thì không phải một yêu cầu — cùng quy tắc với brandRenameQueue() của các app admin. */
 export function isBrandRenameRequest(b: { pendingName: string | null; approvedName: string | null }): boolean {
   return !!b.pendingName && b.pendingName !== b.approvedName;
 }
 
 /**
- * A real change request on a branch that was approved before: it has a live name (`approvedName`), is not a first
- * approval or a draft, and its pending name/address differs from what is showing. A DRAFT/first-approval branch
- * also carries `pendingName` - that is the wizard's name, not a rename. Same rule as the admin apps' isRenameRequest().
+ * Một yêu cầu đổi thật trên chi nhánh từng được duyệt: nó có tên đang hiển thị (`approvedName`), không phải lần duyệt
+ * đầu hay bản nháp, và tên/địa chỉ đang chờ khác với thứ đang hiển thị. Chi nhánh DRAFT / duyệt lần đầu cũng mang
+ * `pendingName` — đó là tên của wizard, không phải đổi tên. Cùng quy tắc với isRenameRequest() của các app admin.
  */
 export function isBranchRenameRequest(g: {
   status: string;

@@ -1,13 +1,13 @@
 /**
- * Tiny async key/value wrapper over `localStorage` — the storage behind the access token,
- * refresh token and cached user.
+ * Wrapper async mỏng quanh `localStorage` — nơi lưu access token, refresh token và user cache.
+ * Đây là localStorage thường (không mã hoá), script cùng origin đọc được.
  *
- * It replaces `@capacitor/preferences`, whose web implementation was exactly this. The
- * `CapacitorStorage.` key prefix is kept on purpose: it is what every already-logged-in
- * browser has in localStorage today, so dropping or renaming it would sign everyone out
- * (and vite.config.ts's login-chunk preload check reads the same key). Do not "clean it up".
+ * Thay cho `@capacitor/preferences` (bản web của nó cũng chính là localStorage). Giữ nguyên
+ * prefix key `CapacitorStorage.` có chủ đích: các trình duyệt đã đăng nhập đang lưu key theo
+ * prefix này, đổi/bỏ đi là mọi người bị đăng xuất (vite.config.ts cũng đọc cùng key để kiểm
+ * tra preload chunk login). Đừng "dọn" prefix này.
  *
- * Async on purpose so call sites (api.ts, session.ts, ...) keep their existing await shape.
+ * Để async cho các nơi gọi (api.ts, session.ts, ...) giữ nguyên kiểu await cũ.
  */
 const KEY_PREFIX = "CapacitorStorage.";
 

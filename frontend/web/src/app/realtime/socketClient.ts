@@ -3,21 +3,20 @@ import { gatewaySocketUrl } from "../config/serverUrl";
 import { ensureFreshAccessToken } from "../services/session";
 import { tokenStore } from "../services/tokenStore";
 
-// Empty string tells socket.io-client to connect to the CURRENT page origin
-// (its documented default-URL behavior) at the default "/socket.io" path —
-// proxied by Vite in dev (see vite.config.ts) to the gateway's own
-// Socket.IO server. This must NOT reuse API_URL's "/api" default: passing a
-// bare path like "/api" as socket.io-client's server-URL argument is not
-// the same thing as a same-origin connection and is not a supported input.
-// Set VITE_SOCKET_URL to an absolute URL to bypass the proxy entirely. A stored
-// runtime override (in-app "Cấu hình máy chủ") takes precedence over both — see
-// config/serverUrl.ts.
+// Chuỗi rỗng báo socket.io-client nối tới origin của trang HIỆN TẠI (hành vi URL mặc định đã
+// được tài liệu hoá) ở path mặc định "/socket.io" — dev thì Vite proxy (xem vite.config.ts)
+// sang server Socket.IO của gateway. KHÔNG được dùng lại mặc định "/api" của API_URL: truyền
+// một path trần như "/api" làm URL server cho socket.io-client không giống nối cùng origin
+// và không phải đầu vào được hỗ trợ.
+// Đặt VITE_SOCKET_URL là URL tuyệt đối để bỏ qua proxy hoàn toàn. Override runtime đã lưu
+// (màn "Cấu hình máy chủ" trong app) được ưu tiên hơn cả hai — xem config/serverUrl.ts.
+// Đây là socket của gateway; chat/cuộc gọi dùng socket riêng của chat-service ở services/socket.ts.
 const SOCKET_URL = gatewaySocketUrl();
 
 let socket: Socket | null = null;
 
-// Vòng 4 / Phase D3 — was its own Preferences.get round-trip; tokenStore is guaranteed fresh
-// right after the ensureFreshAccessToken() await at each call site below.
+// Vòng 4 / Phase D3 — trước đây là một lần đọc Preferences riêng; tokenStore chắc chắn mới
+// ngay sau khi await ensureFreshAccessToken() ở từng nơi gọi bên dưới.
 function readAccessToken(): string | null {
   const token = tokenStore.get();
   return token && token !== "null" && token !== "undefined" ? token : null;
@@ -26,10 +25,10 @@ function readAccessToken(): string | null {
 export function getSocket(): Socket {
   if (!socket) {
     socket = io(SOCKET_URL, {
-      // Refresh BEFORE handing over the token. socket.io calls this on every connect and
-      // every reconnect, so without it an app resumed after a long background pause hands
-      // the server a dead token, gets rejected, and then retries with the same dead token
-      // until it gives up — realtime silently stays down for a session that was fine.
+      // Refresh TRƯỚC khi đưa token. socket.io gọi hàm này ở mọi lần connect và reconnect, nên nếu
+      // thiếu thì app quay lại sau một thời gian dài chạy nền sẽ đưa server token đã chết, bị
+      // từ chối, rồi thử lại với đúng token chết đó cho tới khi bỏ cuộc — realtime âm thầm tắt
+      // dù phiên vẫn tốt.
       auth: async (cb) => {
         await ensureFreshAccessToken();
         cb({ token: readAccessToken() });
@@ -43,8 +42,8 @@ export function getSocket(): Socket {
       transports: ["websocket", "polling"],
     });
 
-    // An auth rejection mid-session: refresh once, then let socket.io reconnect with the
-    // new token. Guarded so a genuinely dead session cannot spin here.
+    // Bị từ chối xác thực giữa phiên: refresh một lần rồi cho socket.io nối lại bằng token mới.
+    // Có cờ `recovering` chặn để phiên đã thật sự chết không thể quay vòng ở đây.
     let recovering = false;
     socket.on("connect_error", async (err: Error) => {
       if (recovering) return;

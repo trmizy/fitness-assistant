@@ -3,19 +3,16 @@ import { Link, Navigate, useLocation } from "react-router";
 import { useApp, type UserRole } from "../context/AppContext";
 
 /**
- * Route-level role guard. Wraps an entire workspace (e.g. the whole /admin/*
- * subtree, AppShell included) so a role mismatch never renders that
- * workspace's sidebar/chrome or any page content — only backend RBAC is a
- * real security boundary (see backend proxy.routes.ts's requireRoles and
- * each service's own role checks), this is strictly a UX guard: it stops a
- * Client from *seeing* /admin/* or /pt/* by typing the URL directly, it
- * does not by itself protect any data.
+ * Guard role cấp route. Bao cả một workspace (vd. toàn bộ cây /admin/*, gồm cả AppShell) để role
+ * không khớp thì không bao giờ render sidebar/khung hay nội dung trang của workspace đó — chỉ RBAC
+ * ở backend mới là ranh giới bảo mật thật (xem requireRoles trong backend proxy.routes.ts và
+ * các kiểm tra role riêng của từng service); đây thuần là guard UX: ngăn Client *nhìn thấy*
+ * /admin/* hoặc /pt/* khi gõ thẳng URL, bản thân nó không bảo vệ dữ liệu nào.
  *
- * `role` is derived synchronously from the already-loaded `user` object
- * (itself read from localStorage during AppProvider's initial state), so
- * there is no separate "role loading" state to guard against here — the
- * flash-of-wrong-content window that a real async role fetch would create
- * doesn't exist in this app's current auth model.
+ * `role` được suy ra đồng bộ từ đối tượng `user` đã nạp xong: AppProvider khôi phục phiên
+ * (bootstrapSession) trước rồi mới render children, nên khi guard này chạy thì `user`/`isAuthenticated`
+ * đã là kết quả chốt, không có trạng thái "đang tải role" riêng cần chặn — cửa sổ nháy nội dung sai
+ * mà một lần fetch role bất đồng bộ thật sẽ tạo ra không tồn tại trong mô hình auth hiện tại.
  */
 export function RequireRole({
   allow,
@@ -27,19 +24,17 @@ export function RequireRole({
   const { role, isAuthenticated } = useApp();
   const location = useLocation();
 
-  // Redirect rather than render nothing. This used to `return null` on the assumption that
-  // AppShell (inside `children`) would do the redirecting — but returning null is exactly
-  // what stops AppShell from ever mounting, so nothing redirected and an unauthenticated
-  // visit to /admin/* or /pt/* simply sat on a blank screen at the guarded URL. Session
-  // restore now resolves before anything renders (see services/session.ts), so by the time
-  // this runs, `isAuthenticated: false` is a settled answer, not a still-loading one.
+  // Redirect thay vì render rỗng. Trước đây hàm này `return null` với giả định AppShell (nằm trong
+  // `children`) sẽ tự redirect — nhưng trả null chính là thứ khiến AppShell không bao giờ mount, nên
+  // không ai redirect và người chưa đăng nhập vào /admin/* hay /pt/* chỉ đứng ở màn trắng tại URL
+  // được bảo vệ. Giờ việc khôi phục phiên xong trước khi render gì (xem services/session.ts), nên
+  // khi guard này chạy, `isAuthenticated: false` là câu trả lời đã chốt chứ không phải đang tải.
   //
-  // This guard sits OUTSIDE AppShell (it wraps it), so when it fires, AppShell's own
-  // isAuthenticated effect never gets a chance to run at all — its return-path capture
-  // (see AppShell.tsx) is dead code for this case. Carry the same `state.from` here, or a
-  // session that drops mid-flow (e.g. right after a payment redirect lands on
-  // /client/payments/result with an expired token) strands the user on the login page with
-  // no way back to what they were looking at.
+  // Guard này nằm NGOÀI AppShell (bao nó), nên khi nó kích hoạt thì effect isAuthenticated của
+  // AppShell không có cơ hội chạy — đoạn lưu đường dẫn quay lại của AppShell (xem AppShell.tsx)
+  // là code chết trong trường hợp này. Mang theo cùng `state.from` ở đây, nếu không thì phiên
+  // rớt giữa chừng (vd. ngay sau khi redirect thanh toán về /client/payments/result mà token đã hết
+  // hạn) sẽ bỏ người dùng ở trang login mà không có đường quay lại thứ họ đang xem.
   if (!isAuthenticated) {
     return <Navigate to="/login" state={{ from: location.pathname + location.search }} replace />;
   }
@@ -57,7 +52,7 @@ export function RequireRole({
           <p className="text-zinc-400 text-sm">
             Tài khoản của bạn không có quyền xem trang này.
           </p>
-          {/* N13J-07: "/" is RootRedirect, which sends each role (and applicant-state gym owners) to their own home. */}
+          {/* N13J-07: "/" là RootRedirect, đưa mỗi role (kể cả chủ gym đang ở trạng thái ứng viên) về trang chủ riêng của họ. */}
           <Link
             to="/"
             replace

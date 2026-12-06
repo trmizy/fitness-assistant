@@ -14,7 +14,7 @@ export const brandRepository = {
     return prisma.gymBrand.findMany({ where: { ownerId }, orderBy: { createdAt: 'desc' } });
   },
 
-  /** A brand plus its branches — the owner's branch-management view. */
+  /** Một brand cùng các chi nhánh của nó — view quản lý chi nhánh của chủ gym. */
   async findByIdWithBranches(id: string) {
     return prisma.gymBrand.findUnique({
       where: { id },
@@ -26,8 +26,10 @@ export const brandRepository = {
     return prisma.gymBrand.update({ where: { id }, data });
   },
 
-  /** Vòng 4 / Phase C1 — admin's brand-moderation list (there was no admin-facing brand list
-   * at all before this phase). */
+  /**
+   * Vòng 4 / Phase C1 — danh sách kiểm duyệt brand của admin (trước giai đoạn này chưa có danh sách brand nào cho
+   * admin).
+   */
   async findAllForAdmin() {
     return prisma.gymBrand.findMany({ orderBy: { createdAt: 'desc' } });
   },

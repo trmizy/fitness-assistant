@@ -4,6 +4,8 @@ import {
   validateRequiredRuntimeConfig,
 } from "./config/lambda-runtime";
 
+// Entry point Lambda của auth-service. Handler được dựng lười ở lần gọi đầu (nạp cấu hình DB, kiểm tra
+// cấu hình bắt buộc rồi mới import app) và giữ lại cho các lần gọi sau trong cùng container.
 let cachedHandler: ReturnType<typeof serverless> | null = null;
 
 async function getHandler(): Promise<ReturnType<typeof serverless>> {

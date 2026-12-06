@@ -1,28 +1,28 @@
 import type { UserProfile } from "./types";
 
 /**
- * TurnFacts — constraints the user STATED, extracted deterministically (no LLM call) from the current message and the earlier
- * user messages of THIS session, with provenance and an explicit precedence over the saved profile.
+ * TurnFacts - các ràng buộc người dùng ĐÃ NÊU, trích tất định (không gọi LLM) từ tin nhắn hiện tại và các tin nhắn trước của
+ * người dùng trong PHIÊN NÀY, kèm nguồn gốc và quy tắc ưu tiên tường minh so với profile đã lưu.
  *
- * Why (eval 2026-11-11, REAL HTTP/API): only the weight had a precedence rule (resolveWeightForCalculation). "Em 17 tuổi…" was
- * answered as 16 (profile), "Tôi sắp 60 tuổi" as 52, "ở nhà, không có tạ" (previous turn) got Goblet Squat, and "52 tuổi, chưa
- * tập bao giờ" got Nordic Ham Curl. The profile is the default; what the user says now wins for THIS answer only — nothing is
- * written back to UserProfile.
+ * Vì sao (eval 2026-11-11, REAL HTTP/API): chỉ cân nặng mới có quy tắc ưu tiên (resolveWeightForCalculation). "Em 17 tuổi..." bị
+ * trả lời như 16 tuổi (profile), "Tôi sắp 60 tuổi" như 52, "ở nhà, không có tạ" (lượt trước) vẫn nhận Goblet Squat, và "52 tuổi, chưa
+ * từng tập" nhận Nordic Ham Curl. Profile là mặc định; điều người dùng nói lúc này thắng CHỈ cho câu trả lời này - không có gì
+ * được ghi ngược vào UserProfile.
  *
- * Precedence: current message > earlier user message in this session (most recent first) > saved profile.
- * Safety: an age that disagrees with the profile across the 18-year line is resolved CONSERVATIVELY (the minor reading wins)
- * and flagged, so the answer can ask to confirm. Never inferred: a value the user did not state stays undefined.
+ * Thứ tự ưu tiên: tin nhắn hiện tại > tin nhắn người dùng trước đó trong phiên (gần nhất trước) > profile đã lưu.
+ * An toàn: tuổi mâu thuẫn với profile qua mốc 18 tuổi được giải quyết THẬN TRỌNG (cách đọc vị thành niên thắng)
+ * và được gắn cờ để câu trả lời có thể hỏi xác nhận. Không bao giờ suy đoán: giá trị người dùng không nêu giữ là undefined.
  *
- * Fact STATUS (independent review 2026-11-12, P1-02): a fact inside a hypothetical clause ("Nếu tôi 16 tuổi…", "Giả sử ở nhà
- * không có tạ…", "If I were 16…") is returned with status HYPOTHETICAL — the answer must still address that scenario — but it is
- * labelled as a scenario in the prompt and is never carried into a LATER turn (only ASSERTED facts are taken from earlier session
- * messages). A negated age ("Tôi không phải 16 tuổi") is dropped, never asserted. A hypothetical age can never weaken minor
- * protection (applyTurnFacts). A fact with NO `status` is ASSERTED (backward compatible).
+ * TRẠNG THÁI dữ kiện (review độc lập 2026-11-12, P1-02): dữ kiện nằm trong mệnh đề giả định ("Nếu tôi 16 tuổi...", "Giả sử ở nhà
+ * không có tạ...", "If I were 16...") được trả với status HYPOTHETICAL - câu trả lời vẫn phải xử lý kịch bản đó - nhưng được
+ * ghi nhãn là kịch bản trong prompt và không bao giờ mang sang lượt SAU (chỉ dữ kiện ASSERTED được lấy từ các tin nhắn phiên trước).
+ * Tuổi bị phủ định ("Tôi không phải 16 tuổi") bị bỏ, không bao giờ được khẳng định. Tuổi giả định không bao giờ làm yếu
+ * bảo vệ vị thành niên (applyTurnFacts). Dữ kiện KHÔNG có `status` là ASSERTED (tương thích ngược).
  *
- * Equipment (independent review 2026-11-12, P1-01): detected on the ORIGINAL accented text, not on the diacritic-folded copy,
- * because "tạ đơn" (dumbbell) and "tạ đòn" (barbell) fold to the same "ta don". Unaccented "ta don" is genuinely ambiguous: it
- * is NEVER guessed — it yields no token (status UNKNOWN / `ambiguous`) unless an English word ("dumbbell"/"barbell") in the same
- * sentence disambiguates.
+ * Dụng cụ (review độc lập 2026-11-12, P1-01): phát hiện trên văn bản GỐC có dấu, không phải bản đã bỏ dấu,
+ * vì "tạ đơn" (dumbbell) và "tạ đòn" (barbell) bỏ dấu thành cùng "ta don". "ta don" không dấu thực sự mơ hồ: nó
+ * KHÔNG BAO GIỜ bị đoán - không cho token nào (status UNKNOWN / `ambiguous`) trừ khi một từ tiếng Anh ("dumbbell"/"barbell") trong cùng
+ * câu làm rõ.
  */
 
 export type FactSource = "message" | "session" | "profile";

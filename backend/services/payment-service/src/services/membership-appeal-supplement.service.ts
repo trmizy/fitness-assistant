@@ -9,31 +9,26 @@ import { computeFingerprint } from '../utils/idempotency';
 import { RequestDoesNotMatchTransactionError } from './contract-request-guard';
 
 /**
- * Q1 (owner decision 15/11/2026) - the SUPPLEMENTARY refund of a gym-complaint appeal won by the member AFTER a refund was already paid.
+ * Khoản hoàn BỔ SUNG của một kháng cáo khiếu nại gym mà hội viên thắng SAU KHI một khoản hoàn đã được trả.
  *
- * gym-service has already decided WHAT is owed (price - already refunded, rounded DOWN to 1,000) and sends it here, under the key
- * `GYM_CASE_APPEAL_SUPPLEMENT:<approvalId>`. This module only moves the money. It never recomputes the business amount; it re-checks the two things
- * only the ledger can know: that the amount is positive whole dong and that it does not exceed what is STILL refundable for that payment
- * (price - everything already credited to the member's wallet under that payment).
+ * gym-service đã quyết định CẦN TRẢ BAO NHIÊU (giá - số đã hoàn, làm tròn XUỐNG theo bội 1.000) và gửi sang đây dưới khoá `GYM_CASE_APPEAL_SUPPLEMENT:<approvalId>`. Module này chỉ di chuyển tiền,
+ * không bao giờ tính lại số tiền nghiệp vụ; nó kiểm lại hai điều mà chỉ sổ cái biết: số tiền là đồng nguyên dương và không vượt quá phần CÒN hoàn được của khoản thanh toán đó (giá - mọi thứ đã ghi có vào
+ * ví hội viên dưới khoản thanh toán đó).
  *
- * WHO FUNDS IT (same split as the original refund, i.e. the membership's FROZEN rates - splitThreeWays on the rate snapshot stored on the payment):
- *   gym share      (gymRate, e.g. 90 %)       debited from the GYM wallet AVAILABLE bucket - the gym already received its release when the membership ended;
- *   platform share (platformRate, e.g. 10 %)  debited from the platform REVENUE wallet AVAILABLE bucket.
- * The member's wallet is credited the FULL amount. Escrow never moves: the cash for the membership has been held since purchase, so the claims on
- * escrow simply shift from the gym/platform to the member (assertInvariant stays exact).
+ * AI TÀI TRỢ (cùng cách chia như khoản hoàn gốc, tức tỷ lệ ĐÃ ĐÓNG BĂNG của membership: splitThreeWays trên snapshot tỷ lệ lưu ở khoản thanh toán):
+ *   phần của gym      (gymRate, ví dụ 90 %)       debit từ bucket AVAILABLE của ví GYM: gym đã nhận release khi membership kết thúc;
+ *   phần của nền tảng (platformRate, ví dụ 10 %)  debit từ bucket AVAILABLE của ví REVENUE nền tảng.
+ * Ví hội viên được ghi có TOÀN BỘ số tiền. Escrow không đổi: tiền mặt của membership được giữ từ lúc mua, nên quyền đòi trên escrow chỉ dịch từ gym/nền tảng sang hội viên (assertInvariant vẫn chính xác).
  *
- * WHEN THE GYM IS SHORT (its AVAILABLE is lower than its share): the gym is debited what it has; the member is STILL paid in full - the platform fronts
- * the difference out of REVENUE - and the difference is recorded as a durable, idempotent OPEN obligation of kind GYM_DEBT (party GYM = the debtor,
- * owed = the gym's whole share, paid = what the gym could fund, unpaid = the shortfall) for the admin to collect or waive.
+ * KHI GYM THIẾU (AVAILABLE thấp hơn phần của nó): gym bị debit số nó có; hội viên VẪN được trả đủ: nền tảng ứng phần chênh từ REVENUE, và phần chênh được ghi thành nghĩa vụ OPEN bền vững, idempotent loại
+ * GYM_DEBT (party GYM = người nợ, owed = toàn bộ phần của gym, paid = số gym tài trợ được, unpaid = phần thiếu) cho admin thu hoặc waive.
  *
- * !! This is a DELIBERATE, NARROW exception to the D48 "platform never fronts" rule, decided by the owner for THIS flow only (the member won an appeal;
- * they must not wait for the gym's cash). It is NOT the old pending-based fronting: no PartnerReceivable is created (d48-no-fronting-source.test.ts
- * still holds), no automatic recovery exists, and it can only ever draw REVENUE AVAILABLE. If REVENUE cannot cover platform share + fronted part
- * the call is refused (409 PLATFORM_FUNDS_INSUFFICIENT) and NOTHING moves - the case stays blocked and retriable; REVENUE never goes negative.
+ * !! Đây là NGOẠI LỆ HẸP, CÓ CHỦ Ý so với quy tắc "nền tảng không bao giờ ứng trước", do chủ dự án quyết cho riêng luồng NÀY (hội viên thắng kháng cáo; họ không nên chờ tiền mặt của gym). Nó KHÔNG phải kiểu ứng trước
+ * dựa trên pending cũ: không tạo PartnerReceivable (d48-no-fronting-source.test.ts vẫn đúng), không có thu hồi tự động, và nó chỉ có thể rút AVAILABLE của REVENUE. Nếu REVENUE không đủ trả phần của nền tảng +
+ * phần ứng thì lời gọi bị từ chối (409 PLATFORM_FUNDS_INSUFFICIENT) và KHÔNG có gì di chuyển: vụ việc vẫn bị chặn và retry được; REVENUE không bao giờ âm.
  *
- * Safety nets: only a GYM_MEMBERSHIP payment that was PAID; the gym / member in the request must be the ones frozen on the payment; the membership's own
- * pending money must already be released (this is a refund of money that has been paid out, never a second way to drain pending); a replay of the same key
- * returns the first answer and moves nothing; the same key with a different request is refused 409.
+ * Các lưới an toàn: chỉ khoản thanh toán GYM_MEMBERSHIP đã PAID; gym / hội viên trong request phải là những bên đã đóng băng trên khoản thanh toán; tiền pending riêng của membership phải đã được release
+ * (đây là hoàn tiền đã chi ra, không bao giờ là cách thứ hai để rút pending); phát lại cùng khoá trả câu trả lời đầu và không di chuyển gì; cùng khoá với request khác bị từ chối 409.
  */
 
 const vnd = (d: { toFixed(n: number): string }): string => `${Number(d.toFixed(0)).toLocaleString('vi-VN')} ₫`;
@@ -49,16 +44,16 @@ export class MembershipSupplementError extends Error {
 }
 
 export interface MembershipSupplementResult {
-  /** What the member's wallet was credited (always the full requested amount on success). */
+  /** Số ví hội viên được ghi có (luôn là toàn bộ số yêu cầu khi thành công). */
   refundedToClient: string;
-  /** Kept for the gym-service contract: what the MEMBER is still short. Always 0.00 - the member is paid in full. */
+  /** Giữ cho hợp đồng với gym-service: số HỘI VIÊN còn thiếu. Luôn 0.00 vì hội viên được trả đủ. */
   shortfall: string;
-  /** The gym's share by the frozen rates, and what the gym wallet really funded. */
+  /** Phần của gym theo tỷ lệ đã đóng băng, và số ví gym thực sự tài trợ. */
   gymShare: string;
   gymDebited: string;
-  /** gymShare - gymDebited: what the gym still owes (the GYM_DEBT obligation), fronted by the platform. */
+  /** gymShare - gymDebited: số gym còn nợ (nghĩa vụ GYM_DEBT), do nền tảng ứng. */
   gymShortfall: string;
-  /** The platform's own share by the frozen rates, and the total drawn from REVENUE (own share + fronted gym shortfall). */
+  /** Phần riêng của nền tảng theo tỷ lệ đã đóng băng, và tổng rút từ REVENUE (phần riêng + phần thiếu của gym được ứng). */
   platformShare: string;
   platformDebited: string;
   obligationId?: string;
@@ -70,7 +65,7 @@ export interface MembershipSupplementParams {
   clientId: string;
   amount: Prisma.Decimal;
   label: string;
-  /** Business key `GYM_CASE_APPEAL_SUPPLEMENT:<approvalId>`. */
+  /** Khoá nghiệp vụ `GYM_CASE_APPEAL_SUPPLEMENT:<approvalId>`. */
   idempotencyKey: string;
 }
 
@@ -100,7 +95,7 @@ export async function refundMembershipAppealSupplement(p: MembershipSupplementPa
     fingerprint: computeFingerprint({ kind: 'MEMBERSHIP_APPEAL_SUPPLEMENT', transactionId, gymId, clientId, amount: amount.toFixed(2) }),
   };
 
-  // Read-only checks on the payment itself (frozen at checkout, never rewritten). A replay is allowed through to the idempotent op below.
+  // Kiểm tra chỉ đọc trên chính khoản thanh toán (đóng băng lúc checkout, không bao giờ viết lại). Phát lại được cho qua tới thao tác idempotent bên dưới.
   const used = await prisma.ledgerOperation.findUnique({ where: { key: idempotencyKey }, select: { requestFingerprint: true } });
   const txn = await prisma.paymentTransaction.findUnique({ where: { id: transactionId }, select: { id: true, purpose: true, status: true, amount: true, metadata: true } });
   if (!txn) throw new MembershipSupplementError(404, 'TRANSACTION_NOT_FOUND', 'Không tìm thấy giao dịch thanh toán của gói hội viên');
@@ -126,16 +121,16 @@ export async function refundMembershipAppealSupplement(p: MembershipSupplementPa
   return walletService.withWallets([gymWallet.id, revenueWallet.id, clientWallet.id], transactionId, (ops) =>
     withIdempotentLedgerOp(ops, idempotencyKey, meta, async (): Promise<MembershipSupplementResult> => {
       if (!rates) {
-        // The key existed when we looked but is gone now (cannot happen: ledger operations are never deleted). Refuse rather than guess the rates.
+        // Khoá tồn tại lúc ta nhìn nhưng giờ đã mất (không thể xảy ra: thao tác sổ cái không bao giờ bị xoá). Từ chối thay vì đoán tỷ lệ.
         throw new MembershipSupplementError(409, 'RETRY', 'Trạng thái thao tác vừa thay đổi, hãy thử lại');
       }
-      // The membership's own pending money must already be released: this refunds money that was PAID OUT, it is not a second way to drain pending.
+      // Tiền pending riêng của membership phải đã được release: đây là hoàn lại tiền ĐÃ CHI, không phải cách thứ hai để rút pending.
       const stillPending = (await pendingRemainingForTxn(ops, gymWallet.id, transactionId)).plus(await pendingRemainingForTxn(ops, revenueWallet.id, transactionId));
       if (stillPending.greaterThan(0)) {
         throw new MembershipSupplementError(409, 'MEMBERSHIP_PENDING_NOT_RELEASED', 'Tiền giữ của gói hội viên này chưa được giải ngân nên chưa hoàn thêm được');
       }
 
-      // Remaining refundable = price - everything already credited to the member's wallet under this payment (the original refund, earlier supplements).
+      // Số còn hoàn được = giá - mọi thứ đã ghi có vào ví hội viên dưới khoản thanh toán này (khoản hoàn gốc, các lần bổ sung trước).
       const credited = await ops.tx.walletLedgerEntry.aggregate({ _sum: { amount: true }, where: { walletId: clientWallet.id, transactionId, entryType: 'CREDIT' } });
       const alreadyRefunded = new Prisma.Decimal(credited._sum.amount ?? 0);
       const remaining = new Prisma.Decimal(txn.amount).minus(alreadyRefunded);
@@ -147,7 +142,7 @@ export async function refundMembershipAppealSupplement(p: MembershipSupplementPa
         );
       }
 
-      // Same split as the original refund: the membership's FROZEN rates. gym rounds down, the platform takes the remainder (splitThreeWays).
+      // Cùng cách chia với khoản hoàn gốc: tỷ lệ ĐÃ ĐÓNG BĂNG của membership. Gym làm tròn xuống, nền tảng nhận phần dư (splitThreeWays).
       const split = splitThreeWays(amount, rates);
       const gymShare = split.gym;
       const platformShare = split.platform.plus(split.pt); // ptRate is 0 (checked above)
@@ -179,7 +174,7 @@ export async function refundMembershipAppealSupplement(p: MembershipSupplementPa
             owed: gymShare,
             paid: gymDebited,
             unpaid: gymShortfall,
-            // N15A-08: plain Vietnamese for the admin, no ids (the obligation row already links the transaction and the gym)
+            // Tiếng Việt thuần cho admin, không id (dòng nghĩa vụ đã liên kết giao dịch và gym)
             reason: `Hoàn thêm ${vnd(amount)} cho hội viên sau kháng nghị khiếu nại phòng gym: phần của gym là ${vnd(gymShare)}, ví khả dụng của gym chỉ trả được ${vnd(gymDebited)}; nền tảng đã ứng ${vnd(gymShortfall)} từ ví doanh thu để hội viên nhận đủ, gym còn nợ nền tảng khoản này`,
             sourceRef: idempotencyKey,
           },

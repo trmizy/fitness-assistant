@@ -1,14 +1,13 @@
 import { z } from 'zod';
 
 /**
- * Vòng 4 / Phase B — plan.service.ts's createPlan/updatePlan passed price/durationDays/
- * visitLimit straight to Prisma with zero range checks (only saleStartAt<=saleEndAt was ever
- * validated, in assertSaleWindowValid). Nothing stopped price=-100000 or durationDays=0.
+ * Vòng 4 / Phase B — createPlan/updatePlan của plan.service.ts từng truyền price/durationDays/visitLimit thẳng xuống
+ * Prisma mà không kiểm khoảng giá trị nào (chỉ saleStartAt<=saleEndAt từng được kiểm, trong assertSaleWindowValid).
+ * Không gì chặn price=-100000 hay durationDays=0.
  *
- * The saleStartAt<=saleEndAt refine below is a same-request early check only — it can't see a
- * plan's EXISTING stored saleStartAt/saleEndAt when an update sends just one of the two, so
- * plan.service.ts's assertSaleWindowValid (which merges with the stored row) stays the real
- * guard for that partial-update case and must not be removed.
+ * Phép refine saleStartAt<=saleEndAt bên dưới chỉ là kiểm sớm trong cùng request — nó không thấy saleStartAt/saleEndAt
+ * ĐÃ LƯU của gói khi update chỉ gửi một trong hai, nên assertSaleWindowValid của plan.service.ts (gộp với dòng đã lưu)
+ * vẫn là chốt thật cho ca cập nhật từng phần đó và không được gỡ.
  */
 
 const planName = z
@@ -23,8 +22,8 @@ const planDescription = z
   .max(2000, 'Mô tả gói tập không được vượt quá 2000 ký tự')
   .optional();
 
-// Decimal(12,2) in the DB allows far more than this — the ceiling here is a sanity check
-// against fat-fingered/malicious input (e.g. an extra zero or two), not the column's own limit.
+// Decimal(12,2) trong DB cho phép lớn hơn nhiều — trần ở đây là kiểm tỉnh táo chống nhập nhầm/độc hại (vd thừa một hai
+// số 0), không phải giới hạn của chính cột.
 const PRICE_CEILING = 1_000_000_000;
 const planPrice = z
   .number({ required_error: 'Giá gói tập là bắt buộc', invalid_type_error: 'Giá gói tập phải là một số' })
@@ -44,8 +43,8 @@ const planVisitLimit = z
   .nullable()
   .optional();
 
-// Loosely typed on purpose — the service layer does new Date(str) on these; tightening to
-// z.string().datetime() risks rejecting a currently-working format this schema has never seen.
+// Cố ý khai báo kiểu lỏng — tầng service làm new Date(str) trên các giá trị này; siết thành z.string().datetime() có
+// nguy cơ từ chối một định dạng đang chạy tốt mà schema này chưa từng thấy.
 const planSaleStartAt = z.string().trim().min(1).nullable().optional();
 const planSaleEndAt = z.string().trim().min(1).nullable().optional();
 

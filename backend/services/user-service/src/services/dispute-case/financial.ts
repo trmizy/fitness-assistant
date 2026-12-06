@@ -17,9 +17,8 @@ import {
 } from "./rules";
 
 /**
- * DISPUTE CASE slice 1 - the FINANCIAL VIEW (§1.2.3, §1.7.1): DERIVED and READ-ONLY, never stored as a source of truth.
- * Reads session_settlements and asks payment-service's read-only lookup for each key; amounts are returned exactly as the ledger reports
- * them (strings), nothing here computes money, and a ledger that cannot be reached is UNAVAILABLE, never "0".
+ * CÁI NHÌN TÀI CHÍNH: SUY RA và CHỈ ĐỌC, không bao giờ lưu làm nguồn sự thật. Đọc session_settlements và hỏi tra cứu chỉ đọc của payment-service cho từng khoá; số tiền được trả đúng như sổ cái báo (chuỗi),
+ * ở đây không tính tiền, và sổ cái không tới được là UNAVAILABLE, không bao giờ "0".
  */
 export interface FinancialItem {
   key: string;
@@ -28,9 +27,9 @@ export interface FinancialItem {
   settlementStatus: string;
   state: FinancialState;
   group: FinancialGroup;
-  /** Set for an F3 item only: OUTSTANDING (a real step / debt) or VERIFICATION_REQUIRED (a historical record a person must verify). */
+  /** Chỉ đặt cho mục F3: OUTSTANDING (một bước / khoản nợ thật) hoặc VERIFICATION_REQUIRED (bản ghi lịch sử mà một người phải xác minh). */
   f3Kind?: F3Kind;
-  /** Vietnamese label, only where the state needs its own wording (a historical record is not an open debt and not verified as paid). */
+  /** Nhãn tiếng Việt, chỉ khi trạng thái cần cách nói riêng (một bản ghi lịch sử không phải khoản nợ đang mở và cũng không được xác minh là đã trả). */
   label?: string;
   ledger:
     | { status: "UNAVAILABLE"; error: string }
@@ -43,7 +42,7 @@ export interface FinancialItem {
         result: Record<string, unknown>;
         obligation: LedgerOperationRecord["obligation"] | null;
       };
-  /** RESOLVED_OTHER is F2 but must show WHY it was resolved elsewhere: the lookup does not carry the reason, so this says so instead of inventing one. */
+  /** RESOLVED_OTHER là F2 nhưng phải cho thấy VÌ SAO nó được giải quyết ở nơi khác: lần tra cứu không mang lý do nên ở đây nói thế thay vì bịa. */
   resolutionReason?: { available: false; note: string } | { available: true; note: string; resolvedAt?: string | null };
 }
 
@@ -52,14 +51,14 @@ export interface FinancialView {
   observedAt: string;
   group: CaseFinancialGroup;
   groupLabel: string;
-  /** Set when group is F3: OUTSTANDING if any item is a real step / debt, VERIFICATION_REQUIRED if the queue holds only historical records. */
+  /** Đặt khi nhóm là F3: OUTSTANDING nếu có mục nào là một bước / khoản nợ thật, VERIFICATION_REQUIRED nếu hàng đợi chỉ chứa bản ghi lịch sử. */
   f3Kind?: F3Kind;
   items: FinancialItem[];
 }
 
 /**
- * R-13: why an obligation was RESOLVED_OTHER. The reason is stored by payment-service (contract_unpaid_obligations.resolved_note) but its read-only internal lookup does not
- * project it yet, so today the answer is `available:false`. As soon as the lookup carries `obligation.resolvedNote` this passes it through unchanged (never invented, never edited).
+ * Vì sao một nghĩa vụ là RESOLVED_OTHER. Lý do được payment-service lưu (contract_unpaid_obligations.resolved_note) nhưng tra cứu nội bộ chỉ đọc của nó chưa trả trường này, nên hiện câu trả lời là `available:false`.
+ * Khi tra cứu mang `obligation.resolvedNote` thì hàm này chuyển nguyên (không bao giờ bịa, không bao giờ sửa).
  */
 function resolutionReasonOf(ledger: FinancialItem["ledger"]): NonNullable<FinancialItem["resolutionReason"]> {
   const ob = ledger.status === "FOUND" ? (ledger.obligation as { resolvedNote?: unknown; resolvedAt?: unknown } | null | undefined) : null;
@@ -127,8 +126,8 @@ export function partyFinancialView(view: FinancialView): { group: CaseFinancialG
 }
 
 /**
- * B-1 (§1.3.3): is there ANY trace of the late-arrival compensation of this session - a settlement row of any status, or a ledger
- * operation under PT_LATE_ARRIVAL:<sessionId>? A ledger that cannot be read and no row to go by is NOT "no": the caller refuses.
+ * Có BẤT KỲ dấu vết nào của khoản đền đến muộn của buổi này không: một dòng tất toán ở trạng thái bất kỳ, hoặc một thao tác sổ cái dưới PT_LATE_ARRIVAL:<sessionId>? Sổ cái không đọc được mà không có dòng nào để dựa vào
+ * KHÔNG phải "không": bên gọi từ chối.
  */
 export async function hasLateArrivalStep(db: Db, sessionId: string): Promise<{ exists: boolean } | { unknown: true }> {
   const key = `PT_LATE_ARRIVAL:${sessionId}`;

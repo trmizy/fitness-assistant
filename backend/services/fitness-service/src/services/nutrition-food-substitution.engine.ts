@@ -11,33 +11,28 @@ import {
 import { orderByRegionPriority, REGION_PREP_STYLE_VI, type VietnameseRegion } from "../config/vietnamese-region-food.config";
 
 /**
- * AI Nutrition Cycle Engine (Gymini) — Smart Substitute variants (spec §XIV,
- * Production Hardening report §16 "remaining Smart Substitute variants").
- * `buildFoodSuggestions` (nutrition-food-suggestion.engine.ts) answers "what
- * should I eat"; this answers "I don't want/can't eat THIS specific item —
- * what else works instead". Same deterministic, no-LLM, same Food-catalog-
- * only design (spec §L) — a substitute request must never trigger an AI
- * call just to swap one ingredient.
+ * AI Nutrition Cycle Engine (Gymini) — các biến thể Smart Substitute (spec §XIV,
+ * Production Hardening report §16 "các biến thể Smart Substitute còn lại").
+ * `buildFoodSuggestions` (nutrition-food-suggestion.engine.ts) trả lời "tôi nên ăn gì";
+ * hàm này trả lời "tôi không muốn/không thể ăn món CỤ THỂ NÀY — thay bằng gì được".
+ * Cùng thiết kế tất định, không LLM, chỉ dùng catalog Food (spec §L) — một yêu cầu thay
+ * món không bao giờ được kích hoạt lời gọi AI chỉ để đổi một nguyên liệu.
  *
- * Four modes:
- *   REPLACE        — a different food, same role (protein/carb), same
- *                     budget tier, calorie-equivalent quantity.
- *   CHEAPER        — same role, forced to the LOW-budget pool regardless
- *                     of the user's own budget setting (an explicit "I
- *                     want the cheap option" ask overrides the default).
- *   HIGHER_PROTEIN — same role, but only ever offered for a PROTEIN-role
- *                     item (see inferRole below): a candidate whose
- *                     protein-per-100g is strictly higher than the current
- *                     item's, at the same calorie budget.
- *   VEGETARIAN     — same role, restricted to the vegetarian/vegan pool
- *                     (LACTO_OVO includes trứng, VEGAN excludes it) — only
- *                     offered for a PROTEIN-role item; a CARB-role item
- *                     (cơm, khoai...) is already vegetarian by default.
+ * Bốn chế độ:
+ *   REPLACE        — món khác, cùng vai trò (protein/carb), cùng bậc ngân sách,
+ *                     khối lượng tương đương calo.
+ *   CHEAPER        — cùng vai trò, ép về pool ngân sách LOW bất kể thiết lập ngân sách
+ *                     của người dùng (một yêu cầu "tôi muốn món rẻ" tường minh ghi đè mặc định).
+ *   HIGHER_PROTEIN — cùng vai trò, nhưng chỉ đưa ra cho món vai trò PROTEIN (xem
+ *                     inferRole bên dưới): ứng viên có protein trên 100g CAO HƠN hẳn món hiện
+ *                     tại, ở cùng ngân sách calo.
+ *   VEGETARIAN     — cùng vai trò, giới hạn trong pool ăn chay/thuần chay
+ *                     (LACTO_OVO gồm trứng, VEGAN loại nó) — chỉ đưa ra cho món vai trò
+ *                     PROTEIN; món vai trò CARB (cơm, khoai...) vốn đã chay mặc định.
  *
- * Region (optional) reorders whichever pool applies by the user's regional
- * preference and adds a short, honest cooking-style note — see
- * vietnamese-region-food.config.ts for the research this is grounded in
- * and exactly what it does and doesn't claim about the nutrition numbers.
+ * Vùng miền (tùy chọn) sắp xếp lại pool nào áp dụng theo ưu tiên vùng của người dùng và
+ * thêm một ghi chú cách nấu ngắn, trung thực — xem vietnamese-region-food.config.ts về
+ * nghiên cứu làm nền và chính xác nó khẳng định/không khẳng định gì về số dinh dưỡng.
  */
 
 export type SubstituteMode = "REPLACE" | "CHEAPER" | "HIGHER_PROTEIN" | "VEGETARIAN";
@@ -53,17 +48,15 @@ export interface SubstituteRequest {
   budgetLevel: BudgetLevel;
   region?: VietnameseRegion | null;
   vegetarianMode?: "LACTO_OVO" | "VEGAN" | null;
-  /** AI-coach agent action (2026-09-07, docs/agentic-fitness/01_NUTRITION_
-   * AGENT_TOOLS_PLAN.md) — when set, the caller named a SPECIFIC
-   * replacement ("tôi muốn ăn cá hồi thay ức gà" — cá hồi, not "an
-   * alternative"), unlike every mode above which picks FOR the user from a
-   * curated pool. Skips the pool search entirely and resolves this exact
-   * food by name instead — still through the same Vietnamese alias-backed
-   * catalog search (foodRepository.searchByName via firstUsableFood) and
-   * the same calorie-equivalent quantity math below, so the result is
-   * exactly as trustworthy as a pool-picked one; only candidate SELECTION
-   * differs. `mode` is still recorded on the result for audit/explanation
-   * but no longer drives which pool is searched when this is set. */
+  /** Hành động agent AI-coach (2026-09-07, docs/agentic-fitness/01_NUTRITION_
+     * AGENT_TOOLS_PLAN.md) — khi đặt, caller nêu một món thay thế CỤ THỂ ("tôi muốn ăn
+     * cá hồi thay ức gà" — cá hồi, không phải "một lựa chọn khác"), khác mọi chế độ ở trên vốn
+     * chọn CHO người dùng từ một pool đã tuyển. Bỏ qua hẳn việc tìm pool và xác định chính
+     * món đó theo tên — vẫn qua cùng tìm kiếm catalog có alias tiếng Việt
+     * (foodRepository.searchByName qua firstUsableFood) và cùng phép tính khối lượng tương
+     * đương calo bên dưới, nên kết quả đáng tin như một kết quả chọn từ pool; chỉ việc CHỌN
+     * ứng viên khác. `mode` vẫn được ghi trên kết quả để audit/giải thích nhưng không còn
+     * quyết định pool nào được tìm khi đặt field này. */
   desiredFoodName?: string | null;
 }
 
@@ -81,23 +74,19 @@ const NOT_APPLICABLE_NOTES: Record<string, string> = {
     "Món này thuộc nhóm tinh bột (carb), đã là món chay sẵn — không cần đổi.",
 };
 
-/** Protein-dominant if protein alone already accounts for a meaningful
- * share of the item's calories — otherwise treated as a carb-role item.
- * No food-category taxonomy exists in this catalog (see food.repository.
- * ts's own note on this), so role is always inferred from the item's own
- * macros, never a stored field.
+/** Vai trò protein nếu riêng protein đã chiếm một phần đáng kể calo của món —
+ * không thì coi là vai trò carb. Catalog này không có phân loại nhóm thực phẩm (xem ghi chú
+ * của food.repository.ts), nên vai trò luôn suy từ macro của chính món, không bao giờ là
+ * field được lưu.
  *
- * Threshold is 20%, not the more common "30% = high-protein food" rule —
- * found via real E2E verification against the seeded catalog: a plain
- * "Fish, catfish, NFS" entry (255kcal/13.5g protein per 100g, a fattier
- * preparation than e.g. tilapia) sits at 21%, and it's one of this
- * feature's own REGION_PROTEIN_PRIORITY foods (cá basa, the Miền Nam
- * priority protein) — at 30% it would have been misclassified as a CARB-
- * role item, so a real user's "cá basa" would get "no đổi món chay/nhiều
- * đạm hơn cho nhóm tinh bột" instead of a real answer. 20% still cleanly
- * separates every real carb-role food checked (rice ~8%, potato ~6%,
- * sweet potato ~6%) with a wide margin, so it isn't just chasing one
- * catfish row. */
+ * Ngưỡng là 20%, không phải quy tắc "30% = món giàu protein" thường gặp hơn — tìm ra qua
+ * kiểm chứng E2E thật trên catalog đã seed: một mục "Fish, catfish, NFS" thường (255kcal/
+ * 13.5g protein trên 100g, cách chế biến béo hơn tilapia chẳng hạn) nằm ở 21%, và là một
+ * trong các món REGION_PROTEIN_PRIORITY của tính năng này (cá basa, protein ưu tiên của
+ * Miền Nam) — ở 30% nó đã bị phân loại nhầm là món vai trò CARB, nên "cá basa" của một
+ * người dùng thật sẽ nhận "không đổi món chay/nhiều đạm hơn cho nhóm tinh bột" thay vì một
+ * câu trả lời thật. 20% vẫn tách rõ mọi món vai trò carb thật đã kiểm (cơm ~8%, khoai tây
+ * ~6%, khoai lang ~6%) với biên rộng, nên không chỉ đuổi theo một dòng cá. */
 export function inferFoodRole(currentCalories: number, currentProtein: number): FoodRole {
   if (currentCalories <= 0) return currentProtein > 0 ? "PROTEIN" : "CARB";
   const proteinCalorieShare = (currentProtein * 4) / currentCalories;
@@ -120,9 +109,9 @@ function buildNote(region: VietnameseRegion | null | undefined): string {
   return region ? `${base} Gợi ý ${REGION_PREP_STYLE_VI[region]}.` : base;
 }
 
-/** Resolves up to `limit` distinct, usable candidates from a query pool,
- * excluding the current food (by id, falling back to name when no id is
- * known — e.g. a free-text NutritionLog item never had a real Food match). */
+/** Xác định tối đa `limit` ứng viên riêng biệt, dùng được từ một pool truy vấn,
+ * loại món hiện tại (theo id, rơi về theo tên khi không biết id — vd một món NutritionLog
+ * văn bản tự do chưa từng khớp một Food thật). */
 async function resolveDistinctCandidates(
   queries: string[],
   excludeFoodId: string | null | undefined,
@@ -215,10 +204,9 @@ export async function findFoodSubstitute(req: SubstituteRequest): Promise<Substi
   }
 
   const candidates: FoodSuggestionItem[] = foods.map((food) => {
-    // Calorie-equivalent swap: keep the meal's calorie total roughly
-    // stable when replacing one item, same principle buildFoodSuggestions
-    // uses for its own items — never a fixed 100g default that would
-    // silently change the meal's total.
+    // Thay món tương đương calo: giữ tổng calo của bữa gần như ổn định khi thay một
+    // món, cùng nguyên tắc mà buildFoodSuggestions dùng cho các món của nó — không bao giờ
+    // một mặc định cố định 100g sẽ lặng lẽ đổi tổng của bữa.
     const rawQtyG = food.calories > 0 ? (req.currentCalories / food.calories) * 100 : req.currentQuantityG;
     const maxQtyG = food.realisticServingMaxG ?? 300;
     const quantityG = Math.max(20, Math.min(Math.round(rawQtyG / 10) * 10, maxQtyG));

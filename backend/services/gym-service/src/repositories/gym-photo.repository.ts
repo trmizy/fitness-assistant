@@ -1,11 +1,14 @@
 import { prisma } from './prisma';
 
-/** GYM_BRANCH_FORM_SPEC.md, Phase 3 — Step 5 "Photos". Public gallery — no auth-gated
- * reads here, unlike complaint-photos/branch-documents (see those repositories/controllers
- * for the private counterpart). */
+/**
+ * GYM_BRANCH_FORM_SPEC.md, Phase 3 — Bước 5 "Ảnh". Thư viện công khai — không có lần đọc nào bị chặn bởi xác thực, khác
+ * complaint-photos/branch-documents (xem các repository/controller đó cho phía riêng tư).
+ */
 export const gymPhotoRepository = {
-  /** Listing Management B2: DISCARDED photos (file deleted) never appear; `statuses` narrows further (the owner's list
-   * shows STAGED + PUBLISHED only - a RETIRED photo is no longer part of the branch's gallery). */
+  /**
+   * Listing Management B2: ảnh DISCARDED (tệp đã xóa) không bao giờ xuất hiện; `statuses` thu hẹp thêm (danh sách của
+   * chủ gym chỉ có STAGED + PUBLISHED — ảnh RETIRED không còn thuộc thư viện của chi nhánh).
+   */
   listByGym(gymId: string, statuses?: Array<'STAGED' | 'PUBLISHED' | 'RETIRED'>) {
     return prisma.gymPhoto.findMany({
       where: { gymId, status: statuses ? { in: statuses } : { not: 'DISCARDED' } },

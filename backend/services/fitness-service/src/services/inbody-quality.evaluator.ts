@@ -26,16 +26,16 @@ export interface InBodyQualityResult {
   outlierFlags: InBodyOutlierFlag[];
   intervalWarnings: InBodyIntervalWarning[];
   deviceConsistencyWarning: string | null;
-  /** Always false today — InBodyEntry has no total-body-water/ECW field in
-   * this schema, so the "large weight swing + large water swing → lower
-   * confidence" rule from the spec cannot be evaluated. Documented no-op,
-   * not a silently-skipped requirement — see README note at bottom of file. */
+  /** Hiện luôn là false — InBodyEntry không có field nước toàn thân/ECW trong schema
+     * này, nên luật "dao động cân nặng lớn + dao động nước lớn → hạ độ tin cậy" của spec không
+     * đánh giá được. Là no-op được ghi chú, không phải yêu cầu bị bỏ qua âm thầm — xem ghi chú
+     * cuối file. */
   weightWaterConflict: boolean;
-  /** 0-1, multiplies into the Decision Engine's overall confidenceScore. */
+  /** 0-1, nhân vào confidenceScore tổng của Decision Engine. */
   confidenceMultiplier: number;
-  /** Human-readable audit strings, safe to surface in reasonCodes. */
+  /** Chuỗi audit đọc được, an toàn để đưa ra trong reasonCodes. */
   qualityFlags: string[];
-  /** Comparable (non-outlier) points sorted oldest-first, for trend calc. */
+  /** Các điểm so sánh được (không ngoại lai) sắp từ cũ nhất, để tính xu hướng. */
   comparablePoints: InBodyTrendPoint[];
 }
 
@@ -44,11 +44,10 @@ function daysBetween(a: string, b: string): number {
 }
 
 /**
- * Evaluates a set of InBody entries for a training cycle (from
- * CycleInBodyLink plus start/end snapshots) for data-quality issues before
- * any body-composition conclusion is drawn from them. Never drops/deletes
- * entries — only flags and down-weights, per the spec's explicit
- * "không xóa dữ liệu bất thường; chỉ đánh dấu và giảm trọng số" rule.
+ * Đánh giá một tập bản ghi InBody của một training cycle (từ CycleInBodyLink cộng các snapshot
+ * đầu/cuối) về các vấn đề chất lượng dữ liệu trước khi rút ra bất kỳ kết luận thành phần cơ thể
+ * nào từ chúng. Không bao giờ bỏ/xóa bản ghi — chỉ gắn cờ và giảm trọng số, theo quy tắc tường
+ * minh của spec "không xóa dữ liệu bất thường; chỉ đánh dấu và giảm trọng số".
  */
 export function evaluateInBodyQuality(entries: InBodyEntrySnapshot[]): InBodyQualityResult {
   const t = cycleThresholds.inbodyQuality;
@@ -97,8 +96,8 @@ export function evaluateInBodyQuality(entries: InBodyEntrySnapshot[]): InBodyQua
     }
   }
 
-  // Device/measurement-method consistency — status ("manual"/"extracted") is
-  // the closest proxy available in this schema to a real device/model field.
+  // Nhất quán thiết bị/phương pháp đo — status ("manual"/"extracted") là chỉ báo gần
+  // nhất có trong schema này thay cho một field thiết bị/model thật.
   const statuses = new Set(sorted.map((e) => e.status).filter((s): s is string => !!s));
   const deviceConsistencyWarning =
     statuses.size > 1
@@ -134,19 +133,18 @@ export function evaluateInBodyQuality(entries: InBodyEntrySnapshot[]): InBodyQua
     );
   }
 
-  // Confidence multiplier: starts at 1, penalized for insufficient data,
-  // outliers, and mixed measurement sources. Floors at 0.2 rather than 0 —
-  // even weak InBody data shouldn't zero out an otherwise strong workout
-  // signal in the Decision Engine.
+  // Hệ số độ tin cậy: bắt đầu ở 1, bị trừ vì thiếu dữ liệu, có ngoại lai và nguồn đo
+  // lẫn lộn. Sàn ở 0.2 chứ không phải 0 — kể cả dữ liệu InBody yếu cũng không nên làm
+  // triệt tiêu một tín hiệu workout vốn mạnh trong Decision Engine.
   let confidenceMultiplier = 1;
   if (sorted.length === 0) confidenceMultiplier = 0;
   else if (sorted.length === 1) confidenceMultiplier = 0.3;
   else if (!hasSufficientData) confidenceMultiplier = 0.5;
   if (outlierFlags.length > 0) confidenceMultiplier *= 0.85;
   if (deviceConsistencyWarning) confidenceMultiplier *= 0.9;
-  // Floor at 0.2 for "some data, just weak" — but zero records is a
-  // categorically different case (no signal at all) and must stay 0, not
-  // get floored up to a false minimum confidence.
+  // Sàn 0.2 cho "có dữ liệu, chỉ là yếu" — nhưng không có bản ghi nào là một trường hợp
+  // khác hẳn về bản chất (không có tín hiệu) và phải giữ 0, không được nâng lên một mức
+  // tin cậy tối thiểu giả.
   confidenceMultiplier =
     sorted.length === 0 ? 0 : Math.max(0.2, Math.min(1, confidenceMultiplier));
 
@@ -164,11 +162,9 @@ export function evaluateInBodyQuality(entries: InBodyEntrySnapshot[]): InBodyQua
   };
 }
 
-// NOTE on weightWaterConflict: the spec asks to lower confidence when a
-// large weight swing coincides with a large total-body-water swing (since
-// that suggests hydration, not fat/muscle change, drove the weight delta).
-// This repo's InBodyEntry (user-service) does not currently store total
-// body water / ECW-TBW — only weight/bodyFat/muscleMass/visceralFat/bmr are
-// exposed via InBodyEntrySnapshot. This function always returns false for
-// that field rather than fabricating a signal from absent data; if TBW is
-// added to InBodyEntry later, wire it in here.
+// LƯU Ý về weightWaterConflict: spec yêu cầu hạ độ tin cậy khi một dao động cân nặng
+// lớn trùng với một dao động nước toàn thân lớn (vì điều đó gợi ý mức hydrat hóa, không phải
+// thay đổi mỡ/cơ, đã gây ra delta cân nặng). InBodyEntry của repo này (user-service) hiện không
+// lưu nước toàn thân / ECW-TBW — chỉ weight/bodyFat/muscleMass/visceralFat/bmr được lộ qua
+// InBodyEntrySnapshot. Hàm này luôn trả false cho field đó thay vì bịa một tín hiệu từ dữ liệu
+// không có; nếu TBW được thêm vào InBodyEntry sau này, nối nó vào ở đây.

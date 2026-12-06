@@ -3,9 +3,8 @@ import { ZodSchema, ZodError, ZodTypeAny } from "zod";
 import { formatErrorResponse } from "../errors/api-error";
 
 /**
- * Returns an Express middleware that validates `req.body` against the given Zod schema.
- * On success the parsed (coerced) value replaces req.body.
- * On failure a structured 400 is returned immediately.
+ * Middleware kiểm tra `req.body` theo Zod schema. Thành công thì giá trị đã parse (và ép kiểu) thay
+ * `req.body`; thất bại thì trả ngay 400 có cấu trúc.
  */
 export function validateBody<T>(schema: ZodSchema<T>) {
   return (req: Request, res: Response, next: NextFunction): void => {
@@ -24,7 +23,7 @@ export function validateBody<T>(schema: ZodSchema<T>) {
 }
 
 /**
- * Returns an Express middleware that validates `req.query` against the given Zod schema.
+ * Middleware kiểm tra `req.query` theo Zod schema (lỗi trả 400 như validateBody).
  */
 export function validateQuery(schema: ZodTypeAny) {
   return (req: Request, res: Response, next: NextFunction): void => {
@@ -37,7 +36,7 @@ export function validateQuery(schema: ZodTypeAny) {
         );
       return;
     }
-    // Cast: callers access validated query through req.query after this middleware.
+    // Ép kiểu: handler đọc query đã validate qua req.query sau middleware này.
     (req as any).query = result.data;
     next();
   };

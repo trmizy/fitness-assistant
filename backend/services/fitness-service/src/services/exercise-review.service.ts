@@ -1,25 +1,21 @@
 /**
- * Gate 7 — human review workflow for the exercise duplicate/variant
- * candidates Gate 5/6's automatic importers deliberately never act on
- * (exerciseLocalizationImporter only auto-links EXACT_SAME_SOURCE/
- * EXACT_CROSS_SOURCE; newExerciseImporter only auto-imports DISTINCT/
- * POSSIBLE_VARIANT — LIKELY_DUPLICATE and MANUAL_REVIEW are NEVER acted
- * on automatically, per the task's explicit rule).
+ * Gate 7 — quy trình review của con người cho các ứng viên trùng/biến thể bài tập mà
+ * các importer tự động của Gate 5/6 cố ý không bao giờ tự xử lý (exerciseLocalizationImporter
+ * chỉ tự liên kết EXACT_SAME_SOURCE/EXACT_CROSS_SOURCE; newExerciseImporter chỉ tự import
+ * DISTINCT/POSSIBLE_VARIANT — LIKELY_DUPLICATE và MANUAL_REVIEW KHÔNG BAO GIỜ được tự xử
+ * lý, theo quy tắc tường minh của task).
  *
- * "Pending" is computed FRESH every call — never a static list — by
- * re-running the same Gate 3 detector (exercise-duplicate-detector.ts)
- * against the CURRENT live catalog, then excluding any catalog row that
- * already has a real ExerciseSource link (sourceName=SOURCE). This is the
- * single source of truth for "is this candidate already resolved" — the
- * exact same check newExerciseImporter.ts's own idempotency already
- * relies on — so the review queue can never drift from what's actually in
- * the database.
+ * "Pending" được tính MỚI ở mỗi lần gọi — không bao giờ là danh sách tĩnh — bằng cách chạy
+ * lại cùng bộ phát hiện Gate 3 (exercise-duplicate-detector.ts) trên catalog HIỆN TẠI, rồi loại
+ * mọi dòng catalog đã có liên kết ExerciseSource thật (sourceName=SOURCE). Đây là nguồn sự thật
+ * duy nhất cho "ứng viên này đã được giải quyết chưa" — đúng phép kiểm mà tính idempotent của
+ * newExerciseImporter.ts dựa vào — nên hàng đợi review không bao giờ lệch khỏi thứ thật sự có
+ * trong database.
  *
- * This service NEVER deletes, overwrites, or auto-merges anything. Every
- * mutating action it can take (create a new STAGING exercise, link an
- * alias onto an EXISTING exercise) is the exact same, already-tested
- * write path Gate 5/6's own importers use — this only adds WHO decided
- * and WHY, recorded durably in ExerciseReviewDecision.
+ * Service này KHÔNG BAO GIỜ xóa, ghi đè hay tự gộp gì. Mọi hành động ghi nó có thể làm (tạo một
+ * bài STAGING mới, liên kết một alias vào bài CÓ SẴN) là đúng đường ghi đã được test mà các
+ * importer của Gate 5/6 dùng — việc này chỉ thêm AI quyết định và VÌ SAO, được ghi bền trong
+ * ExerciseReviewDecision.
  */
 import { prisma } from "../repositories/prisma";
 import {
@@ -45,15 +41,13 @@ export type ReviewDecisionKind =
   | "NEEDS_MORE_INFO"
   | "REJECT_RECORD";
 
-// Decisions that create/modify real Exercise/Alias/Source data — used for
-// the "can this be silently resubmitted with a DIFFERENT decision"
-// idempotency guard below (changing your mind is only unsafe once real
-// data was actually created/linked).
+// Các quyết định tạo/sửa dữ liệu Exercise/Alias/Source thật — dùng cho chốt
+// idempotency "có thể lặng lẽ gửi lại với quyết định KHÁC không" bên dưới (đổi ý chỉ không
+// an toàn khi dữ liệu thật đã thật sự được tạo/liên kết).
 const DATA_MUTATING_DECISIONS = new Set<ReviewDecisionKind>(["APPROVE_AS_NEW_STAGING", "LINK_AS_ALIAS_OF_EXISTING"]);
-// Decisions risky/consequential enough to require a human's stated
-// reasoning, even when (like REJECT_RECORD) they don't touch Exercise
-// data — a rejection permanently steers this catalog row away from ever
-// being imported, so it deserves the same "why" as an approval does.
+// Các quyết định đủ rủi ro/hệ quả để đòi lý do bằng lời của con người, kể cả khi (như
+// REJECT_RECORD) chúng không đụng dữ liệu Exercise — một lần từ chối lái vĩnh viễn dòng
+// catalog này khỏi việc được import, nên đáng có cùng "vì sao" như một lần phê duyệt.
 const NOTE_REQUIRED_DECISIONS = new Set<ReviewDecisionKind>(["APPROVE_AS_NEW_STAGING", "LINK_AS_ALIAS_OF_EXISTING", "REJECT_RECORD"]);
 const VALID_DECISIONS = new Set<ReviewDecisionKind>([
   "APPROVE_AS_NEW_STAGING",
@@ -142,14 +136,12 @@ async function referenceCountByExerciseId(ids: string[]): Promise<Map<string, nu
   return map;
 }
 
-/** Every catalog row not yet resolved (no ExerciseSource link), with its
- * FRESHLY recomputed duplicate decision and any human review already on
- * record. This is the Gate 7 queue's actual data source — never a cached
- * or historical snapshot. */
-/** The append-only table can hold multiple rows per externalRef (a
- * reviewer's decision evolving over time) — "the current decision" is
- * always the NEWEST row. Fetches everything once and reduces client-side
- * rather than N+1 queries per candidate. */
+/** Mọi dòng catalog chưa được giải quyết (không có liên kết ExerciseSource), kèm
+ * quyết định trùng MỚI tính lại và mọi review của con người đã có. Đây là nguồn dữ
+ * liệu thật của hàng đợi Gate 7 — không bao giờ là snapshot cache hay lịch sử. */
+/** Bảng append-only có thể có nhiều dòng cho mỗi externalRef (quyết định của reviewer
+ * thay đổi theo thời gian) — "quyết định hiện tại" luôn là dòng MỚI NHẤT. Lấy hết một
+ * lần và rút gọn phía client thay vì N+1 truy vấn cho mỗi ứng viên. */
 async function loadLatestDecisions(): Promise<Map<string, { decision: string; note: string | null; updatedAt: Date; createdExerciseId: string | null; targetExerciseId: string | null }>> {
   const rows = await prisma.exerciseReviewDecision.findMany({
     where: { source: SOURCE },
@@ -216,9 +208,8 @@ export async function listReviewCandidates(filters: {
     );
   }
 
-  // Most-confident/highest-risk-of-being-a-real-duplicate first — that's
-  // the set a reviewer most needs to look at before anything gets
-  // imported as a "new" exercise that might actually be a duplicate.
+  // Ứng viên chắc chắn nhất/rủi ro cao nhất là trùng thật đứng trước — đó là tập
+  // mà reviewer cần xem nhất trước khi bất cứ gì được import như một bài "mới" mà thật ra có thể trùng.
   candidates.sort((a, b) => b.confidence - a.confidence);
 
   return { candidates, summary };
@@ -303,10 +294,9 @@ export async function getReviewCandidateDetail(externalRef: string): Promise<Rev
   };
 }
 
-/** The FULL decision history for one candidate, oldest first — a
- * standalone endpoint (separate from getReviewCandidateDetail, which
- * already embeds this) for a reviewer who specifically wants to audit
- * "who decided what, and when" without re-fetching the whole detail view. */
+/** TOÀN BỘ lịch sử quyết định của một ứng viên, cũ nhất trước — một endpoint
+ * độc lập (tách khỏi getReviewCandidateDetail, vốn đã nhúng nó) cho reviewer muốn riêng
+ * audit "ai quyết định gì, khi nào" mà không phải lấy lại cả view chi tiết. */
 export async function getReviewHistory(
   externalRef: string,
 ): Promise<Array<{ decision: string; note: string | null; reviewerId: string | null; createdAt: string }>> {
@@ -355,19 +345,16 @@ export interface SubmitDecisionResult {
 }
 
 /**
- * Applies one human review decision. Idempotent per (externalRef, source):
- *   - Resubmitting the exact SAME decision again is a no-op that returns
- *     the original result (alreadyDecided: true) — never creates a second
- *     exercise/alias, never a second decision row.
- *   - Resubmitting a DIFFERENT decision after a MUTATING one (APPROVE_AS_
- *     NEW_STAGING / LINK_AS_ALIAS_OF_EXISTING) is refused (409) — changing
- *     your mind after real data was already created is a distinct,
- *     separate action (undo/rollback), not a plain re-decision, and this
- *     service never silently deletes what a prior decision created.
- *   - Resubmitting a DIFFERENT non-mutating decision (MARK_AS_DUPLICATE_
- *     SKIP / NEEDS_MORE_INFO / REJECT_RECORD) freely overwrites — no real
- *     data was ever created, so there's nothing unsafe about a reviewer
- *     changing their mind before actually acting.
+ * Áp một quyết định review của con người. Idempotent theo (externalRef, source):
+ *   - Gửi lại đúng CÙNG quyết định là no-op trả kết quả gốc (alreadyDecided: true) —
+ *     không bao giờ tạo bài/alias thứ hai, không bao giờ dòng quyết định thứ hai.
+ *   - Gửi lại quyết định KHÁC sau một quyết định GHI (APPROVE_AS_NEW_STAGING /
+ *     LINK_AS_ALIAS_OF_EXISTING) bị từ chối (409) — đổi ý sau khi dữ liệu thật đã được tạo là
+ *     một hành động riêng, khác (undo/rollback), không phải một lần quyết định lại thường, và
+ *     service này không bao giờ lặng lẽ xóa thứ một quyết định trước đã tạo.
+ *   - Gửi lại quyết định KHÁC không ghi (MARK_AS_DUPLICATE_SKIP / NEEDS_MORE_INFO /
+ *     REJECT_RECORD) thì ghi đè tự do — chưa từng tạo dữ liệu thật, nên reviewer đổi ý
+ *     trước khi thật sự hành động không có gì không an toàn.
  */
 export async function submitReviewDecision(input: SubmitDecisionInput): Promise<SubmitDecisionResult> {
   if (!VALID_DECISIONS.has(input.decision)) {
@@ -410,9 +397,8 @@ export async function submitReviewDecision(input: SubmitDecisionInput): Promise<
   }
 
   if (resolved.has(input.externalRef) && input.decision !== "MARK_AS_DUPLICATE_SKIP") {
-    // Genuinely already resolved by some OTHER path (e.g. the batch
-    // importers ran again since this queue was last viewed) — don't let a
-    // stale review UI create a second link.
+    // Thật sự đã được giải quyết bằng một đường KHÁC (vd các importer hàng loạt chạy lại
+    // kể từ lần hàng đợi này được xem) — không để một UI review đã cũ tạo liên kết thứ hai.
     throw new ReviewConflictError(
       `externalRef ${input.externalRef} already has a real ExerciseSource link — it is no longer a pending candidate. Refresh the review queue.`,
     );
@@ -470,11 +456,11 @@ export async function submitReviewDecision(input: SubmitDecisionInput): Promise<
       });
     }
   }
-  // MARK_AS_DUPLICATE_SKIP / NEEDS_MORE_INFO / REJECT_RECORD: no mutation.
+  // MARK_AS_DUPLICATE_SKIP / NEEDS_MORE_INFO / REJECT_RECORD: không ghi dữ liệu.
 
-  // Append-only insert — see the model's doc comment. Idempotency (no
-  // duplicate row for a repeated identical decision) was already handled
-  // above via the `existing.decision === input.decision` early return.
+  // Insert append-only — xem doc của model. Idempotency (không có dòng trùng cho một quyết
+  // định giống hệt gửi lại) đã được xử lý ở trên qua early return
+  // `existing.decision === input.decision`.
   await prisma.exerciseReviewDecision.create({
     data: {
       externalRef: input.externalRef,

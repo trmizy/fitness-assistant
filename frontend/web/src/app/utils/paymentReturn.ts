@@ -1,11 +1,11 @@
 /**
- * "Come back to where I was" after a gateway checkout (e.g. a client buys a gym membership from inside the
- * PT contract request, pays at VNPay, and must land back on that PT's request step - not on the memberships list).
+ * "Quay lại chỗ đang đứng" sau checkout của cổng thanh toán (vd. client mua gói gym ngay trong lúc yêu cầu hợp đồng PT,
+ * trả ở VNPay, và phải quay về đúng bước yêu cầu của PT đó - không phải danh sách gói thành viên).
  *
- * The target is remembered in sessionStorage keyed by the transaction id (it survives the full-page trip to the
- * gateway and back in the same tab), and only an in-app relative path is ever accepted - on the way in AND on the
- * way out - so a crafted value can never become an open redirect. It is navigation only: whether the payment
- * succeeded is still decided by the server's sync answer on the result page.
+ * Đích được nhớ trong sessionStorage theo mã giao dịch (sống sót qua chuyến đi tải trang đầy đủ tới cổng và quay lại
+ * trong cùng tab), và chỉ chấp nhận đường dẫn tương đối trong app - cả lúc ghi vào LẪN lúc đọc ra - nên giá trị bị
+ * chế sẵn không thể thành open redirect. Đây chỉ là điều hướng: thanh toán có thành công hay không vẫn do câu trả lời
+ * sync của server ở trang kết quả quyết định.
  */
 
 const KEY_PREFIX = "gymini.paymentReturn.";
@@ -17,7 +17,7 @@ export interface PaymentReturnTarget {
   label: string;
 }
 
-/** A same-app client path ("/client/..."), or null. Rejects absolute URLs, "//host", "/\host", control chars. */
+/** Đường dẫn client trong cùng app ("/client/..."), hoặc null. Từ chối URL tuyệt đối, "//host", "/\host", ký tự điều khiển. */
 export function sanitizeReturnTo(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const path = raw.trim();
@@ -28,7 +28,7 @@ export function sanitizeReturnTo(raw: unknown): string | null {
     if (code <= 0x1f || code === 0x7f || code === 0x5c) return null; // control chars and backslash
   }
   if (path.startsWith("//")) return null;
-  // No scheme smuggled in before the query ("/client/x:..." is fine, "/client/..//evil" is still same-origin path).
+  // Không cho lén thêm scheme/origin trước phần query ("/client/x:..." vẫn ổn, "/client/..//evil" vẫn là path cùng origin).
   try {
     const url = new URL(path, "https://app.invalid");
     if (url.origin !== "https://app.invalid") return null;
@@ -46,11 +46,11 @@ export function rememberPaymentReturn(txnId: string | null | undefined, path: un
   try {
     sessionStorage.setItem(keyOf(txnId), JSON.stringify({ path: safe, label, at: Date.now() }));
   } catch {
-    /* storage blocked: the normal result buttons still work */
+    /* storage bị chặn: các nút kết quả thông thường vẫn dùng được */
   }
 }
 
-/** The remembered target for this transaction (re-validated), without removing it. */
+/** Đích đã nhớ cho giao dịch này (kiểm tra lại hợp lệ), không xoá nó. Quá 2 giờ thì bỏ. */
 export function peekPaymentReturn(txnId: string | null | undefined): PaymentReturnTarget | null {
   if (!txnId) return null;
   try {
@@ -75,7 +75,7 @@ export function clearPaymentReturn(txnId: string | null | undefined): void {
   }
 }
 
-/** The PT page's request step, reopened with the same trainer / package / branch. */
+/** Bước yêu cầu của trang PT, mở lại với cùng PT / gói / chi nhánh. */
 export function buildPtRequestResumePath(args: { ptId: string; packageId: string; gymId?: string | null }): string {
   const q = new URLSearchParams({ ptId: args.ptId, packageId: args.packageId, resume: "request" });
   if (args.gymId) q.set("gymId", args.gymId);
@@ -88,7 +88,7 @@ export interface PtRequestResume {
   gymId: string | null;
 }
 
-/** Reads the params written by {@link buildPtRequestResumePath}; null unless it is a complete resume link. */
+/** Đọc các tham số do {@link buildPtRequestResumePath} ghi; null nếu không phải link resume đầy đủ. */
 export function parsePtRequestResume(params: URLSearchParams): PtRequestResume | null {
   if (params.get("resume") !== "request") return null;
   const ptId = params.get("ptId");

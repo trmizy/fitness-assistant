@@ -1,11 +1,11 @@
 /**
- * InBody interpretation — the deterministic half of "Giải thích thể trạng" (docs/ai-product/inbody-interpretation-design.md).
+ * Diễn giải InBody - nửa tất định của "Giải thích thể trạng" (docs/ai-product/inbody-interpretation-design.md).
  *
- * Turns one InBody entry (+ the previous one) into labelled facts a beginner can understand. The model only WRITES the
- * explanation from these facts; it never decides a status, invents a number or diagnoses. Pure: no I/O, no LLM.
+ * Biến một bản ghi InBody (+ bản ghi trước đó) thành các dữ kiện có nhãn mà người mới cũng hiểu. Model chỉ VIẾT
+ * phần giải thích từ các dữ kiện này; nó không bao giờ quyết định trạng thái, bịa số hay chẩn đoán. Hàm thuần: không I/O, không LLM.
  *
- * Every value carries its provenance: MEASURED (printed on the report / user-entered), COMPUTED (exact arithmetic on measured
- * values, e.g. FFMI), never a forecast. Thresholds are shared with plan generation (body_composition_rules.ts) or cited below.
+ * Mỗi giá trị đều mang nguồn gốc: MEASURED (in trên phiếu / người dùng nhập), COMPUTED (tính chính xác từ giá trị đo, vd FFMI), không bao giờ là dự báo.
+ * Các ngưỡng dùng chung với phần sinh kế hoạch (body_composition_rules.ts) hoặc được trích dẫn bên dưới.
  */
 import { BF_HIGH_F, BF_HIGH_M, BF_OBESE_F, BF_OBESE_M, LIMB_ASYMMETRY_MILD_PCT, LIMB_ASYMMETRY_SIGNIFICANT_PCT } from "./body_composition_rules";
 
@@ -42,18 +42,18 @@ const r1 = (x: number) => Math.round(x * 10) / 10;
 const n = (x: unknown): number | null => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : null);
 const female = (g?: string | null) => /^f|nu|nữ/i.test(String(g ?? ""));
 
-/** Noise thresholds between two scans (BIA day-to-day variation, hydration; Looney 2024, ESPEN). Below these a change is not called real. */
+/** Ngưỡng nhiễu giữa hai lần quét (dao động BIA theo ngày, hydrat hoá; Looney 2024, ESPEN). Dưới các ngưỡng này, thay đổi không được gọi là thật. */
 export const CHANGE_NOISE = { weight: 0.5, bodyFatPct: 1.0, muscleMass: 0.5, bodyFat: 0.5 } as const;
-/** AWGS 2019 low-muscle cutoffs by BIA, kg/m² (appendicular lean / height²). Used only as a "worth checking" flag from age 40. */
+/** Ngưỡng cơ thấp AWGS 2019 theo BIA, kg/m² (nạc tứ chi / chiều cao²). Chỉ dùng làm cờ "đáng kiểm tra" từ tuổi 40. */
 export const ASMI_CHECK = { male: 7.0, female: 5.7 } as const;
-/** InBody: visceral fat level under 10 recommended (InBody result-sheet guidance). */
+/** InBody: mức mỡ nội tạng dưới 10 là được khuyến nghị (hướng dẫn trên phiếu kết quả InBody). */
 export const VISCERAL_HIGH = 10;
-/** FFMI medians, Schutz 2002 (young adults): men 18.9, women 15.4 kg/m². ±1.5 is used as a coarse "lower / higher than typical" band. */
+/** Trung vị FFMI, Schutz 2002 (người trẻ): nam 18.9, nữ 15.4 kg/m². ±1.5 dùng làm dải thô "thấp hơn / cao hơn điển hình". */
 export const FFMI_MEDIAN = { male: 18.9, female: 15.4 } as const;
 
 /**
- * Same bands AND the same words as the page's existing "Cân bằng cơ thể" panel (frontend body-balance.utils.ts, mirrored in the
- * mobile app): InBody normal band men 10–20 %, women 18–28 %; "rất cao" from 25 % / 32 %. One vocabulary on one page.
+ * Cùng dải VÀ cùng từ ngữ với bảng "Cân bằng cơ thể" hiện có của trang (frontend body-balance.utils.ts, phản chiếu ở app
+ * mobile): dải bình thường của InBody nam 10-20 %, nữ 18-28 %; "rất cao" từ 25 % / 32 %. Một bộ từ vựng trên một trang.
  */
 function bodyFatStatus(pct: number, isFemale: boolean): { status: MetricStatus; statusVi: string } {
   const [low, high, obese] = isFemale ? [18, BF_HIGH_F, BF_OBESE_F] : [10, BF_HIGH_M, BF_OBESE_M];
@@ -102,18 +102,18 @@ export function interpretInBody(latest: InBodyEntryInput, previous: InBodyEntryI
   if (bmr) out.metrics.push({ key: "bmr", labelVi: "Năng lượng nghỉ (BMR)", value: Math.round(bmr), unit: "kcal/ngày", source: "MEASURED", status: "info", statusVi: "",
     noteVi: "Đây là năng lượng cơ thể dùng khi nghỉ hoàn toàn, chưa tính vận động — không phải mục tiêu ăn mỗi ngày." });
 
-  // Muscle–fat type, after InBody's C/I/D idea, from the two levels above (heuristic, labelled as such in the copy).
+  // Kiểu cơ-mỡ, theo ý tưởng C/I/D của InBody, từ hai mức ở trên (heuristic, được ghi rõ như vậy trong nội dung hiển thị).
   if (fatStatus && muscleLevel) {
     const fatHigh = fatStatus === "slightly_high" || fatStatus === "high";
-    // Like InBody's C-shape: fat clearly high, or only slightly high but with LOW muscle. Slightly-high fat with typical muscle is
-    // still a balanced (I) profile — real InBody270 sheets with PBF 22-24% and normal SMM are evaluated that way.
+    // Giống dạng C của InBody: mỡ cao rõ rệt, hoặc chỉ hơi cao nhưng cơ THẤP. Mỡ hơi cao với cơ bình thường vẫn là hồ sơ
+    // cân đối (I) - phiếu InBody270 thật với PBF 22-24% và SMM bình thường được đánh giá như vậy.
     const cShape = fatStatus === "high" ? muscleLevel !== "high" : fatStatus === "slightly_high" && muscleLevel === "low";
     if (cShape) out.bodyType = { code: "C", labelVi: "Mỡ nhiều hơn so với cơ", explanationVi: "Lượng mỡ cao so với lượng cơ. Hướng phù hợp: giảm mỡ từ từ và tăng cơ bằng tập kháng lực." };
     else if (muscleLevel === "high" && !fatHigh) out.bodyType = { code: "D", labelVi: "Nhiều cơ, mỡ trong khoảng tốt", explanationVi: "Lượng cơ nổi trội và mỡ không cao — dáng thể thao. Hướng phù hợp: duy trì và tiếp tục tập có tiến độ." };
     else out.bodyType = { code: "I", labelVi: "Cơ và mỡ tương đối cân đối", explanationVi: fatHigh ? "Cơ và mỡ cân đối nhưng tỷ lệ mỡ cao hơn khoảng chuẩn; giảm mỡ nhẹ sẽ cải thiện sức khoẻ." : "Cơ và mỡ cân đối. Hướng phù hợp: tăng cơ dần nếu muốn khoẻ và săn chắc hơn." };
   }
 
-  // Left/right balance — same thresholds as plan generation.
+  // Cân bằng trái/phải - cùng ngưỡng với phần sinh kế hoạch.
   const pair = (partVi: string, l?: number | null, r?: number | null) => {
     const L = n(l), R = n(r); if (!L || !R) return;
     const diffPct = r1((Math.abs(L - R) / Math.max(L, R)) * 100);
@@ -122,7 +122,7 @@ export function interpretInBody(latest: InBodyEntryInput, previous: InBodyEntryI
   pair("Tay", latest.leftArmMuscle, latest.rightArmMuscle);
   pair("Chân", latest.leftLegMuscle, latest.rightLegMuscle);
 
-  // Appendicular lean index: a "worth checking" flag only, never a diagnosis (AWGS 2019; InBody reads lower than other devices).
+  // Chỉ số nạc tứ chi: chỉ là cờ "đáng kiểm tra", không bao giờ là chẩn đoán (AWGS 2019; InBody đọc thấp hơn các thiết bị khác).
   const limbs = [latest.leftArmMuscle, latest.rightArmMuscle, latest.leftLegMuscle, latest.rightLegMuscle].map(n);
   if (heightCm && limbs.every((x) => x) && typeof trainee.age === "number" && trainee.age >= 40) {
     const asmi = r1((limbs as number[]).reduce((a, b) => a + b, 0) / (heightCm / 100) ** 2);
@@ -130,7 +130,7 @@ export function interpretInBody(latest: InBodyEntryInput, previous: InBodyEntryI
     if (asmi < cut) out.flags.push({ code: "LOW_LIMB_MUSCLE_CHECK", messageVi: `Khối cơ tay chân so với chiều cao (${asmi} kg/m²) thấp hơn mốc tham khảo ${cut} kg/m². Đây không phải chẩn đoán; nếu thấy yếu sức hoặc hay mệt, nên hỏi bác sĩ để kiểm tra thêm sức cơ.` });
   }
 
-  // Change since the previous scan, with a noise threshold.
+  // Thay đổi so với lần quét trước, kèm ngưỡng nhiễu.
   if (previous) {
     const days = latest.date && previous.date ? Math.round((Date.parse(latest.date) - Date.parse(previous.date)) / 86_400_000) : null;
     out.daysSincePrevious = days;

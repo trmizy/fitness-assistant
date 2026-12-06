@@ -1,24 +1,21 @@
 /**
- * Detects when a user's active NutritionProgram (the actual meal plan) has
- * drifted from their active NutritionGoal (the macro target) — real gap
- * found in docs/audit/nutrition-ai-current-flow-audit.md (câu 6):
- * NutritionGoal (versioned ACTIVE/SUPERSEDED, nutrition.repository.ts) and
- * NutritionProgram (versioned ACTIVE/ARCHIVED, nutrition.service.ts) are
- * two completely independent code paths with zero synchronization. If a
- * user changes their goal without regenerating their plan, the old plan
- * stays ACTIVE with the old macros and nothing tells the user it's stale.
+ * Phát hiện khi NutritionProgram đang active (thực đơn thật) của người dùng đã
+ * lệch khỏi NutritionGoal đang active (mục tiêu macro) — khoảng hở thật tìm thấy trong
+ * docs/audit/nutrition-ai-current-flow-audit.md (câu 6): NutritionGoal (có phiên bản
+ * ACTIVE/SUPERSEDED, nutrition.repository.ts) và NutritionProgram (có phiên bản
+ * ACTIVE/ARCHIVED, nutrition.service.ts) là hai đường code hoàn toàn độc lập, không
+ * đồng bộ. Nếu người dùng đổi goal mà không tạo lại plan, plan cũ vẫn ACTIVE với macro
+ * cũ và không gì báo cho họ biết nó đã cũ.
  *
- * Deliberately does NOT auto-archive/auto-regenerate anything — this is a
- * read-only detector. The caller (controller/UI) decides what to do with
- * the result.
+ * Cố ý KHÔNG tự archive/tạo lại gì — đây là bộ phát hiện chỉ đọc. Caller
+ * (controller/UI) quyết định làm gì với kết quả.
  *
- * The comparison uses NutritionProgram's OWN embedded target fields
- * (dailyCaloriesTarget/proteinTargetGrams/carbTargetGrams/fatTargetGrams)
- * against the currently-ACTIVE NutritionGoal — not a separate snapshot
- * table — so this works identically for brand-new programs AND legacy
- * programs created before NutritionProgram.sourceGoalId existed (per the
- * spec's own explicit fallback requirement: "Existing program thiếu field
- * vẫn phải hoạt động, dùng macro compare fallback").
+ * Phép so dùng chính các field mục tiêu nhúng sẵn của NutritionProgram
+ * (dailyCaloriesTarget/proteinTargetGrams/carbTargetGrams/fatTargetGrams) với
+ * NutritionGoal đang ACTIVE — không dùng bảng snapshot riêng — nên chạy giống nhau cho
+ * program mới LẪN program cũ tạo trước khi NutritionProgram.sourceGoalId tồn tại (theo
+ * yêu cầu dự phòng tường minh của spec: "Existing program thiếu field vẫn phải hoạt
+ * động, dùng macro compare fallback").
  */
 import { nutritionRepository } from "../repositories/nutrition.repository";
 
@@ -64,11 +61,10 @@ export interface GoalPlanConsistencyResult {
   recommendedAction: string;
 }
 
-// "kcal lệch quá 5% hoặc quá 100 kcal, lấy ngưỡng nào lớn hơn" — the LARGER
-// of the two computed thresholds is used as the actual tolerance (more
-// lenient on high-calorie targets where 5% is a bigger absolute number,
-// while the fixed floor still protects low-calorie targets from being
-// over-sensitive). Same interpretation applied to protein/carb/fat below.
+// "kcal lệch quá 5% hoặc quá 100 kcal, lấy ngưỡng nào lớn hơn" — ngưỡng LỚN HƠN
+// trong hai ngưỡng tính ra được dùng làm dung sai thật (dễ dãi hơn với mục tiêu calo
+// cao, nơi 5% là số tuyệt đối lớn hơn, trong khi mức sàn cố định vẫn bảo vệ mục tiêu
+// calo thấp khỏi quá nhạy). Cùng cách hiểu áp cho protein/carb/chất béo bên dưới.
 function toleranceFor(goalValue: number, pct: number, floor: number): number {
   return Math.max(goalValue * pct, floor);
 }
@@ -227,10 +223,9 @@ export const nutritionGoalPlanConsistencyService = {
       };
     }
 
-    // Numbers are within tolerance, but if we KNOW (via sourceGoalId) this
-    // program was built from a goal version that has since been
-    // superseded, still flag it — the association is broken even though
-    // the numbers happen to still line up.
+    // Các con số nằm trong dung sai, nhưng nếu BIẾT (qua sourceGoalId) program này
+    // được dựng từ một phiên bản goal đã bị thay thế (superseded), vẫn gắn cờ — liên
+    // kết đã gãy dù các con số vẫn tình cờ khớp.
     if (activeProgram.sourceGoalId && activeProgram.sourceGoalId !== activeGoal.id) {
       return {
         status: "STALE_GOAL_CHANGED",

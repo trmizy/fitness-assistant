@@ -57,7 +57,7 @@ export const gymController = {
         return;
       }
       if (isStatementTimeoutError(e)) {
-        // Never log raw error / SQL params (may carry viewer coordinates).
+        // Không bao giờ log nguyên lỗi / tham số SQL (có thể mang tọa độ của người xem).
         logger.warn({ code: 'QUERY_TIMEOUT', path: '/gyms/search' }, 'Gym search timed out');
         res.status(503).json({
           success: false,
@@ -136,7 +136,7 @@ export const gymController = {
       res.status(201).json({ success: true, data: gym });
     } catch (e: any) {
       if (e.status && e.status < 500) {
-        // 4xx are the client's to read (Vietnamese message, stable code); only real failures are logged as errors.
+        // Lỗi 4xx là để client đọc (thông điệp tiếng Việt, mã ổn định); chỉ lỗi thật sự mới log ở mức error.
         res.status(e.status).json({ success: false, error: { ...(typeof e.code === 'string' ? { code: e.code } : {}), message: e.message }, message: e.message, ...(e.extra ?? {}) });
         return;
       }
@@ -153,7 +153,8 @@ export const gymController = {
     // bộ) — phạm vi là chuyện của người gọi, không phải của kho dữ liệu. Lễ tân/kế toán nhận bản rút gọn.
     const ctx = req.partner;
     const visible = ctx ? filterByScope(ctx, gyms) : gyms;
-    // N15C-08: owner / manager (and the legacy owner without a partner context) also learn WHY an admin suspended a branch.
+    // N15C-08: chủ gym / quản lý (và chủ gym cũ không có ngữ cảnh partner) cũng được biết VÌ SAO admin tạm khóa chi
+    // nhánh.
     const withReason = !ctx || ctx.role === 'OWNER' || ctx.role === 'MANAGER' ? await withAdminSuspension(visible as any[]) : visible;
     res.json({ success: true, data: ctx ? (withReason as any[]).map((g: any) => branchInfoFor(ctx.role, g)) : withReason });
   },
@@ -163,12 +164,12 @@ export const gymController = {
       const ownerId = principalId(req);
       const gym = await gymService.getOwnedGym(req.params.id, ownerId);
       const base: Record<string, unknown> = req.partner ? branchInfoFor(req.partner.role, gym) : gym;
-      // N15C-08: owner / manager see the admin's suspension reason (never the receptionist / accountant reduced view).
+      // N15C-08: chủ gym / quản lý thấy lý do khóa của admin (không bao giờ ở bản rút gọn của lễ tân / kế toán).
       const data: Record<string, unknown> =
         !req.partner || req.partner.role === 'OWNER' || req.partner.role === 'MANAGER' ? (await withAdminSuspension([gym as any]))[0] : base;
-      // Listing Management: the OWNER's branch view carries the real amenity selection (gym_amenities, custom ones
-      // included) and the owner's PENDING proposals for this branch — `facilities` is only the SYSTEM mirror, so a
-      // wizard re-opened on another device could otherwise silently drop a custom amenity on its next save.
+      // Listing Management: view chi nhánh của chủ gym mang lựa chọn tiện ích thật (gym_amenities, gồm cả tiện ích tự
+      // đặt) và các đề xuất PENDING của chủ gym cho chi nhánh này — `facilities` chỉ là bản phản chiếu của HỆ THỐNG,
+      // nên wizard mở lại trên thiết bị khác có thể lặng lẽ làm rơi một tiện ích tự đặt ở lần lưu kế tiếp.
       if (!req.partner || req.partner.role === 'OWNER') {
         const [links, proposals] = await Promise.all([
           prisma.gymAmenity.findMany({ where: { gymId: gym.id }, include: { amenity: true } }),
@@ -183,7 +184,7 @@ export const gymController = {
     }
   },
 
-  // GYM_BRANCH_FORM_SPEC.md, Phase 5 — shown before the owner confirms permanent closure.
+  // GYM_BRANCH_FORM_SPEC.md, Phase 5 — hiện trước khi chủ gym xác nhận đóng vĩnh viễn.
   async closureImpact(req: Request, res: Response) {
     try {
       const ownerId = principalId(req);
@@ -200,7 +201,7 @@ export const gymController = {
       const gym = await gymService.updateOwnedGym(req.params.id, ownerId, req.body);
       res.json({ success: true, data: gym });
     } catch (e: any) {
-      // description / facilities of a branch that has left DRAFT: 409 in the shared old-client body shape.
+      // description / facilities của chi nhánh đã rời DRAFT: 409 theo đúng dạng body của client cũ.
       if (e?.code === LISTING_REVIEW_REQUIRED) return sendListingReviewRequired(req, res);
       const code = e.status && typeof e.code === 'string' ? { code: e.code } : {};
       res.status(e.status || 500).json({ success: false, error: { ...code, message: e.message } });
@@ -210,7 +211,8 @@ export const gymController = {
   async setStatus(req: Request, res: Response) {
     try {
       const { status } = req.body ?? {};
-      // N13E-10 (14/11/2026): "BOGUS" (or a missing / non-string value) fell through to Prisma and answered 500. Only the three moderation results exist on this route.
+      // N13E-10 (14/11/2026): "BOGUS" (hoặc giá trị thiếu / không phải chuỗi) từng lọt xuống Prisma và trả 500. Route
+      // này chỉ có ba kết quả kiểm duyệt.
       if (typeof status !== 'string' || !['APPROVED', 'REJECTED', 'SUSPENDED'].includes(status)) {
         res.status(400).json({ success: false, error: { code: 'INVALID_STATUS', message: 'Trạng thái không hợp lệ — chỉ nhận APPROVED, REJECTED hoặc SUSPENDED' } });
         return;
@@ -227,15 +229,15 @@ export const gymController = {
     try {
       const ownerId = principalId(req);
       const { operationalStatus, reason, expectedReopenAt } = req.body;
-      // principalId says whose gym this is; the ACTOR is whoever is logged in. For a MANAGER the
-      // two differ, and the service needs the second one — both to decide whether a permanent
-      // closure is allowed (OWNER only) and to stamp who closed the branch.
+      // principalId cho biết gym này của ai; còn NGƯỜI THAO TÁC là người đang đăng nhập. Với MANAGER hai giá trị khác
+      // nhau, và service cần giá trị thứ hai — vừa để quyết định có được đóng vĩnh viễn không (chỉ OWNER), vừa để ghi
+      // ai đã đóng chi nhánh.
       const actor = req.partner ? { userId: req.user!.userId, role: req.partner.role } : undefined;
       const gym = await gymService.setOperationalStatus(req.params.id, ownerId, operationalStatus, reason, expectedReopenAt, actor);
       res.json({ success: true, data: gym });
     } catch (e: any) {
-      // `code` only for errors the service raised on purpose (they carry a status) — e.g.
-      // OWNER_ROLE_REQUIRED, so a client can tell "not your role" from any other 403.
+      // `code` chỉ khi là lỗi do service chủ động ném (có status) — vd OWNER_ROLE_REQUIRED, để client phân biệt "không
+      // đúng vai trò" với mọi lỗi 403 khác.
       const code = e.status && typeof e.code === 'string' ? { code: e.code } : {};
       res.status(e.status || 500).json({ success: false, error: { ...code, message: e.message } });
     }
@@ -279,9 +281,9 @@ export const gymController = {
   async updateAsAdmin(req: Request, res: Response) {
     try {
       const { reason, expectedListingVersion, ...fields } = req.body ?? {};
-      // `description` is part of the public listing: an admin edit of it is an ADMIN_DIRECT revision (reason of at least
-      // MIN_ADMIN_REASON_LENGTH characters, stored on the revision; expectedListingVersion optional - when given it must
-      // match). The other fields (name / address / city / phone / email) are operational and only get an audit row.
+      // `description` là một phần của tin đăng công khai: admin sửa nó là một bản sửa ADMIN_DIRECT (lý do tối thiểu
+      // MIN_ADMIN_REASON_LENGTH ký tự, lưu trên bản sửa; expectedListingVersion tùy chọn — nếu có thì phải khớp). Các
+      // trường còn lại (name / address / city / phone / email) là thông tin vận hành và chỉ ghi một dòng audit.
       const trimmedReason = typeof reason === 'string' ? reason.trim() : '';
       if (fields.description !== undefined && trimmedReason.length < MIN_ADMIN_REASON_LENGTH) {
         return res.status(400).json({
@@ -296,7 +298,7 @@ export const gymController = {
       });
       return res.json({ success: true, data: gym });
     } catch (e: any) {
-      // The listing workflow answers with its machine codes (LISTING_STALE, GYM_IS_DRAFT, NO_CHANGES, ...).
+      // Quy trình tin đăng trả về các mã máy của nó (LISTING_STALE, GYM_IS_DRAFT, NO_CHANGES, ...).
       if (e instanceof ListingError) return sendListingError(res, e);
       return res.status(e.status || 500).json({ success: false, error: { message: e.message } });
     }

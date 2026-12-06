@@ -1,7 +1,7 @@
 import { prisma } from "../../repositories/profile.repository";
 
 /**
- * E6 / F2 (Ngài, 05/11/2026) - the read-only answer payment-service asks BEFORE a refund of a PT contract payment (POST /admin/payments/:id/refund): does the refund BYPASS a dispute Case?
+ * E6 / F2 (chốt 05/11/2026) - the read-only answer payment-service asks BEFORE a refund of a PT contract payment (POST /admin/payments/:id/refund): does the refund BYPASS a dispute Case?
  *   an unfinished Case on any session of the contract (every status except REJECTED_INTAKE and DECISION_APPROVED) -> 409 CONTRACT_CASE_OPEN
  *   an approved decision (DECISION_APPROVED, executed or not)                                                   -> 409 CONTRACT_CASE_DECISION_EXISTS
  * `openOnly` (F3, holdback decisions): only an UNFINISHED Case blocks; an approved decision does not. A contract with no Case, or only cases closed at intake (REJECTED_INTAKE), is refundable exactly as before (independent refunds are not blocked). Writes nothing.

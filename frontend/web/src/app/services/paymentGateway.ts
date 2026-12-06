@@ -1,12 +1,12 @@
 /**
- * Opens a payment gateway's checkout page: navigate the tab to the gateway; the gateway's
- * own redirect (`${FRONTEND_URL}/client/payments/result`) brings the user back.
+ * Mở trang thanh toán của cổng thanh toán: chuyển chính tab hiện tại sang cổng; cổng sẽ tự
+ * redirect (`${FRONTEND_URL}/client/payments/result`) để đưa người dùng quay lại.
  *
- * Nothing the return URL says is treated as proof of payment. `?success=true` is just text
- * anyone can produce. The ONLY thing that decides whether a payment happened is the
- * server's own answer — PaymentResultPage always calls `POST /me/payments/:id/sync` and
- * shows success only if the server says PAID. The gateway webhook remains the single source
- * of truth, exactly as the backend already assumes.
+ * Không coi nội dung trên return URL là bằng chứng đã thanh toán: `?success=true` chỉ là
+ * chuỗi ai cũng tự gõ được. Thứ DUY NHẤT quyết định giao dịch có thành công hay không là câu
+ * trả lời của server — PaymentResultPage luôn gọi `POST /me/payments/:id/sync` và chỉ báo
+ * thành công khi server trả PAID. Webhook của cổng vẫn là nguồn sự thật duy nhất, đúng như
+ * backend đang giả định.
  */
 export function openPaymentGateway(url: string): void {
   window.location.href = url;

@@ -2,8 +2,8 @@ import { api } from "./api";
 import type { PtWalletContractsView } from "../pages/pt/ptWalletContracts.utils";
 
 /**
- * FH-9 - the PT's money per contract (read only). Kept in its own file so the shared api.ts is not touched.
- * The `api` axios instance already carries the auth header and the base URL.
+ * FH-9 - tiền của PT theo từng hợp đồng (chỉ đọc). Tách file riêng để không đụng api.ts dùng chung.
+ * Axios instance `api` đã tự mang header xác thực và base URL.
  */
 export const ptWalletContractsService = {
   async get(): Promise<PtWalletContractsView> {

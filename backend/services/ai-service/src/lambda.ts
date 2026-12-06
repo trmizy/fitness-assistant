@@ -1,36 +1,27 @@
 /**
- * AWS Lambda HTTP entrypoint — API Gateway (HTTP API, payload format 2.0)
- * proxy integration in front of the SAME Express `app` used by the
- * container/local deployment (src/server.ts). No route/business-logic
- * changes: this file only adapts the API-Gateway-v2 event/response shape to
- * Express's req/res via `serverless-http`.
+ * Entrypoint Lambda HTTP: API Gateway (HTTP API, payload 2.0, proxy integration) đứng trước
+ * CHÍNH Express `app` mà bản container/local dùng (src/server.ts). File này chỉ đổi dạng
+ * event/response của API Gateway v2 sang req/res của Express qua `serverless-http`; không đổi route
+ * hay logic nghiệp vụ.
  *
- * Deliberately does NOT:
- *   - call app.listen() (Lambda owns the socket/lifecycle)
- *   - start the BullMQ ai.worker.ts Worker (a long-lived Redis consumer —
- *     see worker-lambda.ts for the Lambda-native equivalent)
- *   - start the personalized-service auto-accept setInterval sweep (see
- *     jobs-lambda.ts for the EventBridge-scheduled equivalent)
- *   - write to local disk outside /tmp
+ * Cố ý KHÔNG làm:
+ *   - gọi app.listen() (Lambda tự quản socket/vòng đời)
+ *   - chạy Worker BullMQ ai.worker.ts (consumer Redis sống lâu; bản Lambda tương đương là worker-lambda.ts)
+ *   - chạy setInterval quét auto-accept của personalized-service (bản tương đương là jobs-lambda.ts,
+ *     do EventBridge lên lịch)
+ *   - ghi đĩa ngoài /tmp
  *
- * Handler: dist/lambda.handler
- * API Gateway integration: HTTP API, payload format 2.0, proxy integration.
+ * Handler: dist/lambda.handler (HTTP API, payload format 2.0, proxy integration).
  *
- * Known limitation (see AWS deployment audit, section 8/21): POST
- * /ai/ask/stream uses chunked Server-Sent Events (res.write() in a loop).
- * API Gateway's Lambda proxy integration buffers the full Lambda response
- * before returning it to the client — it does NOT forward incremental
- * writes as a live stream. The route still works end-to-end (the client
- * receives the complete SSE payload in one shot instead of a live typing
- * effect), it just loses the incremental-token UX. True token-by-token
- * streaming on Lambda requires a Lambda Function URL with
- * InvokeMode=RESPONSE_STREAM, which is a separate integration from the
- * existing "fitness-assistant-dev-api" API Gateway and is out of scope for
- * this pass (no new AWS resources created here).
+ * Giới hạn đã biết (audit triển khai AWS, mục 8/21): POST /ai/ask/stream dùng SSE chunked
+ * (res.write() trong vòng lặp), nhưng proxy integration của API Gateway gom toàn bộ response Lambda
+ * rồi mới trả về, không chuyển tiếp từng đoạn. Route vẫn chạy đúng, client nhận trọn payload SSE một
+ * lần thay vì hiệu ứng gõ chữ. Stream thật cần Lambda Function URL với InvokeMode=RESPONSE_STREAM,
+ * là tích hợp riêng ngoài API Gateway "fitness-assistant-dev-api" hiện có (xem stream-lambda.ts).
  *
- * Because this transport buffers, the controller's typing-effect pacing would
- * only add latency against the ~29 s budget, so it is switched off here
- * (config/stream-pacing.ts) and the answer goes out as one token event.
+ * Vì transport này gom response, việc làm chậm có chủ đích cho hiệu ứng gõ chữ của controller chỉ
+ * tốn thêm thời gian trong hạn ~29 s, nên tắt ở đây (config/stream-pacing.ts) và câu trả lời được
+ * gửi thành một sự kiện token duy nhất.
  */
 import serverlessHttp from "serverless-http";
 import {
@@ -45,11 +36,10 @@ markResponseTransportBuffered();
 let cachedHandler: ReturnType<typeof serverlessHttp> | null = null;
 
 /**
- * `./app` is imported lazily, AFTER DATABASE_URL has been resolved from
- * Secrets Manager — importing it any earlier would pull in the Prisma client
- * (via the route/controller graph) while DATABASE_URL is still unset, which
- * Prisma rejects at construction time. Same ordering payment-service's
- * lambda.ts uses, and the reason this file has no top-level `import app`.
+ * `./app` được import trễ, SAU khi DATABASE_URL đã được lấy từ Secrets Manager: import sớm hơn sẽ
+ * kéo Prisma client vào (qua route/controller) khi DATABASE_URL chưa có, và Prisma từ chối ngay lúc
+ * khởi tạo. Cùng thứ tự với lambda.ts của payment-service; đây là lý do file này không có
+ * `import app` ở top-level.
  */
 async function getHandler() {
   if (!cachedHandler) {
@@ -64,6 +54,7 @@ async function getHandler() {
   return cachedHandler;
 }
 
+// `ensureVectorStoreChecked` chạy mỗi lần invoke nhưng chỉ kiểm tra một lần trên mỗi container (xem config/lambda-vector-store-check.ts).
 export const handler = async (event: unknown, context: unknown) => {
   const activeHandler = await getHandler();
   await ensureVectorStoreChecked();

@@ -9,39 +9,23 @@ import { classifyAgentTurnAct } from "../services/agent-turn-act";
 import { ciMode, hasSemanticContent, interpretDeterministic, semanticTurn, withCiState, type PolicyDecision } from "../conversational-intelligence";
 
 /**
- * The deterministic orchestration layer described in
- * docs/conversational-ai-coach-workflow-design.md. Owns: which fields are
- * required (via the registered WorkflowDefinition's slots), whether a value
- * is valid (slot.parse), whether persistence needs confirmation
- * (slot.persistence), and workflow transition rules (this file). It does
- * NOT own domain generation/ranking/writes — once a workflow's required
- * slots are all resolved, this module falls through to the EXISTING,
- * unmodified intent dispatch in fitness-agent.service.ts::tryTurn, which is
- * where every real preview/confirm/execute capability already lives.
+ * Lớp điều phối xác định mô tả trong docs/conversational-ai-coach-workflow-design.md. Sở hữu: trường nào bắt buộc (qua các slot của WorkflowDefinition đã đăng ký), một giá trị có hợp lệ không (slot.parse), việc lưu có cần xác nhận không (slot.persistence), và luật chuyển trạng thái workflow (file này).
+ * KHÔNG sở hữu việc sinh/xếp hạng/ghi của miền: khi mọi slot bắt buộc của một workflow đã resolve, module này rơi sang dispatch intent HIỆN CÓ, không đổi, trong fitness-agent.service.ts::tryTurn: nơi mọi khả năng xem trước/xác nhận/thực thi thật đã nằm.
  */
 
 export type AgentBlockLike = { type: string; [key: string]: unknown };
 export type TurnResult = {
   answer: string;
   blocks: AgentBlockLike[];
-  /** Set ONLY alongside answer===RESUME_SENTINEL: the completed workflow's
-   * own gatesIntentKind. The turn that resolves the last slot/confirmation
-   * (e.g. a bare "72 kg" or "Xác nhận cập nhật" reply) almost never carries
-   * a recognizable intent.kind of its own — the caller (tryTurn) MUST
-   * dispatch on this instead of re-parsing the current message, or the
-   * "automatically resume the SAME workflow" requirement silently breaks
-   * (a real bug caught here: without this field, a resume turn fell through
-   * to tryTurn's `!intent.kind` branch and returned null, i.e. the resumed
-   * roadmap/PT/program generation never actually ran). */
+  /**
+   * Chỉ đặt cùng với answer===RESUME_SENTINEL: gatesIntentKind của chính workflow vừa hoàn tất. Lượt resolve slot/xác nhận cuối (ví dụ câu trả lời trần "72 kg" hoặc "Xác nhận cập nhật") gần như không bao giờ mang intent.kind nhận diện được của riêng nó: nơi gọi (tryTurn) PHẢI dispatch theo cái này thay vì parse lại tin nhắn hiện tại,
+   * nếu không yêu cầu "tự động resume CÙNG workflow" lặng lẽ hỏng (lỗi thật bắt được ở đây: thiếu trường này, lượt resume rơi vào nhánh `!intent.kind` của tryTurn và trả null, tức việc sinh roadmap/PT/program được resume không bao giờ chạy).
+   */
   resumeIntentKind?: string;
-  /** Set alongside resumeIntentKind: every slot this workflow resolved
-   * (WORKFLOW_ONLY included) — e.g. FIND_PT's goal/days/sessionMinutes/
-   * budgetVnd, which are deliberately never written to UserProfile (§44 "a
-   * search preference is not necessarily a permanent profile fact") and so
-   * would otherwise be invisible to the resumed dispatch, which reads
-   * EnterpriseContext fresh. Without this, a resumed PT/PROGRAM search
-   * would immediately re-hit "not enough preferences" and re-ask exactly
-   * what the user just answered. */
+  /**
+   * Đặt cùng với resumeIntentKind: mọi slot mà workflow này đã resolve (cả WORKFLOW_ONLY), ví dụ goal/days/sessionMinutes/budgetVnd của FIND_PT, vốn cố ý không bao giờ ghi vào UserProfile (§44 "sở thích tìm kiếm không nhất thiết là dữ kiện profile vĩnh viễn") nên nếu không sẽ vô hình với dispatch được resume, vốn đọc lại EnterpriseContext mới.
+   * Thiếu nó, một lần tìm PT/PROGRAM được resume sẽ lập tức lại gặp "chưa đủ sở thích" và hỏi lại đúng cái người dùng vừa trả lời.
+   */
   resumeKnownSlots?: Record<string, unknown>;
 };
 export const RESUME_SENTINEL = "__RESUME__";
@@ -62,15 +46,10 @@ function workflowByType(type: string): WorkflowDefinition | undefined {
   return REGISTRY.find((w) => w.type === type);
 }
 
-// docs/...§20 "support workflow interruption" — checked BEFORE expected-slot
-// interpretation so a genuine cancel is never mistaken for a slot answer.
+// docs/...§20 "hỗ trợ ngắt workflow": kiểm TRƯỚC khi diễn giải slot đang chờ để một lệnh huỷ thật không bao giờ bị nhầm là câu trả lời slot.
 const CANCEL_RE = /\b(thoi|huy|bo di|khong lam nua|cancel|stop|quit)\b/;
 const CONFIRM_RE = /\b(xac nhan|dong y|ok|yes|confirm|dung roi|chuan)\b/;
-// "(cho )?" — the real PROFILE_UPDATE_CONFIRMATION button text (see
-// FitnessAgentBlocks.tsx) is "Chỉ dùng cho lần này", which normalizes to
-// "chi dung cho lan nay"; a real bug caught by this module's own E2E test:
-// the "cho" was missing here, so the button's own canned reply failed to
-// match and fell through to a re-ask instead of declining persistence.
+// "(cho )?": chữ nút PROFILE_UPDATE_CONFIRMATION thật (xem FitnessAgentBlocks.tsx) là "Chỉ dùng cho lần này", được chuẩn hoá thành "chi dung cho lan nay"; lỗi thật bắt được bởi test E2E của chính module này: ở đây từng thiếu "cho", nên câu trả lời soạn sẵn của chính nút không khớp và rơi vào hỏi lại thay vì từ chối lưu.
 const USE_ONCE_RE = /\b(chi (dung|ap dung) (cho )?lan nay|dung 1 lan|one.?time|khong luu|dont save)\b/;
 const DECLINE_RE = /\b(khong|huy|de sau|no|cancel)\b/;
 
@@ -79,10 +58,9 @@ async function buildContext(identity: AgentIdentity, deps: OrchestratorDeps, kno
   return { identity, enterpriseContext, known };
 }
 
-/** Attempts to start OR continue a registered workflow for this turn.
- * Returns `null` when there is nothing for this layer to do — the caller
- * (fitness-agent.service.ts::tryTurn) must then run its own existing
- * dispatch unchanged, exactly as it did before this module existed. */
+/**
+ * Thử bắt đầu HOẶC tiếp tục một workflow đã đăng ký cho lượt này. Trả `null` khi lớp này không có gì phải làm: nơi gọi (fitness-agent.service.ts::tryTurn) khi đó chạy dispatch hiện có của riêng nó không đổi, đúng như trước khi có module này.
+ */
 export async function runWorkflowTurn(
   question: string,
   identity: AgentIdentity,
@@ -105,9 +83,7 @@ export async function runWorkflowTurn(
       return { answer: "Đã hủy yêu cầu này. Bạn có thể bắt đầu lại bất cứ lúc nào.", blocks: [] };
     }
 
-    // §66/§20 — switching to a DIFFERENT workflow-triggering intent while
-    // one is pending: cancel the old one explicitly rather than silently
-    // mixing slot values across workflows (§67 — no slot leakage).
+    // §66/§20: chuyển sang một intent KHÁC kích hoạt workflow khi đang có một cái chờ: huỷ cái cũ tường minh thay vì trộn lặng lẽ giá trị slot giữa các workflow (§67: không rò slot).
     const switchingTo = workflowForIntentKind(intentKind);
     if (switchingTo && switchingTo.type !== def.type) {
       await workflowStateRepository.cancel(active.id);
@@ -125,10 +101,7 @@ export async function runWorkflowTurn(
       return handleConfirmationReply(active, def, question, identity, sessionId, deps);
     }
 
-    // COLLECTING_SLOTS + an expectedSlot — interpret this reply against
-    // THAT slot first (§19 — expected-slot context has priority over
-    // generic intent routing), regardless of what parseFitnessAgentIntent
-    // thinks this message means.
+    // COLLECTING_SLOTS + expectedSlot: diễn giải câu trả lời này theo slot ĐÓ trước (§19: ngữ cảnh slot đang chờ ưu tiên hơn định tuyến intent chung), bất kể parseFitnessAgentIntent nghĩ tin nhắn này nghĩa là gì.
     if (active.status === "COLLECTING_SLOTS" && active.expectedSlot) {
       if (ciMode() !== "off") {
         const semantic = await handleSemanticTurn(active, def, question, identity, deps);
@@ -144,14 +117,10 @@ export async function runWorkflowTurn(
   return startWorkflow(def, question, identity, sessionId, deps);
 }
 
-/** Codex Evaluation #1 §12/§19-27 — a rich initiating (or later, while
- * other slots are still missing) message can carry values for several
- * slots at once; §11/§50 requires every extracted candidate to still pass
- * that slot's own contextual safety validator before being trusted — an
- * unsafe extracted value is silently dropped (never blocks the turn),
- * left to be asked normally so the user gets the SAME clarifying question
- * they would from typing it directly. Never overwrites a slot already
- * present in `known`. */
+/**
+ * Codex Evaluation #1 §12/§19-27: một tin nhắn khởi tạo (hoặc về sau, khi vẫn còn slot thiếu) đầy đủ có thể mang giá trị cho nhiều slot cùng lúc; §11/§50 đòi mọi giá trị ứng viên đã trích vẫn phải qua bộ kiểm an toàn theo ngữ cảnh của chính slot đó trước khi được tin: giá trị không an toàn bị bỏ lặng lẽ (không bao giờ chặn lượt), để được hỏi bình thường nên người dùng nhận
+ * CÙNG câu hỏi làm rõ như khi tự gõ. Không bao giờ ghi đè slot đã có trong `known`.
+ */
 async function extractSafeKnownFromMessage(
   def: WorkflowDefinition, message: string, known: Record<string, unknown>, identity: AgentIdentity, deps: OrchestratorDeps,
 ): Promise<Record<string, unknown>> {
@@ -173,13 +142,10 @@ async function extractSafeKnownFromMessage(
   return safe;
 }
 
-/** Shared tail for both startWorkflow (when the triggering message alone
- * resolves everything) and handleSlotReply (after each answered slot) —
- * Codex Evaluation #1 §12 exposed that these two paths had drifted apart
- * when only handleSlotReply had this logic. Computes PROFILE_FACT diffs
- * against the real profile (docs/...§28 — one batch confirmation, not one
- * per field), and either asks for what's still missing, proposes a batch
- * confirmation, or completes + resumes. */
+/**
+ * Phần đuôi dùng chung cho cả startWorkflow (khi chỉ tin nhắn kích hoạt đã resolve hết) và handleSlotReply (sau mỗi slot được trả lời): Codex Evaluation #1 §12 chỉ ra hai đường này từng lệch nhau khi chỉ handleSlotReply có logic này. Tính khác biệt PROFILE_FACT với profile thật (docs/...§28: một xác nhận theo lô, không phải mỗi trường một lần),
+ * rồi hoặc hỏi cái còn thiếu, hoặc đề xuất xác nhận theo lô, hoặc hoàn tất + resume.
+ */
 async function finalizeWorkflow(
   workflowId: string, def: WorkflowDefinition, known: Record<string, unknown>,
   identity: AgentIdentity, deps: OrchestratorDeps,
@@ -194,23 +160,9 @@ async function finalizeWorkflow(
     return { answer: q, blocks: [{ type: "WORKFLOW_MISSING_DATA", workflowId, workflowType: def.type, known: knownSummary, missing: missingLabels }] };
   }
 
-  // Codex Evaluation #2 HIGH finding — a candidate can be ACCEPTED while
-  // other context is still incomplete: `targetWeightSlot.validateContext`
-  // (and every `validateContext`, by its own documented contract — see
-  // types.ts) returns ok:true when it can't yet judge a value (e.g.
-  // `currentWeightKg`/`goal` not resolvable yet), which is correct at THAT
-  // moment — but the candidate then sits in `known`/`slotsJson` unchecked.
-  // Once every required slot becomes known (right here — `ctx` above was
-  // just built from the COMPLETE `known`), every slot with a
-  // `validateContext` must be re-checked against this NOW-COMPLETE context
-  // before it is ever allowed into a `PROFILE_UPDATE_CONFIRMATION` — the
-  // exact reproduction: "mục tiêu 30kg" extracted before currentWeight is
-  // known, then currentWeight arrives, then finalize must catch it here
-  // (pre-write validation, unchanged below, is a second, independent net —
-  // not a substitute for this one; see §7/§9 of the source task, and this
-  // module's own `assessTargetWeightSafety` reasoning in
-  // target-weight-safety.ts). Generic over every slot — never hardcoded to
-  // `targetWeight`.
+  // Phát hiện HIGH của Codex Evaluation #2: một ứng viên có thể được CHẤP NHẬN khi ngữ cảnh khác còn chưa đủ: `targetWeightSlot.validateContext` (và mọi `validateContext`, theo hợp đồng đã tài liệu hoá của chúng: xem types.ts) trả ok:true khi chưa đánh giá được một giá trị (ví dụ `currentWeightKg`/`goal` chưa resolve được), đúng ở THỜI ĐIỂM đó:
+  // nhưng ứng viên rồi nằm trong `known`/`slotsJson` chưa được kiểm. Khi mọi slot bắt buộc đã biết (ngay tại đây: `ctx` ở trên vừa được dựng từ `known` ĐẦY ĐỦ), mọi slot có `validateContext` phải được kiểm lại với ngữ cảnh NAY ĐÃ ĐẦY ĐỦ này trước khi được vào một `PROFILE_UPDATE_CONFIRMATION`: tái hiện chính xác: "mục tiêu 30kg" được trích trước khi biết currentWeight,
+  // rồi currentWeight tới, thì finalize phải bắt nó ở đây (kiểm trước khi ghi, không đổi bên dưới, là lưới độc lập thứ hai, không thay thế lưới này; xem §7/§9 của task nguồn, và lập luận `assessTargetWeightSafety` của chính module này trong target-weight-safety.ts). Tổng quát cho mọi slot, không bao giờ cứng cho `targetWeight`.
   for (const s of def.slots) {
     if (!s.validateContext) continue;
     const value = known[s.key];
@@ -220,10 +172,7 @@ async function finalizeWorkflow(
     if (s.key === "targetWeight") {
       logger.info({ userId: identity.userId, workflowType: def.type, stage: "finalize_revalidation" }, "workflow_target_weight_safety_rejected");
     }
-    // Remove the now-invalid candidate and re-ask for THAT slot
-    // specifically — recoverable, never a dead end (§8/§11 of the source
-    // task): the workflow returns to COLLECTING_SLOTS with everything else
-    // it already knows intact.
+    // Bỏ ứng viên đã không còn hợp lệ và hỏi lại ĐÚNG slot đó: khôi phục được, không bao giờ ngõ cụt (§8/§11 của task nguồn): workflow quay về COLLECTING_SLOTS với mọi thứ khác nó đã biết còn nguyên.
     const { [s.key]: _removed, ...knownWithoutInvalid } = known;
     await workflowStateRepository.update(workflowId, { slotsJson: knownWithoutInvalid, expectedSlot: s.key, extendExpiry: true });
     const ctxAfterRemoval = await buildContext(identity, deps, knownWithoutInvalid);
@@ -249,14 +198,8 @@ async function finalizeWorkflow(
       slotsJson: known, status: "AWAITING_SLOT_CONFIRMATION", expectedSlot: null,
       pendingProfileUpdate: profileFactChanges as unknown as PendingProfileUpdate, extendExpiry: true,
     });
-    // Codex Evaluation #1 HIGH finding — PROFILE_FACT must never offer/
-    // accept "just this once" (§4-9 of the remediation task; SlotPersistence's
-    // own doc comment already said PROFILE_FACT "has no legitimate just
-    // this once mode" — the bug was this never being enforced). Computed
-    // from slot metadata (allowsUseOnce), never a hardcoded field check —
-    // a batch requires persistence the moment ANY change in it is a
-    // PROFILE_FACT, which today is every reachable case, but this stays
-    // correct if a PERSISTABLE_PREFERENCE slot is ever added.
+    // Phát hiện HIGH của Codex Evaluation #1: PROFILE_FACT không bao giờ được đưa ra/chấp nhận "chỉ lần này" (§4-9 của task khắc phục; comment của chính SlotPersistence đã ghi PROFILE_FACT "không có chế độ chỉ-lần-này hợp lệ": lỗi là điều này chưa bao giờ được ép). Tính từ metadata của slot (allowsUseOnce), không bao giờ kiểm cứng theo trường:
+    // một lô yêu cầu lưu ngay khi BẤT KỲ thay đổi nào trong đó là PROFILE_FACT (hiện là mọi trường hợp tới được), nhưng vẫn đúng nếu sau này thêm slot PERSISTABLE_PREFERENCE.
     const allowUseOnce = profileFactChanges.every((c) => {
       const slot = def.slots.find((sl) => sl.key === c.slotKey);
       return slot ? allowsUseOnce(slot.persistence) : false;
@@ -271,7 +214,7 @@ async function finalizeWorkflow(
   }
 
   await workflowStateRepository.complete(workflowId);
-  // CI-V2 keeps its conversation memory under `known.__ci`; it is not a slot, and AgentPreferencesSchema rejects unknown keys.
+  // CI-V2 giữ bộ nhớ hội thoại ở `known.__ci`; đó không phải slot, và AgentPreferencesSchema từ chối khoá lạ.
   const { __ci: _ciMemory, ...resumeSlots } = known;
   return { answer: RESUME_SENTINEL, blocks: [], resumeIntentKind: def.gatesIntentKind, resumeKnownSlots: resumeSlots }; // sentinel — caller falls through to existing dispatch
 }
@@ -301,27 +244,19 @@ async function startWorkflow(
   }
 
   if (missing.length === 0 && Object.keys(extracted).length === 0) {
-    // Nothing to collect and nothing new was said — real context already
-    // satisfies every required slot (docs/...§80 "no-repeat" case). Do not
-    // create a workflow row at all; let the existing dispatch run this
-    // turn exactly as before.
+    // Không có gì để thu thập và không có gì mới được nói: ngữ cảnh thật đã thoả mọi slot bắt buộc (docs/...§80 trường hợp "không lặp lại"). Không tạo dòng workflow nào; để dispatch hiện có chạy lượt này đúng như trước.
     return null;
   }
 
   const row = await workflowStateRepository.create(identity.userId, sessionId, def.type, extracted);
   if (!row) {
-    // Codex Evaluation #1 §14/§35 — lost a concurrent-start race; a
-    // different request already created the active workflow for this
-    // session first. Never create a second active row, never guess which
-    // workflow won. IDs/reason code only — no message content, no profile.
+    // Codex Evaluation #1 §14/§35: thua một cuộc đua khởi tạo đồng thời; một request khác đã tạo workflow active cho session này trước. Không bao giờ tạo dòng active thứ hai, không đoán workflow nào thắng. Chỉ ghi ID/mã lý do, không nội dung tin nhắn, không profile.
     logger.info({ userId: identity.userId, sessionId, workflowType: def.type }, "workflow_duplicate_active_prevented");
     return { answer: "Mình đang xử lý một yêu cầu khác cho cuộc trò chuyện này — bạn thử lại sau giây lát nhé.", blocks: [] };
   }
 
   if (missing.length === 0) {
-    // Everything the workflow needs was already resolvable from
-    // EnterpriseContext + the triggering message itself — go straight to
-    // batch confirmation/resume via the same tail handleSlotReply uses.
+    // Mọi thứ workflow cần đã resolve được từ EnterpriseContext + chính tin nhắn kích hoạt: đi thẳng tới xác nhận theo lô/resume qua cùng phần đuôi mà handleSlotReply dùng.
     return finalizeWorkflow(row.id, def, extracted, identity, deps);
   }
 
@@ -334,8 +269,9 @@ async function startWorkflow(
   };
 }
 
-/** Applies a semantic candidate patch: goal first (it changes how the other values are judged), each value still passes its own
- * slot validator, and a rejection is REPORTED (never silently dropped) so the user is never left in a repeat loop. */
+/**
+ * Áp một patch ứng viên ngữ nghĩa: goal trước (nó đổi cách đánh giá các giá trị khác), mỗi giá trị vẫn qua bộ kiểm slot của chính nó, và một lần từ chối được BÁO (không bao giờ bỏ lặng lẽ) để người dùng không bị kẹt vòng lặp lặp lại.
+ */
 async function applyPatch(
   def: WorkflowDefinition, known: Record<string, unknown>, patch: Record<string, unknown>, identity: AgentIdentity, deps: OrchestratorDeps,
 ): Promise<{ known: Record<string, unknown>; rejected?: string }> {
@@ -378,8 +314,7 @@ async function applySemanticDecision(
         return { answer: [decision.preface, applied.rejected].filter(Boolean).join(String.fromCharCode(10).repeat(2)), blocks: [] };
       }
       const result = await finalizeWorkflow(workflowId, def, nextKnown, identity, deps);
-      // A completed workflow answers with the bare RESUME_SENTINEL (the caller then runs the real search/generation): a preface glued on
-      // front made it a different string, so the caller returned "...__RESUME__" as the chat answer and never searched.
+      // Một workflow hoàn tất trả lời bằng RESUME_SENTINEL trần (nơi gọi khi đó chạy việc tìm/sinh thật): một lời mở đầu dán phía trước làm nó thành chuỗi khác, nên nơi gọi trả "...__RESUME__" làm câu trả lời chat và không bao giờ tìm.
       if (result.answer === RESUME_SENTINEL) return result;
       return decision.preface ? { ...result, answer: decision.preface + String.fromCharCode(10).repeat(2) + result.answer } : result;
     }
@@ -399,8 +334,7 @@ async function handleSemanticTurn(
     expectedSlot: active.expectedSlot, slotKeys: new Set(def.slots.map((sl) => sl.key)),
   });
   if (ciMode() === "shadow") return null; // observe only
-  // The semantic patch only carries what CI-V2 interpreted (goal/budget/...). Optional slots stated in the same reply ("5 trieu, giam mo,
-  // o Go Vap, truc tiep" -> placeText/mode) were dropped here, unlike on the legacy slot-reply path, so a resumed PT search lost them.
+  // Patch ngữ nghĩa chỉ mang cái CI-V2 đã diễn giải (goal/budget/...). Các slot tuỳ chọn nêu trong cùng câu trả lời ("5 trieu, giam mo, o Go Vap, truc tiep" -> placeText/mode) từng bị bỏ ở đây, khác đường trả lời slot kiểu cũ, nên một lần tìm PT được resume mất chúng.
   const decision = turn.decision;
   if ((decision.action === "APPLY_AND_CONTINUE" || decision.action === "PROPOSE_PROFILE_CHANGE") && def.extractFromMessage) {
     const base = { ...known, ...(decision.patch ?? {}) };
@@ -444,12 +378,10 @@ async function handleSlotReply(
   }
   if (slot.validateContext) {
     const safety = slot.validateContext(result.value, ctx);
-    // Codex Evaluation #1 §16-18 — a safety failure is NEVER shown as a
-    // confirmable proposal; it re-asks, exactly like an unparseable reply.
+    // Codex Evaluation #1 §16-18: lỗi an toàn KHÔNG BAO GIỜ được hiện như một đề xuất xác nhận được; nó hỏi lại, đúng như một câu trả lời không parse được.
     if (!safety.ok) {
       if (slot.key === "targetWeight") {
-        // Reason code only — never the raw value/height/weight (no PII/health
-        // numbers in the log, just enough to alert on volume).
+        // Chỉ mã lý do: không bao giờ giá trị thô/chiều cao/cân nặng (không có PII/số liệu sức khoẻ trong log, chỉ đủ để cảnh báo theo lưu lượng).
         logger.info({ userId: identity.userId, workflowType: def.type }, "workflow_target_weight_safety_rejected");
       }
       return { answer: safety.clarifyingQuestion, blocks: [] };
@@ -458,10 +390,7 @@ async function handleSlotReply(
 
   let updatedKnown = { ...storedKnown, [slot.key]: result.value };
 
-  // Codex Evaluation #1 §25 "follow-up multi-slot" — the SAME reply that
-  // answers the expected slot may also mention OTHER still-missing slots
-  // ("72kg, tôi 25 tuổi và cao 175cm"); pick those up too rather than
-  // discarding them and asking again next turn.
+  // Codex Evaluation #1 §25 "follow-up đa slot": CÙNG câu trả lời cho slot đang chờ cũng có thể nhắc tới các slot khác còn thiếu ("72kg, tôi 25 tuổi và cao 175cm"); nhặt luôn chúng thay vì bỏ rồi hỏi lại lượt sau.
   const opportunistic = await extractSafeKnownFromMessage(def, question, updatedKnown, identity, deps);
   updatedKnown = { ...updatedKnown, ...opportunistic };
 
@@ -477,20 +406,16 @@ function buildProfileUpdateConfirmAnswer(changes: PendingProfileUpdate[], def: W
     return `${label}: ${oldText} → ${format(c.newValue as never)}`;
   });
   if (!allowUseOnce) {
-    // Codex Evaluation #1 §56 — explain WHY persistence is required rather
-    // than making it look like an arbitrary/optional step.
+    // Codex Evaluation #1 §56: giải thích VÌ SAO phải lưu thay vì khiến nó trông như một bước tuỳ ý/không bắt buộc.
     return `Mình sẽ cập nhật ${lines.join("; ")}. Gymini cần lưu thông tin này vào hồ sơ để lộ trình có thể sử dụng dữ liệu chính xác.\n\nXác nhận cập nhật, hay bạn muốn cho mình một giá trị khác?`;
   }
   return `Mình sẽ cập nhật ${lines.join("; ")} và dùng thông tin này để tiếp tục.\n\nXác nhận cập nhật, hay chỉ dùng cho lần này thôi?`;
 }
 
-/** Codex Evaluation #1 §28-31 "Correction Before Confirm" — while a batch
- * proposal is pending, tries to re-interpret the reply as a REPLACEMENT
- * value for one of the pending changes (checked BEFORE use-once/decline,
- * so "Không, 70 kg." is read as "70kg instead of 72kg", not as declining
- * persistence). Ambiguous across more than one pending field is
- * deliberately NOT resolved — never guess which field a bare number
- * corrects when more than one could match. */
+/**
+ * Codex Evaluation #1 §28-31 "Correction Before Confirm": khi đề xuất theo lô đang chờ, thử diễn giải câu trả lời thành giá trị THAY THẾ cho một trong các thay đổi đang chờ (kiểm TRƯỚC use-once/từ chối, nên "Không, 70 kg." được đọc là "70kg thay vì 72kg", không phải từ chối lưu).
+ * Mơ hồ giữa nhiều hơn một trường đang chờ cố ý KHÔNG được giải quyết: không bao giờ đoán trường nào mà một con số trần đang sửa khi có nhiều hơn một trường khớp.
+ */
 async function tryDetectCorrection(
   changes: PendingProfileUpdate[], def: WorkflowDefinition, question: string, identity: AgentIdentity, deps: OrchestratorDeps,
 ): Promise<{ slotKey: string; newValue: unknown } | null> {
@@ -529,7 +454,7 @@ async function handleConfirmationReply(
 
   const correction = await tryDetectCorrection(changes, def, question, identity, deps);
   if (correction) {
-    // Slot key only — never the old/new value (a weight/age/etc. number).
+    // Chỉ khoá slot: không bao giờ giá trị cũ/mới (một con số cân nặng/tuổi/...).
     logger.info({ userId: identity.userId, sessionId, slotKey: correction.slotKey }, "workflow_profile_correction_received");
     const updatedChanges = changes.map((c) => (c.slotKey === correction.slotKey ? { ...c, newValue: correction.newValue } : c));
     await workflowStateRepository.update(active.id, { pendingProfileUpdate: updatedChanges as unknown as PendingProfileUpdate, extendExpiry: true });
@@ -546,19 +471,14 @@ async function handleConfirmationReply(
     };
   }
 
-  // Codex Evaluation #1 HIGH finding — PROFILE_FACT must not accept
-  // use-once/decline-without-replacement; downstream generation re-reads
-  // the real profile, so silently "continuing" here would proceed with
-  // stale/missing data. Computed from slot metadata, not hardcoded per
-  // field (docs/conversational-ai-coach-remediation-1.md §5-6).
+  // Phát hiện HIGH của Codex Evaluation #1: PROFILE_FACT không được chấp nhận use-once/từ chối-mà-không-thay-thế; việc sinh phía sau đọc lại profile thật, nên lặng lẽ "tiếp tục" ở đây sẽ đi tiếp với dữ liệu cũ/thiếu. Tính từ metadata slot, không cứng theo từng trường (docs/conversational-ai-coach-remediation-1.md §5-6).
   const allowUseOnce = changes.every((c) => {
     const slot = def.slots.find((sl) => sl.key === c.slotKey);
     return slot ? allowsUseOnce(slot.persistence) : false;
   });
   if (USE_ONCE_RE.test(s) || (DECLINE_RE.test(s) && !CONFIRM_RE.test(s))) {
     if (!allowUseOnce) {
-      // Field names only — never old/new values (PROFILE_FACT is exactly
-      // the profile-truth data this event must not leak).
+      // Chỉ tên trường: không bao giờ giá trị cũ/mới (PROFILE_FACT chính là dữ liệu sự thật profile mà sự kiện này không được làm lộ).
       logger.info(
         { userId: identity.userId, sessionId, fields: changes.map((c) => c.profileField) },
         "workflow_profile_fact_rejected",
@@ -568,9 +488,7 @@ async function handleConfirmationReply(
         blocks: [],
       };
     }
-    // Reserved for a future PERSISTABLE_PREFERENCE slot — no currently
-    // reachable batch satisfies allowUseOnce===true, since every
-    // PROFILE_FACT change routes through the branch above.
+    // Dành cho slot PERSISTABLE_PREFERENCE trong tương lai: hiện không lô nào tới được thoả allowUseOnce===true, vì mọi thay đổi PROFILE_FACT đi qua nhánh ở trên.
     await workflowStateRepository.complete(active.id);
     return { answer: RESUME_SENTINEL, blocks: [], resumeIntentKind: def.gatesIntentKind, resumeKnownSlots: knownSlots };
   }
@@ -582,19 +500,13 @@ async function handleConfirmationReply(
     return { answer: prompt, blocks: [] };
   }
 
-  // Codex Evaluation #1 §37 "Concurrent Confirm" — atomically claim the
-  // row before doing anything else; a concurrent second "Xác nhận" loses
-  // this race and gets a clean "already processing" message instead of
-  // racing the write or double-completing the workflow.
+  // Codex Evaluation #1 §37 "Concurrent Confirm": claim dòng nguyên tử trước khi làm bất cứ gì khác; "Xác nhận" thứ hai đồng thời thua cuộc đua này và nhận thông báo "đang xử lý" gọn thay vì đua lần ghi hoặc hoàn tất workflow hai lần.
   const claimed = await workflowStateRepository.claimForWrite(active.id);
   if (!claimed) {
     return { answer: "Yêu cầu này đang được xử lý, bạn đợi mình một chút nhé.", blocks: [] };
   }
 
-  // §30 — stale-profile guard: re-fetch the CURRENT real profile right
-  // before writing and compare against what was true at propose-time. Any
-  // mismatch means the profile changed underneath this pending proposal —
-  // refuse rather than silently overwrite.
+  // §30: guard profile cũ: lấy lại profile thật HIỆN TẠI ngay trước khi ghi và so với cái đúng lúc đề xuất. Mọi lệch nghĩa là profile đã đổi bên dưới đề xuất đang chờ này: từ chối thay vì ghi đè lặng lẽ.
   const fresh = await deps.getUserFitnessContext(identity);
   for (const c of changes) {
     const currentReal = (fresh.profile as Record<string, unknown>)[c.profileField];
@@ -604,10 +516,7 @@ async function handleConfirmationReply(
     }
   }
 
-  // Codex Evaluation #1 §14 "run safety validation twice" — context can
-  // change between propose and confirm; re-validate every PROFILE_FACT
-  // change against FRESHLY reloaded context immediately before writing,
-  // not just at propose time.
+  // Codex Evaluation #1 §14 "chạy kiểm an toàn hai lần": ngữ cảnh có thể đổi giữa lúc đề xuất và xác nhận; kiểm lại mọi thay đổi PROFILE_FACT với ngữ cảnh vừa NẠP LẠI ngay trước khi ghi, không chỉ lúc đề xuất.
   const freshKnown = { ...knownSlots, ...Object.fromEntries(changes.map((c) => [c.slotKey, c.newValue])) };
   const freshCtx: WorkflowContext = { identity, enterpriseContext: fresh, known: freshKnown };
   for (const c of changes) {
@@ -636,9 +545,8 @@ async function handleConfirmationReply(
 }
 
 
-// ─────────────────────── GLOBAL conversation support (CI-V2 global coverage) ───────────────────────
-// Thin, read-mostly helpers the global conversation policy uses. They add NO new write path: a profile change still goes through the
-// workflow's PROFILE_UPDATE_CONFIRMATION card, the slot validators and the existing confirm → write → resume lifecycle.
+// Hỗ trợ hội thoại GLOBAL (phủ CI-V2 global)
+// Các helper mỏng, chủ yếu đọc mà chính sách hội thoại global dùng. Chúng KHÔNG thêm đường ghi mới: thay đổi profile vẫn đi qua thẻ PROFILE_UPDATE_CONFIRMATION của workflow, các bộ kiểm slot và vòng đời xác nhận → ghi → resume hiện có.
 
 const WORKFLOW_LABEL: Record<string, string> = {
   FIND_PT: "tìm PT", FIND_TRAINING_PROGRAM: "tìm chương trình tập", CREATE_ROADMAP: "tạo lộ trình", CREATE_WORKOUT_PLAN: "tạo lịch tập",
@@ -650,7 +558,7 @@ export async function peekActiveWorkflow(userId: string, sessionId: string): Pro
   return a ? { id: a.id, type: a.workflowType, status: a.status as string, expectedSlot: a.expectedSlot, slotsJson: (a.slotsJson as Record<string, unknown>) ?? {} } : null;
 }
 
-/** What the waiting workflow is doing and the natural question it is waiting on — used for the "you were in the middle of…" reminder. */
+/** Workflow đang chờ làm gì và câu hỏi tự nhiên mà nó đang chờ: dùng cho lời nhắc "bạn đang làm dở...". */
 export async function describePendingWorkflow(identity: AgentIdentity, sessionId: string, deps: OrchestratorDeps): Promise<{ label: string; question: string | null; type: string } | null> {
   const a = await peekActiveWorkflow(identity.userId, sessionId);
   if (!a || a.status !== "COLLECTING_SLOTS") return null;
@@ -661,7 +569,7 @@ export async function describePendingWorkflow(identity: AgentIdentity, sessionId
   return { label: WORKFLOW_LABEL[a.type] ?? "yêu cầu trước đó", question, type: a.type };
 }
 
-/** Standalone goal/target change: creates the tiny UPDATE_GOAL workflow with the candidate values and returns its confirmation card. */
+/** Đổi mục tiêu/đích riêng: tạo workflow UPDATE_GOAL nhỏ với các giá trị ứng viên và trả thẻ xác nhận của nó. */
 export async function startProfileChangeWorkflow(
   identity: AgentIdentity, sessionId: string, patch: Record<string, unknown>, preface: string | undefined, deps: OrchestratorDeps,
 ): Promise<TurnResult | null> {

@@ -81,7 +81,7 @@ export function GymManagePage() {
     queryKey: ["partner-onboarding-status"],
     queryFn: () => gymService.getOnboardingStatus(),
   });
-  // Item 5 (Ngài chốt): MANAGER sees this page READ-ONLY. Every write control below is shown only when the server's permissions[] lists the
+  // Item 5 (đã chốt): MANAGER sees this page READ-ONLY. Every write control below is shown only when the server's permissions[] lists the
   // exact permission its route enforces (owner.routes.ts) — fail-closed: unknown role / no permissions => no write control at all.
   const { can } = useStaffRole();
   const canEditBranch = can("branch.write"); // PATCH /gyms/:id, PUT /hours, branch-documents (requirePartnerOwner)

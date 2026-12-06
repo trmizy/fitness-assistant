@@ -1,5 +1,5 @@
 /**
- * Item 5 (Ngài chốt 22/11/2026) — MỘT nguồn sự thật cho nút GHI trên điện thoại, đúng như web
+ * Item 5 (đã chốt 22/11/2026) — MỘT nguồn sự thật cho nút GHI trên điện thoại, đúng như web
  * (`utils/gymStaffRole.ts` → `hasPartnerPermission`). Backend trả `permissions[]` của vai trò trong
  * `GET /owner/onboarding/status` (gym-service `partner-permissions.ts` → `permissionsOf`); app chỉ HỎI
  * danh sách đó, không giữ bảng quyền thứ hai cho các nút ghi.

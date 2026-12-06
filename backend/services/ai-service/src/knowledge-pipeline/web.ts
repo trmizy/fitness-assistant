@@ -9,6 +9,7 @@ type RobotsRules = {
   disallow: string[];
 };
 
+// Crawler web lịch sự: tuân thủ robots.txt (cache theo origin) và giãn cách giữa các request tới cùng origin (KNOWLEDGE_WEB_RATE_LIMIT_MS, mặc định 1500ms).
 const robotsCache = new Map<string, RobotsRules>();
 const lastFetchByOrigin = new Map<string, number>();
 
@@ -52,6 +53,7 @@ function pathMatchesRule(pathname: string, rule: string): boolean {
   return pathname.startsWith(rule.replace(/\*.*$/, ""));
 }
 
+// Quy tắc robots: không có Disallow khớp thì cho phép; có cả Allow và Disallow khớp thì quy tắc dài hơn (cụ thể hơn) thắng.
 export function isAllowedByRobots(url: string, rules: RobotsRules): boolean {
   const path = normalizePathForRobots(url);
   const allowMatch = rules.allow.find((rule) => pathMatchesRule(path, rule));
@@ -64,6 +66,7 @@ export function isAllowedByRobots(url: string, rules: RobotsRules): boolean {
   return allowMatch.length >= disallowMatch.length;
 }
 
+// Lấy robots.txt (timeout 8s) và cache theo origin. Không tải được thì coi như cho phép hết (permissive) và cũng cache kết quả đó.
 async function getRobotsRules(url: string): Promise<RobotsRules> {
   const origin = new URL(url).origin;
   const cached = robotsCache.get(origin);
@@ -84,6 +87,7 @@ async function getRobotsRules(url: string): Promise<RobotsRules> {
   }
 }
 
+// Chờ đủ khoảng giãn cách tối thiểu kể từ request cuối tới cùng origin.
 async function waitForOriginRateLimit(url: string): Promise<void> {
   const origin = new URL(url).origin;
   const now = Date.now();

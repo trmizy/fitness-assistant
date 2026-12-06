@@ -6,17 +6,15 @@ import { profileExtractor } from "../llm/profile_extractor";
 import { buildCoachContext } from "../coach/coach_context_builder";
 import { listLocalEvidenceDocuments } from "../knowledge-pipeline/local-evidence";
 
+// Các "tool" của AI agent: mỗi hàm gọi một endpoint CÓ SẴN của user-service / fitness-service qua domain(), thay mặt đúng người dùng.
+// Agent không có quyền riêng: mọi lời gọi mang Authorization của người dùng (nếu có) cùng cặp x-internal-token/x-user-id, nên phân quyền và
+// kiểm tra dữ liệu vẫn do service sở hữu thực hiện. Các hàm ghi dữ liệu chỉ được gọi sau bước xác nhận hai bước ở fitness-agent.service.ts.
 export interface AgentIdentity { userId: string; authorizationHeader?: string }
-// goalIntent: closes the Image -> GoalContext -> Recommendation loop
-// (docs/ai-agent-implementation-report.md's own named gap, closed in the
-// 2026-09-14 hardening pass). user-service's agenticFitnessService.context()
-// already returns the confirmed GoalIntentSchema-shaped object (primaryGoal,
-// muscularity, relativeLeanness, focusMuscles) as-is via HTTP passthrough —
-// it simply was never read on this side. Left as a loose record (not the
-// strict GoalIntentSchema, which would reject the two extra fields
-// user-service actually stores — version/confirmedAt) since this is
-// narration-input grounding, not a validated write; only known-safe
-// categorical fields are ever extracted from it downstream.
+// goalIntent: khép vòng Image -> GoalContext -> Recommendation (khoảng trống mà docs/ai-agent-implementation-report.md tự nêu, được đóng
+// ở đợt hardening 2026-09-14). agenticFitnessService.context() của user-service vốn đã trả nguyên đối tượng goal đã xác nhận theo dạng
+// GoalIntentSchema (primaryGoal, muscularity, relativeLeanness, focusMuscles) qua HTTP, chỉ là phía này chưa từng đọc. Để dạng record lỏng
+// (không dùng GoalIntentSchema chặt, vì nó sẽ từ chối hai trường thừa mà user-service thực sự lưu: version/confirmedAt) vì đây là đầu vào
+// dựng câu diễn giải, không phải lần ghi cần kiểm tra; về sau chỉ trích các trường phân loại an toàn đã biết.
 const contextSchema = z.object({ goal: z.string().nullable(), experience: z.string().nullable(),
   days: z.array(z.number()), sessionMinutes: z.number(), budgetVnd: z.number().nullable(),
   reviewRequired: z.boolean(), injuries: z.array(z.string()), equipment: z.array(z.string()),
@@ -31,40 +29,25 @@ const programSchema = z.object({ id: z.string().uuid(), name: z.string(), goal: 
   durationWeeks: z.number(), estimatedMinutes: z.number(), experienceLevel: z.string(), focusMuscles: z.array(z.string()),
   fingerprint: z.string(), dataOrigin: z.enum(["REAL", "SYNTHETIC"]), days: z.array(z.unknown()), });
 
-// Explicit whitelist for updateProfileFields() below — a strict SUBSET of
-// user-service's real profileSchema (profile.models.ts), scoped to exactly
-// the fields the AI Coach workflow orchestrator is designed to ask about
-// and persist. Anything else in the real profileSchema (photoUrl,
-// safetyScreeningStatus, hasCompletedOnboarding, unitSystem, ...) is
-// deliberately NOT reachable through this path — a workflow slot can only
-// ever target a field that's both listed here AND has a real SlotDefinition
-// mapping it (see agent-workflow/workflows/*.ts).
-// `preferredTrainingDays` is deliberately EXCLUDED here even though it is a
-// real, writable UserProfile field: user-service's own profileSchema
-// constrains it to 0-6, while every AgentPreferences-based day array
-// elsewhere in this agent system (fitness-agent-intent.ts::parseTrainingDays,
-// slot-values.ts::parseTrainingDays, AgentPreferencesSchema) uses a
-// DIFFERENT 1-7 convention (matching Vietnamese "Thứ N" numbering,
-// confirmed against the frontend's own `d === 7 ? "CN" : "T" + (d + 1)`
-// rendering). Writing one convention's values into the other's field
-// without an independently-verified conversion would risk silently
-// corrupting a real user's schedule — training-day preference therefore
-// stays WORKFLOW_ONLY (ephemeral AgentPreferences.days) for this pass,
-// exactly like it already is for PT/PROGRAM search today.
-// age/gender/heightCm/currentWeight ARE included (unlike
-// preferredTrainingDays) — each is a single unambiguous scalar with an
-// identical name/unit/range on both sides (profile.models.ts's
-// profileSchema and agent-workflow/slot-values.ts's parsers), no
-// convention mismatch to risk. This is required for correctness, not just
-// completeness: CREATE_ROADMAP's proposePlanBundle re-checks these exact
-// fields against the REAL profile after a workflow resume (it has no
-// override mechanism of its own — fitness-service's generateAiRoadmapDraft
-// route only accepts targetWeightKg/targetBodyFatPercent/
-// trainingDaysPerWeek as overrides, never age/height/currentWeight/gender,
-// see fitness-roadmap.models.ts). If a genuinely-missing one of these were
-// left WORKFLOW_ONLY, resuming after collecting it via chat would silently
-// re-hit "missing profile info" and ask the user to repeat themselves —
-// exactly the bug this whitelist exists to prevent.
+// Danh sách trắng tường minh cho updateProfileFields() bên dưới: tập CON chặt của profileSchema thật ở user-service (profile.models.ts),
+// giới hạn đúng những trường mà orchestrator workflow của AI Coach được thiết kế để hỏi và ghi. Mọi trường khác của profileSchema thật
+// (photoUrl, safetyScreeningStatus, hasCompletedOnboarding, unitSystem, ...) cố ý KHÔNG chạm tới được qua đường này: một slot workflow
+// chỉ có thể nhắm vào trường vừa có trong đây VÀ có SlotDefinition thật ánh xạ tới nó (xem agent-workflow/workflows/*.ts).
+//
+// `preferredTrainingDays` cố ý LOẠI ra dù là trường ghi được thật của UserProfile: profileSchema của user-service giới hạn nó 0-6, trong khi
+// mọi mảng ngày dựa trên AgentPreferences ở phần còn lại của hệ agent (fitness-agent-intent.ts::parseTrainingDays,
+// slot-values.ts::parseTrainingDays, AgentPreferencesSchema) dùng quy ước KHÁC 1-7 (khớp cách đánh số "Thứ N" của tiếng Việt, đã đối chiếu
+// với cách frontend hiển thị `d === 7 ? "CN" : "T" + (d + 1)`). Ghi giá trị của quy ước này vào trường của quy ước kia mà không có phép đổi
+// được kiểm chứng riêng có nguy cơ làm hỏng lịch của người dùng thật một cách âm thầm, nên ngày tập ưa thích vẫn là WORKFLOW_ONLY
+// (AgentPreferences.days tạm thời) ở đợt này, như với tìm PT/PROGRAM hiện nay.
+//
+// age/gender/heightCm/currentWeight ĐƯỢC đưa vào (khác preferredTrainingDays): mỗi trường là một số/chuỗi đơn nghĩa, cùng tên/đơn vị/khoảng giá
+// trị ở cả hai phía (profileSchema của profile.models.ts và các parser của agent-workflow/slot-values.ts), không có lệch quy ước. Điều này cần
+// cho tính đúng, không chỉ cho đủ: proposePlanBundle của CREATE_ROADMAP kiểm lại chính các trường này với profile THẬT sau khi workflow
+// resume (nó không có cơ chế ghi đè riêng: route generateAiRoadmapDraft của fitness-service chỉ nhận targetWeightKg/targetBodyFatPercent/
+// trainingDaysPerWeek làm override, không bao giờ age/height/currentWeight/gender, xem fitness-roadmap.models.ts). Nếu một trường thực sự thiếu
+// mà cứ để WORKFLOW_ONLY, thì sau khi thu thập qua chat và resume sẽ lại gặp "thiếu thông tin profile" và bắt người dùng nhắc lại, đúng lỗi
+// mà danh sách trắng này sinh ra để ngăn.
 export const agentUpdatableProfileFieldsSchema = z.object({
   goal: z.enum(["WEIGHT_LOSS", "MUSCLE_GAIN", "MAINTENANCE", "ATHLETIC_PERFORMANCE"]).optional(),
   targetWeight: z.number().positive().max(400).optional(),
@@ -72,27 +55,26 @@ export const agentUpdatableProfileFieldsSchema = z.object({
   gender: z.enum(["MALE", "FEMALE", "OTHER"]).optional(),
   heightCm: z.number().positive().max(300).optional(),
   currentWeight: z.number().positive().max(400).optional(),
-  // FIND_TRAINING_PROGRAM's experience slot (GAP-17) — same enum as profile.models.ts.
+  /** Slot experience của FIND_TRAINING_PROGRAM (GAP-17): cùng enum với profile.models.ts. */
   experienceLevel: z.enum(["BEGINNER", "INTERMEDIATE", "ADVANCED"]).optional(),
 }).strict();
 export type AgentUpdatableProfileFields = z.infer<typeof agentUpdatableProfileFieldsSchema>;
 
-/** Marks an error as coming from the profile READ itself (getUserFitnessContext), so callers can tell a profile outage from any other tool failure. */
+/** Đánh dấu lỗi đến từ chính lần ĐỌC profile (getUserFitnessContext), để nơi gọi phân biệt sự cố profile với lỗi tool khác. */
 export const PROFILE_READ_ORIGIN = "profile-read";
 function markProfileReadOrigin(err: unknown): never {
   if (err && typeof err === "object") (err as { origin?: string }).origin = PROFILE_READ_ORIGIN;
   throw err;
 }
 
+// Hàm gọi chung cho mọi tool: gọi service đích (Lambda invoke trên AWS / HTTP), kiểm response bằng Zod schema và ghi log độ trễ. Lỗi 4xx
+// chuyển nguyên thông điệp của service; từ 5xx hoặc không có response thì ném "Domain service unavailable" với status 503 (không lộ chi tiết nội bộ).
 async function domain<T>(identity: AgentIdentity, service: "user" | "fitness", method: "GET" | "POST" | "PUT" | "PATCH", route: string, body: unknown, schema: z.ZodType<T>, timeoutMs = 20000, extraHeaders: Record<string, string> = {}): Promise<T> {
   const started = Date.now();
   try {
     const response = await requestService({ service, path: route, method, body, timeoutMs,
-      // x-internal-token (in addition to x-gateway-secret) — some domain
-      // routes are guarded by internalAuthMiddleware specifically, which
-      // checks this exact header name (not x-gateway-secret's own
-      // readGatewayVerifiedUser mechanism). Harmless extra header for every
-      // other route here, which never looks at it.
+      // x-internal-token (ngoài x-gateway-secret): một số route miền được bảo vệ riêng bởi internalAuthMiddleware, middleware này kiểm đúng header đó
+      // (không phải cơ chế readGatewayVerifiedUser của x-gateway-secret). Header thừa này vô hại với mọi route khác ở đây vì chúng không đọc nó.
       headers: { ...(identity.authorizationHeader ? { Authorization: identity.authorizationHeader } : {}),
         "x-gateway-secret": process.env.INTERNAL_SERVICE_SECRET ?? "", "x-internal-token": process.env.INTERNAL_SERVICE_SECRET ?? "",
         "x-user-id": identity.userId, "x-user-role": "CUSTOMER", ...extraHeaders } });
@@ -100,7 +82,7 @@ async function domain<T>(identity: AgentIdentity, service: "user" | "fitness", m
     logger.info({ tool: route, latencyMs: Date.now() - started, status: "success" }, "fitness agent tool");
     return output;
   } catch (error: any) {
-    // reason included (2026-11-09: a roadmap activation 409 was logged as a bare status, so the cause had to be guessed)
+    // có thêm reason (2026-11-09: một lỗi 409 khi kích hoạt roadmap từng chỉ được log mỗi status nên phải đoán nguyên nhân)
     logger.warn({ tool: route, latencyMs: Date.now() - started, status: error.response?.status ?? 503, reason: String(error.response?.data?.error ?? error.response?.data?.message ?? error.message ?? "").slice(0, 200) }, "fitness agent tool failed");
     throw Object.assign(new Error(error.response?.status < 500 ? error.response.data?.error ?? "Request rejected" : "Domain service unavailable"), { status: error.response?.status ?? 503 });
   }
@@ -110,12 +92,11 @@ export const fitnessAgentTools = {
   async getUserFitnessContext(identity: AgentIdentity) {
     try {
       const raw = await domain(identity, "user", "GET", "/profile/agent/context", undefined, contextSchema);
-      // user-service stores preferredTrainingDays as 0..6 with 0 = Chủ nhật (OnboardingWizardPage weekdayOptions), while every
-      // AgentPreferences day array is 1..7 (1 = Thứ 2 .. 7 = Chủ nhật). Only Sunday differs; passing a raw 0 through made
-      // AgentPreferencesSchema throw (HTTP 500) on any PT / program / workout request for a user who picked Chủ nhật
-      // (found by the full chat verification). Normalise at this single read boundary.
-      // user-service names it `experience`; the workflow's PROFILE_FACT slot reads/compares/writes
-      // `experienceLevel` (the real profile field), so both names are exposed (merged from feature/payment-gateways).
+      // user-service lưu preferredTrainingDays dạng 0..6 với 0 = Chủ nhật (OnboardingWizardPage weekdayOptions), còn mọi mảng ngày của AgentPreferences
+      // là 1..7 (1 = Thứ 2 .. 7 = Chủ nhật). Chỉ Chủ nhật khác nhau; để lọt số 0 làm AgentPreferencesSchema ném lỗi (HTTP 500) với mọi yêu cầu
+      // PT / chương trình / workout của người dùng chọn Chủ nhật (tìm ra khi kiểm chứng chat đầy đủ). Chuẩn hoá tại đúng ranh giới đọc này.
+      // user-service đặt tên là `experience`, còn slot PROFILE_FACT của workflow đọc/so sánh/ghi `experienceLevel` (trường profile thật), nên lộ cả
+      // hai tên (gộp từ feature/payment-gateways).
       const profile = { ...raw, days: [...new Set(raw.days.map((d) => (d === 0 ? 7 : d)))].sort((a, b) => a - b), experienceLevel: raw.experience ?? null };
       const personal = await profileExtractor.extract(identity.userId, identity.authorizationHeader);
       return { profile, coach: buildCoachContext({ userId: identity.userId, ...personal }) };
@@ -132,6 +113,7 @@ export const fitnessAgentTools = {
       z.object({ programs: z.array(programSchema).max(40), warnings: z.array(z.string()) }))
       .then(result => ({ ...result, programs: result.programs as TrainingProgramCandidate[] }));
   },
+  // Hai bước cho hợp đồng PT: createPTContractDraft chỉ tạo bản nháp chờ xác nhận; confirmPTContract (gửi {confirmed: true}) mới tạo hợp đồng thật.
   createPTContractDraft(identity: AgentIdentity, payload: unknown) {
     return domain(identity, "user", "POST", "/profile/agent/drafts", payload,
       z.object({ id: z.string().uuid(), snapshot: z.record(z.unknown()), expiresAt: z.string(), status: z.string() }));
@@ -147,43 +129,30 @@ export const fitnessAgentTools = {
   confirmGoal(identity: AgentIdentity, payload: unknown) {
     return domain(identity, "user", "POST", "/profile/agent/goal", payload, z.record(z.unknown()));
   },
-  // Conversational AI Coach workflow orchestration (2026-09-15) —
-  // docs/conversational-ai-coach-workflow-audit.md §5: no agent-specific
-  // profile-update endpoint exists in user-service; PUT /profile/me
-  // (profileSchema, profile.routes.ts) is the real, already-safe,
-  // already-validated write path — it just requires the end user's own
-  // JWT, which `identity.authorizationHeader` already carries (the same
-  // token-forwarding domain() uses for every other tool here). This wraps
-  // that exact endpoint with an EXPLICIT field whitelist (never a generic
-  // PATCH — see design doc §5/§29) so a slot-filling workflow can only ever
-  // set the specific fields it's designed to ask about, never an arbitrary
-  // property name an LLM extractor might produce.
+  // Điều phối workflow AI Coach hội thoại (2026-09-15), docs/conversational-ai-coach-workflow-audit.md §5: user-service không có endpoint cập nhật
+  // profile riêng cho agent; PUT /profile/me (profileSchema, profile.routes.ts) là đường ghi thật, đã an toàn và đã validate, chỉ cần JWT của chính
+  // người dùng, mà `identity.authorizationHeader` đã mang sẵn (cùng cách chuyển token như domain() dùng cho mọi tool khác ở đây). Hàm này bọc
+  // đúng endpoint đó bằng danh sách trắng trường TƯỜNG MINH (không bao giờ là PATCH tổng quát, xem design doc §5/§29) để slot-filling workflow chỉ
+  // đặt được đúng các trường nó được thiết kế để hỏi, không bao giờ một tên thuộc tính tuỳ ý mà bộ trích xuất LLM có thể sinh ra.
   async updateProfileFields(identity: AgentIdentity, fields: AgentUpdatableProfileFields) {
     const body = agentUpdatableProfileFieldsSchema.parse(fields);
     const result = await domain(identity, "user", "PUT", "/profile/me", body, z.record(z.unknown()));
-    // The authoritative profile just changed: drop the AI service's own short-lived profile snapshot so the workflow
-    // that resumes RIGHT AFTER this write (and the next chat turn) reads the fresh profile, never the pre-write one.
-    // (Found by the full chat verification: the resumed roadmap request answered "missing profile data" for values
-    // that had just been saved, because profile_extractor served its 15 s cache.)
+    // Profile có thẩm quyền vừa đổi: bỏ snapshot profile ngắn hạn của chính AI service để workflow resume NGAY sau lần ghi này (và lượt chat kế)
+    // đọc profile mới, không bao giờ bản trước khi ghi. (Tìm ra khi kiểm chứng chat đầy đủ: yêu cầu roadmap được resume báo "thiếu dữ liệu profile" với
+    // giá trị vừa lưu, vì profile_extractor trả cache 15 s.)
     profileExtractor.invalidateCache(identity.userId);
     return result;
   },
-  // Agent automation (chat "hãy tạo và gán lộ trình/plan tập/dinh dưỡng vào
-  // hệ thống") — all four calls below reuse EXISTING, already-shipped
-  // fitness-service endpoints verbatim (the same ones GuidedRoadmapWizard.tsx
-  // and the onboarding flow already call) via the same trusted domain()
-  // helper every other tool here uses. No new roadmap/nutrition creation
-  // logic — this only wires the agent up to what already exists and works.
+  // Tự động hoá của agent (chat "hãy tạo và gán lộ trình/plan tập/dinh dưỡng vào hệ thống"): bốn lời gọi bên dưới dùng lại NGUYÊN các endpoint đã
+  // phát hành của fitness-service (cùng cái GuidedRoadmapWizard.tsx và luồng onboarding đã gọi) qua cùng helper domain() đáng tin. Không có logic
+  // tạo roadmap/dinh dưỡng mới: chỉ nối agent vào những gì đã có và chạy được.
   getRoadmapDiagnosis(identity: AgentIdentity, input: unknown) {
     return domain(identity, "fitness", "POST", "/fitness-roadmaps/diagnosis", input, z.record(z.unknown()));
   },
   generateRoadmapDraft(identity: AgentIdentity, input: unknown) {
-    // Longer timeout: this is a multi-phase LLM generation (with per-phase
-    // retries on JSON-parse failure) that routinely takes 20-90s — the
-    // default 20s timeout here was firing client-side while the server kept
-    // working, making this call intermittently fail with a spurious
-    // "Domain service unavailable" (confirmed live: two runs timed out at
-    // exactly ~20.0s while a third finished successfully at 19.4s).
+    // Timeout dài: đây là lần sinh LLM nhiều phase (có retry từng phase khi parse JSON lỗi), thường mất 20-90 s; timeout mặc định 20 s từng kích hoạt
+    // phía client trong khi server vẫn chạy, làm lời gọi này thỉnh thoảng lỗi "Domain service unavailable" giả (đã xác nhận trực tiếp: hai lần chạy
+    // hết giờ đúng ~20.0 s trong khi lần thứ ba xong ở 19.4 s).
     return domain(identity, "fitness", "POST", "/fitness-roadmaps/ai-draft", input, z.record(z.unknown()), 120000);
   },
   acceptRoadmapDraft(identity: AgentIdentity, payload: unknown) {
@@ -194,16 +163,11 @@ export const fitnessAgentTools = {
     return domain(identity, "fitness", "POST", `/fitness-roadmaps/${z.string().min(1).parse(roadmapId)}/activate`, {},
       z.record(z.unknown()));
   },
-  // Roadmap management via chat for an EXISTING roadmap (as opposed to
-  // CREATE_PLAN_BUNDLE, which only ever creates+activates a brand new one).
-  // All five reuse the exact same real endpoints GuidedRoadmapWizard.tsx /
-  // RoadmapJourneyPage.tsx already call — no new roadmap logic here either.
-  // Response shape confirmed live: { roadmap, phases, activePhase,
-  // activeCycle, pendingRebuild, finalSummary, trainingReadiness,
-  // nutritionReadiness } — phases/activePhase/activeCycle are SIBLINGS of
-  // roadmap, not nested inside it (roadmap itself only has its own scalar
-  // columns). Kept as one object so callers get all of it, not just the
-  // roadmap row.
+  // Quản lý roadmap qua chat cho roadmap ĐÃ CÓ (khác CREATE_PLAN_BUNDLE, chỉ tạo+kích hoạt một roadmap mới hoàn toàn). Cả năm hàm dùng lại đúng
+  // các endpoint thật mà GuidedRoadmapWizard.tsx / RoadmapJourneyPage.tsx đã gọi, không có logic roadmap mới. Dạng response đã xác nhận trực tiếp:
+  // { roadmap, phases, activePhase, activeCycle, pendingRebuild, finalSummary, trainingReadiness, nutritionReadiness }: phases/activePhase/
+  // activeCycle là ANH EM của roadmap, không lồng trong nó (roadmap chỉ có các cột vô hướng của chính nó). Giữ làm một đối tượng để người gọi
+  // nhận đủ, không chỉ dòng roadmap.
   getCurrentRoadmap(identity: AgentIdentity) {
     return domain(identity, "fitness", "GET", "/fitness-roadmaps/current", undefined,
       z.object({ roadmap: z.record(z.unknown()), phases: z.array(z.record(z.unknown())) }).passthrough());
@@ -231,9 +195,8 @@ export const fitnessAgentTools = {
     return domain(identity, "fitness", "POST", `/fitness-roadmaps/${z.string().min(1).parse(roadmapId)}/archive`, {},
       z.record(z.unknown()));
   },
-  // "ghi lại tôi vừa ăn X" — grounds the logged calories/macros in the real
-  // Food catalog (same public search the Food Library page uses) instead
-  // of ever letting an LLM invent a nutrition number for a logged meal.
+  // "ghi lại tôi vừa ăn X": lấy calo/macro ghi nhận từ danh mục Food thật (cùng tìm kiếm công khai mà trang Food Library dùng) thay vì để LLM bịa
+  // con số dinh dưỡng cho bữa ăn được ghi.
   async searchFood(identity: AgentIdentity, name: string): Promise<{ id: string; name: string; calories: number; protein: number; carbs: number; fats: number } | null> {
     const search = async (term: string) => domain(identity, "fitness", "GET", `/food/search?q=${encodeURIComponent(term)}`, undefined,
       z.array(z.object({ id: z.string(), name: z.string(), calories: z.number(), protein: z.number(), carbs: z.number(), fats: z.number() }).passthrough()));
@@ -242,16 +205,12 @@ export const fitnessAgentTools = {
       const normalized = term.trim().toLowerCase();
       const exact = foods.find(f => f.name.trim().toLowerCase() === normalized);
       if (exact) return exact;
-      // Confirmed live: shortest-name-wins (the exercise-catalog heuristic)
-      // backfires for food — USDA entries like "..., NS as to cooking
-      // method, ..." (NS = Not Specified) are the semantically neutral,
-      // no-strong-assumption pick for an unspecified real dish, but they're
-      // LONGER strings than an unrelated, much more specific variant
-      // ("tenders, breaded, uncooked" for a plain "ức gà luộc" query — a
-      // raw breaded cutlet is a materially different food from boiled
-      // chicken breast). Prefer "NS as to cooking method" when present.
-      // A plain ingredient must not resolve to a prepared/composite product: "cà chua" picked "Soup, tomato" (user test on AWS,
-      // 2026-11-09) because it is the shortest name. Composite rows are kept only when the user's own words ask for that kind of dish.
+      // Đã xác nhận trực tiếp: heuristic "tên ngắn nhất thắng" (dùng cho danh mục bài tập) phản tác dụng với thực phẩm: các mục USDA kiểu "..., NS as
+      // to cooking method, ..." (NS = Not Specified) là lựa chọn trung tính về mặt ngữ nghĩa, không giả định mạnh cho một món không nêu cách chế biến,
+      // nhưng chuỗi lại DÀI hơn một biến thể không liên quan và cụ thể hơn nhiều ("tenders, breaded, uncooked" cho truy vấn "ức gà luộc" thường:
+      // cutlet tẩm bột sống khác hẳn ức gà luộc). Ưu tiên "NS as to cooking method" khi có.
+      // Một nguyên liệu thường không được resolve ra sản phẩm đã chế biến/hỗn hợp: "cà chua" từng chọn "Soup, tomato" (người dùng thử trên AWS,
+      // 2026-11-09) vì đó là tên ngắn nhất. Các dòng hỗn hợp chỉ được giữ khi chính lời người dùng yêu cầu loại món đó.
       const COMPOSITE = /\b(soup|sauce|juice|drink|beverage|pie|cake|cookie|candy|pudding|dressing|dip|chips|baby food|babyfood|frozen|dinner|sandwich|pizza|casserole|salad|cereal|bar|spread|paste|ketchup|puree|smoothie|shake)\b/i;
       const WANTS_COMPOSITE = /(canh|súp|soup|nước|sốt|xốt|bánh|kẹo|kem|sinh tố|salad|gỏi|pizza|sandwich|ngũ cốc|mứt|tương)/i;
       const plain = WANTS_COMPOSITE.test(term) ? foods : foods.filter(f => !COMPOSITE.test(f.name));
@@ -263,11 +222,8 @@ export const fitnessAgentTools = {
     let foods = await search(trimmed);
     if (foods.length) return pick(foods, trimmed);
 
-    // Fallback: strip a trailing Vietnamese cooking-method word ("ức gà
-    // luộc" -> "ức gà") — the real catalog is USDA-style (simple
-    // ingredients), so a compound "ingredient + preparation" phrase from
-    // free-text chat often has no direct alias even when the base
-    // ingredient does.
+    // Dự phòng: bỏ từ chỉ cách nấu ở cuối tiếng Việt ("ức gà luộc" -> "ức gà"): danh mục thật theo kiểu USDA (nguyên liệu đơn giản), nên cụm ghép
+    // "nguyên liệu + cách chế biến" từ chat tự do thường không có alias trực tiếp dù nguyên liệu gốc thì có.
     const stripped = trimmed.replace(/\s+(luộc|chiên|xào|nướng|hấp|rang|áp chảo|kho)$/i, "");
     if (stripped !== trimmed) {
       foods = await search(stripped);
@@ -278,8 +234,7 @@ export const fitnessAgentTools = {
   createNutritionLog(identity: AgentIdentity, payload: unknown) {
     return domain(identity, "fitness", "POST", "/nutrition", payload, z.record(z.unknown()));
   },
-  // Today's scheduled workout session — start/skip/cancel via chat, same
-  // real endpoints workoutController already exposes to the client UI.
+  // Lịch tập hôm nay: start/skip/cancel qua chat, cùng các endpoint thật mà workoutController đã mở cho UI client.
   getTodaySchedule(identity: AgentIdentity) {
     const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh" }).format(new Date());
     return domain(identity, "fitness", "GET", `/workouts/schedules?startDate=${today}&endDate=${today}`, undefined,
@@ -297,36 +252,25 @@ export const fitnessAgentTools = {
     return domain(identity, "fitness", "POST", `/workouts/schedules/${z.string().min(1).parse(scheduleId)}/cancel`,
       { reason: "Hủy qua AI Coach" }, z.record(z.unknown()));
   },
-  // Same real endpoint user-service calls right after onboarding
-  // (nutrition-onboarding-bootstrap.service.ts) — idempotent: returns
-  // already_initialized if a goal already exists, insufficient_data if the
-  // profile is missing required fields, never a silent duplicate.
+  // Cùng endpoint thật mà user-service gọi ngay sau onboarding (nutrition-onboarding-bootstrap.service.ts); idempotent: trả already_initialized
+  // nếu đã có goal, insufficient_data nếu profile thiếu trường bắt buộc, không bao giờ tạo bản trùng âm thầm.
   bootstrapNutrition(identity: AgentIdentity) {
     return domain(identity, "fitness", "POST", "/internal/onboarding/bootstrap-nutrition", {},
       z.object({ success: z.boolean(), data: z.record(z.unknown()) }));
   },
-  // Same real endpoint plan.controller.ts's savePlanToWorkoutLog calls —
-  // takes a COMPLETED WorkoutPlan's weeklySchedule and creates a real
-  // WorkoutProgram + WorkoutSchedule from it. Used by SAVE_GENERATED_PLAN
-  // so "gán lịch tập này" persists the EXACT plan already shown in chat,
-  // not a different one re-matched from the static template catalog.
+  // Cùng endpoint thật mà savePlanToWorkoutLog của plan.controller.ts gọi: lấy weeklySchedule của một WorkoutPlan COMPLETED và tạo WorkoutProgram +
+  // WorkoutSchedule thật từ đó. SAVE_GENERATED_PLAN dùng để "gán lịch tập này" lưu ĐÚNG plan đã hiển thị trong chat, không phải một plan khác
+  // được khớp lại từ catalog template tĩnh.
   importAiPlanToSchedule(identity: AgentIdentity, payload: unknown) {
     return domain(identity, "fitness", "POST", "/workouts/from-ai-plan", payload, z.record(z.unknown()));
   },
-  // Same real endpoint plan.controller.ts's saveNutritionPlan calls
-  // (nutrition.routes.ts's /nutrition/from-ai-plan, internalAuthMiddleware-
-  // guarded — domain()'s own x-internal-token/x-user-id headers already
-  // satisfy that, exactly like bootstrapNutrition's "/internal/..." route
-  // above) — takes a COMPLETED NutritionPlan's weeklySchedule/macro targets
-  // and creates the real NutritionGoal+NutritionProgram from it. Used by
-  // CREATE_NUTRITION_PLAN so "lưu thực đơn này" persists the EXACT content
-  // already shown in chat.
-  // READ-ONLY authoritative nutrition target (fitness-service
-  // nutrition-onboarding-bootstrap.service.ts::resolveNutritionTargetForUser):
-  // the ACTIVE NutritionGoal if one exists, else the SAME deterministic
-  // initial prescription onboarding computes — never a new formula here.
-  // PT Copilot (Phase 4): the verified PT's roster-wide adherence. Authorization is fitness-service's: the roster is built from the caller's
-  // own ACTIVE contracts (the id comes from the verified identity, never from this request), so a non-PT simply gets an empty roster.
+  // Cùng endpoint thật mà saveNutritionPlan của plan.controller.ts gọi (/nutrition/from-ai-plan của nutrition.routes.ts, được bảo vệ bởi
+  // internalAuthMiddleware; các header x-internal-token/x-user-id của domain() đã thoả, giống route "/internal/..." của bootstrapNutrition ở trên):
+  // lấy weeklySchedule/macro của một NutritionPlan COMPLETED và tạo NutritionGoal+NutritionProgram thật từ đó. CREATE_NUTRITION_PLAN dùng để
+  // "lưu thực đơn này" lưu ĐÚNG nội dung đã hiển thị trong chat.
+  // (Hàm lưu thật là saveNutritionPlanFromAiPlan, bên dưới.) Hai khối sau đứng ngay trước đó: getNutritionTargetPreview chỉ ĐỌC mục tiêu dinh
+  // dưỡng có thẩm quyền (resolveNutritionTargetForUser ở fitness-service: NutritionGoal ACTIVE nếu có, không thì đúng khuyến nghị ban đầu xác định mà
+  // onboarding tính; không có công thức mới ở đây), và getRosterAdherence là PT Copilot.
   async getRosterAdherence(identity: AgentIdentity, windowDays: number) {
     const result = await domain(identity, "fitness", "GET", `/coach/clients/adherence?windowDays=${encodeURIComponent(String(windowDays))}`, undefined,
       z.object({ success: z.boolean(), data: z.object({
@@ -342,21 +286,21 @@ export const fitnessAgentTools = {
       }).passthrough() }).passthrough(), 30000);
     return result.data;
   },
-  // PT Copilot step 2: records the PT's approve/dismiss of an AI-DRAFTED proposal. fitness-service RE-VERIFIES the active PT -> client
-  // relationship server-side at this moment and writes only an audit row: nothing is sent to the client, no client data changes.
+  // PT Copilot bước 2: ghi lại việc PT duyệt/bỏ một đề xuất do AI SOẠN. fitness-service KIỂM LẠI quan hệ PT -> client đang hoạt động ở phía server
+  // ngay lúc này và chỉ ghi một dòng audit: không gửi gì cho client, không dữ liệu client nào đổi.
   async recordPtProposalDecision(identity: AgentIdentity, clientUserId: string, input: { decision: "APPROVED" | "DISMISSED"; proposalId: string; proposalTypes: string[]; basedOnCount: number }) {
     return domain(identity, "fitness", "POST", `/coach/clients/${encodeURIComponent(clientUserId)}/ai-proposals/decision`, input,
       z.object({ success: z.boolean(), data: z.object({ recorded: z.boolean() }).passthrough() }).passthrough());
   },
-  // Display names of the PT's OWN active clients, read with the PT's own credentials from their contracts (user-service authorizes it).
-  // Best effort: a failure only means the reply uses neutral labels instead of names.
+  // Tên hiển thị của các client ĐANG HOẠT ĐỘNG của chính PT, đọc bằng credential của PT từ hợp đồng của họ (user-service phân quyền). Best effort:
+  // lỗi chỉ khiến câu trả lời dùng nhãn trung tính thay vì tên.
   async getActiveClientNames(identity: AgentIdentity): Promise<Map<string, string>> {
     try {
       const contracts = await domain(identity, "user", "GET", "/contracts/pt?status=ACTIVE", undefined,
         z.array(z.object({ clientUserId: z.string(), clientProfile: z.object({ firstName: z.string().nullable().optional(), lastName: z.string().nullable().optional(), email: z.string().nullable().optional() }).passthrough().nullable().optional() }).passthrough()));
       const out = new Map<string, string>();
       for (const c of contracts) {
-        // name, else the email the PT already sees on this contract; never a guess
+        // tên, nếu không thì email mà PT đã thấy trên hợp đồng này; không bao giờ đoán
         const name = [c.clientProfile?.firstName, c.clientProfile?.lastName].filter(Boolean).join(" ").trim() || (c.clientProfile?.email ?? "").trim();
         if (name) out.set(c.clientUserId, name);
       }
@@ -372,10 +316,8 @@ export const fitnessAgentTools = {
       z.object({ status: z.literal("insufficient_data"), missingFields: z.array(z.string()) }),
     ]));
   },
-  // Read-only active NutritionGoal <-> active NutritionProgram consistency
-  // detector. This lets AI Coach disclose when the meal plan currently in use
-  // is stale/mismatched, while still generating new drafts from the
-  // authoritative NutritionGoal target above.
+  // Bộ phát hiện chỉ-đọc về tính nhất quán giữa NutritionGoal ACTIVE và NutritionProgram ACTIVE. Cho AI Coach nói rõ khi thực đơn đang dùng đã cũ/lệch,
+  // trong khi các bản nháp mới vẫn được sinh từ mục tiêu NutritionGoal có thẩm quyền ở trên.
   getNutritionActiveState(identity: AgentIdentity) {
     return domain(identity, "fitness", "GET", "/nutrition/active-state", undefined, z.object({
       status: z.enum(["NO_ACTIVE_GOAL", "NO_ACTIVE_PROGRAM", "MATCHED", "STALE_GOAL_CHANGED", "MACRO_MISMATCH", "LOW_CONFIDENCE"]),
@@ -408,17 +350,11 @@ export const fitnessAgentTools = {
   saveNutritionPlanFromAiPlan(identity: AgentIdentity, payload: unknown) {
     return domain(identity, "fitness", "POST", "/nutrition/from-ai-plan", payload, z.record(z.unknown()));
   },
-  // /workouts/from-ai-plan requires a real exerciseId per exercise (Zod:
-  // "Exercise ID is required") — the deterministic recommendation_engine.ts
-  // template only has free-text exercise NAMES, so SAVE_GENERATED_PLAN
-  // resolves each name against the real catalog via the same public search
-  // the exercise-picker UI already uses, before ever calling from-ai-plan.
-  // Confirmed live gaps between recommendation_engine.ts's exercise names
-  // and the real catalog's own terminology for the same movement — the
-  // catalog has no "Overhead Press"/"Back Squat" entries at all, only
-  // "Military Press"/"Barbell Squat". Small and evidence-based: add an
-  // entry here only after confirming (via a real DB query) the catalog
-  // truly has no substring/plural/qualifier-dropped match.
+  // /workouts/from-ai-plan đòi exerciseId thật cho từng bài (Zod: "Exercise ID is required"), còn template xác định của recommendation_engine.ts chỉ
+  // có TÊN bài dạng tự do, nên SAVE_GENERATED_PLAN resolve từng tên với catalog thật qua cùng tìm kiếm công khai mà UI chọn bài tập dùng, trước khi gọi
+  // from-ai-plan. Đã xác nhận trực tiếp có lệch giữa tên bài của recommendation_engine.ts và thuật ngữ của catalog cho cùng một động tác: catalog
+  // không có "Overhead Press"/"Back Squat", chỉ "Military Press"/"Barbell Squat". Danh sách đồng nghĩa nhỏ và dựa trên bằng chứng: chỉ thêm mục sau khi
+  // xác nhận (bằng truy vấn DB thật) rằng catalog thật sự không có khớp theo chuỗi con/số nhiều/bỏ từ bổ nghĩa.
   async listExercises(identity: AgentIdentity, query: { typeOfEquipment?: string; bodyPart?: string; limit?: number }): Promise<{ id: string; exerciseName: string; instructions?: string | null }[]> {
     const qs = new URLSearchParams();
     if (query.typeOfEquipment) qs.set("typeOfEquipment", query.typeOfEquipment);
@@ -429,10 +365,9 @@ export const fitnessAgentTools = {
     return result.data.exercises as { id: string; exerciseName: string; instructions?: string | null }[];
   },
   async searchExerciseByName(identity: AgentIdentity, name: string): Promise<{ id: string; exerciseName: string } | null> {
-    // Resolution order (see services/exercise-name-resolution.ts for why): verified canonical catalog name
-    // for known template names, then the user's own text, then plural->singular, then dropping the leading
-    // qualifier word, then known terminology differences. Every step only accepts a NAME match — never an
-    // exercise whose instructions merely mention the term — and returns the first step that resolves.
+    // Thứ tự resolve (xem services/exercise-name-resolution.ts để biết lý do): tên catalog chuẩn đã xác minh cho tên template đã biết, rồi chính chữ của
+    // người dùng, rồi số nhiều->số ít, rồi bỏ từ bổ nghĩa đứng đầu, rồi các khác biệt thuật ngữ đã biết. Mỗi bước chỉ nhận khớp theo TÊN, không bao giờ
+    // bài tập mà phần hướng dẫn chỉ nhắc tới thuật ngữ, và trả về kết quả của bước đầu tiên resolve được.
     const SYNONYMS: Record<string, string> = {
       "overhead press": "military press",
       "back squat": "barbell squat",
@@ -452,7 +387,7 @@ export const fitnessAgentTools = {
     candidates.push(trimmed);
     const singularTerm = trimmed.replace(/s/i, "");
     if (singularTerm !== trimmed) candidates.push(singularTerm);
-    // Never drops below 2 words — a lone "Squat" or "Press" is too generic.
+    // Không bao giờ bỏ xuống dưới 2 từ: một từ "Squat" hay "Press" đứng một mình quá chung.
     if (words.length > 2) candidates.push(words.slice(1).join(" "));
     const synonym = SYNONYMS[trimmed.toLowerCase()];
     if (synonym) candidates.push(synonym);
@@ -463,16 +398,11 @@ export const fitnessAgentTools = {
     }
     return null;
   },
-  // Real Bug D follow-up (2026-10-23) — the chat "thay bài X bằng bài Y"
-  // feature for an ALREADY-SAVED schedule. Wraps the EXISTING, already-
-  // validated PATCH /workouts/program-exercises/:id endpoint
-  // (workout.service.ts::updateProgramExercise) — the same one the
-  // standard workout-editing UI uses — so this never becomes a second
-  // persistence path; validateExerciseIds on the fitness-service side
-  // still rejects an unowned/unpublished exerciseId.
-  // Raw (unmapped) active program incl. each WorkoutProgramExercise id. Goes through domain()/requestService
-  // (Lambda invoke on AWS) — workout_schedule_context.ts's own axios call to http://fitness-service:3002 has no
-  // host on Lambda (ENOTFOUND), so it cannot be reused here.
+  // Real Bug D follow-up (2026-10-23): tính năng chat "thay bài X bằng bài Y" cho lịch ĐÃ LƯU. Bọc endpoint CÓ SẴN, đã validate
+  // PATCH /workouts/program-exercises/:id (workout.service.ts::updateProgramExercise), cùng cái UI chỉnh workout chuẩn dùng, nên không bao giờ là đường
+  // lưu thứ hai; validateExerciseIds ở fitness-service vẫn từ chối exerciseId không thuộc người dùng/chưa publish.
+  // getCurrentProgram: chương trình ACTIVE thô, kèm id của từng WorkoutProgramExercise. Đi qua domain()/requestService (Lambda invoke trên AWS):
+  // lời gọi axios riêng của workout_schedule_context.ts tới http://fitness-service:3002 không có host trên Lambda (ENOTFOUND) nên không dùng lại được ở đây.
   async getCurrentProgram(identity: AgentIdentity): Promise<any | null> {
     const raw: any = await domain(identity, "fitness", "GET", "/workouts/programs/current", undefined, z.unknown());
     const data = raw?.data?.data ?? raw?.data ?? raw;
@@ -482,22 +412,14 @@ export const fitnessAgentTools = {
     return domain(identity, "fitness", "PATCH", `/workouts/program-exercises/${encodeURIComponent(programExerciseId)}`,
       { exerciseId }, z.record(z.unknown()));
   },
-  // CREATE_WORKOUT_PLAN revision ("Đổi squat", "Tôi không muốn deadlift",
-  // "Tôi không có máy cable" when a specific machine-tied exercise can be
-  // identified) — wraps the EXISTING, already-signed-off
-  // `exerciseSubstitutionService.rankSubstitutes` the "Đổi bài tập" UI
-  // already uses during live workout execution (see
-  // gymini-ai-workout-grounding skill — this is the SAME engine, not a
-  // second implementation). Real-equipment-aware and deterministic — never
-  // an LLM guess. Route is `authMiddleware`-guarded (real end-user JWT),
-  // which `domain()` already forwards via `identity.authorizationHeader`
-  // for every other tool here, so no new auth wiring is needed.
+  // Chỉnh CREATE_WORKOUT_PLAN ("Đổi squat", "Tôi không muốn deadlift", "Tôi không có máy cable" khi xác định được một bài gắn với máy): bọc
+  // `exerciseSubstitutionService.rankSubstitutes` CÓ SẴN đã được duyệt mà UI "Đổi bài tập" dùng lúc tập (xem skill gymini-ai-workout-grounding:
+  // đây là CÙNG engine, không phải bản cài đặt thứ hai). Biết thiết bị thật và xác định, không bao giờ là đoán của LLM. Route được `authMiddleware`
+  // bảo vệ (JWT người dùng thật), mà domain() đã chuyển qua `identity.authorizationHeader` cho mọi tool khác ở đây nên không cần nối auth mới.
   async getExerciseSubstitute(identity: AgentIdentity, exerciseId: string, excludeExerciseIds: string[] = []): Promise<{ id: string; exerciseName: string } | null> {
     const query = new URLSearchParams();
-    // exercise.controller.ts::getSubstitute only reads `req.query.exclude`
-    // (singular) — the plural `excludeExerciseIds` param name this used to
-    // send was silently ignored server-side, so an exclusion list never
-    // actually excluded anything.
+    // getSubstitute của exercise.controller.ts chỉ đọc `req.query.exclude` (số ít): tên tham số số nhiều `excludeExerciseIds` mà hàm này từng gửi bị server
+    // bỏ qua âm thầm, nên danh sách loại trừ chưa bao giờ loại được gì.
     if (excludeExerciseIds.length) query.set("exclude", excludeExerciseIds.join(","));
     query.set("limit", "1");
     try {
@@ -508,22 +430,14 @@ export const fitnessAgentTools = {
       const first = result.substitutes?.[0] ?? result.substitute;
       return first ? { id: first.id, exerciseName: first.exerciseName } : null;
     } catch {
-      // 404 ("no suitable substitute") is a real, expected outcome here,
-      // not a system failure — the caller must treat null as "couldn't
-      // swap this one", never fabricate a replacement.
+      // 404 ("không có bài thay thế phù hợp") là kết quả thật, có thể xảy ra ở đây, không phải lỗi hệ thống: người gọi phải coi null là "không đổi được bài
+      // này", không bao giờ tự bịa ra bài thay thế.
       return null;
     }
   },
-  // CREATE_WORKOUT_PLAN draft-time equipment gate — wraps the EXISTING
-  // `planEquipmentValidatorService.validate` fitness-service already runs
-  // at CONFIRM time (`validateAiPlanExerciseEquipment`), via the SAME
-  // internal endpoint Pipeline B's worker already calls
-  // (`/internal/exercises/validate-plan-equipment`). Not a second
-  // implementation — just an earlier call to the one that already exists,
-  // so a user can see an equipment-compatible draft before confirming,
-  // instead of only finding out at confirm time.
-  // Canonical muscle data (fitness-service Exercise catalog) for the exercises of a draft — the only source the agent uses to
-  // decide which exercises load a body part. Ids the catalog does not return are absent: callers treat that as "unknown".
+  // Cổng thiết bị ở thời điểm soạn draft cho CREATE_WORKOUT_PLAN: bọc `planEquipmentValidatorService.validate` CÓ SẴN mà fitness-service đã chạy lúc
+  // XÁC NHẬN (`validateAiPlanExerciseEquipment`), qua CÙNG endpoint nội bộ mà worker Pipeline B đã gọi (`/internal/exercises/validate-plan-equipment`).
+  // Không phải bản cài đặt thứ hai, chỉ là gọi sớm hơn để người dùng thấy draft hợp thiết bị trước khi xác nhận, thay vì chỉ biết lúc xác nhận.
   async getExerciseMuscleProfiles(identity: AgentIdentity, exerciseIds: string[]): Promise<Array<{ id: string; name?: string; bodyPart?: string | null; muscleGroups?: string[] | null }>> {
     const unique = [...new Set(exerciseIds.filter((x) => typeof x === "string" && x.length > 0))];
     if (unique.length === 0) return [];
@@ -559,12 +473,9 @@ export const fitnessAgentTools = {
       message: z.string(),
     }).passthrough());
   },
-  // Adaptive Cycle Evaluation via chat (docs/agentic-fitness/01_NUTRITION_
-  // AGENT_TOOLS_PLAN.md, phase C) — reuses the EXISTING general training-
-  // cycle routes verbatim (no bespoke /agent/* route needed: they already
-  // return exactly this shape and authMiddleware already accepts the
-  // gateway-verified identity domain() sends), unlike the PT/program/
-  // substitute tools above, which each needed real new resolution logic.
+  // Đánh giá chu kỳ thích ứng qua chat (docs/agentic-fitness/01_NUTRITION_AGENT_TOOLS_PLAN.md, phase C): dùng lại NGUYÊN các route training-cycle
+  // chung có sẵn (không cần route /agent/* riêng: chúng đã trả đúng dạng này và authMiddleware đã nhận danh tính do gateway xác minh mà domain()
+  // gửi), khác các tool PT/program/substitute ở trên, mỗi cái cần logic resolve mới thật sự.
   async getActiveCycle(identity: AgentIdentity) {
     return domain(identity, "fitness", "GET", "/training-cycles/active", undefined,
       z.object({ cycle: z.object({ id: z.string().uuid() }).passthrough(), summary: z.unknown() }));
@@ -586,8 +497,7 @@ export const fitnessAgentTools = {
         nutritionDecision: z.string().nullable(), nutritionUserDecision: z.string(),
       }).passthrough());
   },
-  // Training-cycle management via chat — reuses the same real endpoints
-  // the client UI already calls, same as roadmap advance/rebuild/archive.
+  // Quản lý training cycle qua chat: dùng lại cùng các endpoint thật mà UI client đã gọi, giống roadmap advance/rebuild/archive.
   completeCycle(identity: AgentIdentity, cycleId: string) {
     return domain(identity, "fitness", "POST", `/training-cycles/${z.string().min(1).parse(cycleId)}/complete`, {},
       z.record(z.unknown()));
@@ -596,19 +506,19 @@ export const fitnessAgentTools = {
     return domain(identity, "fitness", "POST", `/training-cycles/${z.string().min(1).parse(cycleId)}/cancel`, {},
       z.record(z.unknown()));
   },
-  // ── Plan Review (chat "gửi plan hiện tại cho PT xem") ──────────────────────────────────────────────────────────────────
-  // Every call goes through the ordinary client-facing APIs with the USER's own token: the agent has no extra authority, the
-  // PT↔client relationship is re-verified server-side at submit time, and nothing here can approve/decide a review.
-  /** The client's current ACTIVE program (identity + version only — the plan content is never read into the chat layer). */
+  // Plan Review (chat "gửi plan hiện tại cho PT xem")
+  // Mọi lời gọi đi qua API client thông thường với token của CHÍNH người dùng: agent không có thêm quyền, quan hệ PT↔client được kiểm lại ở phía
+  // server lúc gửi, và không có gì ở đây duyệt/quyết định được một review.
+  /** Chương trình ACTIVE hiện tại của client (chỉ id + version; nội dung plan không bao giờ được đọc vào tầng chat). */
   async getCurrentProgramForReview(identity: AgentIdentity) {
-    // Real response shape (workout.controller getCurrentProgram): { success, data: { program | null } }.
+    // Dạng response thật (workout.controller getCurrentProgram): { success, data: { program | null } }.
     const res = await domain(identity, "fitness", "GET", "/workouts/programs/current", undefined,
       z.object({ data: z.object({
         program: z.object({ id: z.string().min(1), name: z.string().nullable().optional(), version: z.number().int().optional() }).passthrough().nullable(),
       }).passthrough() }).passthrough());
     return res.data.program;
   },
-  /** The client's ACTIVE PT contracts (user-service is the authority). Only id + display name are used. */
+  /** Các hợp đồng PT ACTIVE của client (user-service là nguồn có thẩm quyền). Chỉ dùng id + tên hiển thị. */
   async getActivePtContracts(identity: AgentIdentity) {
     const record = z.record(z.unknown());
     const raw = await domain(identity, "user", "GET", "/contracts/client?status=ACTIVE", undefined,
@@ -624,7 +534,7 @@ export const fitnessAgentTools = {
         };
       });
   },
-  /** Submits the current program for PT review. `idempotencyKey` is derived from the confirmed action, so a retry/double click replays. */
+  /** Gửi chương trình hiện tại cho PT review. `idempotencyKey` suy ra từ action đã xác nhận, nên thử lại/bấm đúp sẽ phát lại cùng kết quả (header Idempotency-Key). */
   submitPlanReview(identity: AgentIdentity, input: { ptUserId: string; programId: string; expectedVersion?: number; idempotencyKey: string }) {
     const { idempotencyKey, ...body } = input;
     return domain(identity, "fitness", "POST", "/plan-reviews", body,
@@ -641,7 +551,7 @@ export const fitnessAgentTools = {
   },
   getScientificEvidence(goal: string) {
     try {
-      // Reuse the curated corpus and its stable hashes; no invented citations or stats.
+      // Dùng lại corpus đã tuyển chọn và hash ổn định của nó; không bịa trích dẫn hay số liệu.
       const terms = goal === "WEIGHT_LOSS" ? /protein|resistance|energy|weight loss/i : /resistance|hypertrophy|volume|frequency/i;
       return listLocalEvidenceDocuments().filter(d => terms.test(d.title)).slice(0, 4).map(d => ({
         id: d.contentHash, title: d.title, sourceUrl: d.url, finding: d.cleanText.slice(0, 500),

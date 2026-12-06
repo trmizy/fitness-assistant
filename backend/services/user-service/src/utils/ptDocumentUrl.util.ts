@@ -2,19 +2,13 @@ import crypto from "crypto";
 import { logger } from "@gym-coach/shared";
 
 /**
- * Signed, short-lived URLs for PT application identity documents (national
- * ID front/back, portrait, certificates, other media).
+ * Link ký HMAC, sống ngắn, cho giấy tờ trong hồ sơ ứng tuyển PT (CCCD mặt trước/sau, ảnh chân dung, chứng chỉ, media khác).
  *
- * Why signed URLs instead of a Bearer-token-gated endpoint: these documents
- * are rendered via plain `<img src=...>` tags in the admin review UI and the
- * applicant's own review screen, and a browser `<img>` element cannot attach
- * an Authorization header. The ownership/role check therefore has to happen
- * at the moment the URL is MINTED (inside getMe/getById/listApplications,
- * which already run behind authMiddleware + the existing own-application/
- * ADMIN-only route gates) rather than at the moment the image is fetched.
- * The signature is the portable proof that minting was authorized; it
- * expires quickly to limit the exposure window if a URL ever leaks (shared
- * screenshot, browser history, proxy log, ...).
+ * Vì sao dùng link ký mà không dùng endpoint yêu cầu Bearer token: các giấy tờ này hiển thị bằng thẻ `<img src=...>` thường
+ * trong trang admin duyệt hồ sơ và màn xem lại của chính ứng viên, mà `<img>` của trình duyệt không gửi được header
+ * Authorization. Vì vậy việc kiểm quyền (chủ hồ sơ / ADMIN) phải làm lúc SINH link (trong getMe/getById/listApplications,
+ * vốn đã nằm sau authMiddleware và các route chỉ cho chủ đơn hoặc ADMIN), không phải lúc tải ảnh. Chữ ký là bằng chứng mang theo
+ * rằng việc sinh link đã được cấp quyền; link hết hạn nhanh để giảm rủi ro nếu bị lộ (ảnh chụp màn hình, lịch sử trình duyệt, log proxy...).
  */
 
 const SECRET = process.env.PT_DOCUMENT_URL_SECRET || process.env.INTERNAL_SERVICE_SECRET || "";
@@ -26,17 +20,15 @@ if (IS_PRODUCTION && (!SECRET || SECRET.length < 32)) {
   );
 }
 
-// Dev-only fallback so local/test runs work without extra env setup. Never used in
-// production: the startup check above already refuses a weak/missing secret there,
-// and verifyDocumentUrl below independently re-checks isProduction before accepting
-// any signature computed with this fallback would be moot anyway since the real
-// secret is required by CI/deploy config.
+// Secret dự phòng chỉ cho dev/test để chạy local không cần cấu hình thêm. Production đáng lẽ luôn có secret thật (lúc khởi động
+// đã log lỗi nếu secret thiếu hoặc dưới 32 ký tự); đoạn mã này không tự chặn việc dùng secret dự phòng trong production.
 const EFFECTIVE_SECRET = SECRET || "dev-only-insecure-pt-doc-secret-change-me";
 
-const TTL_MS = 5 * 60 * 1000; // 5 minutes — long enough to render a page, short if leaked
+const TTL_MS = 5 * 60 * 1000; // 5 phút: đủ để dựng xong một trang, ngắn nếu link bị lộ
 const PT_APPLICATIONS_PREFIX = "/uploads/pt-applications/";
 const PT_APPLICATIONS_S3_REF_PREFIX = "s3://pt-applications/";
 
+// Chữ ký HMAC-SHA256 của "tên file:hạn". Dùng cho giấy tờ lưu trên đĩa local.
 function sign(filename: string, exp: number): string {
   return crypto.createHmac("sha256", EFFECTIVE_SECRET).update(`${filename}:${exp}`).digest("hex");
 }
@@ -47,6 +39,7 @@ function signedUrlFor(filename: string): string {
   return `/pt-applications/documents/${encodeURIComponent(filename)}?exp=${exp}&sig=${sig}`;
 }
 
+// Dùng cho giấy tờ lưu trên S3: tiền tố "s3:" trong chuỗi ký để chữ ký của file local và của S3 không dùng lẫn cho nhau được.
 function signS3Key(key: string, exp: number): string {
   return crypto
     .createHmac("sha256", EFFECTIVE_SECRET)
@@ -54,6 +47,7 @@ function signS3Key(key: string, exp: number): string {
     .digest("hex");
 }
 
+// Key S3 hợp lệ phải nằm dưới pt-applications/ và không có đoạn rỗng, "." hay ".." (chống path traversal).
 function isSafeS3PtApplicationKey(key: string): boolean {
   return (
     key.startsWith("pt-applications/") &&
@@ -69,9 +63,8 @@ function signedS3UrlFor(key: string): string {
   return `/pt-applications/documents/s3?key=${encodeURIComponent(key)}&exp=${exp}&sig=${sig}`;
 }
 
-/** Rewrites a stored `/uploads/pt-applications/<filename>` URL into a signed,
- * short-lived link. Non-matching values (null, already-external URLs, etc.)
- * pass through unchanged. */
+/** Đổi URL lưu trong DB (`/uploads/pt-applications/<filename>` hoặc `s3://pt-applications/...`) thành link ký có hạn ngắn.
+ * Giá trị không khớp (null, URL bên ngoài, ...) được trả nguyên; ref S3 có key không an toàn thì trả null. */
 export function toSignedPtDocumentUrl(storedUrl: string | null | undefined): string | null {
   if (!storedUrl) return storedUrl ?? null;
   if (storedUrl.startsWith(PT_APPLICATIONS_S3_REF_PREFIX)) {
@@ -84,6 +77,7 @@ export function toSignedPtDocumentUrl(storedUrl: string | null | undefined): str
   return signedUrlFor(filename);
 }
 
+// Kiểm link file local: phải có exp + sig, chưa hết hạn, và chữ ký khớp (so sánh timingSafeEqual).
 export function verifyDocumentUrl(filename: string, exp?: string, sig?: string): boolean {
   if (!exp || !sig) return false;
   const expNum = Number(exp);
@@ -95,6 +89,7 @@ export function verifyDocumentUrl(filename: string, exp?: string, sig?: string):
   return crypto.timingSafeEqual(expectedBuf, sigBuf);
 }
 
+// Giống verifyDocumentUrl nhưng cho key S3; key không an toàn bị loại ngay trước khi kiểm chữ ký.
 export function verifyDocumentS3Key(key: string, exp?: string, sig?: string): boolean {
   if (!isSafeS3PtApplicationKey(key)) return false;
   if (!exp || !sig) return false;
@@ -110,15 +105,10 @@ export function verifyDocumentS3Key(key: string, exp?: string, sig?: string): bo
 const SIGNED_DOCUMENT_PREFIX = "/pt-applications/documents/";
 
 /**
- * Normalizes a document URL back to its stable, canonical stored form before
- * writing to the database — regardless of whether the frontend echoes back
- * the raw `/uploads/pt-applications/<filename>` path or a signed
- * `/pt-applications/documents/<filename>?exp=...&sig=...` link it received
- * from a previous read. Without this, saving a draft after the signed link's
- * TTL semantics would otherwise let an expiring URL get permanently
- * persisted as the stored value. Applied on every write path
- * (saveDraft/certificates/media) so "sign on read, canonicalize on write"
- * holds no matter which shape the client sends back.
+ * Đưa URL tài liệu về dạng chuẩn, ổn định trước khi ghi DB, dù frontend gửi lại đường dẫn gốc
+ * `/uploads/pt-applications/<filename>` hay link ký `/pt-applications/documents/<filename>?exp=...&sig=...` nhận được từ lần đọc trước.
+ * Nếu không làm vậy, lưu nháp sẽ ghi luôn một link sắp hết hạn thành giá trị lưu vĩnh viễn. Hàm này được dùng ở mọi đường ghi
+ * (saveDraft/certificates/media) để nguyên tắc "ký khi đọc, chuẩn hoá khi ghi" đúng bất kể client gửi lại dạng nào.
  */
 export function canonicalizePtDocumentUrl(url: string | null | undefined): string | null | undefined {
   if (!url) return url;
@@ -135,9 +125,8 @@ export function canonicalizePtDocumentUrl(url: string | null | undefined): strin
   return `/uploads/pt-applications/${filename}`;
 }
 
-/** Deep-rewrites every known document URL field on a PT application object
- * (including nested certificates/media arrays) to signed links. Mutates a
- * shallow copy — never the original object/DB row. */
+/** Ký lại mọi trường URL tài liệu đã biết trên một hồ sơ PT (kể cả mảng certificates/media lồng bên trong).
+ * Làm việc trên một bản sao nông, không sửa object gốc/dòng DB. */
 export function signPtApplicationDocumentUrls<T extends Record<string, any>>(app: T): T {
   if (!app) return app;
   const result: any = { ...app };

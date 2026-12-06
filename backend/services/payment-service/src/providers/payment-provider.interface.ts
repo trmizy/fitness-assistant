@@ -3,31 +3,29 @@ export interface PaymentIntentResult {
   redirectUrl: string | null;
   qrCodeUrl: string | null;
   /**
-   * Provider-specific values the caller must persist on PaymentTransaction.metadata
-   * (e.g. VNPay's vnp_CreateDate — required later by querydr, which cannot be derived
-   * from createdAt because the spec demands the exact original GMT+7 string).
+   * Giá trị riêng của từng provider mà caller phải lưu vào PaymentTransaction.metadata
+   * (ví dụ vnp_CreateDate của VNPay: querydr cần đúng chuỗi GMT+7 ban đầu theo spec, không suy ra được từ
+   * createdAt).
    */
   metadata?: Record<string, unknown>;
 }
 
 /**
- * Provider-agnostic webhook result. Newer providers fill `normalized` so the webhook
- * route needs no per-provider branching. `providerTransactionId` MUST equal the value
- * stored on the transaction at create time (see wallet.routes) or the event will not
- * match any transaction.
+ * Kết quả webhook không phụ thuộc provider. Provider mới điền `normalized` để route webhook không phải rẽ
+ * nhánh theo từng provider. `providerTransactionId` PHẢI bằng giá trị đã lưu trên giao dịch lúc tạo (xem
+ * wallet.routes), nếu không event sẽ không khớp giao dịch nào.
  */
 export interface NormalizedWebhookEvent {
   providerEventId: string;
   providerTransactionId: string;
   status: 'PAID' | 'FAILED';
-  /** Parsed raw payload — persisted to WebhookEvent.payload for reconciliation. */
+  /** Payload đã parse, lưu vào WebhookEvent.payload để đối soát. */
   raw?: Record<string, unknown>;
   /**
-   * What the gateway SAYS it collected, converted to whole VND as a decimal-digit string
-   * (VNPay: vnp_Amount / 100, exact integer arithmetic; ZaloPay reports plain VND, so the digits are taken
-   * as they are - see parseGatewayAmountVnd). null = the callback carried no usable amount (absent, non-numeric,
-   * fractional, negative) - a PAID event with a null amount must never settle. EVERY provider fills this; the
-   * settlement path (handleEvent) compares it with the transaction's own price (see gateway-amount.ts).
+   * Số tiền cổng NÓI là đã thu, đã đổi về VNĐ nguyên dạng chuỗi chữ số (VNPay: vnp_Amount / 100 bằng số
+   * nguyên; ZaloPay báo VNĐ thường nên lấy nguyên chữ số, xem parseGatewayAmountVnd). null = callback không có
+   * số tiền dùng được (thiếu, không phải số, có phần lẻ, âm); event PAID mà amount null thì không bao giờ được
+   * settle. MỌI provider đều phải điền; đường settle (handleEvent) so nó với giá của giao dịch (xem gateway-amount.ts).
    */
   paidAmountVnd?: string | null;
 }
@@ -35,10 +33,10 @@ export interface NormalizedWebhookEvent {
 export interface WebhookVerifyResult {
   valid: boolean;
   /**
-   * Why a callback was refused when valid is false, for providers that distinguish. Lets the
-   * route answer with the gateway's own response code (VNPay IPN: 97 bad signature, 01 unknown
-   * order/merchant, 04 invalid amount; ZaloPay: -1 with a message) instead of calling every refusal a signature
-   * problem. MERCHANT_MISMATCH = correctly signed (or, for VNPay, signed) but addressed to another merchant/app id.
+   * Lý do callback bị từ chối khi valid = false, với provider có phân biệt. Cho route trả đúng mã phản hồi của
+   * cổng (IPN VNPay: 97 sai chữ ký, 01 không thấy đơn/merchant, 04 số tiền không hợp lệ; ZaloPay: -1 kèm
+   * message) thay vì coi mọi lần từ chối là lỗi chữ ký. MERCHANT_MISMATCH = chữ ký đúng nhưng gửi cho
+   * merchant/app id khác.
    */
   reason?: 'BAD_SIGNATURE' | 'MISSING_REFERENCE' | 'MERCHANT_MISMATCH' | 'CURRENCY_MISMATCH';
   normalized?: NormalizedWebhookEvent;
@@ -52,15 +50,15 @@ export interface RefundResult {
 export type ProviderTxnStatus = 'PAID' | 'FAILED' | 'PENDING';
 
 /**
- * A status poll that also reports what the gateway says it collected. pollAndSettle prefers this
- * over queryTransactionStatus when a provider implements it, because a bare 'PAID' carries no
- * amount and an amount-less PAID must not be allowed to settle money.
+ * Kết quả poll trạng thái có kèm số tiền cổng báo đã thu. pollAndSettle ưu tiên cái này hơn
+ * queryTransactionStatus nếu provider có hỗ trợ, vì 'PAID' trơn không có số tiền và PAID không có số tiền
+ * thì không được phép settle tiền.
  */
 export interface GatewayQueryResult {
   status: ProviderTxnStatus;
-  /** Whole VND the gateway says it collected; null/undefined = not reported or unusable. */
+  /** VNĐ nguyên mà cổng nói đã thu; null/undefined = không báo hoặc không dùng được. */
   paidAmountVnd?: string | null;
-  /** The gateway's own payload, kept for the audit trail. */
+  /** Payload gốc của cổng, giữ lại cho audit. */
   raw?: Record<string, unknown>;
 }
 
@@ -70,12 +68,11 @@ export interface PaymentProvider {
     amount: number;
     orderInfo: string;
     extraData?: string;
-    /** 'mobile' → the app's own `fitnessassistant://` deep link (only ZaloPay reads
-     *  this directly — they embed their own return URL into the gateway request itself,
-     *  unlike VNPay, which goes back through this service's own /vnpay/return first and
-     *  picks its final redirect from the transaction's stored metadata instead). */
+    /** 'mobile' → deep link `fitnessassistant://` của app (chỉ ZaloPay đọc trực tiếp field này: nó nhúng
+     *  URL return của mình vào chính request gửi cổng, còn VNPay quay về /vnpay/return của service này trước
+     *  rồi chọn redirect cuối từ metadata đã lưu của giao dịch). */
     platform?: 'web' | 'mobile';
-    /** Only VNPay reads this — see internal.routes.ts's checkoutSchema for what it is. */
+    /** Chỉ VNPay đọc field này, xem checkoutSchema trong internal.routes.ts. */
     returnBaseUrl?: string;
   }): Promise<PaymentIntentResult>;
 
@@ -89,9 +86,8 @@ export interface PaymentProvider {
   }): Promise<RefundResult>;
 
   /**
-   * Optional active status query against the provider (VNPay querydr, ZaloPay /v2/query).
-   * Lets a local/dev deployment confirm payments by
-   * polling instead of relying on a publicly reachable IPN endpoint.
+   * Tuỳ chọn: hỏi chủ động cổng về trạng thái (VNPay querydr, ZaloPay /v2/query). Cho phép deployment
+   * local/dev xác nhận thanh toán bằng poll thay vì cần endpoint IPN công khai.
    */
   queryTransactionStatus?(txn: {
     id: string;
@@ -101,7 +97,7 @@ export interface PaymentProvider {
     metadata?: unknown;
   }): Promise<ProviderTxnStatus>;
 
-  /** Same poll, but returning the gateway-reported amount too. See GatewayQueryResult. */
+  /** Cùng là poll nhưng trả thêm số tiền cổng báo. Xem GatewayQueryResult. */
   queryGatewayResult?(txn: {
     id: string;
     providerTransactionId: string | null;

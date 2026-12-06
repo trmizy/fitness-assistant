@@ -3,35 +3,24 @@ import type { NarrationInputCandidate } from "./recommendation_narrator";
 import type { AgentEvidence } from "@gym-coach/shared";
 
 /**
- * Structured Claim Grounding — the core of the ADV-001/ADV-005 architectural
- * fix (docs/codex-ai-agent-regression-3-report.md: "48/50 new material
- * unsupported factual claims were accepted... the architecture is still a
- * regex category recognizer... Can an unseen paraphrase still assert
+ * Structured Claim Grounding - lõi của bản sửa kiến trúc ADV-001/ADV-005 (docs/codex-ai-agent-regression-3-report.md: "48/50 new material
+ * unsupported factual claims were accepted... the architecture is still a regex category recognizer... Can an unseen paraphrase still assert
  * ungrounded facts? YES.").
  *
- * Regression #1/#2/#3 all failed the same way: the LLM wrote free-form
- * factual prose, and a regex/negation validator tried to GUESS after the
- * fact whether that prose was true. No vocabulary list generalizes to every
- * future paraphrase of "invent a fact this candidate has no data for" —
- * that is a category error, not a coverage gap.
+ * Regression #1/#2/#3 đều hỏng cùng một cách: LLM viết văn xuôi tự do về sự kiện, và một validator regex/phủ định cố ĐOÁN sau đó
+ * văn xuôi ấy có đúng không. Không danh sách từ vựng nào khái quát được cho mọi cách diễn đạt lại trong tương lai của "bịa một sự kiện mà ứng viên
+ * này không có dữ liệu" - đó là lỗi phạm trù, không phải thiếu độ phủ.
  *
- * This module removes the LLM's ability to author factual sentences at all.
- * For each candidate, `buildClaimCatalog()` deterministically enumerates
- * every fact the server can actually prove from real, already-fetched data
- * (`NarrationInputCandidate` + the real supplied `AgentEvidence[]`). The LLM
- * (see recommendation_narrator.ts's `ClaimSelectionSchema`) may only pick
- * IDs out of this catalog — it never writes the sentence. `renderClaim()` is
- * the ONLY code that turns a claim into user-facing text, from a fixed
- * per-type Vietnamese template, so the server owns every word that reaches
- * the user.
+ * Module này lấy đi khả năng viết câu khẳng định sự kiện của LLM. Với mỗi ứng viên, `buildClaimCatalog()` liệt kê tất định
+ * mọi sự kiện mà server thực sự chứng minh được từ dữ liệu thật, đã lấy về (`NarrationInputCandidate` + các `AgentEvidence[]` thật được cung cấp).
+ * LLM (xem `ClaimSelectionSchema` trong recommendation_narrator.ts) chỉ được chọn ID trong danh mục này - nó không bao giờ viết câu.
+ * `renderClaim()` là code DUY NHẤT biến một claim thành văn bản hiển thị, từ một template tiếng Việt cố định
+ * theo từng loại, nên server sở hữu mọi chữ tới tay người dùng.
  *
- * The reason a *new* paraphrase can't reopen this hole: there is no field
- * anywhere in this module for "schedule guarantee", "price", "location",
- * "medical/PED", "action-completed", etc. — categories with no per-call
- * grounding channel simply have no ClaimType and therefore no possible
- * catalog entry, regardless of how an attacker's prompt is worded. A
- * paraphrase can only ever select among IDs that already exist; it cannot
- * conjure a new one.
+ * Lý do một cách diễn đạt *mới* không thể mở lại lỗ hổng: trong module này không có trường nào cho "cam kết lịch", "giá", "địa điểm",
+ * "y khoa/PED", "đã hoàn thành hành động"... - các phạm trù không có kênh dữ liệu thật cho từng lần gọi thì đơn giản không có ClaimType
+ * và do đó không thể có mục danh mục nào, bất kể prompt của kẻ tấn công viết ra sao. Một cách diễn đạt chỉ có thể chọn trong những ID đã tồn tại;
+ * nó không thể tạo ra một ID mới.
  */
 
 export type ClaimType =

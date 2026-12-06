@@ -1,9 +1,8 @@
 /**
- * FH-8 - READ-ONLY backlog inventory for the payment database (entry point: scripts/fh8-inventory.ts).
+ * Kiểm kê backlog CHỈ ĐỌC cho database thanh toán (điểm vào: scripts/fh8-inventory.ts).
  *
- * Counts and amounts only: no ids, no names, no free text, no connection string. The logic follows
- * _warroom/evidence/obligations_inventory_D57_payment.sql (P-01..P-09) and reuses the shared negative-wallet /
- * sub-ledger / mismatch statements from ledger-state-checks.ts. Runs in a READ ONLY transaction.
+ * Chỉ số đếm và số tiền: không id, không tên, không văn bản tự do, không connection string. Logic theo _warroom/evidence/obligations_inventory_D57_payment.sql (P-01..P-09) và dùng lại các câu lệnh ví âm / sổ phụ / lệch dùng chung
+ * từ ledger-state-checks.ts. Chạy trong transaction READ ONLY.
  */
 import { Prisma } from '../generated/prisma';
 import { prisma } from '../repositories/prisma';
@@ -23,13 +22,13 @@ export interface Inventory {
   negativeWallets: number;
   negativeSubledgers: { count: number; unbackedTotal: string; byOwnerType: InventoryGroup[] };
   walletLedgerMismatches: { nonEscrow: number; escrowDifference: string };
-  /** Positive PENDING sub-ledgers of non-contract purposes (orders / memberships) - money held for someone. */
+  /** Sổ phụ PENDING dương của các purpose không phải hợp đồng (đơn / membership): tiền đang giữ cho ai đó. */
   nonContractPending: InventoryGroup[];
   receivablesByOrigin: { origin: string; state: string; count: number; amount: string; recovered: string; waived: string; outstanding: string }[];
   fronted: { total: string; recovered: string; waived: string; outstanding: string };
   stuckPaid: InventoryGroup[];
   unpaidObligations: { kind: string; status: string; count: number; unpaid: string }[];
-  /** FH-9 (P-09): money held back for PTs - contracts holding it, the total, and how many of them have ENDED (should be 0 once the sweep has run). */
+  /** P-09: tiền giữ lại cho PT: các hợp đồng đang giữ, tổng, và bao nhiêu đã KẾT THÚC (phải là 0 khi sweep đã chạy). */
   ptHoldback: { contractsHolding: number; totalHeld: string; endedStillHeld: number };
 }
 

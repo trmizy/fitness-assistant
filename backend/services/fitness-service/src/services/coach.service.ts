@@ -1,14 +1,14 @@
 /**
- * Phase 6 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — PT/coach access to
- * a client's fitness data + plan assignment, built on top of the existing
- * `Contract` model (user-service) rather than a new relation table (see the
- * audit doc's "Existing PT infrastructure to REUSE" finding).
+ * Phase 6 của docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — PT/coach đọc dữ liệu
+ * fitness của client và gán kế hoạch. Dựa trên model `Contract` có sẵn của
+ * user-service, không tạo bảng quan hệ PT-client riêng (xem mục "Existing PT
+ * infrastructure to REUSE" trong tài liệu audit).
  *
- * Every method here re-checks the ACTIVE PT-client relationship fresh, per
- * call, via a real cross-service HTTP call (isActivePtClientRelationship) —
- * never cached, never trusted from a prior request, per the audit doc's own
- * risk note ("new PT cross-service surface must re-validate
- * Contract.status===ACTIVE per-request").
+ * Mọi method ở đây đều kiểm tra lại quan hệ PT-client đang ACTIVE ở từng lần
+ * gọi, bằng một HTTP call thật sang user-service (isActivePtClientRelationship):
+ * không cache, không tin kết quả của request trước (theo ghi chú rủi ro của
+ * audit: bề mặt PT cross-service mới phải kiểm lại Contract.status===ACTIVE
+ * theo từng request). Lỗi gọi sang user-service => từ chối (fail closed).
  */
 import { prisma } from "../repositories/prisma";
 import { logger } from "@gym-coach/shared";
@@ -25,18 +25,19 @@ import { nutritionGoalPlanConsistencyService } from "./nutrition-goal-plan-consi
 import type { CreateManualProgramDto } from "../models/fitness.models";
 import type { CreateFitnessRoadmapInput } from "../models/fitness-roadmap.models";
 
-/** Indirection point for tests — mutating this object's method (the same
- * pattern ai-service's cycle-assessment.test.ts uses for llmService.callLLM/
- * retriever.retrieveEvidence) is how the cross-service relationship check
- * gets stubbed in coach.service.integration.test.ts. A plain named-import
- * binding can't be reassigned from a test (ESM namespace properties are
- * getter-only) — this plain mutable object exists specifically so it can. */
+/** Điểm chèn cho test: test gán đè method của object này (cùng kiểu với
+ * llmService.callLLM/retriever.retrieveEvidence trong cycle-assessment.test.ts
+ * của ai-service) để stub bước kiểm tra quan hệ cross-service trong
+ * coach.service.integration.test.ts. Named import của ESM không gán lại được
+ * (thuộc tính namespace chỉ có getter), nên mới cần object thường có thể sửa. */
 export const coachDeps = {
   isActivePtClientRelationship,
   fetchActiveClientIdsStrict,
 };
 
 export const coachService = {
+  // Cổng chặn dùng chung cho mọi thao tác của PT: chỉ cho qua khi hợp đồng PT-client đang ACTIVE.
+  // Gọi user-service mỗi lần (không cache); lỗi mạng cũng bị coi là "không active" => 403.
   async assertActivePtClientRelationship(ptUserId: string, clientUserId: string): Promise<void> {
     const active = await coachDeps.isActivePtClientRelationship(ptUserId, clientUserId);
     if (!active) {
@@ -45,10 +46,10 @@ export const coachService = {
   },
 
   /**
-   * PT Copilot — roster-wide adherence/progress for the clients THIS PT is authorised for (audit BDG-08). Authorization is the roster
-   * itself: the ids come only from user-service's authoritative ACTIVE contracts for the verified ptUserId (never from the request),
-   * every query below is scoped to exactly those ids, and a roster that cannot be read FAILS (503) instead of reading as "no clients".
-   * Read-only; one audit row per client viewed. No model call, no write to any client data.
+   * PT Copilot — mức độ tuân thủ/tiến độ của toàn bộ client mà PT này được phép xem (audit BDG-08). Quyền truy cập chính là danh sách
+   * roster: id client chỉ lấy từ các hợp đồng ACTIVE của user-service ứng với ptUserId đã xác thực (không bao giờ lấy từ request),
+   * mọi query bên dưới chỉ giới hạn trong đúng các id đó, và nếu không đọc được roster thì trả lỗi 503 chứ không coi như "chưa có client".
+   * Chỉ đọc; ghi một dòng audit cho mỗi client được xem. Không gọi model AI, không ghi gì vào dữ liệu client.
    */
   async getRosterAdherence(ptUserId: string, windowDays: number = 14, asOf: Date = new Date()) {
     let clientIds: string[];
@@ -62,6 +63,8 @@ export const coachService = {
     const window = { days: windowDays, start: start.toISOString(), end: asOf.toISOString() };
     if (clientIds.length === 0) return { window, summary: summarizeRoster([]), clients: [] as RosterClientRow[] };
 
+    // startDay = 00:00 UTC của ngày bắt đầu cửa sổ, vì logDate của bữa ăn là ngày (không có giờ).
+    // 5 query gom nhóm chạy song song cho cả roster, sau đó ghép lại theo từng client ở dưới (tránh N+1).
     const startDay = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate()));
     const [scheduleCounts, lastCompleted, programs, mealCounts, mealDays] = await Promise.all([
       prisma.workoutSchedule.groupBy({ by: ["userId", "status"], where: { userId: { in: clientIds }, date: { gte: start, lte: asOf } }, _count: { _all: true } }),
@@ -71,6 +74,8 @@ export const coachService = {
       prisma.nutritionMealCompletion.groupBy({ by: ["userId", "logDate"], where: { userId: { in: clientIds }, logDate: { gte: startDay, lte: asOf }, status: { in: ["COMPLETED", "PARTIAL"] } } }),
     ]);
 
+    // sc/mc: đếm số buổi tập / bữa ăn theo trạng thái của một client; scheduled = tổng mọi trạng thái trong cửa sổ.
+    // days = các ngày có log bữa ăn COMPLETED/PARTIAL (mealDays đã lọc theo status).
     const rows = clientIds.map((clientUserId) => {
       const sc = (status: string) => scheduleCounts.find((r) => r.userId === clientUserId && r.status === status)?._count._all ?? 0;
       const scheduled = scheduleCounts.filter((r) => r.userId === clientUserId).reduce((n, r) => n + r._count._all, 0);
@@ -96,18 +101,18 @@ export const coachService = {
         data: clientIds.map((clientUserId) => ({ ptUserId, clientUserId, action: "VIEW_ROSTER_ADHERENCE", metadata: { windowDays, rosterSize: clientIds.length } as any })),
       });
     } catch (err) {
-      // Same tolerance as getClientSummary: an audit-write failure never blocks a PT from data they are authorised to see.
+      // Giống getClientSummary: ghi audit lỗi thì không chặn PT xem dữ liệu họ đã được phép xem.
       logger.warn({ err: (err as Error).message, ptUserId }, "[coach] roster-adherence audit write failed");
     }
     return { window, summary: summarizeRoster(sorted), clients: sorted };
   },
 
   /**
-   * PT Copilot (Phase 4, step 2) — records a PT's decision on an AI-DRAFTED proposal for one client (message draft / plan review
-   * suggestion). It changes NOTHING about the client: no message is sent and no plan/goal is written — the proposal text is only a draft
-   * the PT may use. What is stored is the audit trail (who approved or dismissed what, for which client). The active PT -> client
-   * relationship is RE-VERIFIED here, server-side, at decision time: the client id in the request and the earlier chat proposal are never
-   * trusted (the contract may have ended since the proposal was drafted).
+   * PT Copilot (Phase 4, bước 2) — ghi lại quyết định của PT về một đề xuất do AI soạn nháp cho một client (nháp tin nhắn / gợi ý
+   * review kế hoạch). Hàm này KHÔNG thay đổi gì ở client: không gửi tin nhắn, không ghi kế hoạch/mục tiêu; nội dung đề xuất chỉ là bản
+   * nháp để PT tham khảo. Thứ được lưu là dấu vết audit (ai duyệt hay bỏ qua cái gì, cho client nào). Quan hệ PT -> client đang ACTIVE
+   * được kiểm tra LẠI ở server ngay lúc quyết định: không tin client id trong request lẫn đề xuất chat trước đó (hợp đồng có thể đã
+   * kết thúc sau khi đề xuất được soạn).
    */
   async recordAiProposalDecision(
     ptUserId: string,
@@ -126,12 +131,12 @@ export const coachService = {
     return { recorded: true, auditId: row.id, action: row.action, sentToClient: false, clientDataChanged: false };
   },
 
-  /** Everything a PT needs to make a plan decision for a client: current
-   * active cycle (if any), its rolling summary, the deterministic feedback
-   * summary, and the last two prior-cycle decisions — the same inputs the
-   * Decision Engine itself uses (see cycle-decision.engine.ts), so a PT
-   * reviewing this sees exactly what informed the client's own AI
-   * recommendations, not a separate ad-hoc view. */
+  /** Gom mọi thứ PT cần để ra quyết định kế hoạch cho một client: cycle đang
+   * active (nếu có), tóm tắt rolling của cycle, tóm tắt feedback tất định, và
+   * quyết định của hai cycle trước — chính là đầu vào mà Decision Engine dùng
+   * (xem cycle-decision.engine.ts), nên PT thấy đúng thông tin đã dẫn tới đề
+   * xuất AI của client, không phải một góc nhìn riêng. Mỗi lần xem ghi một
+   * dòng CoachClientActionAudit (VIEW_CLIENT_SUMMARY). */
   async getClientSummary(ptUserId: string, clientUserId: string) {
     await this.assertActivePtClientRelationship(ptUserId, clientUserId);
 
@@ -139,7 +144,7 @@ export const coachService = {
     try {
       activeCycle = await trainingCycleService.getActiveCycle(clientUserId);
     } catch (err: any) {
-      if (err?.status !== 404) throw err; // 404 ("no active cycle") is an expected, normal state here
+      if (err?.status !== 404) throw err; // 404 ("chưa có cycle active") là trạng thái bình thường ở đây
     }
 
     let feedbackSummary = null;
@@ -149,17 +154,17 @@ export const coachService = {
       priorDecisions = await trainingCycleService.getPriorCycleDecisions(clientUserId, activeCycle.cycle.id);
     }
 
-    // AI Nutrition Cycle Engine (Gymini) — spec §XXIII: a PT must be able to
-    // see a client's current nutrition target and the AI's latest nutrition
-    // recommendation from the SAME summary call, not a separate page/round
-    // trip. Never blocks the rest of this summary if either lookup fails.
+    // AI Nutrition Cycle Engine (Gymini) — spec §XXIII: PT phải xem được mục
+    // tiêu dinh dưỡng hiện tại và đề xuất dinh dưỡng mới nhất của AI trong
+    // CÙNG một lần gọi summary, không phải gọi trang khác. Nếu một trong hai
+    // lookup lỗi thì chỉ bỏ phần đó, không chặn phần còn lại của summary.
+    // activeGoal = NutritionGoal (nguồn chuẩn của calo/macro); activeProgram =
+    // NutritionProgram (thực đơn suy ra từ goal qua sourceGoalId).
     let nutrition: {
       activeGoal: Awaited<ReturnType<typeof nutritionRepository.findGoalByUserId>>;
-      // §19 of the PT Coaching Workspace phase — the actual meal plan
-      // (distinct from the goal/target), so a PT isn't limited to
-      // "what should they eat" without ever seeing "what are they
-      // actually following." Read-only — never duplicates the client's
-      // own nutrition engine.
+      // §19 của phase PT Coaching Workspace — thực đơn thật client đang theo
+      // (khác với goal/target), để PT không chỉ biết "nên ăn gì" mà còn thấy
+      // "đang theo gì". Chỉ đọc, không nhân đôi engine dinh dưỡng của client.
       activeProgram: {
         id: string; name: string; dailyCaloriesTarget: number | null;
         proteinTargetGrams: number | null; carbTargetGrams: number | null; fatTargetGrams: number | null;
@@ -176,10 +181,9 @@ export const coachService = {
         reviewedAt: Date | null;
         reviewedByRole: string | null;
         ptNote: string | null;
-        // Phase 2 PT workflow — true only when there's a real, still-
-        // actionable proposal (PENDING + proposedChanges present) for this
-        // PT to Approve/Modify/Reject; false for KEEP_PLAN-type decisions
-        // (nothing to act on) or an already-reviewed one.
+        // Phase 2 PT workflow — chỉ true khi có đề xuất thật còn xử lý được
+        // (PENDING và có proposedChanges) để PT Approve/Modify/Reject; false
+        // với quyết định kiểu KEEP_PLAN (không có gì để làm) hoặc đã review rồi.
         canPtAct: boolean;
       } | null;
     } = { activeGoal: null, activeProgram: null, consistency: null, latestNutritionDecision: null };
@@ -197,10 +201,11 @@ export const coachService = {
       logger.warn({ err: (err as Error).message, clientUserId }, "[coach] client nutrition goal lookup failed");
     }
 
-    // §21 — training-side CycleAssessment reasoning. Reuses the exact
-    // fields the client's own Journey UI reads (decision, aiSummary,
-    // reasonCodes, confidenceScore) — never the LLM's raw chain-of-
-    // thought, never a second decision engine.
+    // §21 — lý do của CycleAssessment phía tập luyện (KEEP/PROGRESS/ADJUST/
+    // DELOAD/REBUILD). Dùng đúng các field mà Journey UI của client đọc
+    // (decision, aiSummary, reasonCodes, confidenceScore) — không lộ chain-of-
+    // thought thô của LLM và không có engine quyết định thứ hai. Lấy bản COMPLETED
+    // có assessmentVersion cao nhất của cycle đang active.
     let latestAssessment: {
       id: string;
       decision: string | null;
@@ -264,9 +269,9 @@ export const coachService = {
         },
       });
     } catch (err) {
-      // Audit-write failure must never block a PT from viewing real client
-      // data they're already authorized for (same tolerance as
-      // recommendationAudit's write in training-cycle.service.ts).
+      // Ghi audit lỗi không được chặn PT xem dữ liệu client mà họ đã được
+      // phép xem (cùng cách xử lý với việc ghi recommendationAudit trong
+      // training-cycle.service.ts).
       logger.warn({ err: (err as Error).message, ptUserId, clientUserId }, "[coach] client-summary audit write failed");
     }
 
@@ -280,12 +285,12 @@ export const coachService = {
     };
   },
 
-  // ── Phase 2 — PT Approve/Modify/Reject on a client's AI nutrition
-  // recommendation (spec §XXIII / PT workflow §IV). All three re-verify
-  // the active PT-client relationship AND that the cycle actually belongs
-  // to this client (trainingCycleService.ptReviewNutritionRecommendation's
-  // own ownership check) — a PT can never act on a client they don't
-  // manage, and never on someone else's cycle by guessing an id. ──
+  // ── Phase 2 — PT Approve/Modify/Reject đề xuất dinh dưỡng của AI cho client
+  // (spec §XXIII / PT workflow §IV). Cả ba đều kiểm lại quan hệ PT-client
+  // ACTIVE VÀ kiểm cycle có thật sự thuộc client này (check sở hữu trong
+  // trainingCycleService.ptReviewNutritionRecommendation) — PT không thể tác
+  // động lên client mình không quản lý, hay lên cycle của người khác bằng
+  // cách đoán id. ──
 
   async approveNutritionRecommendation(ptUserId: string, clientUserId: string, cycleId: string, assessmentId?: string) {
     await this.assertActivePtClientRelationship(ptUserId, clientUserId);
@@ -326,11 +331,10 @@ export const coachService = {
     return result;
   },
 
-  /** MODIFY creates a NEW NutritionGoal version from the PT's own patch —
-   * never a straight application of the AI's proposedChanges (spec
-   * example: AI proposes 1900 kcal, PT modifies to 1950 kcal — the PT's
-   * number is what gets applied, `triggeredBy: "PT"`, `createdByUserId`
-   * set to this PT). */
+  /** MODIFY tạo một phiên bản NutritionGoal MỚI từ số liệu PT tự sửa — không
+   * áp thẳng proposedChanges của AI (ví dụ trong spec: AI đề xuất 1900 kcal,
+   * PT sửa thành 1950 kcal thì áp 1950, `triggeredBy: "PT"`, `createdByUserId`
+   * là PT này). */
   async modifyNutritionRecommendation(
     ptUserId: string,
     clientUserId: string,
@@ -358,11 +362,10 @@ export const coachService = {
     return result;
   },
 
-  /** Diet break / maintenance-phase modeling — PT-initiated trigger
-   * (2026-09-07). See trainingCycleService.triggerDietBreakRecommendation's
-   * own doc comment for why this is a real new PENDING assessment (still
-   * client-confirmable, not a unilateral PT overwrite) rather than a
-   * Modify-action shortcut. */
+  /** Mô hình hóa diet break / giai đoạn duy trì — PT chủ động kích hoạt
+   * (2026-09-07). Xem doc của trainingCycleService.triggerDietBreakRecommendation
+   * để biết vì sao đây là một assessment PENDING mới thật sự (client vẫn xác
+   * nhận được, PT không tự ghi đè) thay vì đường tắt qua Modify. */
   async triggerDietBreakRecommendation(ptUserId: string, clientUserId: string, cycleId: string, note?: string) {
     await this.assertActivePtClientRelationship(ptUserId, clientUserId);
     const result = await trainingCycleService.triggerDietBreakRecommendation(ptUserId, clientUserId, cycleId, note);
@@ -377,6 +380,7 @@ export const coachService = {
     return result;
   },
 
+  // Ghi CoachClientActionAudit cho thao tác dinh dưỡng của PT; lỗi ghi chỉ log, không làm hỏng thao tác chính đã xong.
   async recordPtNutritionAction(ptUserId: string, clientUserId: string, action: string, cycleId: string) {
     try {
       await prisma.coachClientActionAudit.create({
@@ -387,20 +391,18 @@ export const coachService = {
     }
   },
 
-  /** Creates a manual workout program directly for the client (reuses
-   * workoutService.createManualProgram unchanged — same validation, same
-   * schedule-generation from startDate/selectedWeekdays/repeatWeeks — the
-   * only difference from the client's own self-service flow is the
-   * authorization gate and the audit row). This single call already covers
-   * "assign with start date/cycle length/days/notes" from the spec, since
-   * createManualProgram both creates the program AND generates the
-   * WorkoutSchedule rows for it. */
+  /** Tạo WorkoutProgram thủ công trực tiếp cho client (dùng nguyên
+   * workoutService.createManualProgram: cùng validation, cùng cách sinh lịch từ
+   * startDate/selectedWeekdays/repeatWeeks — khác luồng tự phục vụ của client
+   * chỉ ở cổng phân quyền và dòng audit). Một lần gọi đã đủ cho yêu cầu "gán
+   * với ngày bắt đầu/độ dài cycle/ngày tập/ghi chú" của spec, vì
+   * createManualProgram vừa tạo program VỪA sinh các dòng WorkoutSchedule. */
   async createAndAssignPlan(ptUserId: string, clientUserId: string, input: CreateManualProgramDto) {
     await this.assertActivePtClientRelationship(ptUserId, clientUserId);
 
-    // createManualProgram's return shape (workout.service.ts) is
-    // {success, message, createdProgramId, program: <the record>, ...} —
-    // NOT the bare program record itself.
+    // createManualProgram (workout.service.ts) trả về
+    // {success, message, createdProgramId, program: <record>, ...} —
+    // KHÔNG phải bản thân record program.
     const result = await workoutService.createManualProgram(clientUserId, input);
 
     try {
@@ -416,10 +418,9 @@ export const coachService = {
       logger.warn({ err: (err as Error).message, ptUserId, clientUserId }, "[coach] plan-assignment audit write failed");
     }
 
-    // Roadmap P4.1 "Notifications/reminders" (§27) — "plan update".
-    // Best-effort (see createPersistentNotification's own doc comment) —
-    // never blocks the real plan assignment above, which has already
-    // succeeded by this point.
+    // Roadmap P4.1 "Notifications/reminders" (§27) — thông báo "plan update".
+    // Best-effort (xem doc của createPersistentNotification) — không chặn việc
+    // gán kế hoạch ở trên, vì lúc này nó đã thành công.
     void createPersistentNotification({
       userId: clientUserId,
       text: `PT của bạn vừa gán chương trình tập luyện mới: ${input.name}`,
@@ -431,12 +432,11 @@ export const coachService = {
     return result;
   },
 
-  /** Phase 7 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — an AI DRAFT
-   * only. Never creates a WorkoutProgram/WorkoutSchedule, never touches
-   * assignment — the PT must still call createAndAssignPlan above (or edit
-   * the draft first) to actually assign anything. Persists a
-   * PlanGenerationAudit row regardless of whether the AI call succeeded, so
-   * "what was suggested" is always inspectable even after a fallback. */
+  /** Phase 7 của docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — chỉ là BẢN NHÁP
+   * của AI. Không tạo WorkoutProgram/WorkoutSchedule, không đụng tới việc gán:
+   * PT vẫn phải gọi createAndAssignPlan ở trên (hoặc sửa nháp trước) mới gán
+   * được gì. Luôn ghi một dòng PlanGenerationAudit dù lời gọi AI thành công
+   * hay không, để "đã gợi ý gì" luôn kiểm tra lại được kể cả khi dùng fallback. */
   async generatePlanDraft(
     ptUserId: string,
     clientUserId: string,
@@ -465,11 +465,11 @@ export const coachService = {
       priorDecisions = await trainingCycleService.getPriorCycleDecisions(clientUserId, activeCycle.cycle.id);
     }
 
-    // Direct DB read (this service already lives in fitness-service — no
-    // need to round-trip through the /internal/exercises/for-ai-plans HTTP
-    // endpoint that exists specifically for OTHER services to call).
-    // Capped + shuffled for prompt-size and variety, same rationale as that
-    // endpoint's own shuffleInPlace step (internal.controller.ts).
+    // Đọc thẳng DB (service này nằm trong fitness-service nên không cần đi vòng
+    // qua endpoint HTTP /internal/exercises/for-ai-plans vốn dành cho service KHÁC gọi).
+    // Giới hạn 300 bài, xáo trộn (Fisher-Yates) rồi lấy 200 để prompt không quá dài
+    // và có đa dạng — cùng lý do với bước shuffleInPlace của endpoint đó
+    // (internal.controller.ts). AI chỉ được chọn trong allowedExercises (grounding theo Exercise.id).
     const catalogSample = await prisma.exercise.findMany({
       take: 300,
       select: { id: true, exerciseName: true, bodyPart: true, typeOfActivity: true, typeOfEquipment: true, muscleGroupsActivated: true },
@@ -491,6 +491,7 @@ export const coachService = {
       allowedExercises,
     };
 
+    // generateClientPlanDraftSafe trả null khi gọi AI lỗi => dùng nháp rỗng kèm cảnh báo (nêu chấn thương nếu có).
     const aiResult = await generateClientPlanDraftSafe(ptUserId, requestPayload);
     const draft = aiResult ?? {
       days: [],
@@ -515,8 +516,8 @@ export const coachService = {
       logger.warn({ err: (err as Error).message, ptUserId, clientUserId }, "[coach] plan-generation audit write failed");
     }
 
-    // Map exercise ids -> display names for the frontend's editable draft
-    // form (the AI output only carries ids, matching the grounding rule).
+    // Đổi exercise id -> tên hiển thị cho form nháp có thể sửa ở frontend
+    // (output AI chỉ mang id, đúng quy tắc grounding).
     const nameById = new Map(allowedExercises.map((e) => [e.id, e.exerciseName]));
     const daysWithNames = draft.days.map((day) => ({
       ...day,
@@ -526,25 +527,22 @@ export const coachService = {
     return { ...draft, days: daysWithNames };
   },
 
-  // ── FitnessRoadmap PT-assisted integration (Phase E) ──────────────────
-  // Reuses the exact same relationship check every other PT action in this
-  // file already requires (fresh, per-request, fail-closed) and the exact
-  // same fitnessRoadmapService a client's own roadmap routes call — no
-  // parallel PT-specific roadmap logic. A PT never gets write access to a
-  // roadmap's active lifecycle transitions (activate/advance/rebuild/
-  // archive stay 100% client-initiated); a PT may only view a client's
-  // current roadmap and create a new DRAFT for the client's later review,
-  // attributed to createdByRole="PT" — the client alone decides to activate
-  // it, exactly like an AI draft the client alone decides to accept.
+  // ── Tích hợp FitnessRoadmap có PT hỗ trợ (Phase E) ──────────────────
+  // Dùng đúng cùng cách kiểm tra quan hệ như mọi thao tác PT khác trong file
+  // (mỗi request, fail-closed) và đúng fitnessRoadmapService mà route roadmap
+  // của client gọi — không có logic roadmap riêng cho PT. PT không bao giờ có
+  // quyền ghi lên các bước vòng đời của roadmap (activate/advance/rebuild/
+  // archive hoàn toàn do client tự làm); PT chỉ được xem roadmap hiện tại của
+  // client và tạo một bản DRAFT mới cho client xem lại sau, gắn
+  // createdByRole="PT" — chỉ client quyết định kích hoạt, giống một bản
+  // nháp AI mà chỉ client quyết định chấp nhận.
 
-  // Returns BOTH the client's current ACTIVE roadmap and their pending
-  // (not-yet-activated) DRAFT, if either exists — a single call, not two
-  // overlapping routes. Without this, a PT could not tell "client has no
-  // roadmap at all" apart from "client already has a draft waiting on
-  // their own review," and could be misled into offering to create a
-  // redundant second draft (closed by createDraftRoadmap's single-pending-
-  // draft policy anyway, but surfacing the existing one directly here is
-  // the correct UX, not just a safety net).
+  // Trả CẢ roadmap ACTIVE hiện tại LẪN bản DRAFT đang chờ (chưa kích hoạt) nếu
+  // có — một lần gọi, không phải hai route chồng nhau. Thiếu cái này PT không
+  // phân biệt được "client chưa có roadmap" với "client đã có một bản nháp
+  // đang chờ họ xem", và có thể đề nghị tạo thêm bản nháp thừa (createDraftRoadmap
+  // vốn đã chặn bằng chính sách một draft chờ duyệt, nhưng hiển thị luôn bản
+  // đang có là UX đúng chứ không chỉ là lớp an toàn).
   async getClientRoadmap(ptUserId: string, clientUserId: string) {
     await this.assertActivePtClientRelationship(ptUserId, clientUserId);
 
@@ -552,7 +550,7 @@ export const coachService = {
       try {
         return await fn();
       } catch (err: any) {
-        if (err?.status === 404) return null; // normal "none yet" state, not an error
+        if (err?.status === 404) return null; // trạng thái "chưa có" bình thường, không phải lỗi
         throw err;
       }
     }
@@ -569,20 +567,17 @@ export const coachService = {
     return fitnessRoadmapService.createDraftRoadmap(clientUserId, input, "PT");
   },
 
-  /** §23/§32 — a client's InBody/measurement trend, lazy-loaded only when
-   * the PT opens the Progress tab (never bundled into getClientSummary,
-   * so the always-loaded Overview call stays cheap). Reuses the exact
-   * same fetchInBodyHistory the client's own TrainingCycle baseline
-   * computation already calls — no second InBody read path, no new
-   * cross-service wiring. Deliberately re-checks the STRICT ACTIVE-only
-   * relationship gate here (not the looser "active or completed" check
-   * user-service's own GET /inbody/client/:clientUserId uses for a
-   * different purpose) — consistent with every other PT coaching
-   * surface in this file, and with this phase's own explicit "reuse the
-   * active relationship gate" instruction for InBody access.
-   * Over-fetching guard: only weight/bodyFatPct/muscleMass/date and only
-   * the 8 most recent entries — never the client's full raw history/
-   * photos/other private profile fields. */
+  /** §23/§32 — xu hướng InBody/số đo của client, chỉ tải khi PT mở tab
+   * Progress (không gộp vào getClientSummary để lời gọi Overview luôn nhẹ).
+   * Dùng đúng fetchInBodyHistory mà phần tính baseline TrainingCycle của
+   * client đang gọi — không có đường đọc InBody thứ hai, không thêm wiring
+   * cross-service. Kiểm lại quan hệ ACTIVE (cùng cổng với mọi bề mặt coaching
+   * khác trong file này). Lưu ý: route GET /inbody/client/:clientUserId của
+   * user-service (inbodyService.getClientHistory) cũng chỉ chấp nhận hợp đồng
+   * ACTIVE, không có nhánh "completed".
+   * Chống lấy thừa dữ liệu: chỉ trả 4 field (date, weight, bodyFatPct,
+   * muscleMass) của tối đa 8 bản ghi gần nhất — không trả toàn bộ lịch sử thô,
+   * ảnh hay thông tin hồ sơ riêng tư khác. Ghi audit VIEW_CLIENT_PROGRESS. */
   async getClientProgress(ptUserId: string, clientUserId: string) {
     await this.assertActivePtClientRelationship(ptUserId, clientUserId);
 
@@ -609,10 +604,9 @@ export const coachService = {
     };
   },
 
-  /** PT read-only view of the client's actual WorkoutSchedule rows. This is
-   * separate from the client's own /workouts/schedules endpoint because the
-   * acting user is the PT, not the schedule owner; every call is gated by a
-   * fresh ACTIVE contract check and audited. */
+  /** PT xem (chỉ đọc) các dòng WorkoutSchedule thật của client. Tách khỏi
+   * endpoint /workouts/schedules của client vì người gọi là PT chứ không phải
+   * chủ lịch; mỗi lần gọi đều qua check hợp đồng ACTIVE mới và được ghi audit. */
   async getClientWorkoutSchedules(
     ptUserId: string,
     clientUserId: string,

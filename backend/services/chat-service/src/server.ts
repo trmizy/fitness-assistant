@@ -22,7 +22,7 @@ process.on("SIGTERM", async () => {
     logger.info("Chat service HTTP server closed");
     process.exit(0);
   });
-  // Force-exit if something (e.g. a stuck socket connection) never lets close() finish.
+  // Quá 10 giây mà close() chưa xong (vd kết nối socket bị kẹt) thì ép thoát với mã 1.
   setTimeout(() => {
     logger.warn("Forceful shutdown after 10s drain timeout");
     process.exit(1);

@@ -1,3 +1,4 @@
+// Controller dinh dưỡng: validate request (zod), lấy userId từ request đã xác thực, rồi gọi nutritionService/repository.
 import { Response } from "express";
 import { z } from "zod";
 import { logger } from "@gym-coach/shared";
@@ -26,8 +27,8 @@ const foodSubstituteSchema = z.object({
 });
 
 export const nutritionController = {
-  // Phase 4.3 — normalized target-vs-actual window. Read-only; identity from the
-  // authenticated request only (no userId parameter exists).
+  // Phase 4.3 — cửa sổ so sánh mục tiêu-với-thực tế đã chuẩn hóa. Chỉ đọc; danh tính chỉ
+  // lấy từ request đã xác thực (không có tham số userId nào).
   async getAnalyticsWindow(req: AuthRequest, res: Response): Promise<void> {
     let days: number;
     try {
@@ -97,7 +98,7 @@ export const nutritionController = {
     }
   },
 
-  // PATCH /nutrition/:id — owner-only partial update (snapshot model).
+  // PATCH /nutrition/:id — cập nhật một phần, chỉ chủ sở hữu (mô hình snapshot).
   async updateLog(req: AuthRequest, res: Response): Promise<void> {
     try {
       const log = await nutritionService.updateLog(
@@ -126,9 +127,9 @@ export const nutritionController = {
     }
   },
 
-  // Read-only authoritative target for AI-Coach standalone nutrition generation
-  // (ai-service fitness-agent.service.ts::proposeNutritionPlan) — see
-  // resolveNutritionTargetForUser. Never writes.
+  // Mục tiêu chuẩn, chỉ đọc, cho việc AI-Coach tự sinh plan dinh dưỡng độc lập
+  // (fitness-agent.service.ts::proposeNutritionPlan của ai-service) — xem
+  // resolveNutritionTargetForUser. Không bao giờ ghi.
   async getTargetPreview(req: AuthRequest, res: Response): Promise<void> {
     try {
       const fresh =
@@ -156,8 +157,8 @@ export const nutritionController = {
     }
   },
 
-  // Goal <-> Plan sync gap (docs/audit/nutrition-ai-current-flow-audit.md,
-  // câu 6) — read-only, never archives/regenerates anything.
+  // Khoảng hở đồng bộ Goal <-> Plan (docs/audit/nutrition-ai-current-flow-audit.md,
+  // câu 6) — chỉ đọc, không bao giờ archive/tạo lại gì.
   async getActiveState(req: AuthRequest, res: Response): Promise<void> {
     try {
       const consistency = await nutritionService.getGoalPlanConsistency(req.user!.id);
@@ -171,9 +172,8 @@ export const nutritionController = {
   async upsertGoal(req: AuthRequest, res: Response): Promise<void> {
     try {
       const data = upsertNutritionGoalSchema.parse(req.body);
-      // Now returns { goal, planConsistency } — planConsistency lets the
-      // UI immediately warn if this newly-saved goal makes the user's
-      // active plan stale, instead of the mismatch only surfacing later.
+      // Giờ trả { goal, planConsistency } — planConsistency cho phép UI cảnh báo ngay
+      // nếu goal vừa lưu làm plan active của người dùng bị cũ, thay vì để sự lệch chỉ lộ ra về sau.
       const result = await nutritionService.upsertGoal(req.user!.id, data);
       res.json(result);
     } catch (error: any) {
@@ -183,9 +183,8 @@ export const nutritionController = {
           .json({ error: "Validation failed", details: error.errors });
         return;
       }
-      // Typed {status, message, code} throws (e.g. macro/calorie
-      // consistency check) — surface the real, actionable message instead
-      // of collapsing every non-Zod error into a generic 500.
+      // Các lỗi throw dạng {status, message, code} (vd check nhất quán macro/calo) —
+      // hiển thị thông điệp thật, hành động được, thay vì gộp mọi lỗi không phải Zod thành một 500 chung.
       if (error && typeof error.status === "number") {
         res
           .status(error.status)
@@ -199,7 +198,7 @@ export const nutritionController = {
 
   async importAiPlan(req: AuthRequest, res: Response): Promise<void> {
     try {
-      // The user id either comes from auth header or internal header, set by internalAuthMiddleware
+      // User id đến từ header auth hoặc header nội bộ, do internalAuthMiddleware đặt
       const userId = (req.headers["x-user-id"] as string) || req.user!.id;
 
       const payload = req.body;
@@ -302,9 +301,9 @@ export const nutritionController = {
     }
   },
 
-  // AI Nutrition Cycle Engine (Gymini) — Phase 2 §VI: persist a food
-  // suggestion the user tapped "Thêm bữa này" on. Real writes, not a fake
-  // success toast — see nutritionService.applyFoodSuggestion's doc comment.
+  // AI Nutrition Cycle Engine (Gymini) — Phase 2 §VI: lưu một gợi ý món mà người
+  // dùng đã bấm "Thêm bữa này". Là ghi thật, không phải toast thành công giả — xem doc của
+  // nutritionService.applyFoodSuggestion.
   async applyFoodSuggestion(req: AuthRequest, res: Response): Promise<void> {
     try {
       const { date, items } = req.body as {
@@ -328,11 +327,10 @@ export const nutritionController = {
     }
   },
 
-  // Smart Substitute variants (Production Hardening report §16) — "Đổi
-  // món" / "Rẻ hơn" / "Nhiều đạm hơn" / "Món chay" for a single food item
-  // (from a suggestion option or an already-logged item), region- and
-  // dietary-preference-aware. Deterministic, no LLM call — see
-  // nutrition-food-substitution.engine.ts.
+  // Các biến thể Smart Substitute (Production Hardening report §16) — "Đổi
+  // món" / "Rẻ hơn" / "Nhiều đạm hơn" / "Món chay" cho một món đơn lẻ (từ một lựa chọn
+  // gợi ý hoặc một món đã log), có tính đến vùng miền và chế độ ăn. Tất định, không gọi
+  // LLM — xem nutrition-food-substitution.engine.ts.
   async getFoodSubstitute(req: AuthRequest, res: Response): Promise<void> {
     try {
       const parsed = foodSubstituteSchema.safeParse(req.body);
@@ -353,11 +351,10 @@ export const nutritionController = {
     }
   },
 
-  // AI Nutrition Cycle Engine (Gymini) — Phase 2 canonical consumption
-  // history, for any consumer (currently: none wired yet — see
-  // nutrition-onboarding-bootstrap report §21) that needs "what did this
-  // user actually eat over the last N days" using the SAME totals the
-  // dashboard shows, never a second independently-computed number.
+  // AI Nutrition Cycle Engine (Gymini) — lịch sử tiêu thụ chuẩn Phase 2, cho mọi nơi
+  // dùng (hiện: chưa nối nơi nào — xem nutrition-onboarding-bootstrap report §21) cần "người
+  // dùng thật sự đã ăn gì trong N ngày qua" bằng CÙNG các tổng mà dashboard hiển thị, không
+  // bao giờ một con số tính độc lập thứ hai.
   async getDailyConsumptionHistory(req: AuthRequest, res: Response): Promise<void> {
     try {
       const days = req.query.days ? Number(req.query.days) : 7;
@@ -372,11 +369,10 @@ export const nutritionController = {
     }
   },
 
-  // AI Nutrition Cycle Engine (Gymini) — spec §XII/§XIII: translate "you
-  // have 450 kcal and 35g protein left" into concrete, budget-aware food
-  // combos. `budgetLevel` is an optional query override; the frontend
-  // normally omits it and lets the service fall back to the caller's own
-  // saved profile preference (see nutritionService.getFoodSuggestions).
+  // AI Nutrition Cycle Engine (Gymini) — spec §XII/§XIII: dịch "bạn còn 450 kcal
+  // và 35g protein" thành các combo món cụ thể, theo ngân sách. `budgetLevel` là ghi đè tùy
+  // chọn qua query; frontend thường bỏ qua và để service rơi về lựa chọn đã lưu trong profile
+  // của người gọi (xem nutritionService.getFoodSuggestions).
   async getFoodSuggestions(req: AuthRequest, res: Response): Promise<void> {
     try {
       const date =

@@ -21,18 +21,16 @@ import { RealtimeRefresh } from "../src/features/notifications/RealtimeRefresh";
 import { CallProvider } from "../src/features/call/CallProvider";
 import { CallOverlay } from "../src/features/call/CallOverlay";
 
-// GestureHandlerRootView must wrap the whole app (react-native-gesture-handler's own
-// requirement), and SafeAreaProvider must sit above every screen that reads insets.
+// GestureHandlerRootView phải bọc toàn app (yêu cầu của react-native-gesture-handler), và SafeAreaProvider
+// phải nằm trên mọi màn có đọc insets.
 //
-// Both were unusable for most of Phase 1 — see MOBILE_PLATFORM_ADAPTERS.md §16, now resolved: the
-// cause was two copies of react-native in the bundle (one reached via the short-path junction, one
-// via pnpm's store path), which meant two of every module-level singleton inside it. metro.config.js
-// now forces a single copy.
+// Cả hai từng không dùng được gần hết Phase 1, xem MOBILE_PLATFORM_ADAPTERS.md §16 (đã xử lý): nguyên nhân là
+// bundle có hai bản react-native (một qua junction đường dẫn ngắn, một qua đường dẫn store của pnpm), nghĩa là
+// mọi singleton cấp module bên trong nó bị nhân đôi. metro.config.js hiện ép chỉ còn một bản.
 
-// Hold the native splash screen up until fonts finish loading — same intent as web's
-// font-swap flicker avoidance, but RN has no FOUT fallback so this hold is load-bearing,
-// not cosmetic (see Phase 1 "Xong khi": headings must render in Barlow/body in Inter from
-// the very first frame, never a system-font flash first).
+// Giữ splash screen native cho tới khi font tải xong. Cùng mục đích tránh chớp đổi font như web, nhưng RN
+// không có FOUT dự phòng nên việc giữ này là bắt buộc chứ không chỉ là trang trí (Phase 1 "Xong khi": tiêu đề
+// phải render bằng Barlow, nội dung bằng Inter từ khung hình đầu tiên, không được chớp font hệ thống trước).
 SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
@@ -71,34 +69,32 @@ export default function RootLayout() {
         <QueryClientProvider client={queryClient}>
           <View style={{ flex: 1, backgroundColor: darkColors.background }}>
             <StatusBar style="light" />
-            {/* AppProvider restores the session before rendering anything below it, so no screen
-                ever sees a half-known auth state (see src/services/session.ts). ToastProvider sits
-                inside it but above every screen, so a toast is never clipped by a screen's own
-                stacking context. */}
+            {/* AppProvider khôi phục phiên trước khi render bất cứ thứ gì bên dưới, nên không màn nào thấy
+                trạng thái auth nửa vời (xem src/services/session.ts). ToastProvider nằm trong nó nhưng trên
+                mọi màn, để toast không bị stacking context của màn nào đó cắt mất. */}
             <AppProvider>
-              {/* SocketProvider reads the session from AppProvider, so it must sit inside it. */}
+              {/* SocketProvider đọc phiên từ AppProvider nên phải nằm bên trong nó. */}
               <SocketProvider>
                 <ToastProvider>
                   {/* WB-01 — mật khẩu tạm phải đổi trước khi dùng bất cứ thứ gì. Đặt TRONG
                       ToastProvider để chính màn chặn cũng hiện được thông báo, và bọc ngoài
                       `Slot` để không một route nào lọt qua. */}
-                  {/* Phase 14.4 — calls: the provider listens for call:* on chat-service's socket for
-                      the whole session; the overlay is a full-screen Modal over any screen. */}
+                  {/* Phase 14.4, cuộc gọi: provider lắng nghe call:* trên socket của chat-service suốt phiên;
+                      overlay là Modal toàn màn hình phủ lên mọi màn. */}
                   <CallProvider>
-                    {/* One keyboard handler for every screen. The app is edge-to-edge (Android 15+
-                        enforces it), so adjustResize no longer shrinks the window when the keyboard
-                        opens and fields low on a screen — a chat composer, a wizard step — sat behind
-                        it (real phone, 6/10). Padding here gives back the resize; a focused input in
-                        a ScrollView is then scrolled into view by Android itself. Sheets are Modals
-                        (their own window) and handle the keyboard themselves. */}
+                    {/* Một bộ xử lý bàn phím cho mọi màn. App chạy edge-to-edge (Android 15+ bắt buộc), nên
+                        adjustResize không còn thu nhỏ cửa sổ khi bàn phím mở và các ô nhập nằm thấp trên màn
+                        hình (ô soạn chat, bước của wizard) bị bàn phím che (máy thật, 6/10). Padding ở đây
+                        trả lại hành vi resize; ô đang focus trong ScrollView sẽ được chính Android cuộn vào
+                        tầm nhìn. Các sheet là Modal (cửa sổ riêng) và tự xử lý bàn phím. */}
                     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "android" ? "padding" : undefined}>
                       <Slot />
                     </KeyboardAvoidingView>
                     <CallOverlay />
                   </CallProvider>
-                  {/* Phase 14.2 — phone push: registers this device, routes taps. Renders nothing. */}
+                  {/* Phase 14.2, push trên điện thoại: đăng ký thiết bị này, điều hướng khi bấm thông báo. Không render gì. */}
                   <PushManager />
-                  {/* Server events (socket or foreground push) refresh the lists they touch. */}
+                  {/* Sự kiện từ server (socket hoặc push khi app đang mở) làm mới các danh sách liên quan. */}
                   <RealtimeRefresh />
                 </ToastProvider>
               </SocketProvider>

@@ -82,6 +82,7 @@ function clients(cfg: S3Config) {
  * (backend/gateway/src/routes/storage.proxy.ts). Không có ngữ cảnh request (job, test) thì dùng mặc định.
  * Không bao giờ bật ở production: ở đó trình duyệt gọi thẳng S3.
  */
+// Cache client ký theo địa chỉ gốc của request (chỉ dùng ở dev, xem PARTNER_S3_PUBLIC_VIA_REQUEST).
 const perRequestSigners = new Map<string, S3Client>();
 function signingClient(cfg: S3Config): S3Client {
   const base = process.env.PARTNER_S3_PUBLIC_VIA_REQUEST === 'true' ? currentPublicBaseUrl() : undefined;
@@ -95,6 +96,7 @@ function signingClient(cfg: S3Config): S3Client {
   return c;
 }
 
+// Chưa cấu hình bucket thì mọi thao tác S3 trả 503 UPLOADS_UNAVAILABLE.
 function unavailable(): Error {
   return Object.assign(new Error('Tính năng tải tệp chưa được cấu hình trên môi trường này'), {
     status: 503,
@@ -107,7 +109,7 @@ export const partnerS3 = {
     return Boolean(readConfig().privateBucket);
   },
 
-  /** Presigned POST: điều kiện kích thước + Content-Type được KÝ vào policy, S3/MinIO tự từ chối tệp sai. */
+  /** Presigned POST (mặc định sống 300 giây): điều kiện kích thước + Content-Type được KÝ vào policy, S3/MinIO tự từ chối tệp sai. */
   async presignUpload(params: { key: string; contentType: string; maxBytes: number; expiresSec?: number }) {
     const cfg = readConfig();
     if (!cfg.privateBucket) throw unavailable();
@@ -124,7 +126,7 @@ export const partnerS3 = {
     return { url, fields };
   },
 
-  /** Đọc lại tệp riêng tư: hạn ngắn, ép loại nội dung đã xác thực; giấy tờ ép tải xuống thay vì mở. */
+  /** Đọc lại tệp riêng tư: mặc định sống 120 giây, ép loại nội dung đã xác thực; giấy tờ ép tải xuống (attachment) thay vì mở. */
   async presignGet(params: { key: string; contentType?: string; attachment?: boolean; expiresSec?: number }) {
     const cfg = readConfig();
     if (!cfg.privateBucket) throw unavailable();
@@ -140,6 +142,7 @@ export const partnerS3 = {
     );
   },
 
+  // HEAD đối tượng qua endpoint nội bộ; 404/NotFound trả null thay vì ném lỗi.
   async headObject(key: string): Promise<{ contentLength?: number; contentType?: string; serverSideEncryption?: string } | null> {
     const cfg = readConfig();
     if (!cfg.privateBucket) throw unavailable();

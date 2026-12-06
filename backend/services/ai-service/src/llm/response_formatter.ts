@@ -5,12 +5,12 @@ import type {
   UnsafeGuidance,
 } from "./types";
 
-// Same "insufficient profile data" fallback constants buildMealPlanTemplate()
-// already uses (recommendation_engine.ts) when nutritionCalculator.calculate()
-// legitimately returns targetCalories/proteinGrams/carbsGrams/fatGrams as
-// `undefined` (its own documented behavior for missing age/height/weight —
-// see nutrition_calculator.ts: `if (!bmr || !weight) return { formula,
-// confidence: "low" }`, no macro fields at all, by design).
+// Cùng các hằng fallback "thiếu dữ liệu profile" mà buildMealPlanTemplate()
+// (recommendation_engine.ts) đã dùng khi nutritionCalculator.calculate()
+// hợp lệ trả targetCalories/proteinGrams/carbsGrams/fatGrams là
+// `undefined` (hành vi đã được mô tả của nó khi thiếu tuổi/chiều cao/cân nặng -
+// xem nutrition_calculator.ts: `if (!bmr || !weight) return { formula,
+// confidence: "low" }`, không có trường macro nào, theo thiết kế).
 const FALLBACK_NUTRITION = {
   targetCalories: 2100,
   proteinGrams: 150,
@@ -19,21 +19,18 @@ const FALLBACK_NUTRITION = {
 };
 
 /**
- * Real bug found via E2E persona testing (24-ai-nutrition-persona-b-c.spec.ts,
- * Persona B/C: profile missing age/height, exactly the "low confidence"
- * case above): formatNutritionSummary/buildActionSteps used to read
- * `rec.nutrition.targetCalories ?? 0` directly. When nutrition is
- * legitimately undefined (not zero — "we don't know yet"), `?? 0` rendered
- * a literal "Calo 0 kcal / Đạm 0g / Carb 0g / Béo 0g" table, directly
- * beneath a CORRECT "📊 Mục tiêu ngày: 2000 kcal | Đạm: 125g..." line built
- * from the SAME recommendation's already-resolved `rec.mealPlan` fields
- * (which apply this exact fallback inside buildMealPlanTemplate) — a
- * self-contradictory answer in the same response. Preferring
- * `rec.mealPlan`'s already-resolved numbers (when a meal plan exists) keeps
- * every section of one answer consistent; falling back to the same
- * non-zero defaults buildMealPlanTemplate uses (rather than 0) keeps every
- * other caller (workout-only / injury paths, no mealPlan) from showing a
- * nonsensical "0 kcal" target too.
+ * Lỗi thật tìm ra qua test persona E2E (24-ai-nutrition-persona-b-c.spec.ts,
+ * Persona B/C: profile thiếu tuổi/chiều cao, đúng trường hợp "độ tin cậy thấp"
+ * ở trên): formatNutritionSummary/buildActionSteps từng đọc trực tiếp
+ * `rec.nutrition.targetCalories ?? 0`. Khi dinh dưỡng hợp lệ là undefined (không phải 0 - "chưa biết"), `?? 0` render
+ * một bảng "Calo 0 kcal / Đạm 0g / Carb 0g / Béo 0g" nguyên văn, ngay
+ * dưới dòng ĐÚNG "📊 Mục tiêu ngày: 2000 kcal | Đạm: 125g..." dựng từ
+ * các trường `rec.mealPlan` đã được giải quyết của CHÍNH recommendation đó
+ * (áp dụng đúng fallback này bên trong buildMealPlanTemplate) - một
+ * câu trả lời tự mâu thuẫn trong cùng một phản hồi. Ưu tiên các con số đã giải quyết của
+ * `rec.mealPlan` (khi có kế hoạch bữa ăn) giữ mọi mục của một câu trả lời nhất quán; rơi về
+ * cùng các mặc định khác 0 mà buildMealPlanTemplate dùng (thay vì 0) giữ cho mọi
+ * caller khác (đường chỉ-tập / chấn thương, không có mealPlan) không hiện mục tiêu "0 kcal" vô lý.
  */
 function resolveDisplayNutrition(rec: RecommendationResult): {
   targetCalories: number;

@@ -3,11 +3,11 @@ import { logger } from '@gym-coach/shared';
 import { prisma } from '../repositories/prisma';
 
 /**
- * Listing Management B1 — telemetry + the shared answers for old clients on routes the listing flow replaced.
- * Same shape as user-service's client-compat.service.ts (plan 12.13 item 10).
+ * Listing Management B1 — telemetry + các câu trả lời dùng chung cho client cũ trên các route mà luồng tin đăng đã thay
+ * thế. Cùng dạng với client-compat.service.ts của user-service (plan 12.13 mục 10).
  *
- * `client_compat_events` is best-effort evidence only (it measures how much traffic still comes from clients that
- * predate the listing flow); it never decides a response. The primary evidence is `legacy_compat_events`.
+ * `client_compat_events` chỉ là bằng chứng cố-gắng-hết-sức (đo lưu lượng còn đến từ client có trước luồng tin đăng); nó
+ * không bao giờ quyết định response. Bằng chứng chính là `legacy_compat_events`.
  */
 export type ClientCompatOutcome =
   | 'LEGACY_ACCEPTED'
@@ -19,7 +19,7 @@ export type ClientCompatOutcome =
 export const LISTING_REVIEW_REQUIRED_MESSAGE = 'Thay đổi này cần gửi duyệt. Hãy cập nhật ứng dụng để dùng mục Tin đăng.';
 export const UPLOAD_ROUTE_RETIRED_MESSAGE = 'Cách tải ảnh này đã ngừng hoạt động. Hãy cập nhật ứng dụng để tải ảnh trong mục Tin đăng.';
 
-/** The `X-Gymini-Client` header (web/<gitsha> or mobile/<version>/<build>), or null when the client sent none. */
+/** Header `X-Gymini-Client` (web/<gitsha> hoặc mobile/<version>/<build>), hoặc null khi client không gửi. */
 export function clientHeaderOf(req: Pick<Request, 'headers'>): string | null {
   const raw = req.headers?.['x-gymini-client'];
   const v = Array.isArray(raw) ? raw[0] : raw;
@@ -27,8 +27,8 @@ export function clientHeaderOf(req: Pick<Request, 'headers'>): string | null {
 }
 
 /**
- * Best-effort insert: a failure is logged and swallowed, so the request that triggered it is never affected.
- * Resolves when the write has finished (tests await it).
+ * Insert cố-gắng-hết-sức: lỗi được log và nuốt, nên request kích hoạt nó không bao giờ bị ảnh hưởng. Resolve khi lần
+ * ghi đã xong (test await nó).
  */
 export async function recordClientCompatEvent(event: {
   route: string;
@@ -50,7 +50,7 @@ export async function recordClientCompatEvent(event: {
   }
 }
 
-/** Marks an error the owner-edit service raises on purpose when a change must go through a reviewed revision. */
+/** Đánh dấu lỗi mà service sửa-của-chủ-gym chủ động ném khi một thay đổi phải đi qua revision đã duyệt. */
 export const LISTING_REVIEW_REQUIRED = 'LISTING_REVIEW_REQUIRED';
 
 export function listingReviewRequiredError(): Error {
@@ -58,9 +58,9 @@ export function listingReviewRequiredError(): Error {
 }
 
 /**
- * 409 LISTING_REVIEW_REQUIRED: the change belongs in a reviewed revision, not a direct write. Body shape is the one
- * old mobile builds already know how to read (`message`, and `error.message`), identical to user-service's.
- * Telemetry: one client_compat_events row (best-effort, never affects the response).
+ * 409 LISTING_REVIEW_REQUIRED: thay đổi thuộc về một revision đã duyệt, không phải ghi trực tiếp. Dạng body là dạng mà
+ * các bản mobile cũ đã đọc được (`message`, và `error.message`), giống hệt user-service. Telemetry: một dòng
+ * client_compat_events (cố-gắng-hết-sức, không bao giờ ảnh hưởng response).
  */
 export async function sendListingReviewRequired(req: Request, res: Response): Promise<void> {
   await recordClientCompatEvent({
@@ -76,8 +76,10 @@ export async function sendListingReviewRequired(req: Request, res: Response): Pr
   });
 }
 
-/** 410 UPLOAD_ROUTE_RETIRED: the disk-photo routes are gone for every gym status (a STAGED photo never sits on the
- * public disk). Same body shape as above. */
+/**
+ * 410 UPLOAD_ROUTE_RETIRED: các route ảnh ghi đĩa đã mất với mọi trạng thái gym (ảnh STAGED không bao giờ nằm trên đĩa
+ * công khai). Cùng dạng body như trên.
+ */
 export async function sendUploadRouteRetired(req: Request, res: Response): Promise<void> {
   await recordClientCompatEvent({
     route: `${req.method} ${req.baseUrl}${req.route?.path ?? req.path}`,

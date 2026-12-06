@@ -6,7 +6,7 @@ const router = Router();
 
 // ── Booking ──────────────────────────────────────────────────────────
 router.post("/", authMiddleware, bookingController.bookSession as any);
-// Several slots (possibly on different days) in one all-or-nothing request — same rules as the single booking.
+// Nhiều slot (có thể khác ngày) trong một request, được hoặc mất tất cả; cùng quy tắc với đặt một buổi.
 router.post("/batch", authMiddleware, bookingController.bookSessionsBatch as any);
 router.get("/upcoming", authMiddleware, bookingController.getMyUpcoming as any);
 router.get(
@@ -14,13 +14,13 @@ router.get(
   authMiddleware,
   bookingController.listPendingConfirmation as any,
 );
-// Money-flow plan 4.3 — PT's side: sessions a client reported them as a no-show for.
+// Phía PT: các buổi mà client đã báo PT vắng mặt (no-show).
 router.get(
   "/no-show-reports",
   authMiddleware,
   bookingController.listNoShowReportsForPT as any,
 );
-// N15B-06: PT - sessions that are over but still CONFIRMED ("Cần chốt buổi"). Declared before "/:id".
+// PT: các buổi đã kết thúc nhưng vẫn ở CONFIRMED ("Cần chốt buổi"). Khai báo trước "/:id".
 router.get(
   "/awaiting-completion",
   authMiddleware,
@@ -55,9 +55,8 @@ router.patch(
   authMiddleware,
   bookingController.markNoShow as any,
 );
-// Client-side settlement of a PT-reported session. POST (not the PT's PATCH /:id/confirm,
-// which is the separate "PT accepts the booking" step) — same path, different actor and
-// different point in the lifecycle.
+// Client chốt buổi do PT báo cáo. Là POST (không phải PATCH /:id/confirm của PT, vốn là bước "PT nhận lịch đặt" khác): cùng đường dẫn,
+// khác người thực hiện và khác thời điểm trong vòng đời.
 router.post(
   "/:id/confirm",
   authMiddleware,
@@ -68,7 +67,7 @@ router.post(
   authMiddleware,
   bookingController.disputeSession as any,
 );
-// Money-flow plan 4.3 — client reports the PT never showed up, and the PT's response to it.
+// Client báo PT không đến, và phản hồi của PT cho việc đó.
 router.post(
   "/:id/report-no-show",
   authMiddleware,
@@ -84,7 +83,7 @@ router.post(
   authMiddleware,
   bookingController.reviewSession as any,
 );
-// Mirror-image of the route above — PT rates the client instead of the client rating the PT.
+// Chiều ngược của route ở trên: PT đánh giá client thay vì client đánh giá PT.
 router.post(
   "/:id/review-client",
   authMiddleware,
@@ -95,21 +94,21 @@ router.post(
   authMiddleware,
   bookingController.requestReschedule as any,
 );
-// This handles responding to a reschedule request (we use the reschedule request ID here)
+// Route này xử lý trả lời một yêu cầu dời lịch (ở đây dùng id của yêu cầu dời lịch).
 router.post(
   "/reschedules/:id/respond",
   authMiddleware,
   bookingController.respondToReschedule as any,
 );
 
-// The requester withdraws their own proposal (VĐ4).
+// Người đề xuất tự rút đề xuất của mình.
 router.delete(
   "/reschedules/:id",
   authMiddleware,
   bookingController.cancelReschedule as any,
 );
 
-// Full proposal history for a session — who moved it, when, and why.
+// Toàn bộ lịch sử đề xuất của một buổi: ai dời, khi nào, vì sao.
 router.get(
   "/:id/reschedule-history",
   authMiddleware,

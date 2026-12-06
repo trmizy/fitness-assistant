@@ -4,20 +4,19 @@ import { ZaloPayProvider } from '../providers/zalopay.provider';
 import { isGatewayEnabledForRealMoney, productionVerificationEnvName } from './gateway-policy';
 
 /**
- * Every top-up now goes through a real gateway in its sandbox environment.
+ * Chọn provider thanh toán. Mặc định VNPAY; cổng nào cũng chạy ở môi trường sandbox của nó với tiền giả.
  *
- * The MOCK provider is gone. It auto-marked any intent PAID after 500ms with no money
- * moving and a verifyWebhookSignature() that returned valid for any bytes, which made it
- * a wallet-minting primitive one env var away from production, and made the whole payment
- * path untested where it matters — signing, redirect, signed return, querydr. Sandbox
- * gateways exercise all of that with play money instead.
+ * Provider MOCK đã bỏ: nó tự đánh dấu PAID sau 500ms mà không có tiền nào di chuyển, và
+ * verifyWebhookSignature() trả valid cho mọi chuỗi byte, tức là cách in tiền vào ví chỉ cách production
+ * một biến môi trường, đồng thời khiến đường thanh toán không được test đúng chỗ cần (ký, redirect, return có
+ * chữ ký, querydr). Cổng sandbox kiểm tra được hết những thứ đó.
  *
- * MOCK is still a value of the PaymentProviderType DB enum: transactions created before
- * the removal reference it and must remain readable. Nothing produces it any more.
+ * MOCK vẫn là một giá trị của enum PaymentProviderType trong DB vì giao dịch tạo trước khi gỡ còn tham chiếu
+ * nó và phải đọc được. Không còn gì tạo ra nó nữa.
  *
- * MOMO and PAYOS were retired the same way (owner decision 2026-11-11): the provider code is gone, the
- * enum values stay so old rows (and their webhook events) remain readable, and they are refused here.
- * The live gateways are VNPAY and ZALOPAY.
+ * MOMO và PAYOS đã ngừng theo cùng cách (quyết định của chủ dự án 2026-11-11): code provider đã xoá, giá
+ * trị enum giữ lại để dòng cũ (và webhook event của chúng) còn đọc được, và chúng bị từ chối ở đây.
+ * Cổng đang chạy là VNPAY và ZALOPAY.
  */
 export const DEFAULT_PROVIDER = 'VNPAY';
 
@@ -40,15 +39,15 @@ export function getProvider(override?: string): PaymentProvider {
 }
 
 /**
- * Config presence check so callers can 400 with a clear message instead of letting a
- * half-configured provider blow up mid-request as a 500.
+ * Kiểm tra cấu hình có đủ không để caller trả 400 với thông báo rõ ràng, thay vì để provider cấu hình
+ * dở dang nổ giữa request thành 500.
  */
 export function providerConfigStatus(name: string): { configured: boolean; missing: string[] } {
   const upper = name.toUpperCase();
   if (REMOVED_PROVIDERS.has(upper)) {
     return { configured: false, missing: [removedMessage(upper)] };
   }
-  // A gateway nobody has verified against its production system may not start a real checkout (see gateway-policy.ts).
+  // Cổng chưa được xác minh trên hệ thống production thì không được mở checkout thật (xem gateway-policy.ts).
   if (!isGatewayEnabledForRealMoney(upper)) {
     return {
       configured: false,
@@ -65,7 +64,7 @@ export function providerConfigStatus(name: string): { configured: boolean; missi
   }
 }
 
-/** True for a gateway that was retired (MOCK, MOMO, PAYOS): its DB rows are still readable, but nothing may call it. */
+/** True với cổng đã ngừng (MOCK, MOMO, PAYOS): dòng DB cũ vẫn đọc được nhưng không được gọi cổng đó nữa. */
 export function isRemovedProvider(name: string): boolean {
   return REMOVED_PROVIDERS.has(name.toUpperCase());
 }

@@ -16,6 +16,7 @@ type LocalEvidenceChunk = {
   chunk_index?: number;
 };
 
+// Tìm thư mục data chứa processed/evidence: ưu tiên KNOWLEDGE_DATA_ROOT, rồi các vị trí tương đối so với thư mục chạy; không thấy thì ném lỗi liệt kê các đường đã thử.
 function repoDataRoot(): string {
   const candidates = [
     process.env.KNOWLEDGE_DATA_ROOT
@@ -58,6 +59,7 @@ function readJsonl(filePath: string): LocalEvidenceChunk[] {
     .map((line) => JSON.parse(line) as LocalEvidenceChunk);
 }
 
+// Đọc các file .jsonl trong data/processed/evidence thành tài liệu thô, mỗi dòng là một chunk. Bỏ chunk nội dung < 80 ký tự; url giả lập local:// nếu chunk không có source_url.
 export function listLocalEvidenceDocuments(
   limit?: number,
 ): RawKnowledgeDocument[] {

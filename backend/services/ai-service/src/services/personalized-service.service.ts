@@ -1,32 +1,24 @@
 /**
- * Marketplace rework — Personalized PT Service (spec sections VI-XXII).
+ * Marketplace rework: Personalized PT Service (spec mục VI-XXII).
  *
- * The other half of the marketplace, structurally distinct from
- * marketplace.service.ts's PublishedPlan/TrainingPackage (which sells a
- * FIXED plan unchanged to every buyer): here the PT sells
- * time/expertise/personalization capacity, and the actual plan is created
- * per-buyer, after Intake, through Draft -> Revision -> Accept.
+ * Nửa còn lại của marketplace, khác về cấu trúc với PublishedPlan/TrainingPackage của marketplace.service.ts
+ * (bán CÙNG MỘT plan cố định cho mọi người mua): ở đây PT bán thời gian/chuyên môn/khả năng cá nhân hoá, và plan
+ * được tạo riêng cho từng người mua sau bước Intake, qua chuỗi Draft -> Revision -> Accept.
  *
- * Deliberately reuses rather than duplicates:
- *  - assertApprovedPtSeller-equivalent gating (fetchPtMarketplaceEligibility)
- *  - Contract (user-service) as the PT-client authorization container, via
- *    createMarketplaceContract — once an order's Intake is submitted, the
- *    ENTIRE existing PT-client surface (coach.service.ts, chat eligibility)
- *    works for this buyer/seller pair with zero new authorization code.
- *  - workoutService.createManualProgram (fitness-service), via the new
- *    internal /workouts/manual-program endpoint, to commit an ACCEPTED
- *    draft into the buyer's real training cycle — the same commit path
- *    Contract-based PT coaching already uses.
- *  - Real gateway checkout + escrow (P0 cluster C2/C3), the same pipeline PT_CONTRACT and
- *    GYM_MEMBERSHIP already use: paymentClient.checkout starts the gateway payment, the
- *    price lands in the PT/platform's PENDING buckets on payment-service's webhook
- *    (settleContractPayment — purpose-agnostic, no personalized-service-specific code needed
- *    for this step), and personalized-service-ledger.service.ts's releaseOrder/refundOrder
- *    (payment-service) move it to AVAILABLE on acceptance or back to the client on
- *    cancellation/admin refund. Earlier revisions of this file used a plain wallet-to-wallet
- *    transfer that settled to the seller's AVAILABLE balance instantly — broken twice over:
- *    it required the buyer's wallet to already hold a balance (wallet top-up is disabled), and
- *    it paid the seller in full before the buyer had accepted anything.
+ * Cố ý dùng lại thay vì viết trùng:
+ *  - kiểm tra tương đương assertApprovedPtSeller (fetchPtMarketplaceEligibility)
+ *  - Contract (user-service) làm "khung phân quyền PT-client", qua createMarketplaceContract: khi Intake của đơn được
+ *    gửi, TOÀN BỘ bề mặt PT-client hiện có (coach.service.ts, điều kiện chat) chạy được cho cặp buyer/seller này mà
+ *    không cần thêm code phân quyền mới.
+ *  - workoutService.createManualProgram (fitness-service), qua endpoint nội bộ /workouts/manual-program, để đưa bản
+ *    draft đã ACCEPTED vào training cycle thật của buyer, cùng đường commit mà PT coaching theo Contract đang dùng.
+ *  - Checkout cổng thanh toán thật + escrow (P0 cụm C2/C3), cùng pipeline PT_CONTRACT và GYM_MEMBERSHIP: paymentClient.checkout
+ *    mở thanh toán qua cổng, tiền vào các bucket PENDING của PT/nền tảng khi webhook payment-service xác nhận
+ *    (settleContractPayment, không phụ thuộc loại giao dịch nên không cần code riêng cho personalized-service), và
+ *    releaseOrder/refundOrder của personalized-service-ledger.service.ts (payment-service) chuyển tiền sang AVAILABLE
+ *    khi chấp nhận, hoặc trả lại client khi huỷ/admin hoàn tiền. Các bản cũ của file này dùng chuyển ví-sang-ví,
+ *    trả ngay vào số dư AVAILABLE của seller: sai hai lần, vì cần ví người mua đã có số dư (đã tắt nạp ví) và trả
+ *    seller đủ tiền trước khi người mua chấp nhận bất cứ gì.
  */
 import { randomUUID } from "crypto";
 import { logger } from "@gym-coach/shared";
@@ -38,10 +30,11 @@ import { paymentClient, PaymentClientError } from "../clients/payment.client";
 import { commitPersonalizedPlan } from "../clients/fitness.client";
 
 /**
- * activateAfterPayment's definite "no" (FH-5 / R2): the order was cancelled while the buyer was at the gateway, so this
- * payment can never activate it. The internal route answers 409 { error: { code: "NOT_ACTIVATABLE" } }; payment-service
- * treats exactly that as "refund the client" (reconciliation.service.ts activateOrRefund). Not an ApiError on purpose:
- * it must never leak through the public error handler as a generic failure. Keep the code in step with payment-service.
+ * Câu trả lời "không" dứt khoát của activateAfterPayment (FH-5 / R2): đơn đã bị huỷ khi người mua còn ở cổng thanh toán,
+ * nên khoản thanh toán này không thể kích hoạt nó. Route nội bộ trả 409 { error: { code: "NOT_ACTIVATABLE" } };
+ * payment-service coi đúng mã này là "hoàn tiền cho client" (activateOrRefund trong reconciliation.service.ts).
+ * Cố ý không phải ApiError: nó không bao giờ được lọt ra error handler công khai như một lỗi chung. Giữ mã này
+ * đồng bộ với payment-service.
  */
 export const NOT_ACTIVATABLE = "NOT_ACTIVATABLE";
 export class PersonalizedOrderNotActivatableError extends Error {
@@ -52,10 +45,10 @@ export class PersonalizedOrderNotActivatableError extends Error {
   }
 }
 
-/** Indirection point for tests — same rationale as marketplaceDeps
- * (marketplace.service.ts). Payment methods included here too (unlike
- * marketplace.service.ts, which calls paymentClient directly and has no
- * purchase-path tests) so tests never depend on a real gateway/wallet. */
+/**
+ * Điểm chèn cho test, cùng lý do với marketplaceDeps (marketplace.service.ts). Gồm cả các hàm thanh toán (khác
+ * marketplace.service.ts, nơi gọi paymentClient trực tiếp và không có test đường mua) để test không phụ thuộc cổng/ví thật.
+ */
 export const personalizedServiceDeps = {
   fetchPtMarketplaceEligibility,
   createMarketplaceContract,
@@ -67,7 +60,7 @@ export const personalizedServiceDeps = {
   refundOrder: paymentClient.refundOrder,
 };
 
-/** The only states a dispute may be opened from - see openDispute. */
+/** Các trạng thái duy nhất được phép mở dispute, xem openDispute. */
 export const DISPUTABLE_ORDER_STATUSES = [
   "INTAKE_SUBMITTED",
   "PT_REVIEWING",
@@ -79,19 +72,23 @@ export const DISPUTABLE_ORDER_STATUSES = [
   "ACTIVE",
 ] as const;
 
-/** P0 cluster C3 — the platform's cut of a Personalized Service order. Floored at 10%, same
- * as PT contracts and gym memberships. */
+/**
+ * P0 cụm C3: phần nền tảng giữ lại của một đơn Personalized Service. Sàn 10%, cùng PT contract và gym membership
+ * (đọc từ env PLATFORM_COMMISSION_RATE; giá trị không hợp lệ hoặc dưới 10% thì dùng 10%).
+ */
 const PLATFORM_RATE = (() => {
   const raw = Number(process.env.PLATFORM_COMMISSION_RATE ?? "0.10");
   return (Number.isFinite(raw) && raw >= 0.1 && raw <= 1 ? raw : 0.1).toFixed(4);
 })();
 
-/** How long a buyer has to accept or request a revision before a delivered draft
- * auto-accepts on their behalf — mirrors SESSION_AUTO_CONFIRM_DAYS in user-service, same
- * rationale: a PT must not be left uncredited forever by silence. */
+/**
+ * Người mua có bao lâu để chấp nhận hoặc yêu cầu sửa trước khi draft đã giao tự được chấp nhận thay họ. Tương ứng
+ * SESSION_AUTO_CONFIRM_DAYS của user-service, cùng lý do: PT không được bị bỏ không được ghi nhận mãi vì người mua im lặng.
+ */
 export const AUTO_ACCEPT_DAYS = Number(process.env.PERSONALIZED_SERVICE_AUTO_ACCEPT_DAYS ?? "3");
 const AUTO_ACCEPT_MS = AUTO_ACCEPT_DAYS * 24 * 60 * 60 * 1000;
 
+// Chỉ PT đã được duyệt (kiểm qua user-service) mới tạo/bán được Personalized PT Service; không thì 403.
 async function assertApprovedPt(sellerId: string) {
   const eligibility = await personalizedServiceDeps.fetchPtMarketplaceEligibility(sellerId);
   if (!eligibility?.isApprovedPt) {
@@ -104,9 +101,8 @@ async function assertApprovedPt(sellerId: string) {
   return eligibility;
 }
 
-// §XIV — the FIXED, closed set of consent categories a buyer can opt into.
-// Never free-form: an arbitrary string here would mean the backend can't
-// enforce "the PT only ever sees what was actually consented to".
+// §XIV: tập danh mục đồng ý (consent) CỐ ĐỊNH, đóng kín mà người mua có thể chọn. Không bao giờ là chuỗi tự do: chuỗi
+// tuỳ ý nghĩa là backend không ép được "PT chỉ thấy đúng phần đã đồng ý".
 export const CONSENT_CATEGORIES = [
   "basic_info",
   "training_goals",
@@ -127,15 +123,11 @@ function assertValidConsentCategories(categories: unknown): asserts categories i
   }
 }
 
-// §XIV — "PT chỉ xem dữ liệu trong relationship/order hợp lệ" applies at the
-// FIELD level, not just "consent was given for at least one category":
-// intakeData is one free-form JSON blob (the intake form spans many
-// sections, see submitIntake's doc comment on why it's not a fixed
-// relational shape), so returning the whole thing to the PT regardless of
-// which categories were actually checked would silently leak fields the
-// client never consented to share. This maps each known intake field to
-// the consent category that covers it; anything NOT in this map is treated
-// as ungoverned and stripped for the PT (fail closed, never fail open).
+// §XIV: "PT chỉ xem dữ liệu trong relationship/order hợp lệ" áp ở mức TRƯỜNG, không chỉ "đã đồng ý ít nhất một danh mục":
+// intakeData là một blob JSON tự do (form intake gồm nhiều phần, xem doc của submitIntake vì sao không dùng dạng quan hệ
+// cố định), nên trả cả blob cho PT bất kể danh mục nào được tick sẽ lộ những trường client chưa đồng ý chia sẻ. Bảng này
+// ánh xạ mỗi trường intake đã biết sang danh mục consent bao phủ nó; trường KHÔNG có trong bảng coi là không được phép
+// và bị cắt bỏ khi trả cho PT (fail closed, không bao giờ fail open).
 const INTAKE_FIELD_TO_CONSENT_CATEGORY: Record<string, ConsentCategory> = {
   age: "basic_info",
   gender: "basic_info",
@@ -161,6 +153,7 @@ const INTAKE_FIELD_TO_CONSENT_CATEGORY: Record<string, ConsentCategory> = {
   mealsPerDay: "nutrition_preferences",
 };
 
+// Lọc intakeData cho PT: chỉ giữ trường thuộc danh mục buyer đã đồng ý; trường không có trong bảng ánh xạ bị bỏ.
 function filterIntakeDataForPt(intakeData: unknown, consentCategories: unknown): Record<string, unknown> | null {
   if (!intakeData || typeof intakeData !== "object") return null;
   const consented = new Set(Array.isArray(consentCategories) ? consentCategories : []);
@@ -173,7 +166,7 @@ function filterIntakeDataForPt(intakeData: unknown, consentCategories: unknown):
 }
 
 export const personalizedServiceService = {
-  // ── PT: create / manage listings ─────────────────────────────────────────
+  // PT: tạo / quản lý listing
   async createService(
     sellerId: string,
     input: {
@@ -221,7 +214,7 @@ export const personalizedServiceService = {
     return prisma.personalizedService.update({ where: { id }, data: { status: "ARCHIVED" } });
   },
 
-  // ── Browse + detail (public, buyer-facing) ───────────────────────────────
+  // Duyệt + chi tiết (công khai, hướng tới người mua)
   async browseServices(params: { serviceType?: string; goal?: string; level?: string; page?: number; limit?: number }) {
     const page = Math.max(1, params.page ?? 1);
     const limit = Math.min(50, Math.max(1, params.limit ?? 20));
@@ -240,29 +233,22 @@ export const personalizedServiceService = {
       }),
       prisma.personalizedService.count({ where }),
     ]);
-    // §IX — buyer needs to evaluate PT credibility from the card itself, not
-    // just after clicking in. Batch-fetch eligibility/display info for the
-    // distinct sellers on this page only (never the whole catalog).
+    // §IX: người mua cần đánh giá độ tin cậy của PT ngay trên thẻ, không chỉ sau khi bấm vào. Lấy hàng loạt thông tin
+    // eligibility/hiển thị cho các seller riêng biệt của trang này thôi (không phải cả catalog).
     const sellerIds = [...new Set(items.map((i) => i.sellerId))];
     const sellers = await Promise.all(sellerIds.map((id) => personalizedServiceDeps.fetchPtMarketplaceEligibility(id)));
     const sellerById = new Map(sellerIds.map((id, i) => [id, sellers[i]]));
-    // Defense in depth, same reasoning as isWeeklyScheduleAdoptable's
-    // read-time filter in marketplace.service.ts: createService only checks
-    // isApprovedPt at PUBLISH time. A seller's approval can be revoked
-    // afterward, and this also guards against listings whose sellerId never
-    // resolves to a real user at all (e.g. stale/orphaned rows) — either
-    // way, browse() must never surface a paid listing from a seller who
-    // isn't a currently-approved PT, even though it was legitimate when created.
+    // Phòng thủ nhiều lớp, cùng lý do với bộ lọc lúc đọc của isWeeklyScheduleAdoptable ở marketplace.service.ts:
+    // createService chỉ kiểm isApprovedPt lúc ĐĂNG. Sau đó seller có thể bị thu hồi duyệt, và cũng để chặn listing có
+    // sellerId không còn là user thật (dòng mồ côi). Dù lý do nào, browse() không bao giờ hiện listing trả phí của
+    // seller không còn là PT đã duyệt, dù lúc tạo thì hợp lệ.
     const eligibleItems = items.filter((i) => sellerById.get(i.sellerId)?.isApprovedPt);
     return {
       items: eligibleItems.map((i) => ({ ...i, seller: sellerById.get(i.sellerId) ?? null })),
-      // `total` is the raw ACTIVE-row count across all pages (matches the
-      // COUNT query above), not the eligible-only count — computing the
-      // latter exactly would mean resolving every matching row's seller
-      // eligibility up front instead of just this page's. Ineligible rows
-      // are rare in practice (approval revocation) and are still excluded
-      // from `items` on every page, which is what actually matters for
-      // buyer-facing correctness; `total` may slightly overstate as a result.
+      // `total` là số dòng ACTIVE thô qua mọi trang (khớp truy vấn COUNT ở trên), không phải số dòng đủ điều kiện: tính đúng
+      // số đó nghĩa là phải xác định eligibility của seller cho mọi dòng khớp thay vì chỉ trang này. Dòng không đủ điều kiện
+      // hiếm (thu hồi duyệt) và vẫn bị loại khỏi `items` ở mọi trang, đó mới là phần quan trọng với người mua; `total` vì thế
+      // có thể hơi lớn hơn thực tế.
       total,
       page,
       limit,
@@ -276,19 +262,15 @@ export const personalizedServiceService = {
     return { ...service, seller };
   },
 
-  // ── Purchase (P0 cluster C2/C3) ──────────────────────────────────────────
+  // Mua (P0 cụm C2/C3)
   /**
-   * Starts a gateway checkout instead of an instant wallet-to-wallet transfer. The old path
-   * required the buyer's CLIENT wallet to already hold enough balance — but wallet top-up is
-   * disabled (the wallet only ever receives refunds/compensation now), so a buyer with a
-   * genuinely empty wallet could never purchase at all. The order is created PENDING_PAYMENT
-   * and only unlocks Intake once payment-service's webhook confirms payment and calls
-   * activateAfterPayment — mirroring exactly how PT-contract and gym-membership purchases
-   * already work.
+   * Mở checkout qua cổng thanh toán thay vì chuyển ví-sang-ví tức thì. Cách cũ cần ví CLIENT của người mua đã có đủ số dư,
+   * mà nạp ví đã tắt (ví chỉ còn nhận hoàn tiền/bồi thường), nên người mua có ví trống không thể mua. Đơn được tạo ở
+   * PENDING_PAYMENT và chỉ mở Intake khi webhook payment-service xác nhận thanh toán và gọi activateAfterPayment, giống hệt
+   * cách mua PT-contract và gym-membership.
    *
-   * Returns the order alongside the gateway's redirect/QR info, not a settled purchase — the
-   * caller must send the buyer to `payment.redirectUrl` (or show `payment.qrCodeUrl`), same
-   * shape as gym-service's membershipService.purchase.
+   * Trả đơn kèm thông tin redirect/QR của cổng, không phải một giao dịch đã chốt: người gọi phải chuyển người mua tới
+   * `payment.redirectUrl` (hoặc hiện `payment.qrCodeUrl`), cùng dạng với membershipService.purchase của gym-service.
    */
   async purchaseService(
     serviceId: string, buyerId: string, provider?: string, platform?: "web" | "mobile", returnBaseUrl?: string,
@@ -298,14 +280,13 @@ export const personalizedServiceService = {
     if (service.sellerId === buyerId) {
       throw new ApiError("PERSONALIZED_SERVICE_FORBIDDEN", "You cannot purchase your own service", 403);
     }
-    // Defense in depth — createService already gates this, but a PT's
-    // approval could theoretically have been revoked since listing.
+    // Phòng thủ nhiều lớp: createService đã chặn rồi, nhưng PT có thể đã bị thu hồi duyệt kể từ lúc đăng.
     await assertApprovedPt(service.sellerId);
 
-    // BR-27, before any order or payment exists: a buyer who already has a live PT contract with this PT (requested,
-    // awaiting payment, or running) does not get a second, parallel contract - and a second payment request - by
-    // buying a personalized service from the same PT. Fail-closed: if the check cannot be made, the purchase does
-    // not start. (The contract itself is only created after payment, where refusing would strand the money.)
+    // BR-27, trước khi có đơn hay thanh toán nào: người mua đã có PT contract còn hiệu lực với PT này (đã yêu cầu, chờ thanh
+    // toán, hoặc đang chạy) thì không được có thêm contract thứ hai song song (và yêu cầu thanh toán thứ hai) bằng cách mua
+    // personalized service của cùng PT. Fail closed: không kiểm được thì không bắt đầu mua. (Contract thật chỉ được tạo sau khi
+    // thanh toán, lúc đó từ chối sẽ làm kẹt tiền.)
     let standingContract: boolean;
     try {
       standingContract = await personalizedServiceDeps.hasStandingPtContract({ ptUserId: service.sellerId, clientUserId: buyerId });
@@ -317,9 +298,9 @@ export const personalizedServiceService = {
       throw new ApiError("PERSONALIZED_SERVICE_PT_CONTRACT_EXISTS", "You already have an active or pending contract with this PT", 409);
     }
 
-    // §XXXVIII — snapshot the service's terms NOW, immutably, onto the order. Rates too
-    // (platformRateSnapshot/ptRateSnapshot): a later change to PLATFORM_COMMISSION_RATE must
-    // never retroactively change an in-flight or already-settled order's split.
+    // §XXXVIII: chụp ảnh (snapshot) điều khoản của dịch vụ NGAY BÂY GIỜ, bất biến, vào đơn. Cả tỷ lệ chia
+    // (platformRateSnapshot/ptRateSnapshot): đổi PLATFORM_COMMISSION_RATE sau này không bao giờ làm đổi cách chia của đơn
+    // đang chạy hay đã chốt.
     const order = await prisma.personalizedServiceOrder.create({
       data: {
         serviceId: service.id,
@@ -339,6 +320,7 @@ export const personalizedServiceService = {
       },
     });
 
+    // Mỗi lần mua sinh idempotencyKey mới (có randomUUID); chống mua trùng dựa vào trạng thái đơn, không phải key này.
     const idempotencyKey = `personalized-service:${order.id}:checkout:${randomUUID()}`;
     const payment = await personalizedServiceDeps.checkout({
       orderId: order.id,
@@ -362,12 +344,10 @@ export const personalizedServiceService = {
   },
 
   /**
-   * Called by payment-service once the gateway's signed webhook confirms payment (see
-   * webhook.service.ts's settlePurchase → reconciliation.service.ts's callActivateEndpoint).
-   * Verifies the transaction itself rather than trusting the caller blindly — matches
-   * contractService.activateAfterPayment's exact discipline. Idempotent: a webhook retry (or
-   * the reconciliation sweep) after the order already activated finds nothing PENDING_PAYMENT
-   * left to flip and simply returns the current row.
+   * payment-service gọi khi webhook đã ký của cổng thanh toán xác nhận thanh toán (xem settlePurchase trong
+   * webhook.service.ts -> callActivateEndpoint trong reconciliation.service.ts). Tự xác minh giao dịch thay vì tin người gọi
+   * mù quáng, đúng kỷ luật của contractService.activateAfterPayment. Idempotent: webhook gửi lại (hoặc quét đối soát) sau khi
+   * đơn đã kích hoạt không còn gì PENDING_PAYMENT để chuyển, chỉ trả dòng hiện tại.
    */
   async activateAfterPayment(orderId: string, transactionId: string) {
     const txn = await personalizedServiceDeps.getTransaction(transactionId);
@@ -380,25 +360,23 @@ export const personalizedServiceService = {
       throw new ApiError("PERSONALIZED_SERVICE_ACTIVATION_FAILED", "Transaction verification failed", 400);
     }
 
-    // §XIII — never a generic plan handed over immediately: purchase only unlocks Intake,
-    // nothing about the actual coaching content yet.
+    // §XIII: không bao giờ giao ngay một plan chung chung: mua chỉ mở Intake, chưa có gì về nội dung coaching thật.
     const flipped = await prisma.personalizedServiceOrder.updateMany({
       where: { id: orderId, status: "PENDING_PAYMENT" },
       data: { status: "INTAKE_PENDING" },
     });
     const current = await prisma.personalizedServiceOrder.findUnique({ where: { id: orderId } });
     if (!current) {
-      // Unknown, not a "no": payment-service retries (and never refunds on this).
+      // Chưa biết, không phải "không": payment-service sẽ thử lại (và không hoàn tiền vì lý do này).
       throw new ApiError("PERSONALIZED_SERVICE_ORDER_NOT_FOUND", "Order not found", 404);
     }
     if (flipped.count === 1) return current;
 
-    // FH-5 / R2: nothing was flipped. payment-service has ALREADY put the price in escrow before calling us, so
-    // answering "ok" for an order this payment did not activate leaves the client's money stuck. A CANCELLED order
-    // the buyer cancelled while still PENDING_PAYMENT (cumulativeRefundedAmount === 0: cancelOrder only records a
-    // refund for an order that had been paid) is the definite "no" -> 409 NOT_ACTIVATABLE -> payment-service refunds
-    // the client in full. Anything else (already past PENDING_PAYMENT = replay of this activation, or an order a
-    // paid cancel/refund already returned the money for) stays the idempotent success it always was.
+    // FH-5 / R2: không có gì được chuyển trạng thái. payment-service ĐÃ đưa tiền vào escrow trước khi gọi ta, nên trả "ok" cho
+    // đơn mà khoản thanh toán này không kích hoạt sẽ làm tiền client kẹt. Đơn CANCELLED do người mua huỷ khi còn PENDING_PAYMENT
+    // (cumulativeRefundedAmount === 0: cancelOrder chỉ ghi hoàn tiền với đơn đã trả) là "không" dứt khoát -> 409 NOT_ACTIVATABLE
+    // -> payment-service hoàn đủ cho client. Mọi trường hợp khác (đã qua PENDING_PAYMENT = phát lại kích hoạt này, hoặc đơn đã
+    // được trả tiền lại bởi một lần huỷ/hoàn tiền có thanh toán) vẫn là thành công idempotent như trước.
     if (current.status === "CANCELLED" && current.cumulativeRefundedAmount <= 0) {
       throw new PersonalizedOrderNotActivatableError(current.status);
     }
@@ -423,16 +401,15 @@ export const personalizedServiceService = {
     if (order.buyerId !== requesterId && order.sellerId !== requesterId) {
       throw new ApiError("PERSONALIZED_SERVICE_ORDER_FORBIDDEN", "You are not part of this order", 403);
     }
-    // The buyer always sees their own full intake as entered. The PT sees
-    // ONLY fields covered by a category the buyer actually consented to —
-    // see filterIntakeDataForPt's doc comment.
+    // Người mua luôn thấy intake đầy đủ như đã nhập. PT CHỈ thấy các trường thuộc danh mục buyer thực sự đồng ý; xem doc của
+    // filterIntakeDataForPt.
     if (requesterId === order.sellerId) {
       return { ...order, intakeData: filterIntakeDataForPt(order.intakeData, order.consentCategories) as any };
     }
     return order;
   },
 
-  // ── Intake + consent (§XIII/§XIV) ────────────────────────────────────────
+  // Intake + consent (§XIII/§XIV)
   async submitIntake(
     orderId: string,
     buyerId: string,
@@ -449,10 +426,8 @@ export const personalizedServiceService = {
       throw new ApiError("VALIDATION_ERROR", "At least one consent category must be selected to share data with the PT", 400);
     }
 
-    // §XII — this is the ONE call that turns on the entire existing
-    // PT-client authorization surface for this pair. If it fails, the whole
-    // submission fails — an order must never sit "intake submitted" with no
-    // way for the PT to actually be authorized to read it.
+    // §XII: đây là lời gọi DUY NHẤT bật toàn bộ bề mặt phân quyền PT-client hiện có cho cặp này. Nếu lỗi thì cả lần gửi lỗi:
+    // đơn không bao giờ được ở trạng thái "đã gửi intake" mà PT lại không có cách được phân quyền để đọc.
     const contractId = await personalizedServiceDeps.createMarketplaceContract({
       ptUserId: order.sellerId,
       clientUserId: order.buyerId,
@@ -478,7 +453,7 @@ export const personalizedServiceService = {
     });
   },
 
-  // ── PT workspace (§XV) ───────────────────────────────────────────────────
+  // PT workspace (§XV)
   async startReview(orderId: string, sellerId: string) {
     const order = await this.assertSellerOwnsOrder(orderId, sellerId);
     if (order.status !== "INTAKE_SUBMITTED") {
@@ -501,11 +476,10 @@ export const personalizedServiceService = {
     return order;
   },
 
-  // ── Draft delivery (§XVII/§XIX) ──────────────────────────────────────────
-  // Every delivery is a NEW immutable version row (personalized_service_plan_versions),
-  // never an overwrite — a redelivered revision must not erase what the buyer
-  // saw and revised against. Order.draftContent/draftVersion stay as a cheap
-  // "latest" pointer for the buyer/PT UIs that only need the current draft.
+  // Giao draft (§XVII/§XIX)
+  // Mỗi lần giao là một dòng version MỚI bất biến (personalized_service_plan_versions), không bao giờ ghi đè: bản giao lại sau
+  // khi sửa không được xoá cái người mua đã xem và yêu cầu sửa. Order.draftContent/draftVersion giữ vai trò con trỏ "mới nhất"
+  // rẻ cho UI của người mua/PT chỉ cần draft hiện tại.
   async deliverDraft(orderId: string, sellerId: string, draftContent: unknown) {
     const order = await this.assertSellerOwnsOrder(orderId, sellerId);
     if (!["PT_REVIEWING", "IN_PROGRESS", "REVISION_IN_PROGRESS"].includes(order.status)) {
@@ -513,9 +487,8 @@ export const personalizedServiceService = {
     }
     const nextVersion = order.draftVersion + 1;
 
-    // The most recent unresolved revision request (if this delivery is a
-    // response to one) becomes this version's changeReason and gets marked
-    // resolved — concrete evidence of why v(n) differs from v(n-1).
+    // Yêu cầu sửa chưa giải quyết gần nhất (nếu lần giao này là phản hồi cho nó) trở thành changeReason của version này và được
+    // đánh dấu đã giải quyết: bằng chứng cụ thể vì sao v(n) khác v(n-1).
     const pendingRevision = await prisma.personalizedServiceRevisionRequest.findFirst({
       where: { orderId, resolvedAt: null },
       orderBy: { createdAt: "desc" },
@@ -542,8 +515,8 @@ export const personalizedServiceService = {
           status: "DRAFT_DELIVERED",
           draftContent: draftContent as any,
           draftVersion: nextVersion,
-          // P0 cluster C3 — starts (or restarts, on a revision redelivery) the auto-accept
-          // clock: a PT must not wait forever on a buyer who never responds.
+          // P0 cụm C3: bắt đầu (hoặc bắt đầu lại, khi giao lại sau yêu cầu sửa) đồng hồ tự chấp nhận: PT không được chờ mãi một
+          // người mua không bao giờ phản hồi.
           autoAcceptDeadline: new Date(Date.now() + AUTO_ACCEPT_MS),
         },
       }),
@@ -559,7 +532,7 @@ export const personalizedServiceService = {
     return updated;
   },
 
-  // §XVIII — full version history, buyer or seller only.
+  // §XVIII: toàn bộ lịch sử version, chỉ buyer hoặc seller của đơn xem được.
   async listPlanVersions(orderId: string, requesterId: string) {
     const order = await prisma.personalizedServiceOrder.findUnique({ where: { id: orderId } });
     if (!order) throw new ApiError("PERSONALIZED_SERVICE_ORDER_NOT_FOUND", "Order not found", 404);
@@ -572,7 +545,7 @@ export const personalizedServiceService = {
     });
   },
 
-  // ── Revision (§XX) ────────────────────────────────────────────────────────
+  // Yêu cầu sửa (§XX)
   async requestRevision(orderId: string, buyerId: string, input: { category: string; comment: string }) {
     const order = await this.assertBuyerOwnsOrder(orderId, buyerId);
     if (order.status !== "DRAFT_DELIVERED") {
@@ -590,8 +563,8 @@ export const personalizedServiceService = {
     });
     return prisma.personalizedServiceOrder.update({
       where: { id: orderId },
-      // Leaving DRAFT_DELIVERED under the buyer's own action — the auto-accept clock no
-      // longer applies (it restarts fresh on the next deliverDraft).
+      // Rời DRAFT_DELIVERED bằng hành động của chính người mua: đồng hồ tự chấp nhận không còn áp dụng (nó khởi động lại từ đầu
+      // ở lần deliverDraft tiếp theo).
       data: { status: "REVISION_REQUESTED", revisionCount: { increment: 1 }, autoAcceptDeadline: null },
     });
   },
@@ -604,8 +577,7 @@ export const personalizedServiceService = {
     return prisma.personalizedServiceOrder.update({ where: { id: orderId }, data: { status: "REVISION_IN_PROGRESS" } });
   },
 
-  // ── Accept (§XXI/§XXII) — the ONE place a personalized plan actually
-  // becomes a real, scheduled training program for the buyer. ──────────────
+  // Chấp nhận (§XXI/§XXII): đây là NƠI DUY NHẤT một plan cá nhân hoá thực sự trở thành chương trình tập có lịch cho người mua.
   async acceptOrder(orderId: string, buyerId: string) {
     const order = await this.assertBuyerOwnsOrder(orderId, buyerId);
     if (order.status !== "DRAFT_DELIVERED") {
@@ -618,11 +590,10 @@ export const personalizedServiceService = {
   },
 
   /**
-   * The actual "accepted" work: commit the plan, release the PT/platform's held money,
-   * advance status. Shared by acceptOrder (the buyer's own click) and the auto-accept sweep
-   * (personalized-service-autoaccept-sweep.service.ts, on the buyer's behalf after they went
-   * silent past AUTO_ACCEPT_DAYS) — one implementation, so the two paths cannot drift apart
-   * the way user-service's session auto-confirm sweep once did from its manual counterpart.
+   * Phần "chấp nhận" thật sự: đưa plan vào training cycle của buyer, giải ngân phần tiền PT/nền tảng đang giữ, chuyển trạng
+   * thái. Dùng chung cho acceptOrder (người mua tự bấm) và job auto-accept (personalized-service-autoaccept-sweep.service.ts,
+   * thay người mua đã im lặng quá AUTO_ACCEPT_DAYS): một cách cài đặt duy nhất để hai đường không lệch nhau như job auto-confirm
+   * session của user-service từng lệch khỏi bản thủ công.
    */
   async commitAcceptance(order: {
     id: string;
@@ -655,24 +626,19 @@ export const personalizedServiceService = {
       }),
     ]);
 
-    // P0 cluster C3 — release the PT/platform's held money now that delivery has been
-    // accepted. Deliberately best-effort: a payment-service outage here must not undo the
-    // acceptance the buyer already has (the plan is already committed to their real training
-    // cycle) — same reasoning as releaseSessionMoney in user-service. See releaseOrderMoney's
-    // own comment for the self-healing retry this feeds.
+    // P0 cụm C3: giải ngân phần tiền PT/nền tảng đang giữ vì giao hàng đã được chấp nhận. Cố ý best-effort: payment-service lỗi ở
+    // đây không được làm mất việc chấp nhận người mua đã có (plan đã được commit vào training cycle thật của họ), cùng lý do với
+    // releaseSessionMoney của user-service. Xem comment của releaseOrderMoney về lần thử lại tự chữa lành.
     const released = await this.releaseOrderMoney(updated);
     return released ?? updated;
   },
 
   /**
-   * The actual money movement behind "accepted" — split out of commitAcceptance so
-   * personalized-service-autoaccept-sweep.service.ts's retry pass (any ACCEPTED/ACTIVE order
-   * with releasedAt still null) can call the exact same logic, not a second copy of it.
-   * releaseOrder's idempotency key is stable per order, so calling this twice for the same
-   * order is always safe. Returns the updated row on success, null if there was nothing to
-   * release (no paymentTransactionId) or the release itself failed (logged, not thrown — the
-   * sweep isolates failures per-row already, and the caller must not lose the acceptance that
-   * already happened over a money-side hiccup).
+   * Phần chuyển tiền thật sau "chấp nhận", tách khỏi commitAcceptance để pass thử lại của personalized-service-autoaccept-sweep
+   * (mọi đơn ACCEPTED/ACTIVE mà releasedAt còn null) gọi đúng cùng logic, không phải một bản sao thứ hai. idempotencyKey của
+   * releaseOrder ổn định theo đơn (`PERSONALIZED_RELEASE:<id>`) nên gọi hai lần cho cùng đơn luôn an toàn. Trả dòng đã cập nhật khi
+   * thành công, null khi không có gì để giải ngân (không có paymentTransactionId) hoặc việc giải ngân lỗi (ghi log, không ném:
+   * job quét đã cô lập lỗi theo từng dòng, và người gọi không được mất việc chấp nhận đã xảy ra vì một trục trặc phía tiền).
    */
   async releaseOrderMoney(order: {
     id: string;
@@ -703,7 +669,7 @@ export const personalizedServiceService = {
     }
   },
 
-  /** Called only by the auto-accept sweep's retry pass — see releaseOrderMoney. */
+  /** Chỉ pass thử lại của job auto-accept gọi hàm này, xem releaseOrderMoney. */
   async retryRelease(order: {
     id: string;
     sellerId: string;
@@ -727,24 +693,22 @@ export const personalizedServiceService = {
     return prisma.personalizedServiceOrder.update({ where: { id: orderId }, data: { status: "COMPLETED" } });
   },
 
-  // ── Cancellation (§XXXI/§XXXII — UI must say "Huỷ đơn"/"Yêu cầu hoàn
-  // tiền"/"Khiếu nại", never "Trả hàng"; policy enforcement lives here) ─────
+  // Huỷ đơn (§XXXI/§XXXII: UI phải ghi "Huỷ đơn"/"Yêu cầu hoàn tiền"/"Khiếu nại", không bao giờ "Trả hàng"; việc thực thi chính
+  // sách nằm ở đây)
   /**
-   * P0 cluster C4: this used to just flip status with zero money movement — a buyer who
-   * cancelled before the PT ever started work never got their money back at all, because the
-   * old wallet-transfer purchase had already paid the seller in full, instantly, at purchase
-   * time. Now that payment sits in escrow (pending) until acceptance, cancelling before work
-   * starts triggers a full refund from pending back to the client — nothing has been earned
-   * yet, so nothing is owed to the seller or the platform.
+   * P0 cụm C4: trước đây hàm này chỉ đổi trạng thái, không có dòng tiền nào: người mua huỷ trước khi PT bắt đầu không bao giờ
+   * được trả lại tiền, vì cách mua ví-sang-ví cũ đã trả seller đủ ngay lúc mua. Nay thanh toán nằm trong escrow (pending) cho đến
+   * khi chấp nhận, nên huỷ trước khi bắt đầu làm sẽ hoàn đủ từ pending về cho client; chưa có gì được kiếm nên không nợ seller hay
+   * nền tảng khoản nào.
    */
   async cancelOrder(orderId: string, buyerId: string, reason?: string) {
     let order = await this.assertBuyerOwnsOrder(orderId, buyerId);
 
-    // FH-5 / R2 race: an unpaid order is cancelled with a CONDITIONAL write (where status is still PENDING_PAYMENT),
-    // never read-then-overwrite. activateAfterPayment flips PENDING_PAYMENT -> INTAKE_PENDING with the same guard, so
-    // exactly one of the two wins: if activation won, payment-service has already escrowed the money and the order is
-    // now a PAID order - cancelling it must go through the paid-cancel refund below, never be written to CANCELLED
-    // with no refund. If the cancel won, activateAfterPayment answers 409 NOT_ACTIVATABLE and payment-service refunds.
+    // Race FH-5 / R2: đơn chưa trả được huỷ bằng ghi CÓ ĐIỀU KIỆN (status vẫn là PENDING_PAYMENT), không đọc-rồi-ghi-đè.
+    // activateAfterPayment chuyển PENDING_PAYMENT -> INTAKE_PENDING với cùng điều kiện, nên đúng một trong hai thắng: nếu kích
+    // hoạt thắng thì payment-service đã đưa tiền vào escrow và đơn giờ là đơn ĐÃ TRẢ, huỷ nó phải đi qua đường hoàn tiền huỷ-có-trả
+    // bên dưới, không bao giờ ghi CANCELLED mà không hoàn tiền. Nếu huỷ thắng thì activateAfterPayment trả 409 NOT_ACTIVATABLE
+    // và payment-service hoàn tiền.
     if (order.status === "PENDING_PAYMENT") {
       const cancelled = await prisma.personalizedServiceOrder.updateMany({
         where: { id: orderId, status: "PENDING_PAYMENT" },
@@ -753,18 +717,15 @@ export const personalizedServiceService = {
       if (cancelled.count === 1) {
         return prisma.personalizedServiceOrder.findUniqueOrThrow({ where: { id: orderId } });
       }
-      // Lost the race: re-read and handle the state it is in now (paid -> refund path; anything else -> 409 below).
+      // Thua race: đọc lại và xử lý theo trạng thái hiện tại (đã trả -> đường hoàn tiền; còn lại -> 409 bên dưới).
       order = await this.assertBuyerOwnsOrder(orderId, buyerId);
       if (order.status === "PENDING_PAYMENT") {
         throw new ApiError("PERSONALIZED_SERVICE_ORDER_INVALID_STATE", "The order changed while cancelling - please reload and try again", 409);
       }
     }
-    // Full self-serve cancellation only before the PT has actually started
-    // working — matches §XXXII's PURCHASED/INTAKE_PENDING/INTAKE_SUBMITTED
-    // "PT chưa bắt đầu" rule (INTAKE_SUBMITTED is included: the PT hasn't
-    // called startReview yet, so no work has begun). PENDING_PAYMENT (C2:
-    // checkout started but the gateway has not confirmed yet) is included too —
-    // nothing has been charged, so cancelling it is a pure status flip either way.
+    // Huỷ tự phục vụ đầy đủ chỉ trước khi PT thực sự bắt đầu làm, khớp quy tắc §XXXII PURCHASED/INTAKE_PENDING/INTAKE_SUBMITTED
+    // "PT chưa bắt đầu" (gồm INTAKE_SUBMITTED: PT chưa gọi startReview nên chưa có việc nào bắt đầu). PENDING_PAYMENT (C2: đã mở
+    // checkout nhưng cổng chưa xác nhận) cũng nằm trong: chưa bị tính phí nên huỷ chỉ là đổi trạng thái.
     if (!["PENDING_PAYMENT", "PURCHASED", "INTAKE_PENDING", "INTAKE_SUBMITTED"].includes(order.status)) {
       throw new ApiError(
         "PERSONALIZED_SERVICE_ORDER_INVALID_STATE",
@@ -773,6 +734,7 @@ export const personalizedServiceService = {
       );
     }
 
+    // Đơn đã trả: hoàn đủ giá về client qua refundOrder; idempotencyKey theo (đơn, số tiền) nên bấm lặp chỉ phát lại kết quả.
     if (order.paymentTransactionId) {
       await personalizedServiceDeps.refundOrder({
         transactionId: order.paymentTransactionId,
@@ -803,14 +765,10 @@ export const personalizedServiceService = {
     if (order.status === "REFUND_REQUESTED") {
       throw new ApiError("PERSONALIZED_SERVICE_ORDER_INVALID_STATE", "A refund has already been requested for this order", 409);
     }
-    // Recorded as a request, not an automatic instant refund — §XXXII: once
-    // the PT has started (PT_REVIEWING onward), a refund is a policy/dispute
-    // decision, not a self-serve button. Actually crediting the wallet back
-    // reuses payment-service's existing generic POST /internal/payments/:id/refund
-    // (see final report) — an explicit admin action (adminResolveRefund
-    // below), since this codebase has no automated dispute-adjudication
-    // workflow to decide the refund AMOUNT for partially-delivered work.
-    // preRefundStatus records what to restore to if the admin denies.
+    // Chỉ ghi nhận là một yêu cầu, không phải hoàn tiền tự động tức thì: §XXXII: từ khi PT đã bắt đầu (PT_REVIEWING trở đi), hoàn
+    // tiền là quyết định chính sách/dispute, không phải nút tự phục vụ. Việc hoàn tiền thật là hành động admin tường minh
+    // (adminResolveRefund bên dưới, gọi refundOrder của payment-service), vì codebase này không có quy trình phân xử dispute tự
+    // động để quyết định SỐ TIỀN hoàn cho công việc đã giao một phần. preRefundStatus ghi trạng thái cần khôi phục nếu admin từ chối.
     return prisma.personalizedServiceOrder.update({
       where: { id: orderId },
       data: {
@@ -822,9 +780,8 @@ export const personalizedServiceService = {
     });
   },
 
-  // Admin-only (role checked at controller) — every order currently awaiting
-  // refund resolution, across all buyers/sellers. No pagination yet: refund
-  // requests are expected to be a low-volume queue, not a firehose.
+  // Chỉ admin (role được kiểm ở controller): mọi đơn đang chờ giải quyết hoàn tiền, của mọi buyer/seller. Chưa phân trang vì
+  // yêu cầu hoàn tiền dự kiến là hàng đợi ít, không phải luồng lớn.
   async listRefundRequests() {
     return prisma.personalizedServiceOrder.findMany({
       where: { status: "REFUND_REQUESTED" },
@@ -832,18 +789,11 @@ export const personalizedServiceService = {
     });
   },
 
-  // §8/§9 of the refund spec — the numbers an admin needs to make an
-  // informed, auditable decision. Deliberately does NOT compute a
-  // suggested/auto refund amount: Personalized Service purchases settle
-  // through the generic wallet-transfer path (AVAILABLE bucket, immediate —
-  // see this file's header comment for why, and that payment-service DOES
-  // have a real pending/ESCROW mechanism for OTHER purposes), so there is no
-  // "amount already earned by the PT" the system can read off a ledger for
-  // THIS purchase type — "how much of the PT's work is billable" is a
-  // judgment call this system has no factual basis to make automatically
-  // yet. What IS shown is real: total paid, already refunded (so the admin
-  // can never approve past the ceiling), and delivery milestones reached
-  // (draft delivered? accepted?) as descriptive context only.
+  // §8/§9 của spec hoàn tiền: các con số admin cần để quyết định có căn cứ và kiểm toán được. Cố ý KHÔNG tính số tiền hoàn đề
+  // xuất/tự động: "phần việc của PT đáng tính phí bao nhiêu" là phán đoán mà hệ thống chưa có cơ sở dữ kiện để tự quyết. Phần
+  // được hiển thị là số thật: tổng đã trả, đã hoàn (để admin không bao giờ duyệt vượt trần), và các mốc giao hàng đã đạt (đã giao
+  // draft? đã chấp nhận?) chỉ làm bối cảnh mô tả. (Comment cũ nói đơn này thanh toán qua wallet-transfer vào bucket AVAILABLE ngay;
+  // sai với code hiện tại: thanh toán đi qua checkout + escrow PENDING, và refundOrder lấy từ pending trước.)
   async getRefundCalculation(orderId: string) {
     const order = await prisma.personalizedServiceOrder.findUnique({
       where: { id: orderId },
@@ -867,11 +817,9 @@ export const personalizedServiceService = {
     };
   },
 
-  // Admin-only (enforced at the controller via req.context.role) resolution
-  // of a REFUND_REQUESTED order. APPROVE actually moves money through
-  // payment-service's real refund endpoint — this is not a status-only
-  // action. DENY restores the order to whatever it was before the refund
-  // request (preRefundStatus) so coaching/whatever was in progress resumes.
+  // Chỉ admin (ép ở controller qua req.context.role) giải quyết một đơn REFUND_REQUESTED. APPROVE thật sự chuyển tiền qua
+  // refundOrder của payment-service, không chỉ đổi trạng thái. DENY khôi phục đơn về trạng thái trước yêu cầu hoàn tiền
+  // (preRefundStatus) để việc coaching đang dở tiếp tục.
   async adminResolveRefund(
     orderId: string,
     adminUserId: string,
@@ -913,17 +861,13 @@ export const personalizedServiceService = {
       throw new ApiError("PERSONALIZED_SERVICE_REFUND_FAILED", "This order has no payment transaction to refund", 409);
     }
 
-    // Deterministic per (order, amount) — a duplicate click with the SAME
-    // amount replays payment-service's cached result instead of refunding
-    // twice; a genuinely different amount (e.g. an admin correcting a
-    // mistake) is treated as a new attempt, not silently blocked forever.
+    // Xác định theo (đơn, số tiền): bấm đúp với CÙNG số tiền thì phát lại kết quả đã cache của payment-service thay vì hoàn hai
+    // lần; số tiền khác (ví dụ admin sửa nhầm) là lần thử mới, không bị chặn vĩnh viễn.
     const idempotencyKey = `PERSONALIZED_REFUND:${orderId}:${refundAmount.toFixed(2)}`;
 
-    // P0 cluster C5 — refundOrder (not the old generic refundTransaction) pulls first from
-    // whatever the PT/platform still hold in PENDING, then claws back from AVAILABLE, then —
-    // only if the PT has already withdrawn past what remains — books the shortfall as a
-    // PartnerReceivable debt against them. The client is always made whole regardless of
-    // where the money currently sits.
+    // P0 cụm C5: refundOrder (không phải refundTransaction chung cũ) lấy trước từ phần PT/nền tảng còn giữ ở PENDING, rồi thu hồi từ
+    // AVAILABLE, rồi chỉ khi PT đã rút quá phần còn lại mới ghi phần thiếu thành khoản nợ PartnerReceivable lên PT. Client luôn
+    // được hoàn đủ bất kể tiền hiện đang nằm đâu.
     let result;
     try {
       result = await personalizedServiceDeps.refundOrder({
@@ -964,13 +908,12 @@ export const personalizedServiceService = {
     if (order.buyerId !== requesterId && order.sellerId !== requesterId) {
       throw new ApiError("PERSONALIZED_SERVICE_ORDER_FORBIDDEN", "You are not part of this order", 403);
     }
-    // Explicit allowed-from states. A dispute is a hold on work and money that are in flight, so it can only be
-    // opened while the paid order is being worked on or has just been accepted. It must never overwrite a state
-    // that is not a live delivery: unpaid (PENDING_PAYMENT / PURCHASED - a late payment would then find nothing to
-    // activate), CANCELLED / REFUNDED / COMPLETED (finished - the record must stay what it was), REFUND_REQUESTED
-    // (adminResolveRefund only resolves that state, so the refund request would be orphaned), DISPUTED (already open).
-    // Intake not yet submitted (INTAKE_PENDING) has nothing to dispute: the buyer cancels instead.
-    // Conditional write: the status is re-checked in the UPDATE itself so a concurrent transition cannot be overwritten.
+    // Danh sách trạng thái được phép tường minh. Dispute là việc tạm giữ công việc và tiền đang diễn ra, nên chỉ mở được khi đơn đã
+    // trả đang được làm hoặc vừa được chấp nhận. Không bao giờ ghi đè trạng thái không phải giao hàng đang chạy: chưa trả
+    // (PENDING_PAYMENT / PURCHASED: thanh toán đến muộn sẽ không còn gì để kích hoạt), CANCELLED / REFUNDED / COMPLETED (đã kết thúc:
+    // bản ghi phải giữ nguyên), REFUND_REQUESTED (adminResolveRefund chỉ giải quyết trạng thái đó nên yêu cầu hoàn tiền sẽ mồ côi),
+    // DISPUTED (đã mở). Chưa gửi intake (INTAKE_PENDING) thì không có gì để khiếu nại: người mua huỷ đơn.
+    // Ghi có điều kiện: trạng thái được kiểm lại ngay trong UPDATE để một chuyển trạng thái đồng thời không bị ghi đè.
     if (!DISPUTABLE_ORDER_STATUSES.includes(order.status as (typeof DISPUTABLE_ORDER_STATUSES)[number])) {
       throw new ApiError("PERSONALIZED_SERVICE_ORDER_INVALID_STATE", `Cannot open a dispute for an order in status ${order.status}`, 409);
     }
@@ -984,9 +927,8 @@ export const personalizedServiceService = {
     return prisma.personalizedServiceOrder.findUniqueOrThrow({ where: { id: orderId } });
   },
 
-  // ── Weekly check-in (§14/§15) — deterministic only, no AI diagnosis. The
-  // pain flag is a plain threshold computed server-side so the PT can trust
-  // it without depending on a client-supplied boolean. ─────────────────────
+  // Check-in hằng tuần (§14/§15): chỉ xác định, không chẩn đoán bằng AI. Cờ đau là ngưỡng đơn giản tính phía server để PT tin được
+  // mà không phụ thuộc một boolean do client gửi.
   async submitCheckIn(
     orderId: string,
     buyerId: string,
@@ -1000,7 +942,7 @@ export const personalizedServiceService = {
     if (!["ACCEPTED", "ACTIVE"].includes(order.status)) {
       throw new ApiError("PERSONALIZED_SERVICE_CHECKIN_INVALID_STATE", "Check-ins are only available once a plan has been accepted", 409);
     }
-    const PAIN_ATTENTION_THRESHOLD = 6; // 0-10 scale
+    const PAIN_ATTENTION_THRESHOLD = 6; // thang 0-10
     const requiresAttention = (input.painOrDiscomfort ?? 0) >= PAIN_ATTENTION_THRESHOLD;
     return prisma.personalizedServiceCheckIn.create({
       data: { orderId, buyerId, ...input, requiresAttention },
@@ -1016,8 +958,8 @@ export const personalizedServiceService = {
     return prisma.personalizedServiceCheckIn.findMany({ where: { orderId }, orderBy: { createdAt: "desc" } });
   },
 
-  // ── Review (§21-23) — buyer-only, one per order, gated to COMPLETED (the
-  // safest, most auditable eligibility absent a stronger product rule). ────
+  // Review (§21-23): chỉ buyer, mỗi đơn một review, chỉ khi đơn COMPLETED (điều kiện an toàn và dễ kiểm toán nhất khi chưa có
+  // quy tắc sản phẩm mạnh hơn).
   async submitReview(
     orderId: string,
     buyerId: string,

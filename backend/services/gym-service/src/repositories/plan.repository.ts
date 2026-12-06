@@ -14,9 +14,11 @@ export const planRepository = {
     return prisma.gymMembershipPlan.update({ where: { id }, data });
   },
 
-  /** Public listing: active AND currently inside its sale window (or has none). A plan whose
-   * campaign already ended must disappear here without touching memberships already sold.
-   * Brand-scoped — every branch under the brand shows the same list. */
+  /**
+   * Danh sách công khai: ACTIVE và hiện đang trong khung bán (hoặc không có khung). Gói mà chiến dịch đã kết thúc phải
+   * biến mất ở đây mà không đụng tới các membership đã bán. Theo phạm vi brand — mọi chi nhánh của brand hiện cùng một
+   * danh sách.
+   */
   async findActiveByBrand(brandId: string) {
     const now = new Date();
     return prisma.gymMembershipPlan.findMany({

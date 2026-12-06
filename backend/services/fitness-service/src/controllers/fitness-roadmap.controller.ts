@@ -23,7 +23,7 @@ function handleServiceError(res: Response, error: any, fallbackMessage: string):
     return;
   }
   if (error.status) {
-    // A conflict the client can act on carries a machine-readable code + details (nothing was written).
+    // Một xung đột mà client xử lý được mang mã đọc được bằng máy + chi tiết (chưa ghi gì).
     res.status(error.status).json({ error: error.message, ...(error.code ? { code: error.code } : {}), ...(error.details ? { details: error.details } : {}) });
     return;
   }
@@ -52,9 +52,8 @@ export const fitnessRoadmapController = {
     }
   },
 
-  // Gymini Guided Roadmap Creation — read-only, no persistence. Body is
-  // POST (not GET) purely because the wizard sends a non-trivial payload
-  // of unsaved overrides; the semantics stay a pure read.
+  // Gymini Guided Roadmap Creation — chỉ đọc, không lưu. Dùng POST (không phải GET)
+  // chỉ vì wizard gửi một payload không nhỏ gồm các ghi đè chưa lưu; ngữ nghĩa vẫn là đọc thuần.
   async diagnosis(req: AuthRequest, res: Response): Promise<void> {
     try {
       const body = fitnessDiagnosisInputSchema.parse(req.body ?? {});
@@ -65,8 +64,8 @@ export const fitnessRoadmapController = {
     }
   },
 
-  // Gymini Roadmap Projection & Strategy Report Hardening — read-only,
-  // no persistence. See docs/GYMINI_ROADMAP_PROJECTION_HARDENING_DESIGN.md §13.
+  // Gymini Roadmap Projection & Strategy Report Hardening — chỉ đọc, không lưu.
+  // Xem docs/GYMINI_ROADMAP_PROJECTION_HARDENING_DESIGN.md §13.
   async projection(req: AuthRequest, res: Response): Promise<void> {
     try {
       const body = roadmapPhaseForecastInputSchema.parse(req.body ?? {});
@@ -77,7 +76,7 @@ export const fitnessRoadmapController = {
     }
   },
 
-  // Gymini Adaptive Forecast Reconciliation — read-only. See
+  // Gymini Adaptive Forecast Reconciliation — chỉ đọc. Xem
   // docs/GYMINI_ADAPTIVE_FORECAST_RECONCILIATION_DESIGN.md §15.
   async currentForecast(req: AuthRequest, res: Response): Promise<void> {
     try {
@@ -107,9 +106,9 @@ export const fitnessRoadmapController = {
     }
   },
 
-  // Self-service DRAFT lookup — surfaces a PT-created (or the user's own
-  // not-yet-activated) draft, which GET /current (ACTIVE-only, unchanged)
-  // cannot. See fitnessRoadmapService.getCurrentDraftRoadmap.
+  // Người dùng tự tra bản nháp DRAFT — hiện bản nháp do PT tạo (hoặc bản nháp chưa
+  // kích hoạt của chính người dùng), thứ mà GET /current (chỉ ACTIVE, không đổi) không
+  // thấy. Xem fitnessRoadmapService.getCurrentDraftRoadmap.
   async currentDraft(req: AuthRequest, res: Response): Promise<void> {
     try {
       const roadmap = await fitnessRoadmapService.getCurrentDraftRoadmap(req.user!.id);
@@ -200,7 +199,7 @@ export const fitnessRoadmapController = {
     }
   },
 
-  // G4 — suggests a goal from the body metrics (profile + latest InBody, with optional wizard overrides). Read-only.
+  // G4 — gợi ý một mục tiêu từ số đo cơ thể (profile + InBody mới nhất, kèm ghi đè tùy chọn của wizard). Chỉ đọc.
   async goalRecommendation(req: AuthRequest, res: Response): Promise<void> {
     try {
       const body = fitnessDiagnosisInputSchema.parse(req.body ?? {});

@@ -3,20 +3,20 @@ import { gymAppLinkRoute } from "../src/features/services/gymAppLink";
 import { rememberReturnPath } from "../src/config/returnPath";
 
 /**
- * Rewrites incoming deep links before Expo Router routes them.
+ * Viết lại deep link đến trước khi Expo Router định tuyến.
  *
- * Only one link is touched: the gateway's return trip `fitnessassistant://client/payments/result?
- * txnId=…&status=…` (Phase 14.1). Its `status` is dropped on purpose — the result screen must ask
- * the server, and a route that carried `status=success` would invite reading it. What is left is
- * exactly the href openPaymentGateway navigates to itself, so the two arrivals (link + the tab's
- * promise resolving) point at the same route instead of stacking two result screens. The one thing
- * kept is a display-only `gw=failed` hint when ZaloPay reports a non-success number (N17M-03).
+ * Có hai loại link bị can thiệp. Thứ nhất là lượt quay về của cổng thanh toán
+ * `fitnessassistant://client/payments/result?txnId=…&status=…` (Phase 14.1). `status` bị bỏ có chủ đích:
+ * màn kết quả phải hỏi server, và route mang `status=success` sẽ khiến người ta đọc nó. Phần còn lại đúng bằng
+ * href mà openPaymentGateway tự điều hướng tới, nên hai đường tới (link và promise của tab trình duyệt
+ * resolve) trỏ cùng một route thay vì xếp chồng hai màn kết quả. Thứ duy nhất giữ lại là gợi ý `gw=failed`
+ * chỉ để hiển thị, khi ZaloPay báo mã không thành công (N17M-03).
  *
- * The second is the Android App Link `https://gymini.vn/gyms/<id>` (the gym share link): it opens the
- * client gym detail. Logged out, the client workspace guard sends the user to /login carrying that route
- * as `from`, so after signing in they land on the gym; other roles meet the guard's own screen.
+ * Thứ hai là Android App Link `https://gymini.vn/gyms/<id>` (link chia sẻ phòng gym): mở chi tiết phòng gym
+ * ở workspace client. Khi chưa đăng nhập, guard của workspace client đưa người dùng tới /login kèm route đó
+ * làm `from`, nên đăng nhập xong họ vào đúng phòng gym; vai trò khác gặp màn của guard.
  *
- * Everything else passes through unchanged.
+ * Mọi link khác đi qua không đổi.
  */
 export function redirectSystemPath({ path, initial }: { path: string; initial: boolean }): string {
   try {
@@ -26,17 +26,16 @@ export function redirectSystemPath({ path, initial }: { path: string; initial: b
       return rememberColdStart(resultHref(txnIdFromReturnUrl(path), returnHintFromUrl(path)), initial);
     }
   } catch {
-    // Never let a malformed link crash the app on launch — route it as it came.
+    // Không bao giờ để link sai định dạng làm app crash lúc khởi động; cứ định tuyến nguyên như nó đến.
   }
   return path;
 }
 
 /**
- * N17M-08 — on a COLD start the role guard cannot read the route it is guarding (expo-router has not
- * published it yet), so a signed-out visitor was sent to /login with `from: "/"` and lost the link.
- * The link is known right here, before any screen renders; leave it for the guard and login to use.
- * Warm links are not remembered: the guard reads their route reliably, and remembering them would only
- * lengthen how long a stale link could survive (see config/returnPath for the full lifetime rules).
+ * N17M-08: khi COLD start, guard theo vai trò chưa đọc được route mà nó đang bảo vệ (expo-router chưa công bố),
+ * nên khách chưa đăng nhập bị đưa tới /login với `from: "/"` và mất link. Link được biết ngay tại đây, trước khi
+ * có màn nào render; để lại cho guard và màn login dùng. Link warm không được nhớ: guard đọc route của chúng
+ * đáng tin, và nhớ chúng chỉ kéo dài thời gian một link cũ có thể sống sót (xem config/returnPath về vòng đời).
  */
 function rememberColdStart(route: string, initial: boolean): string {
   if (initial) rememberReturnPath(route);

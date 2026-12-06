@@ -2,24 +2,20 @@
  * Roadmap P1.8 "Logging-mode catalog discoverability"
  * (docs/features/CATALOG_QUALITY_MATRIX_IMPACT_ANALYSIS.md).
  *
- * P0 proved TIME_LOAD works technically, but its 3 catalog rows are still
- * STAGING. The roadmap's own instruction is explicit: "Do not publish rows
- * just to claim feature availability" — before any status change, inspect
- * why rows are staging, audit licensing/provenance, verify classification,
- * verify instructions/media, and (this file) "create a catalog quality
- * matrix" so that decision can be made with real data, for the WHOLE
- * catalog's STAGING backlog, not just TIME_LOAD's 3 rows.
+ * P0 chứng minh TIME_LOAD chạy được về mặt kỹ thuật, nhưng 3 dòng catalog của nó vẫn là
+ * STAGING. Chỉ dẫn của chính roadmap rất rõ: "Do not publish rows just to claim feature
+ * availability" — trước bất kỳ thay đổi status nào, kiểm tra vì sao các dòng còn staging, audit
+ * giấy phép/nguồn gốc, xác minh phân loại, xác minh hướng dẫn/media, và (file này) "tạo một ma trận
+ * chất lượng catalog" để quyết định đó được đưa ra bằng dữ liệu thật, cho TOÀN BỘ backlog STAGING
+ * của catalog, không chỉ 3 dòng của TIME_LOAD.
  *
- * This deliberately does NOT add a "flip status to PUBLISHED" endpoint —
- * no such admin action exists anywhere in this codebase today (the 883
- * pre-existing rows were backfilled once via a one-off script, see
- * exercise.service.ts's own comment), and this pass's own audit found a
- * real, load-bearing publish gate already implicit in the data: within the
- * `original_curated` cohort, `video_url` presence is a near-perfect
- * predictor of publish status (25/26 published rows have it, 119/119
- * staging rows don't) — adding a status-flip action without also solving
- * media would just be a shortcut around that established bar. See the
- * impact analysis's "Real findings" section.
+ * File này cố ý KHÔNG thêm endpoint "chuyển status sang PUBLISHED" — hiện không có hành động admin
+ * nào như vậy trong codebase (883 dòng có sẵn được backfill một lần bằng script một lần, xem comment
+ * của exercise.service.ts), và chính audit của lượt này tìm ra một cổng publish thật, đang chịu
+ * tải sẵn trong dữ liệu: trong nhóm `original_curated`, việc có `video_url` là chỉ báo gần hoàn
+ * hảo của status publish (25/26 dòng published có, 119/119 dòng staging không) — thêm một hành động
+ * lật status mà không giải quyết media sẽ chỉ là đường tắt quanh chuẩn đã có đó. Xem mục "Real
+ * findings" của impact analysis.
  */
 import { prisma } from "../repositories/prisma";
 import { boundedInt } from "./exercise.service";
@@ -53,13 +49,12 @@ export interface CatalogQualityMatrixResult {
   summary: CatalogQualitySummary;
 }
 
-/** "Has this exercise's import ever received an explicit human decision?"
- * Gate 7's `ExerciseReviewDecision` is keyed by (source, externalRef), the
- * SAME pair `ExerciseSource` links onto an Exercise — join through that,
- * not through Exercise.id directly (ExerciseReviewDecision never stores
- * one). An exercise can have zero, one, or (rarely) multiple ExerciseSource
- * rows; this reports the review status of whichever source row resolves
- * one, preferring one that actually has a decision on file. */
+/** "Import của bài tập này đã từng nhận một quyết định tường minh của con người chưa?"
+ * `ExerciseReviewDecision` của Gate 7 khóa theo (source, externalRef), CÙNG cặp mà
+ * `ExerciseSource` liên kết vào một Exercise — join qua đó, không qua Exercise.id trực tiếp
+ * (ExerciseReviewDecision không bao giờ lưu nó). Một bài có thể có không, một hoặc (hiếm)
+ * nhiều dòng ExerciseSource; hàm này báo trạng thái review của dòng source nào resolve được
+ * một cái, ưu tiên dòng thật sự có quyết định được ghi. */
 async function loadReviewStatusByExerciseId(exerciseIds: string[]): Promise<Map<string, string>> {
   if (exerciseIds.length === 0) return new Map();
   const sources = await prisma.exerciseSource.findMany({
@@ -129,9 +124,8 @@ export async function getCatalogQualityMatrix(filters: {
       take: limit,
     }),
     prisma.exercise.count({ where }),
-    // Summary is computed over the FULL filtered set (not just this page) —
-    // a reviewer scoping to loggingMode=TIME_LOAD should see counts for
-    // all 3 rows, not just whatever page they're looking at.
+    // Tóm tắt được tính trên TOÀN BỘ tập đã lọc (không chỉ trang này) — một reviewer
+    // lọc theo loggingMode=TIME_LOAD phải thấy số đếm cho cả 3 dòng, không chỉ trang đang xem.
     prisma.exercise.findMany({ where, select: { id: true, status: true, loggingMode: true, videoUrl: true } }),
   ]);
 
@@ -159,10 +153,9 @@ export async function getCatalogQualityMatrix(filters: {
     };
   });
 
-  // Summary review-status/media-license counts need the SAME per-exercise
-  // source/review lookups as the page, but over the full filtered set —
-  // bounded by how many STAGING+PUBLISHED rows exist total (~1000), so one
-  // extra batched pass is cheap and still avoids N+1 queries.
+  // Số đếm review-status/media-license của phần tóm tắt cần CÙNG các tra cứu
+  // source/review theo từng bài như trang, nhưng trên toàn bộ tập đã lọc — bị giới hạn bởi tổng
+  // số dòng STAGING+PUBLISHED (~1000), nên một lượt gom thêm là rẻ và vẫn tránh N+1 truy vấn.
   const allIds = allMatchingForSummary.map((r) => r.id);
   const allSources = await prisma.exerciseSource.findMany({
     where: { exerciseId: { in: allIds } },

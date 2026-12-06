@@ -31,7 +31,8 @@ import {
  *     (chỉ-thêm). Khoá idempotency (requestId): cùng khoá + cùng nội dung = phát lại, khác nội dung = 409.
  */
 
-// ── cấu hình (đọc lúc gọi để đổi được bằng env mà không phải khởi động lại trong test) ─────────────────────────────────
+// ── cấu hình (đọc lúc gọi để đổi được bằng env mà không phải khởi động lại trong test)
+// ─────────────────────────────────
 export type AutoMethod = 'MEMBER_OTP' | 'PHOTO_MATCH';
 const AUTO_METHODS: readonly AutoMethod[] = ['PHOTO_MATCH', 'MEMBER_OTP'];
 
@@ -85,10 +86,11 @@ export interface StaffActor {
 
 const SEARCHABLE_STATUSES = ['ACTIVE', 'EXPIRED', 'PENDING_ISSUE'] as const;
 const STATUS_RANK: Record<string, number> = { ACTIVE: 0, EXPIRED: 1, PENDING_ISSUE: 2 };
-/** A stacked renewal that has not begun ranks just behind a membership usable today (same client: show the usable one). */
+/** Gói gia hạn xếp chồng chưa bắt đầu xếp ngay sau gói dùng được hôm nay (cùng một hội viên: hiện gói dùng được). */
 const searchRank = (r: { status: string; startDate: Date | null }) => STATUS_RANK[r.status] + (r.status === 'ACTIVE' && !hasStarted(r.startDate) ? 0.5 : 0);
 
-// ── nhật ký chỉ-thêm ──────────────────────────────────────────────────────────────────────────────────────────────────
+// ── nhật ký chỉ-thêm
+// ──────────────────────────────────────────────────────────────────────────────────────────────────
 type EventInput = {
   id?: string;
   eventType: Prisma.GymAssistedCheckInEventUncheckedCreateInput['eventType'];
@@ -199,7 +201,8 @@ function remainingVisitsOf(m: { totalVisits: number | null; usedVisits: number }
   return m.totalVisits == null ? null : Math.max(0, m.totalVisits - m.usedVisits);
 }
 
-// ── tra cứu ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── tra cứu
+// ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 const MAX_RESULTS = 10;
 const NAME_CANDIDATE_CAP = 60;
 
@@ -491,7 +494,8 @@ export const assistedCheckinService = {
         eventType: 'EXCEPTION_REQUESTED', gymId, staffUserId: actor.userId, staffRole: actor.role, membershipId: member.id,
         clientId: member.clientId, method: 'MANAGER_EXCEPTION', outcome: 'OK', reason, exceptionId: created.id,
       });
-      // Item 6: bell notice to the owner + scoped managers (never the requester). Best-effort, after the row + audit event; never throws.
+      // Item 6: gửi thông báo chuông cho chủ gym + các quản lý được gán chi nhánh (không gửi cho người xin). Cố gắng
+      // hết sức, sau khi đã ghi dòng + sự kiện kiểm toán; không bao giờ ném lỗi.
       await sendCheckinExceptionRequestedNotices({
         gym: { id: gym.id, ownerId: actor.principalUserId, brandId: gym.brandId, name: gym.name, approvedName: (gym as unknown as { approvedName?: string | null }).approvedName ?? null },
         requesterUserId: actor.userId,
@@ -650,7 +654,8 @@ async function verifyIdentity(actor: StaffActor, gym: GymLite, member: MemberRow
   };
 
   if (input.method === 'PHOTO_MATCH') {
-    // Chỉ khi hội viên CÓ ảnh hồ sơ (kiểm lại ở máy chủ, không tin lời máy khách) VÀ lễ tân cam kết khuôn mặt khớp ảnh VÀ
+    // Chỉ khi hội viên CÓ ảnh hồ sơ (kiểm lại ở máy chủ, không tin lời máy khách) VÀ lễ tân cam kết khuôn mặt khớp ảnh
+    // VÀ
     // nhập đúng mã hội viên mà hội viên tự nói. Cả hai được ghi lại.
     const photo = await profileClient.getProfilePhotoUrl(member.clientId);
     if (!photo) throw fail('PHOTO_UNAVAILABLE', 409);

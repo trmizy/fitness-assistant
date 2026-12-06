@@ -21,6 +21,8 @@ const serviceConfig: Record<ServiceKey, { lambdaEnv: string; urlEnv: string; def
   },
 };
 
+// Gọi POST sang service khác (gym / user / ai). Nếu có tên Lambda tương ứng (biến *_LAMBDA_NAME) thì gọi thẳng Lambda đó (môi trường AWS, không qua mạng công khai),
+// ngược lại gọi HTTP tới *_SERVICE_URL (mặc định localhost cho dev). Lỗi HTTP được ném theo cùng một dạng ở cả hai đường (err.status / err.response) để caller xử lý như nhau.
 export async function postServiceJson(params: {
   service: ServiceKey;
   path: string;

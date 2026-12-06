@@ -1,16 +1,16 @@
 /**
- * Listing Management (Phase D1) — API calls of the PT "Tin đăng" page and of the admin page
+ * Listing Management (Phase D1) — các lời gọi API của trang "Tin đăng" của PT và trang admin
  * "Tin đăng & tiện ích".
  *
- * Kept in its own file (instead of a region at the end of services/api.ts) because api.ts was being edited by
- * another workstream while this was written; every call still goes through the shared axios instance.
+ * Tách file riêng (thay vì một vùng ở cuối services/api.ts) vì lúc viết api.ts đang được workstream khác
+ * sửa; mọi lời gọi vẫn đi qua axios instance dùng chung.
  *
  *  ptListingService     user-service  /profile/me/listing/*            (bare objects)
  *  adminListingService  user-service  /admin/listings/pts/*            (bare objects)
  *                       gym-service   /admin/listings/gyms/*           (`{ success, data }` — unwrapped here)
  *  adminAmenityService  gym-service   /admin/amenities/*               (`{ success, data }` — unwrapped here)
  *
- * Errors are left as axios errors: utils/listingErrors.ts reads `{ error:{code,message} }` from them.
+ * Lỗi giữ nguyên là lỗi axios: utils/listingErrors.ts đọc `{ error:{code,message} }` từ đó.
  */
 import api from "./api";
 import {
@@ -42,10 +42,10 @@ import type {
   PtListingView,
 } from "../types";
 
-/** Image confirm re-encodes the file server-side (sharp): give it more than the default 10 s. */
+/** Bước confirm ảnh sẽ encode lại file phía server (sharp): cho nhiều hơn timeout mặc định 10 s. */
 const CONFIRM_TIMEOUT_MS = 60_000;
 
-/** gym-service answers `{ success:true, data }`; user-service answers the bare object. */
+/** gym-service trả `{ success:true, data }`; user-service trả thẳng object. */
 const unwrap = <T>(body: any): T => (body && typeof body === "object" && "data" in body && "success" in body ? body.data : body) as T;
 
 /** Thrown when the direct-to-storage POST fails (network, CORS, size/type policy). `code` feeds listingErrorMessage. */
@@ -58,8 +58,8 @@ export class ListingUploadError extends Error {
 }
 
 /**
- * Sends the file to the storage with the presigned POST the server signed: the signed `fields` first, the file LAST
- * (S3 ignores everything after the `file` field). Not through the axios instance — it must not carry our Authorization.
+ * Gửi file lên storage bằng presigned POST mà server đã ký: các `fields` đã ký đặt trước, file đặt CUỐI
+ * (S3 bỏ qua mọi thứ sau trường `file`). Không đi qua axios instance — không được mang Authorization của ta.
  */
 export async function postToPresignedTarget(target: PresignedPostTarget, file: File): Promise<void> {
   const form = new FormData();

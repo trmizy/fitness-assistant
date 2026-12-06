@@ -1,8 +1,8 @@
 /**
- * Fetches profile/InBody data from user-service for training-cycle snapshots.
- * Called server-to-server (no end-user token available inside the request handler
- * chain for this internal lookup), so it uses the shared internal service secret —
- * same pattern as ai-service's worker-user-context.ts.
+ * Client gọi user-service: lấy profile/InBody cho snapshot của training cycle, và kiểm tra quan hệ PT-client (contract).
+ * Gọi server-to-server (trong chuỗi xử lý request nội bộ này không có token của end-user), nên dùng
+ * secret dịch vụ nội bộ dùng chung (header x-service-secret) — cùng cách với worker-user-context.ts của ai-service.
+ * Nếu có USER_LAMBDA_NAME thì gọi qua Lambda thay vì HTTP.
  */
 import axios from "axios";
 import { logger } from "@gym-coach/shared";
@@ -11,11 +11,10 @@ import {
   throwForLambdaHttpError,
 } from "./lambda-http.client";
 
-// Resolved per-call (not frozen at import time) so a real running process
-// always reflects the current env var — behaviorally identical in
-// production, but also lets tests point calls at a local stand-in server
-// within a single process (see ai.client.ts's resolveAiServiceUrl, the
-// same pattern, added there for the same reason).
+// Đọc env ở mỗi lần gọi (không chốt lúc import) để process đang chạy luôn
+// theo env hiện tại — production không khác gì, nhưng test có thể trỏ lời
+// gọi sang server giả cục bộ trong cùng một process (cùng kiểu với
+// resolveAiServiceUrl của ai.client.ts).
 function resolveUserServiceUrl(): string {
   return (
     process.env.USER_SERVICE_URL ||
@@ -31,6 +30,8 @@ function userServiceHeaders() {
   };
 }
 
+// GET sang user-service: qua Lambda nếu có USER_LAMBDA_NAME, ngược lại HTTP với timeout 5 giây.
+// Trả về dạng { data } ở cả hai đường để caller xử lý như nhau.
 async function userServiceGet(path: string, params?: Record<string, string>) {
   const functionName = process.env.USER_LAMBDA_NAME;
   if (functionName) {
@@ -74,27 +75,27 @@ export interface UserProfileSnapshot {
   goal?: string | null;
   targetWeight?: number | null;
   currentWeight?: number | null;
-  /** "BEGINNER" | "INTERMEDIATE" | "ADVANCED" | null (never declared). Callers
-   * must treat a null/missing value as an explicit UNKNOWN state — never
-   * silently default it to BEGINNER or INTERMEDIATE (see cycle-analysis
-   * request building in training-cycle.service.ts, which maps this to the
-   * literal "UNKNOWN" the AI-service prompt gates advanced-technique
-   * suggestions on). */
+  /** "BEGINNER" | "INTERMEDIATE" | "ADVANCED" | null (chưa khai báo). Nơi gọi
+   * phải coi null/thiếu là trạng thái UNKNOWN tường minh — không tự gán mặc
+   * định BEGINNER hay INTERMEDIATE (xem phần dựng request phân tích cycle
+   * trong training-cycle.service.ts, nơi map giá trị này thành chuỗi
+   * "UNKNOWN" mà prompt của ai-service dùng để quyết định có gợi ý kỹ thuật
+   * nâng cao hay không). */
   experienceLevel?: "BEGINNER" | "INTERMEDIATE" | "ADVANCED" | null;
-  /** Distinguishes a competing/professional athlete from a recreational
-   * ADVANCED lifter — only meaningful combined with experienceLevel ===
-   * "ADVANCED" (see docs/USER_LEVEL_PERSONALIZATION_PLAN.md §0). Defaults to
-   * false server-side, so this is never null/undefined in practice, but
-   * still coalesced defensively here since it crosses a service boundary. */
+  /** Phân biệt vận động viên thi đấu/chuyên nghiệp với người tập ADVANCED
+   * nghiệp dư — chỉ có nghĩa khi đi cùng experienceLevel === "ADVANCED" (xem
+   * docs/USER_LEVEL_PERSONALIZATION_PLAN.md §0). Phía server mặc định false
+   * nên thực tế không bao giờ null/undefined, nhưng vẫn ép lại ở đây cho chắc
+   * vì dữ liệu đi qua ranh giới service. */
   competesInSport?: boolean;
-  /** Phase 7 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — reported
-   * injury/pain areas (e.g. ["lower back", "left knee"]). AI plan-draft
-   * generation must never propose exercises that load a reported injury
-   * area — see client-plan-draft.service.ts (ai-service). */
+  /** Phase 7 của docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — các vùng chấn
+   * thương/đau đã khai báo (vd ["lower back", "left knee"]). Nháp kế hoạch do
+   * AI sinh không được đề xuất bài tập chịu tải lên vùng đã khai chấn thương —
+   * xem client-plan-draft.service.ts (ai-service). */
   injuries?: string[];
-  // AI Nutrition Cycle Engine (Gymini) additions — needed by
-  // nutrition-onboarding-bootstrap.service.ts's deterministic first-
-  // prescription calculation, which nothing above already carried.
+  // Bổ sung của AI Nutrition Cycle Engine (Gymini) — nutrition-onboarding-
+  // bootstrap.service.ts cần các field này để tính đơn kê dinh dưỡng đầu tiên
+  // theo công thức tất định; các field ở trên chưa có.
   age?: number | null;
   gender?: "MALE" | "FEMALE" | "OTHER" | null;
   heightCm?: number | null;
@@ -110,15 +111,15 @@ export interface UserProfileSnapshot {
   nutritionBudgetLevel?: string | null;
   safetyScreeningStatus?: "UNKNOWN" | "CLEARED" | "FOLLOW_UP_SUGGESTED" | null;
   safetyScreeningFlags?: string[];
-  // Smart Substitute region personalization (nutrition-food-substitution/
-  // suggestion.engine.ts). "BAC" | "TRUNG" | "NAM" | null — null means
-  // "not set", never defaulted to any one region.
+  // Cá nhân hóa vùng miền cho Smart Substitute (nutrition-food-substitution/
+  // suggestion.engine.ts). "BAC" | "TRUNG" | "NAM" | null — null là "chưa đặt",
+  // không tự gán vùng nào.
   region?: string | null;
-  // Free-text (ProfilePage.tsx's own fixed option list, e.g. "Ăn chay (có
-  // trứng/sữa)" / "Thuần chay") — already a real, user-settable column on
-  // UserProfile, but never carried across this cross-service snapshot nor
-  // read by anything until now. Feeds the vegetarian-mode default in food
-  // suggestions/substitutes via dietaryPreferenceToVegetarianMode().
+  // Văn bản tự do (danh sách lựa chọn cố định của ProfilePage.tsx, vd "Ăn chay
+  // (có trứng/sữa)" / "Thuần chay") — là cột người dùng tự đặt được trên
+  // UserProfile, nhưng trước đây snapshot cross-service này không mang theo và
+  // không ai đọc. Quyết định chế độ ăn chay mặc định cho gợi ý/thay thế món
+  // qua dietaryPreferenceToVegetarianMode().
   dietaryPreference?: string | null;
 }
 
@@ -130,12 +131,14 @@ export interface InBodyEntrySnapshot {
   muscleMass: number;
   visceralFat?: number | null;
   bmr?: number | null;
-  /** "manual" | "extracted" | "pending" — used as a rough measurement-method
-   * consistency proxy by InBodyDataQualityEvaluator; user-service's
-   * InBodyEntry has no dedicated device/model field to compare against. */
+  /** "manual" | "extracted" | "pending" — InBodyDataQualityEvaluator dùng làm
+   * chỉ báo gần đúng về tính nhất quán của phương pháp đo; InBodyEntry của
+   * user-service không có field thiết bị/model riêng để so sánh. */
   status?: string | null;
 }
 
+// Đọc UserProfile (nguồn chuẩn của thông tin nhân khẩu/hồ sơ) từ user-service.
+// Mọi lỗi đều nuốt thành null (phù hợp cho các caller của cycle); coach cần phân biệt lỗi thì dùng bản Strict ở cuối file.
 export async function fetchUserProfile(
   userId: string,
 ): Promise<UserProfileSnapshot | null> {
@@ -159,12 +162,11 @@ export async function fetchUserProfile(
       startingWeight: profile.startingWeight ?? null,
       hasCompletedOnboarding: profile.hasCompletedOnboarding === true,
       nutritionBudgetLevel: profile.nutritionBudgetLevel ?? null,
-      // BUGFIX (Phase 2 audit): UserProfileSnapshot declared these two
-      // fields but this mapping never populated them, so
-      // nutritionBootstrapScreening() always saw undefined -> "UNKNOWN"/[]
-      // regardless of the user's real screening answers — the entire
-      // safety-gate was a silent no-op. Fixed here, not in the screening
-      // function itself (that logic was already correct).
+      // BUGFIX (Phase 2 audit): UserProfileSnapshot có khai báo hai field này
+      // nhưng mapping trước đây không điền, nên nutritionBootstrapScreening()
+      // luôn thấy undefined -> "UNKNOWN"/[] bất kể câu trả lời sàng lọc thật
+      // của người dùng — cả cổng an toàn thành vô tác dụng. Sửa tại đây chứ
+      // không sửa trong hàm sàng lọc (logic của nó vốn đã đúng).
       safetyScreeningStatus: profile.safetyScreeningStatus ?? null,
       safetyScreeningFlags: Array.isArray(profile.safetyScreeningFlags)
         ? profile.safetyScreeningFlags
@@ -182,13 +184,12 @@ export async function fetchUserProfile(
 }
 
 /**
- * Gym-onboarding project — keeps user-service's legacy
- * UserProfile.availableEquipment (free-text, still read by the AI coach
- * chat's advisory prompt/regex-based routine builder) in sync whenever this
- * service's canonical UserEquipment table changes, so the frontend never
- * has to remember to write both. Best-effort: a sync failure never blocks
- * the caller's own UserEquipment write from succeeding, since UserEquipment
- * — not this legacy copy — is what workout generation actually reads.
+ * Gym-onboarding project — đồng bộ UserProfile.availableEquipment cũ của
+ * user-service (văn bản tự do, chat AI coach vẫn đọc cho prompt tư vấn / bộ
+ * dựng routine dùng regex) mỗi khi bảng UserEquipment chuẩn của service này
+ * đổi, để frontend khỏi phải nhớ ghi cả hai nơi. Best-effort: sync lỗi không
+ * làm hỏng việc ghi UserEquipment của caller, vì việc sinh bài tập thật sự
+ * đọc UserEquipment chứ không đọc bản sao cũ này.
  */
 export async function syncAvailableEquipmentToUserProfile(
   userId: string,
@@ -207,6 +208,8 @@ export async function syncAvailableEquipmentToUserProfile(
   }
 }
 
+// Toàn bộ lịch sử InBody (số đo thực tế — nguồn chuẩn của trạng thái cơ thể). Lỗi => mảng rỗng (có log);
+// ngày lấy từ `date`, thiếu thì dùng `dateOnly`. Cần phân biệt "không có dữ liệu" với "không đọc được" thì dùng fetchInBodyHistoryStrict.
 export async function fetchInBodyHistory(
   userId: string,
 ): Promise<InBodyEntrySnapshot[]> {
@@ -234,7 +237,7 @@ export async function fetchInBodyHistory(
   }
 }
 
-/** InBody entries with date inside [start, end], oldest first. */
+/** Các bản ghi InBody có ngày trong [start, end], cũ nhất trước (lọc phía client sau khi tải cả lịch sử). */
 export async function fetchInBodySeries(
   userId: string,
   start: Date,
@@ -249,7 +252,7 @@ export async function fetchInBodySeries(
     .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 }
 
-/** Single InBody entry by id — history has no by-id endpoint, so filter client-side. */
+/** Một bản ghi InBody theo id — lịch sử không có endpoint theo id nên lọc phía client. */
 export async function fetchInBodyById(
   userId: string,
   id: string,
@@ -258,18 +261,16 @@ export async function fetchInBodyById(
   return history.find((e) => e.id === id) ?? null;
 }
 
-/** Latest InBody entry with date <= cutoff — a single bounded, server-
- * side query (GET /internal/inbody/:userId/latest?before=...,
- * user-service's own findLatestByUserIdOnOrBefore), not a full-history
- * download filtered client-side. Fixed as part of Gymini Adaptive
- * Roadmap Production Closure: getCurrentForecast's reconciliation loop
- * calls this once per completed phase — a roadmap with N completed
- * phases used to trigger N full-history downloads of this user's
- * entire InBody history over HTTP; it now makes N single-row bounded
- * queries instead (still N calls, but each one O(1) at the DB layer,
- * never O(history length) — see
- * docs/GYMINI_ADAPTIVE_ROADMAP_PRODUCTION_CLOSURE_DESIGN.md §6/§7/§8 for
- * why per-phase-call-count itself was left unchanged this pass). */
+/** Bản ghi InBody mới nhất có ngày <= cutoff — một query có giới hạn ở phía
+ * server (GET /internal/inbody/:userId/latest?before=..., tức
+ * findLatestByUserIdOnOrBefore của user-service), không tải cả lịch sử rồi
+ * lọc phía client. Sửa trong Gymini Adaptive Roadmap Production Closure:
+ * vòng reconciliation của getCurrentForecast gọi hàm này một lần cho mỗi
+ * phase đã hoàn thành — roadmap có N phase xong từng kéo N lần cả lịch sử
+ * InBody qua HTTP; giờ chỉ còn N query một dòng (vẫn N lần gọi, nhưng mỗi
+ * lần O(1) ở tầng DB, không phụ thuộc độ dài lịch sử — xem
+ * docs/GYMINI_ADAPTIVE_ROADMAP_PRODUCTION_CLOSURE_DESIGN.md §6/§7/§8 để biết
+ * vì sao số lần gọi theo phase được giữ nguyên ở đợt này). Lỗi => null. */
 export async function fetchLatestInBodyOnOrBefore(
   userId: string,
   cutoff: Date,
@@ -300,13 +301,13 @@ export async function fetchLatestInBodyOnOrBefore(
   }
 }
 
-/** Phase 6 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — the ONLY
- * authorization check every PT/coach client-data or plan-assignment
- * endpoint may rely on. Called fresh per request, NEVER cached (a contract
- * can be cancelled between two requests) — see coach.service.ts's
- * assertActivePtClientRelationship, the single call site that should ever
- * invoke this. Fails closed: any error/timeout is treated as "not active."
- */
+/** Phase 6 của docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — kiểm tra phân
+ * quyền DUY NHẤT mà mọi endpoint PT/coach đọc dữ liệu client hay gán kế
+ * hoạch được phép dựa vào. Gọi mới ở mỗi request, KHÔNG cache (hợp đồng có
+ * thể bị hủy giữa hai request) — xem assertActivePtClientRelationship trong
+ * coach.service.ts, nơi gọi duy nhất nên dùng hàm này. Fail closed: mọi
+ * lỗi/timeout đều bị coi là "không active" (trả false). Thực tế phía
+ * user-service quyết định `active` dựa trên hợp đồng ACTIVE. */
 export async function isActivePtClientRelationship(
   ptUserId: string,
   clientUserId: string,
@@ -327,8 +328,8 @@ export async function isActivePtClientRelationship(
 }
 
 /**
- * The PT's authoritative roster (ACTIVE contracts). STRICT: throws on any failure — an outage must never read as "no clients", and a
- * caller must never fall back to a roster it was handed in a request. Used only to build the cross-client adherence view.
+ * Roster chuẩn của PT (các hợp đồng ACTIVE). STRICT: lỗi nào cũng throw — sự cố không được bị hiểu thành "không có client", và
+ * caller không bao giờ được quay sang dùng roster nhận từ request. Chỉ dùng để dựng view adherence nhiều client.
  */
 export async function fetchActiveClientIdsStrict(ptUserId: string): Promise<string[]> {
   const res = await userServiceGet("/internal/contracts/active-clients", { ptUserId });
@@ -338,11 +339,11 @@ export async function fetchActiveClientIdsStrict(ptUserId: string): Promise<stri
 }
 
 /**
- * Phase 4.4 — STRICT variants for read models that must tell "no data" apart
- * from "could not read". fetchInBodyHistory / fetchUserProfile above swallow
- * every failure into []/null (right for their cycle callers, wrong for a
- * coach read where a transport error must not look like "no measurements").
- * These throw on transport/HTTP failure; an unknown profile resolves to null.
+ * Phase 4.4 — các biến thể STRICT cho read model cần phân biệt "không có dữ
+ * liệu" với "không đọc được". fetchInBodyHistory / fetchUserProfile ở trên
+ * nuốt mọi lỗi thành []/null (đúng với caller của cycle, sai với phần coach
+ * đọc, nơi lỗi truyền tải không được trông như "chưa có số đo").
+ * Các hàm này throw khi lỗi mạng/HTTP; profile không tồn tại (404) trả null.
  */
 export async function fetchInBodyHistoryStrict(userId: string): Promise<InBodyEntrySnapshot[]> {
   const res = await userServiceGet(`/internal/inbody/${encodeURIComponent(userId)}`);
@@ -359,6 +360,7 @@ export async function fetchInBodyHistoryStrict(userId: string): Promise<InBodyEn
   }));
 }
 
+// Chỉ lấy 4 field cân nặng/mục tiêu (goal, targetWeight, currentWeight, startingWeight) — đủ cho read model coach.
 export async function fetchUserProfileStrict(userId: string): Promise<UserProfileSnapshot | null> {
   let res: { data: any };
   try {

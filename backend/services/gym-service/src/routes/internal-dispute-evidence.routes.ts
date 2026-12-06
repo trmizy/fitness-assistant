@@ -2,17 +2,21 @@ import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 
 /**
- * Dispute Case slice 2 / S2.3 - READ-ONLY evidence for user-service's Case collector. Mounted from internal.routes.ts AFTER its serviceSecretMiddleware
- * (x-service-secret), so every route here requires the service secret; the gateway does not proxy /internal.
+ * Dispute Case slice 2 / S2.3 — bằng chứng CHỈ ĐỌC cho bộ thu thập Case của user-service. Được mount từ
+ * internal.routes.ts SAU
+ * serviceSecretMiddleware (x-service-secret), nên mọi route ở đây đều cần service secret; gateway không proxy
+ * /internal.
  *
  *   GET /internal/pt-checkins?ptUserId=&gymId=&date=YYYY-MM-DD
- *     -> { data: null | { firstScanAt, lastScanAt, scanCount, qualifyingSessionIds } }   exactly the one record (gym, PT, local day), or null
+ *     -> { data: null | { firstScanAt, lastScanAt, scanCount, qualifyingSessionIds } }   đúng một bản ghi (gym, PT, ngày địa phương), hoặc null
  *   GET /internal/member-checkins?membershipId=&from=&to=
- *     -> { data: [{ createdAt, source, gymId, checkedInBy, assisted: null | { method, staffRole, eventAt } }] }   the check-ins of ONE membership inside a window of at most 48 hours, at most MAX_ROWS
+ *     -> { data: [{ createdAt, source, gymId, checkedInBy, assisted: null | { method, staffRole, eventAt } }] }   các lượt check-in của MỘT membership trong cửa sổ tối đa 48 giờ, tối đa MAX_ROWS dòng
  *
- * Every key is mandatory (no listing, no "all"), unknown / repeated query parameters are refused, nothing else is returned. What the rows prove is
- * for the Case to say (design 1.4.2): a PT scan is the PT's own claim stored by the server (E2) and does not prove teaching; `qualifyingSessionIds` is
- * DERIVED (E3); an absent record proves nothing about absence.
+ * Mọi khoá đều bắt buộc (không liệt kê, không có "tất cả"), query lạ hoặc lặp bị từ chối, không trả gì thêm. Các dòng
+ * này chứng minh
+ * điều gì là việc của Case (design 1.4.2): lượt quét của PT là lời khai của chính PT được server lưu lại (E2) và không
+ * chứng minh
+ * đã dạy; `qualifyingSessionIds` là giá trị SUY RA (E3); không có bản ghi thì không chứng minh được là vắng mặt.
  */
 export const MAX_ROWS = 100;
 export const MAX_WINDOW_MS = 48 * 60 * 60 * 1000;
@@ -25,12 +29,12 @@ export interface PtCheckinEvidence {
 }
 export interface MemberCheckinEvidence {
   createdAt: Date;
-  /** QR = the member scanned the gym QR themselves; ASSISTED = a staff member checked them in. */
+  /** QR = hội viên tự quét QR của gym; ASSISTED = nhân viên check-in hộ. */
   source: string;
   gymId: string;
-  /** Who performed the scan: the member (QR) or the staff member (ASSISTED). */
+  /** Người thực hiện lượt quét: hội viên (QR) hoặc nhân viên (ASSISTED). */
   checkedInBy: string;
-  /** ASSISTED only: how the staff member verified the member's identity (gym_assisted_checkin_events). null for QR. */
+  /** Chỉ với ASSISTED: nhân viên đã xác minh danh tính hội viên bằng cách nào (gym_assisted_checkin_events). QR thì null. */
   assisted: { method: string | null; staffRole: string | null; eventAt: Date } | null;
 }
 export interface DisputeEvidenceDeps {
@@ -38,6 +42,7 @@ export interface DisputeEvidenceDeps {
   findMemberCheckins: (q: { membershipId: string; from: Date; to: Date; take: number }) => Promise<MemberCheckinEvidence[]>;
 }
 
+// Id chỉ nhận ký tự an toàn, tối đa 64; `.strict()` ở các schema bên dưới từ chối tham số lạ.
 const id = z.string().trim().min(1).max(64).regex(/^[A-Za-z0-9_.:-]+$/);
 const realDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((s) => {
   const d = new Date(`${s}T00:00:00.000Z`);
@@ -47,6 +52,7 @@ const ptQuery = z.object({ ptUserId: id, gymId: id, date: realDate }).strict();
 const memberQuery = z
   .object({ membershipId: id, from: z.string().datetime({ offset: true }), to: z.string().datetime({ offset: true }) })
   .strict()
+  // `to` phải sau `from` và cửa sổ không quá 48 giờ.
   .superRefine((q, ctx) => {
     const from = Date.parse(q.from);
     const to = Date.parse(q.to);

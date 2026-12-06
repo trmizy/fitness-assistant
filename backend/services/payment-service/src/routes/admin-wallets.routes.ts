@@ -9,11 +9,10 @@ import {
 } from '../services/admin-wallets.service';
 
 /**
- * G-09 / G-10 - wallet explorer. READ ONLY, ADMIN only (same auth chain as admin.routes.ts). Mounted in app.ts at
- * /admin/payments/wallets BEFORE the generic admin router, so '/:id' here can never be shadowed.
- *   GET /        wallets (ownerType?, ownerId? exact, limit, offset)
- *   GET /:id     one wallet + its ledger entries (entriesLimit, entriesOffset, from, to)
- * Error body: { error, code }.
+ * Trình khám phá ví. CHỈ ĐỌC, chỉ ADMIN (cùng chuỗi auth như admin.routes.ts). Mount trong app.ts ở /admin/payments/wallets TRƯỚC router admin chung, nên '/:id' ở đây không bao giờ bị che.
+ *   GET /        danh sách ví (ownerType?, ownerId? khớp chính xác, limit, offset)
+ *   GET /:id     một ví + các dòng sổ cái của nó (entriesLimit, entriesOffset, from, to)
+ * Body lỗi: { error, code }.
  */
 const router = Router();
 router.use(extractUser, requireAuth, requireRoles('ADMIN'));

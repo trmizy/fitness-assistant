@@ -7,17 +7,17 @@ import { notifyParty, lockCase, toJson, type Actor } from './case.service';
 import { deadlineDueAt, slaOf, TERMINAL_STATUSES, type CaseStatus, type DeadlineKind } from './rules';
 
 /**
- * A1 (Ngài approved) for gym cases - SLA and party response deadlines. NOTHING in here rules, refunds or releases money:
- *   SLA        calendar days from the complaint's first report: warning at day 10, overdue at day 14 -> the case is flagged (escalated), admins are told, once each.
- *   deadlines  72h for the first response, 48h for every supplement round, counted from a DELIVERED in-app notice (gym_case_notices.delivered). If the notice
- *              could not be delivered no clock starts and the investigator is told so (event DEADLINE_NOT_STARTED).
- *   expiry     records NO_RESPONSE_RECORDED (a NEUTRAL event: no fault, no evidence) and only moves the step AWAITING_PARTIES -> ASSESSING.
- * All writes need the fail-closed flag (the sweeps return at once while it is not effective).
+ * A1 (chủ dự án duyệt) cho case của gym — SLA và hạn phản hồi của các bên. KHÔNG gì ở đây phán quyết, hoàn tiền hay
+ * giải phóng tiền:
+ *   SLA      ngày lịch kể từ lần báo cáo đầu của khiếu nại: cảnh báo ở ngày 10, quá hạn ở ngày 14 -> case được gắn cờ (leo thang), admin được báo, mỗi mức một lần.
+ *   hạn      72h cho phản hồi đầu, 48h cho mỗi vòng bổ sung, tính từ một thông báo trong app ĐÃ GIAO (gym_case_notices.delivered). Nếu thông báo không giao được thì không đồng hồ nào chạy và người điều tra được báo (sự kiện DEADLINE_NOT_STARTED).
+ *   hết hạn  ghi NO_RESPONSE_RECORDED (sự kiện TRUNG TÍNH: không lỗi, không bằng chứng) và chỉ chuyển bước AWAITING_PARTIES -> ASSESSING.
+ * Mọi lần ghi cần cờ fail-closed (các sweep trả về ngay khi cờ chưa có hiệu lực).
  */
 
 const SYSTEM: Actor = { id: 'system', role: 'SYSTEM' };
 
-/** After a request-more to AWAITING_PARTIES: notify each asked party and start its clock from the delivered notice. */
+/** Sau một request-more sang AWAITING_PARTIES: báo mỗi bên được hỏi và bắt đầu đồng hồ của nó từ thông báo đã giao. */
 export async function startResponseDeadlines(actor: Actor, caseId: string, parties: Array<'MEMBER' | 'GYM'>) {
   const c = await prisma.gymComplaintCase.findUnique({ where: { id: caseId }, select: { id: true, gymId: true, reporterUserId: true } });
   if (!c) return;
@@ -38,7 +38,7 @@ export async function startResponseDeadlines(actor: Actor, caseId: string, parti
     }
     const prior = await prisma.gymCaseDeadline.count({ where: { caseId, partyRole: party } });
     const kind: DeadlineKind = prior === 0 ? 'FIRST_RESPONSE' : 'SUPPLEMENT_ROUND';
-    // a still-OPEN deadline of this party is kept (the clock is not restarted by a second request)
+    // hạn còn MỞ của bên này được giữ (đồng hồ không bị khởi động lại bởi yêu cầu thứ hai)
     const open = await prisma.gymCaseDeadline.findFirst({ where: { caseId, partyRole: party, status: 'OPEN' } });
     if (open) continue;
     const row = await prisma.gymCaseDeadline.create({
@@ -50,7 +50,7 @@ export async function startResponseDeadlines(actor: Actor, caseId: string, parti
   }
 }
 
-/** true = the account is locked, false = usable, null = UNKNOWN (auth-service unreachable / user not found): an unknown state changes nothing (never pauses, never expires). */
+/** true = tài khoản bị khóa, false = dùng được, null = KHÔNG BIẾT (auth-service không liên lạc được / không thấy user): trạng thái không biết thì không đổi gì (không bao giờ tạm dừng, không bao giờ hết hạn). */
 export type AccountLockLookup = (userId: string) => Promise<boolean | null>;
 const httpLockLookup: AccountLockLookup = async (userId) => {
   try {
@@ -62,18 +62,19 @@ const httpLockLookup: AccountLockLookup = async (userId) => {
   }
 };
 let lockLookup: AccountLockLookup = httpLockLookup;
-/** TEST SEAM (pass nothing to restore the real lookup). */
+/** ĐIỂM CẮM CHO TEST (không truyền gì để khôi phục lần tra thật). */
 export function setAccountLockLookupForTests(fn?: AccountLockLookup): void {
   lockLookup = fn ?? httpLockLookup;
 }
 
-/** The moment a deadline really expires: its due time plus every second it was paused (a pause that is still running is not counted: it never expires meanwhile). */
+/** Thời điểm một hạn thật sự hết: hạn đến cộng mọi giây đã tạm dừng (một lần tạm dừng còn đang chạy không được tính: trong lúc đó nó không bao giờ hết). */
 export const effectiveDueAt = (d: { dueAt: Date; pausedSeconds: number }): Date => new Date(d.dueAt.getTime() + d.pausedSeconds * 1000);
 
 /**
- * Walks every OPEN deadline. E4 (Ngài approved): the clock is PAUSED while the party's auth-service account is locked (isActive=false) and RESUMES on unlock, each change audited
- * (DEADLINE_PAUSED / DEADLINE_RESUMED); an auth-service that cannot answer changes NOTHING (fail-safe: no pause, no expiry). Only then is a due deadline expired: the neutral
- * NO_RESPONSE_RECORDED fact + the step moves, never a ruling.
+ * Duyệt mọi hạn đang MỞ. E4 (chủ dự án duyệt): đồng hồ TẠM DỪNG khi tài khoản auth-service của bên đó bị khóa
+ * (isActive=false) và CHẠY TIẾP khi mở khóa, mỗi thay đổi đều được audit (DEADLINE_PAUSED / DEADLINE_RESUMED);
+ * auth-service không trả lời được thì KHÔNG đổi gì (fail-safe: không tạm dừng, không hết hạn). Chỉ khi đó một hạn đến
+ * hạn mới hết: sự kiện trung tính NO_RESPONSE_RECORDED + bước chuyển, không bao giờ là phán quyết.
  */
 export async function runCaseDeadlineSweep(now: Date = new Date()): Promise<{ expired: number; stepMoved: number; paused: number; resumed: number; unknown: number }> {
   const out = { expired: 0, stepMoved: 0, paused: 0, resumed: 0, unknown: 0 };
@@ -152,7 +153,7 @@ export async function runCaseDeadlineSweep(now: Date = new Date()): Promise<{ ex
   return out;
 }
 
-/** SLA: flags and tells the admins, once per threshold. It never rules, refunds or releases anything. */
+/** SLA: gắn cờ và báo admin, mỗi ngưỡng một lần. Không bao giờ phán quyết, hoàn tiền hay giải phóng gì. */
 export async function runCaseSlaSweep(now: Date = new Date()): Promise<{ warned: number; escalated: number }> {
   if (!gymCaseEnabled()) return { warned: 0, escalated: 0 };
   let warned = 0;
@@ -198,7 +199,7 @@ export async function runCaseSlaSweep(now: Date = new Date()): Promise<{ warned:
   return { warned, escalated };
 }
 
-/** Periodic runner (server.ts). Every tick is a no-op while the flag is not effective. */
+/** Bộ chạy định kỳ (server.ts). Mỗi nhịp là no-op khi cờ chưa có hiệu lực. */
 export function startCaseSweeps(intervalMs = 10 * 60 * 1000): () => void {
   const timer = setInterval(() => {
     void runCaseDeadlineSweep().catch((e) => logger.error({ err: (e as Error).message }, '[GymCase] deadline sweep'));

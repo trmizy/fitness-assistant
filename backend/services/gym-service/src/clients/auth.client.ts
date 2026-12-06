@@ -70,9 +70,9 @@ export const authClient = {
   },
 
   /**
-   * B10 - does an auth account already use this email, and of which kind? Used before a staff invitation is created.
-   * Best-effort by design: returns null when auth-service cannot be asked (unreachable, 5xx, 401, 400) so an outage never
-   * blocks an invite - the accept step still refuses an existing email.
+   * B10 — email này đã có tài khoản auth chưa, và thuộc loại nào? Dùng trước khi tạo lời mời nhân viên. Cố ý
+   * cố-gắng-hết-sức: trả null khi không hỏi được auth-service (không liên lạc được, 5xx, 401, 400) để sự cố không chặn
+   * việc mời — bước chấp nhận lời mời vẫn từ chối email đã tồn tại.
    */
   async emailStatus(email: string): Promise<{ exists: boolean; role: string | null } | null> {
     try {
@@ -92,9 +92,10 @@ export const authClient = {
   },
 
   /**
-   * Owner member search: which of THESE user ids have a display name matching `q` (auth-service owns the names; matching is
-   * accent-insensitive, see auth-service utils/vi-search.ts). The route only filters the supplied ids (max 500) and returns a
-   * subset of them. Network / 4xx / 5xx errors THROW - the caller must never read "could not ask" as "no match" or as "everyone".
+   * Tìm hội viên cho chủ gym: trong CÁC user id này, id nào có tên hiển thị khớp `q` (auth-service giữ tên; khớp không
+   * phân biệt dấu, xem utils/vi-search.ts của auth-service). Route chỉ lọc các id được truyền (tối đa 500) và trả tập
+   * con của chúng. Lỗi mạng / 4xx / 5xx đều NÉM — caller không bao giờ được hiểu "không hỏi được" là "không khớp" hay
+   * "tất cả".
    */
   async searchUserIdsByName(userIds: string[], q: string): Promise<string[]> {
     if (userIds.length === 0) return [];
@@ -116,7 +117,8 @@ export const authClient = {
   async sendEmail(payload: { to: string; subject: string; text: string; html?: string }): Promise<boolean> {
     try {
       const data = await authCall('POST', '/auth/internal/send-email', payload, 8000);
-      // auth-service trả 200 {delivered:false} khi SMTP chưa cấu hình — thư KHÔNG đi, không được báo "đã gửi" (N09C-04).
+      // auth-service trả 200 {delivered:false} khi SMTP chưa cấu hình — thư KHÔNG đi, không được báo "đã gửi"
+      // (N09C-04).
       if (data && typeof data === 'object' && (data as { delivered?: unknown }).delivered === false) {
         logger.warn({ to: payload.to }, '[gym-service] auth-service báo chưa gửi được email (delivered=false, SMTP chưa cấu hình?)');
         return false;

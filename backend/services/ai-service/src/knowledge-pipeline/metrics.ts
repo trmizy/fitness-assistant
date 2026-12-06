@@ -1,3 +1,5 @@
+// Các metric Prometheus của pipeline kiến thức: số lần chạy theo loại/trạng thái, thời gian chạy, số tài liệu theo trạng thái (accepted/rejected/review/skipped),
+// lý do bị loại, số chunk đã embed và độ sâu hàng đợi.
 import { Counter, Gauge, Histogram } from "prom-client";
 import { register } from "@gym-coach/shared";
 

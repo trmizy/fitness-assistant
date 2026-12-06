@@ -1,12 +1,13 @@
 import { Request, Response, NextFunction } from "express";
 
 /**
- * Role guard middleware for ai-service.
+ * Guard theo role cho ai-service. So `req.context.role` với danh sách role cho phép, sai thì trả 403
+ * `{ error: "Insufficient role" }`. PHẢI mount sau `requireAuth`.
  *
- * Security assumption: ai-service trusts the `x-user-role` header injected by
- * the API gateway. This is safe ONLY when ai-service is not directly accessible
- * from the public internet (port should not be publicly exposed in production).
- * In dev, port 3003 is exposed for convenience — do not spoof x-user-role in prod.
+ * `req.context.role` lấy từ JWT đã xác minh khi caller là người dùng đi thẳng vào (Bearer), còn khi
+ * caller chứng minh INTERNAL_SERVICE_SECRET (gateway/service) thì lấy từ header `x-user-role` do gateway
+ * chèn; nhánh này an toàn chỉ khi ai-service không bị lộ trực tiếp ra internet công khai. Ở dev, cổng 3003
+ * được mở cho tiện (và khi chưa đặt secret, role cũng đọc từ header), nên đừng giả `x-user-role` ở production.
  */
 export function requireRole(roles: string[]) {
   return (req: Request, res: Response, next: NextFunction): void => {

@@ -1,16 +1,15 @@
 import { Request, Response, NextFunction } from "express";
 
-// Rate limit for the unauthenticated endpoints that SEND AN EMAIL on request —
-// POST /auth/register/resend (GAP-5) and POST /auth/password-reset/request (GAP-4).
+// Giới hạn tần suất cho các endpoint không cần đăng nhập mà GỬI EMAIL khi được gọi:
+// POST /auth/register/resend và POST /auth/password-reset/request.
 //
-// Unlike loginRateLimit, which only counts failures, every request counts here: each one can put
-// a message in someone's inbox, so a "success" is exactly the thing being limited.
-// - Keyed by scope + ip + email. Behind the gateway `req.ip` is the gateway's own address for
-//   every caller, so in practice this is a per-email ceiling — which is the property that matters:
-//   nobody can flood one inbox. The per-email cooldown inside authService (one send per minute) is
-//   the finer-grained guard; this caps the longer window.
-// - 5 requests per 15 minutes → 429 with Retry-After.
-// - In-memory Map: single-instance MVP, same deliberate trade-off as loginRateLimit.
+// Khác loginRateLimit (chỉ đếm lần thất bại), ở đây mọi request đều được đếm: mỗi request có thể làm một
+// email rơi vào hộp thư của ai đó, nên chính lần "thành công" mới là thứ cần giới hạn.
+// - Khoá theo scope + ip + email. Sau gateway thì `req.ip` là địa chỉ của chính gateway với mọi người gọi,
+//   nên thực tế đây là trần theo từng email: không ai dội được vào một hộp thư. Cooldown theo email trong
+//   authService (một lần gửi mỗi phút) là lớp mịn hơn; ở đây giới hạn cửa sổ dài hơn.
+// - 5 request mỗi 15 phút, vượt thì trả 429 kèm Retry-After.
+// - Dùng Map trong bộ nhớ: MVP một instance, cùng đánh đổi có chủ đích như loginRateLimit.
 
 const WINDOW_MS = 15 * 60 * 1000;
 const MAX_REQUESTS = 5;
@@ -24,7 +23,7 @@ export function createEmailActionRateLimit(scope: string) {
     next: NextFunction,
   ) {
     const now = Date.now();
-    // Periodic GC so the map can't grow unbounded.
+    // Dọn định kỳ (khi quá 5000 khoá) để Map không phình mãi.
     if (buckets.size > 5000) {
       for (const [k, v] of buckets) if (v.resetAt <= now) buckets.delete(k);
     }

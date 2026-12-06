@@ -1,26 +1,24 @@
 /**
- * Phase 4.3 — normalized TARGET vs ACTUAL nutrition over a rolling window
- * (docs/ai-product/phase4-3-nutrition-coach-state.md).
+ * Phase 4.3 — dinh dưỡng MỤC TIÊU so với THỰC TẾ đã chuẩn hóa trên một cửa sổ trượt
+ * (docs/ai-product/phase4-3-nutrition-coach-state.md). Mục tiêu lấy từ NutritionGoal (nguồn chuẩn của calo/macro).
  *
- * Descriptive only: no good/bad labels, no prescriptive signals, no LLM.
+ * Chỉ mô tả: không nhãn tốt/xấu, không tín hiệu kê đơn, không LLM.
  *
- * ACTUAL intake is built from the two real sources with ONE precedence rule
- * that deliberately mirrors the product's own "consumed" rule in
- * nutrition.service.ts#getDailyTask (so the coach and the dashboard cannot
- * disagree), except for one intentional difference: a planned-but-unconfirmed
- * meal is NEVER actual intake here (the dashboard shows it provisionally).
+ * Lượng ăn THỰC TẾ được dựng từ hai nguồn thật với MỘT quy tắc ưu tiên, cố ý phản chiếu quy tắc
+ * "đã ăn" của chính sản phẩm trong nutrition.service.ts#getDailyTask (để coach và dashboard
+ * không bao giờ bất đồng), trừ một khác biệt có chủ ý: một bữa đã lên kế hoạch nhưng chưa xác nhận
+ * KHÔNG BAO GIỜ là lượng ăn thực tế ở đây (dashboard hiện nó tạm thời).
  *
- *   per (UTC day, mealType key):
- *     completion SKIPPED                 → explicit 0 (logs of that type ignored — product rule)
- *     completion COMPLETED | PARTIAL     → completion.consumed* snapshot
- *                                          + NutritionLog rows created AFTER the snapshot's updatedAt
- *                                          (earlier logs are already inside a percent-mode snapshot)
- *     completion PENDING / none          → NutritionLog rows only (plan items are not intake)
+ *   theo (ngày UTC, khóa loại bữa):
+ *     completion SKIPPED                 → 0 tường minh (log của loại đó bị bỏ qua — quy tắc sản phẩm)
+ *     completion COMPLETED | PARTIAL     → snapshot completion.consumed*
+ *                                          + các dòng NutritionLog tạo SAU updatedAt của snapshot
+ *                                          (log trước đó đã nằm trong snapshot chế độ phần trăm)
+ *     completion PENDING / không có      → chỉ các dòng NutritionLog (món của plan không phải lượng ăn)
  *
- * Macros are never invented: a log with null protein/carbs/fats, or a
- * completion whose macros are all 0 while calories > 0 (what
- * upsertMealCompletion writes when the user entered calories only), is
- * treated as "macro not provided".
+ * Macro không bao giờ bị bịa: một log có protein/carbs/fats null, hoặc một completion có mọi macro bằng 0
+ * trong khi calo > 0 (thứ upsertMealCompletion ghi khi người dùng chỉ nhập calo), được coi là
+ * "macro không được cung cấp".
  */
 import { prisma } from "../repositories/prisma";
 import { cycleThresholds } from "../config/cycle-thresholds.config";
@@ -41,21 +39,21 @@ type Dim = "calories" | "protein" | "carbs" | "fat";
 const DIMS: Dim[] = ["calories", "protein", "carbs", "fat"];
 
 export interface NutritionActualDay {
-  /** UTC calendar day, YYYY-MM-DD */
+  /** ngày lịch UTC, YYYY-MM-DD */
   date: string;
   state: "LOGGED" | "NO_DATA";
-  /** COMPLETE: every planned meal of that plan day has a completion or a log;
-   * PARTIAL: some planned meals have none; COVERAGE_UNKNOWN: diary-only day (no plan day to compare against);
-   * NO_DATA: nothing recorded. */
+  /** COMPLETE: mọi bữa đã lên kế hoạch của ngày plan đó đều có completion hoặc log;
+     * PARTIAL: một số bữa đã lên kế hoạch không có; COVERAGE_UNKNOWN: ngày chỉ có nhật ký (không có ngày plan để so);
+     * NO_DATA: không ghi gì. */
   completeness: "COMPLETE" | "PARTIAL" | "COVERAGE_UNKNOWN" | "NO_DATA";
   caloriesKcal: number | null;
   proteinG: number | null;
   carbsG: number | null;
   fatG: number | null;
-  /** per-dimension: were ALL contributing records carrying this value? (a PARTIAL sum is a lower bound) */
+  /** theo từng chiều: MỌI bản ghi đóng góp có mang giá trị này không? (một tổng PARTIAL là cận dưới) */
   coverage: Record<Dim, Coverage>;
   sources: { mealCompletions: number; nutritionLogs: number; skippedMeals: number };
-  /** true when a SKIPPED completion made this day's contribution an explicit zero for at least one meal */
+  /** true khi một completion SKIPPED làm đóng góp của ngày này thành số 0 tường minh cho ít nhất một bữa */
   hasExplicitSkip: boolean;
 }
 
@@ -63,7 +61,7 @@ export interface DimensionAdherence {
   comparedDays: number;
   averageTarget: number;
   averageActual: number;
-  /** actual − target (signed; negative = under target) */
+  /** thực tế − mục tiêu (có dấu; âm = dưới mục tiêu) */
   averageDelta: number;
   averageAbsoluteDelta: number;
 }
@@ -73,14 +71,14 @@ export interface NutritionAnalyticsWindow {
   activeTarget:
     | { state: "NO_ACTIVE_TARGET" }
     | { state: "ACTIVE_TARGET"; goalId: string; caloriesKcal: number; proteinG: number; carbsG: number; fatG: number; validFrom: string; triggeredBy: string | null };
-  /** more than one NutritionGoal version applied to days inside the window */
+  /** có hơn một phiên bản NutritionGoal áp dụng cho các ngày trong cửa sổ */
   targetChangedInWindow: boolean;
   actual: {
     days: NutritionActualDay[];
     summary: {
       daysInWindow: number;
       loggedDays: number;
-      /** averages over days whose coverage for that dimension is COMPLETE only */
+      /** trung bình chỉ trên các ngày có độ phủ của chiều đó là COMPLETE */
       calories: { averageKcal: number | null; daysUsed: number };
       protein: { averageG: number | null; daysUsed: number; partialDays: number };
       carbs: { averageG: number | null; daysUsed: number; partialDays: number };
@@ -97,7 +95,7 @@ export interface NutritionAnalyticsWindow {
   dataQuality: NutritionDataQuality;
 }
 
-// ── window ──────────────────────────────────────────────────────────────
+// ── cửa sổ ───────────────────────────────────────────────────────────
 
 const DAY_MS = 86_400_000;
 const startOfUtcDay = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
@@ -111,13 +109,13 @@ export function normalizeNutritionWindowDays(days: number | undefined): number {
   return days;
 }
 
-/** Same convention as the training window: `days` UTC calendar days ending on asOf's UTC day (00:00Z start, inclusive),
- * `to` = the asOf instant (future-dated rows excluded). No user timezone. */
+/** Cùng quy ước với cửa sổ tập luyện: `days` ngày lịch UTC kết thúc ở ngày UTC của asOf (bắt đầu 00:00Z, gồm cả),
+ * `to` = thời điểm asOf (các dòng có ngày tương lai bị loại). Không dùng múi giờ người dùng. */
 export function resolveNutritionWindow(asOf: Date, days: number): { from: Date; to: Date } {
   return { from: new Date(startOfUtcDay(asOf).getTime() - (days - 1) * DAY_MS), to: asOf };
 }
 
-// ── pure assembly ─────────────────────────────────────────────────────────
+// ── lắp ráp thuần ─────────────────────────────────────────────────────
 
 export interface CompletionInput {
   logDate: Date;
@@ -128,9 +126,9 @@ export interface CompletionInput {
   consumedFat: number | null;
   updatedAt: Date;
   mealId: string;
-  /** plan meal type, e.g. BREAKFAST */
+  /** loại bữa của plan, vd BREAKFAST */
   mealType: string;
-  /** every meal of the same plan day (id + type) — to judge how much of the day is covered */
+  /** mọi bữa của cùng ngày plan (id + loại) — để đánh giá ngày được phủ bao nhiêu */
   dayMeals: Array<{ id: string; mealType: string }>;
 }
 export interface LogInput {
@@ -164,7 +162,7 @@ interface Rec { cal: number | null; p: number | null; c: number | null; f: numbe
 function completionRec(c: CompletionInput): Rec {
   const cal = c.consumedCalories;
   const p = c.consumedProtein, cb = c.consumedCarbs, f = c.consumedFat;
-  // upsertMealCompletion writes 0 for macros the user did not enter; calories>0 with all three 0 is "not provided".
+  // upsertMealCompletion ghi 0 cho macro người dùng không nhập; calo>0 với cả ba macro bằng 0 là "không được cung cấp".
   const macrosNotProvided = (cal ?? 0) > 0 && (p ?? 0) === 0 && (cb ?? 0) === 0 && (f ?? 0) === 0;
   return { cal, p: macrosNotProvided ? null : p, c: macrosNotProvided ? null : cb, f: macrosNotProvided ? null : f };
 }
@@ -215,7 +213,7 @@ export function buildNutritionAnalyticsWindow(input: {
     let mealCompletions = 0, nutritionLogs = 0, skipped = 0;
     const keysSkipped = new Set<string>();
 
-    // group completions per mealType key
+    // gom completion theo khóa loại bữa
     const byKey = new Map<string, CompletionInput[]>();
     for (const c of comps) (byKey.get(mealKey(c.mealType)) ?? byKey.set(mealKey(c.mealType), []).get(mealKey(c.mealType))!).push(c);
 
@@ -255,7 +253,7 @@ export function buildNutritionAnalyticsWindow(input: {
     };
     const cal = sum((r) => r.cal), p = sum((r) => r.p), c = sum((r) => r.c), f = sum((r) => r.f);
 
-    // completeness vs the plan day, only when a completion row tells us which plan day it is
+    // độ đầy đủ so với ngày plan, chỉ khi một dòng completion cho biết nó thuộc ngày plan nào
     let completeness: NutritionActualDay["completeness"] = "COVERAGE_UNKNOWN";
     if (comps.length > 0) {
       const dayMeals = comps[0].dayMeals;
@@ -276,7 +274,7 @@ export function buildNutritionAnalyticsWindow(input: {
     });
   }
 
-  // ── summary: averages only over days whose coverage for that dimension is COMPLETE
+  // ── tóm tắt: chỉ lấy trung bình trên các ngày có độ phủ của chiều đó là COMPLETE
   const avg = (get: (d: NutritionActualDay) => number | null, dim: Dim) => {
     const used = outDays.filter((d) => d.coverage[dim] === "COMPLETE" && get(d) != null);
     const partial = outDays.filter((d) => d.coverage[dim] === "PARTIAL").length;
@@ -288,7 +286,7 @@ export function buildNutritionAnalyticsWindow(input: {
   const aF = avg((d) => d.fatG, "fat");
   const loggedDays = outDays.filter((d) => d.state === "LOGGED").length;
 
-  // ── target
+  // ── mục tiêu
   const active = input.goals
     .filter((g) => g.status === "ACTIVE" && g.supersededAt == null)
     .sort((a, b) => b.validFrom.getTime() - a.validFrom.getTime())[0];
@@ -296,7 +294,7 @@ export function buildNutritionAnalyticsWindow(input: {
     ? { state: "ACTIVE_TARGET", goalId: active.id, caloriesKcal: active.calories, proteinG: active.protein, carbsG: active.carbs, fatG: active.fat, validFrom: active.validFrom.toISOString(), triggeredBy: active.triggeredBy }
     : { state: "NO_ACTIVE_TARGET" };
 
-  // ── adherence: per-day applicable target version × days with COMPLETE coverage of that dimension
+  // ── adherence: phiên bản mục tiêu áp dụng theo từng ngày × các ngày có độ phủ COMPLETE của chiều đó
   const appliedGoalIds = new Set<string>();
   const cmp: Record<Dim, Array<{ t: number; a: number }>> = { calories: [], protein: [], carbs: [], fat: [] };
   for (const d of outDays) {
@@ -324,7 +322,7 @@ export function buildNutritionAnalyticsWindow(input: {
     ? "NOT_AVAILABLE_NO_ACTUAL"
     : !hasAnyTarget ? "NOT_AVAILABLE_NO_TARGET" : "MEASURED";
 
-  // ── window quality: product data-completeness criteria (PRODUCT_HEURISTIC; reuse of existing gates)
+  // ── chất lượng cửa sổ: tiêu chí đủ dữ liệu của sản phẩm (PRODUCT_HEURISTIC; dùng lại các cổng sẵn có). SUFFICIENT khi đủ số ngày của cycle tối thiểu, tỉ lệ ngày có log >= ngưỡng tuân thủ và >= 2 ngày calo dùng được
   const minRatio = cycleThresholds.nutritionAdaptive.minAdherenceForAdjustment;
   let dataQuality: NutritionDataQuality;
   if (loggedDays === 0) dataQuality = input.hasActivityBeforeWindow ? "STALE" : "NO_DATA";
@@ -358,7 +356,7 @@ export function buildNutritionAnalyticsWindow(input: {
   };
 }
 
-// ── read path (bounded queries; no per-day / per-meal round trips) ───────
+// ── đường đọc (truy vấn có giới hạn; không có lượt gọi riêng theo từng ngày / từng bữa)
 
 export async function getNutritionAnalyticsWindow(
   userId: string,

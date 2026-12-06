@@ -6,11 +6,14 @@ import { getIo } from "../socket";
 import { getInternalUser } from "../clients/auth-service.client";
 import { pushNewMessage } from "./push-relay";
 
+// Nghiệp vụ chat: tạo/lấy cuộc trò chuyện 1-1, liệt kê, đọc và gửi tin nhắn (REST), kèm kiểm tra người tham gia.
+// Secret gọi nội bộ sang auth-service (chấp nhận cả hai tên biến, giá trị mặc định chỉ để dev)
 const INTERNAL_SERVICE_SECRET =
   process.env.INTERNAL_SERVICE_SECRET ||
   process.env.INTERNAL_API_SECRET ||
   "dev_internal_service_secret_change_in_production";
 
+// Lấy tên/role của user từ auth-service; lỗi thì trả giá trị dự phòng "Người dùng" để danh sách chat vẫn hiện được
 async function fetchUserInfo(
   userId: string,
 ): Promise<{ id: string; firstName: string; lastName: string; role: string }> {
@@ -32,9 +35,9 @@ async function fetchUserInfo(
 }
 
 /**
- * Is this account known to be deactivated? Only a definite `isActive === false` from auth-service counts:
- * when the lookup itself fails the message is NOT refused (a lookup outage must not silence every chat;
- * the sender's own token was already verified by auth-service for this very request).
+ * Tài khoản này có chắc chắn đã bị vô hiệu hoá không? Chỉ `isActive === false` rõ ràng từ auth-service mới tính:
+ * khi chính việc tra cứu lỗi thì tin nhắn KHÔNG bị từ chối (sự cố tra cứu không được làm câm mọi cuộc chat;
+ * token của người gửi đã được auth-service xác thực cho chính request này).
  */
 async function isAccountDeactivated(userId: string): Promise<boolean> {
   try {
@@ -46,13 +49,13 @@ async function isAccountDeactivated(userId: string): Promise<boolean> {
   }
 }
 
-/** The system line posted when a paid contract connects a PT and a client (Vietnamese UI text). */
+/** Dòng hệ thống đăng khi hợp đồng đã thanh toán kết nối PT và client (chữ hiển thị trên giao diện). */
 export function contractConnectedContent(packageName?: string | null): string {
   const name = (packageName ?? "").trim();
   return `Hai bạn đã kết nối qua hợp đồng ${name || "huấn luyện"}. Hãy nhắn tin để trao đổi lịch tập.`;
 }
 
-/** Deterministic UUID (v5-shaped) of the "connected via contract" line, so posting it twice is a primary-key conflict. */
+/** UUID cố định (dạng v5, sinh từ SHA-1 của contractId) của dòng "đã kết nối qua hợp đồng", để đăng hai lần thì trùng khoá chính. */
 export function contractConnectedMessageId(contractId: string): string {
   const h = createHash("sha1").update(`contract-connected:${contractId}`).digest();
   h[6] = (h[6] & 0x0f) | 0x50;
@@ -67,8 +70,8 @@ export const PEER_DEACTIVATED_MESSAGE =
 
 export const chatService = {
   /**
-   * Refuses (403, Vietnamese message) when any OTHER participant of the conversation is a locked /
-   * deactivated account. Returns the conversation so callers do not read it twice.
+   * Từ chối (403, thông báo tiếng Việt) khi có người tham gia KHÁC của cuộc trò chuyện là tài khoản bị khoá /
+   * vô hiệu hoá. Trả về cuộc trò chuyện để nơi gọi khỏi đọc lại lần nữa.
    */
   async assertPeersActive(conversationId: string, senderId: string) {
     const conversation =
@@ -87,6 +90,7 @@ export const chatService = {
     return conversation;
   },
 
+  // Lấy hoặc tạo cuộc trò chuyện 1-1: không cho nhắn cho chính mình, và chỉ tạo khi chính sách chat (chat.policy) cho phép
   async createOrGetDirectConversation(
     requestingUserId: string,
     targetUserId: string,
@@ -110,7 +114,7 @@ export const chatService = {
       );
     }
 
-    // Get-or-create under a per-pair lock (idempotent; two simultaneous "Nhắn tin" taps make ONE conversation).
+    // Lấy-hoặc-tạo dưới khoá theo từng cặp user (idempotent; bấm "Nhắn tin" hai lần cùng lúc vẫn chỉ ra MỘT cuộc trò chuyện).
     const { conversation, created } =
       await chatRepository.findOrCreateDirectConversation(
         requestingUserId,
@@ -120,12 +124,12 @@ export const chatService = {
   },
 
   /**
-   * INTERNAL (user-service, after a contract's payment activates it): make sure the PT and the client have a
-   * 1-1 conversation and post ONE system line announcing the connection. The caller is a trusted service (shared
-   * secret), so the chat eligibility check is not repeated - the contract IS the relationship.
+   * NỘI BỘ (user-service gọi sau khi thanh toán hợp đồng kích hoạt nó): bảo đảm PT và client có cuộc trò chuyện 1-1
+   * và đăng MỘT dòng hệ thống báo đã kết nối. Bên gọi là service tin cậy (secret dùng chung) nên không kiểm tra lại
+   * điều kiện chat: hợp đồng chính là quan hệ.
    *
-   * Idempotent at both levels: the conversation is get-or-create, and the system line carries an id derived from the
-   * contract id, so a retry / webhook replay hits a primary-key conflict and posts nothing a second time.
+   * Idempotent ở cả hai mức: cuộc trò chuyện là lấy-hoặc-tạo, và dòng hệ thống mang id sinh từ id hợp đồng, nên thử lại /
+   * webhook gửi lại sẽ trùng khoá chính và không đăng lần hai.
    */
   async connectContractParties(input: {
     ptUserId: string;
@@ -170,11 +174,12 @@ export const chatService = {
     return { conversationId: conversation.id, conversationCreated: created, messagePosted: !!message };
   },
 
+  // Danh sách cuộc trò chuyện của user, kèm thông tin người còn lại và tin nhắn cuối
   async listConversations(userId: string) {
     const rawConversations =
       await chatRepository.findConversationsByUserId(userId);
 
-    // Enrich with user info for the "other" participant
+    // Bổ sung thông tin của người tham gia còn lại
     const conversations = await Promise.all(
       rawConversations.map(async (conv) => {
         const otherParticipant = conv.participants.find(
@@ -201,6 +206,7 @@ export const chatService = {
     return conversations;
   },
 
+  // Đọc tin nhắn: chỉ người tham gia mới đọc được (403 nếu không)
   async getMessages(
     conversationId: string,
     userId: string,
@@ -227,7 +233,7 @@ export const chatService = {
         beforeId,
       },
     );
-    // Map senderId → authorId for frontend compatibility
+    // Đổi senderId thành authorId cho khớp với frontend
     return messages.map((m) => ({
       id: m.id,
       authorId: m.senderId,
@@ -237,6 +243,7 @@ export const chatService = {
     }));
   },
 
+  // Gửi tin nhắn qua REST: kiểm tra người gửi thuộc cuộc trò chuyện và người kia chưa bị khoá, rồi lưu, phát realtime và đẩy push
   async sendMessage(conversationId: string, senderId: string, content: string) {
     const isParticipant = await chatRepository.isUserParticipant(
       conversationId,
@@ -248,7 +255,7 @@ export const chatService = {
       });
     }
 
-    // A locked/deactivated account on the other end: nothing is stored and nobody is notified.
+    // Người ở đầu kia bị khoá/vô hiệu hoá: không lưu gì và không báo ai.
     const conversation = await chatService.assertPeersActive(
       conversationId,
       senderId,
@@ -260,13 +267,10 @@ export const chatService = {
       content,
     );
 
-    // BUG FIX (2026-09-05): this REST path persisted the message but never told anyone —
-    // only the Socket.IO path (chat.handler.ts's "chat:send_message" event) broadcast
-    // chat:new_message/chat:conversation_updated. Any caller that sends over REST instead
-    // of the socket (the mobile app, or a web client whose socket briefly dropped) had its
-    // message land silently: the recipient never got a live update and only saw it after
-    // reloading (which re-fetches via GET and finds the row already there). Mirror the
-    // socket handler's broadcast here so BOTH send paths notify participants identically.
+    // Đường REST này từng lưu tin mà không báo ai: chỉ đường Socket.IO (chat.handler.ts) mới phát
+    // chat:new_message/chat:conversation_updated. Người gửi qua REST (app mobile, hoặc web có socket vừa rớt)
+    // khiến người nhận không thấy cập nhật trực tiếp, chỉ thấy sau khi tải lại. Nên phát lại giống handler
+    // socket để CẢ HAI đường gửi đều báo người tham gia như nhau.
     const io = getIo();
     if (io) {
       io.to(conversationId).emit("chat:new_message", message);
@@ -279,7 +283,7 @@ export const chatService = {
         }
       }
     }
-    // Mobile E3 — phone push to the other participants, same as the socket send path.
+    // Push điện thoại cho những người còn lại, giống đường gửi qua socket.
     if (conversation) {
       void pushNewMessage({
         conversationId,

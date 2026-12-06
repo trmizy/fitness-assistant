@@ -1,52 +1,38 @@
 /**
- * B8 "Doi chieu cong <-> Gymini", level L2 - READ ONLY.
+ * Đối chiếu cổng <-> Gymini, mức L2, CHỈ ĐỌC.
  *
- * SCOPE (L2): this compares Gymini's own transactions only against what the gateways SENT BACK and Gymini STORED
- * (payment_webhook_events: IPN / browser-return / active-poll records). There is no gateway settlement file or API
- * here, so this is NOT an independent reconciliation against the gateway's own books.
+ * PHẠM VI (L2): chỉ so các giao dịch của chính Gymini với những gì cổng GỬI LẠI và Gymini ĐÃ LƯU (payment_webhook_events: bản ghi IPN / return trên trình duyệt / poll chủ động).
+ * Ở đây không có file đối soát hay API settlement của cổng, nên đây KHÔNG phải đối soát độc lập với sổ sách của chính cổng.
  *
- * Never returned: PaymentWebhookEvent.payload (only two scalars are DERIVED from it inside SQL - a success flag and a
- * whole-VND amount - and neither the payload nor any secret leaves the database), transaction metadata, ids of wallets.
- * Money is returned as a decimal STRING with two fraction digits (the stored amount via Decimal.toFixed(2); the
- * gateway-reported whole-VND integer with ".00" appended by string concatenation, never through a float).
+ * Không bao giờ trả ra: PaymentWebhookEvent.payload (chỉ có hai giá trị đơn được SUY RA từ nó trong SQL, cờ thành công và số tiền VNĐ nguyên, còn payload hay bí mật nào cũng không rời DB),
+ * metadata giao dịch, id ví. Tiền trả về là chuỗi thập phân với hai chữ số lẻ (số đã lưu qua Decimal.toFixed(2); số VNĐ nguyên cổng báo được nối thêm ".00" bằng nối chuỗi, không qua số thực).
  *
- * How each gateway's event is stored (read from webhook.routes.ts, vnpay-callback.service.ts, webhook.service.ts and the
- * live providers' verifyWebhookSignature):
- *   - the row is upserted by handleEvent() with
- *     payload = normalized.raw, providerTransactionId = the reference WE gave the gateway;
- *   - VNPAY    payload = the vnp_* query params. Paid  <=> vnp_ResponseCode = '00' AND vnp_TransactionStatus = '00'.
- *              Amount = vnp_Amount, a figure x100 (vnpayMinorToVnd). providerEventId 'vnpay_ipn:...' / 'vnpay_return:...'.
- *              A callback refused for amount (RspCode 04) is NOT stored as an event - only as metadata.gatewayDiscrepancy.
- *   - ZALOPAY  payload = the decoded `data`. ZaloPay calls back only for a successful charge, so every stored callback
- *              is a success. Amount = `amount`, plain VND.
- *   - PAYOS    (RETIRED 2026-11-11, history only - no new rows; still read so old rows display) payload = the webhook `data` (the envelope's own code/success are NOT stored). Success is read from
- *              data.code = '00'; code says a paid notice needs envelope AND data to be '00', so a payload that disagrees
- *              with its own envelope would be misread - not a shape PayOS produces. Amount = `amount`, plain VND.
- *   - MOMO     (RETIRED 2026-11-11, history only - no new rows; still read so old rows display) payload = the full IPN. Paid <=> resultCode = 0. Amount = `amount`, plain VND.
- *   - the active poll (pollAndSettle) ALSO stores a row (providerEventId 'poll_<txn>_<ms>') whose payload is the gateway
- *     QUERY response, a different shape per provider: a poll row is never parsed (success/amount stay NULL) and it does
- *     not count as a gateway callback.
- *   - MOCK has no events (provider removed); STRIPE / MANUAL_BANK_TRANSFER have no verifier, so they are out of scope.
- * "Matching transaction" always means payment_transactions with the SAME provider AND providerTransactionId (the exact
- * rule handleEvent uses; it never matches across providers).
+ * Cách lưu event của từng cổng (đọc từ webhook.routes.ts, vnpay-callback.service.ts, webhook.service.ts và verifyWebhookSignature của các provider đang chạy):
+ *   - dòng được upsert bởi handleEvent() với payload = normalized.raw, providerTransactionId = mã tham chiếu MÌNH đưa cho cổng;
+ *   - VNPAY    payload = các tham số vnp_*. Đã trả <=> vnp_ResponseCode = '00' VÀ vnp_TransactionStatus = '00'.
+ *              Số tiền = vnp_Amount, con số x100 (vnpayMinorToVnd). providerEventId 'vnpay_ipn:...' / 'vnpay_return:...'.
+ *              Callback bị từ chối vì số tiền (RspCode 04) KHÔNG được lưu như event, chỉ nằm ở metadata.gatewayDiscrepancy.
+ *   - ZALOPAY  payload = `data` đã giải mã. ZaloPay chỉ gọi callback khi thu thành công nên mọi callback đã lưu đều là thành công. Số tiền = `amount`, VNĐ thường.
+ *   - PAYOS    (ĐÃ NGỪNG 2026-11-11, chỉ còn lịch sử, không có dòng mới; vẫn được đọc để dòng cũ hiển thị) payload = `data` của webhook (code/success của phong bì KHÔNG được lưu).
+ *              Thành công đọc từ data.code = '00'; code nói thông báo đã trả cần cả phong bì VÀ data đều '00', nên payload mâu thuẫn với phong bì của nó sẽ bị đọc sai, nhưng đó không phải dạng PayOS tạo ra.
+ *              Số tiền = `amount`, VNĐ thường.
+ *   - MOMO     (ĐÃ NGỪNG 2026-11-11, chỉ còn lịch sử, không có dòng mới; vẫn được đọc để dòng cũ hiển thị) payload = toàn bộ IPN. Đã trả <=> resultCode = 0. Số tiền = `amount`, VNĐ thường.
+ *   - poll chủ động (pollAndSettle) CŨNG lưu một dòng (providerEventId 'poll_<txn>_<ms>') có payload là response QUERY của cổng, mỗi provider một dạng: dòng poll không bao giờ được parse
+ *     (thành công/số tiền để NULL) và không tính là callback của cổng.
+ *   - MOCK không có event (provider đã gỡ); STRIPE / MANUAL_BANK_TRANSFER không có bộ xác minh nên ngoài phạm vi.
+ * "Giao dịch khớp" luôn nghĩa là payment_transactions có CÙNG provider VÀ providerTransactionId (đúng luật handleEvent dùng; không bao giờ khớp chéo provider).
  *
- * Categories and their exact rules (window = [from, to); cap 100 rows each, `truncated` when more exist):
- *   WEBHOOK_UNPROCESSED       event.createdAt in window, processedAt IS NULL, createdAt older than 10 minutes before
- *                             generatedAt, and a matching transaction exists. (Events with no matching transaction are
- *                             shown ONLY under WEBHOOK_ORPHAN so one event is never counted twice for the same reason.)
- *   WEBHOOK_ORPHAN            event.createdAt in window and NO matching transaction (incl. a null reference).
- *   GATEWAY_SUCCESS_NOT_PAID  non-poll event.createdAt in window, success flag TRUE, older than 10 minutes, matching
- *                             transaction status NOT IN (PAID, REFUNDED), and the transaction carries NO
- *                             metadata.gatewayDiscrepancy (those are already listed by GET /admin/payments/gateway-discrepancies).
- *   REPORTED_AMOUNT_MISMATCH  non-poll event.createdAt in window, success flag TRUE, a reliably parsed whole-VND amount
- *                             that differs from transaction.amount, and the transaction carries NO
- *                             metadata.gatewayDiscrepancy (same reason). Transactions skipped for that reason are counted
- *                             in counts.coveredByGatewayDiscrepancies.
- *   PAID_WITHOUT_GATEWAY_EVENT transaction PAID, provider in (VNPAY, ZALOPAY, plus retired PAYOS, MOMO for old rows), purpose is one a gateway pays
- *                             for (the same set vnpay-callback.service.ts settles), COALESCE(paidAt, createdAt) in window,
- *                             and NO non-poll event with the same provider + providerTransactionId. Severity info: the
- *                             confirmation may legitimately have come from the active poll (pollAndSettle) - the item note
- *                             says whether a poll record exists.
+ * Các nhóm và luật chính xác (cửa sổ = [from, to); mỗi nhóm tối đa 100 dòng, `truncated` khi còn nữa):
+ *   WEBHOOK_UNPROCESSED       event.createdAt trong cửa sổ, processedAt IS NULL, createdAt cũ hơn 10 phút trước generatedAt, và có giao dịch khớp. (Event không có giao dịch khớp chỉ hiện ở
+ *                             WEBHOOK_ORPHAN, để một event không bị đếm hai lần vì cùng lý do.)
+ *   WEBHOOK_ORPHAN            event.createdAt trong cửa sổ và KHÔNG có giao dịch khớp (kể cả mã tham chiếu null).
+ *   GATEWAY_SUCCESS_NOT_PAID  event không phải poll có createdAt trong cửa sổ, cờ thành công TRUE, cũ hơn 10 phút, giao dịch khớp có status KHÔNG thuộc (PAID, REFUNDED), và giao dịch KHÔNG mang
+ *                             metadata.gatewayDiscrepancy (những giao dịch đó đã có ở GET /admin/payments/gateway-discrepancies).
+ *   REPORTED_AMOUNT_MISMATCH  event không phải poll có createdAt trong cửa sổ, cờ thành công TRUE, số tiền VNĐ nguyên parse được đáng tin và khác transaction.amount, và giao dịch KHÔNG mang
+ *                             metadata.gatewayDiscrepancy (cùng lý do). Giao dịch bị bỏ vì lý do đó được đếm ở counts.coveredByGatewayDiscrepancies.
+ *   PAID_WITHOUT_GATEWAY_EVENT giao dịch PAID, provider thuộc (VNPAY, ZALOPAY, cộng PAYOS, MOMO đã ngừng cho dòng cũ), purpose là loại mà cổng trả (cùng tập mà vnpay-callback.service.ts settle),
+ *                             COALESCE(paidAt, createdAt) trong cửa sổ, và KHÔNG có event không phải poll cùng provider + providerTransactionId. Mức độ info: việc xác nhận có thể hợp lệ đến từ poll chủ động
+ *                             (pollAndSettle); ghi chú của mục nói có bản ghi poll hay không.
  */
 import { z } from 'zod';
 import { Prisma } from '../generated/prisma';
@@ -78,11 +64,11 @@ export interface GatewayReconciliationItem {
   provider: string;
   providerTransactionId: string | null;
   transactionStatus: string | null;
-  /** The transaction's stored amount, "123456.00"; null when the item has no transaction. */
+  /** Số tiền đã lưu của giao dịch, "123456.00"; null khi mục không có giao dịch. */
   amount: string | null;
-  /** What the gateway reported, whole VND with ".00"; null when absent or not reliably readable. */
+  /** Số cổng báo, VNĐ nguyên kèm ".00"; null khi vắng hoặc không đọc chắc được. */
   reportedAmount: string | null;
-  /** createdAt of the subject row: the event for event-based categories, the transaction for PAID_WITHOUT_GATEWAY_EVENT. */
+  /** createdAt của dòng chủ thể: event với các nhóm theo event, giao dịch với PAID_WITHOUT_GATEWAY_EVENT. */
   createdAt: string;
   note: string;
 }
@@ -115,7 +101,7 @@ export interface GatewayReconciliationReport {
     gatewaySuccessNotPaid: number;
     reportedAmountMismatch: number;
     paidWithoutGatewayEvent: number;
-    /** Transactions whose event disagrees with the price/status but are already listed by gateway-discrepancies. */
+    /** Giao dịch có event lệch giá/trạng thái nhưng đã được liệt kê ở gateway-discrepancies. */
     coveredByGatewayDiscrepancies: number;
   };
   categories: GatewayReconciliationCategory[];
@@ -123,7 +109,7 @@ export interface GatewayReconciliationReport {
 
 export class GatewayWindowError extends Error {}
 
-/** Resolves the window: from inclusive, to exclusive, default last 30 days ending now, at most 92 days. */
+/** Xác định cửa sổ: from bao gồm, to không bao gồm, mặc định 30 ngày gần nhất kết thúc lúc này, tối đa 92 ngày. */
 export function resolveGatewayWindow(q: GatewayReconciliationQuery, now: Date): { from: Date; to: Date } {
   const to = q.to ?? now;
   const from = q.from ?? new Date(to.getTime() - DEFAULT_WINDOW_DAYS * DAY_MS);
@@ -146,9 +132,9 @@ const statusVi = (s: string | null) => (s ? STATUS_VI[s] ?? 'không rõ' : 'khô
 const money = (d: Prisma.Decimal | string | null): string | null => (d === null ? null : new Prisma.Decimal(d).toFixed(2));
 const reported = (digits: string | null): string | null => (digits === null ? null : `${digits}.00`);
 
-// Gateways with a stored-event path: the two live ones plus the retired PAYOS/MOMO, kept so old rows still display (see the header comment).
+// Các cổng có đường lưu event: hai cổng đang chạy cộng PAYOS/MOMO đã ngừng, giữ để dòng cũ còn hiển thị (xem comment đầu file).
 const GATEWAYS_SQL = Prisma.sql`('VNPAY', 'ZALOPAY', 'PAYOS', 'MOMO')`;
-// Purposes a gateway checkout pays for - the same set vnpay-callback.service.ts GATEWAY_PURPOSES settles.
+// Các purpose mà một checkout cổng trả: cùng tập GATEWAY_PURPOSES mà vnpay-callback.service.ts settle.
 const GATEWAY_PURPOSES_SQL = Prisma.sql`('WALLET_TOPUP', 'PT_CONTRACT', 'GYM_MEMBERSHIP', 'TRAINING_PACKAGE_PURCHASE', 'PERSONALIZED_SERVICE_PURCHASE')`;
 
 interface EventRow {
@@ -178,9 +164,8 @@ interface PaidRow {
 }
 
 /**
- * The window's gateway events with the two DERIVED scalars (see the header comment for each provider's reading) and the
- * matching transaction. Nested CASEs on purpose: SQL does not promise left-to-right evaluation of AND, so a regex guard and
- * the numeric cast that depends on it must sit in different CASE levels.
+ * Các event cổng trong cửa sổ cùng hai giá trị đơn SUY RA (xem comment đầu file cho cách đọc của từng provider) và giao dịch khớp. Cố ý dùng CASE lồng nhau: SQL không đảm bảo thứ tự
+ * đánh giá trái-sang-phải của AND, nên rào regex và phép ép kiểu số phụ thuộc vào nó phải nằm ở các tầng CASE khác nhau.
  */
 function eventsCte(from: Date, to: Date): Prisma.Sql {
   return Prisma.sql`
@@ -356,8 +341,7 @@ export const adminGatewayReconciliationService = {
           (SELECT count(*) FROM payment_transactions t
             WHERE t.status = 'PAID' AND t.provider::text IN ${GATEWAYS_SQL} AND t.purpose::text IN ${GATEWAY_PURPOSES_SQL}
               AND COALESCE(t.paid_at, t.created_at) >= ${from} AND COALESCE(t.paid_at, t.created_at) < ${to}) AS paid`),
-      // Distinct transactions that WOULD be GATEWAY_SUCCESS_NOT_PAID / REPORTED_AMOUNT_MISMATCH but already carry
-      // metadata.gatewayDiscrepancy (listed by GET /admin/payments/gateway-discrepancies).
+      // Các giao dịch riêng biệt SẼ là GATEWAY_SUCCESS_NOT_PAID / REPORTED_AMOUNT_MISMATCH nhưng đã mang metadata.gatewayDiscrepancy (được liệt kê ở GET /admin/payments/gateway-discrepancies).
       prisma.$queryRaw<Array<{ n: bigint }>>(Prisma.sql`
         ${eventsCte(from, to)}
         SELECT count(DISTINCT txn_id) AS n FROM j

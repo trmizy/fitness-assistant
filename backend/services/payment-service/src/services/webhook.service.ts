@@ -17,32 +17,32 @@ interface IncomingWebhookEvent {
   payload: Record<string, unknown>;
   status: 'PAID' | 'FAILED';
   /**
-   * What the gateway says it collected, in whole VND (see NormalizedWebhookEvent.paidAmountVnd).
-   * REQUIRED for a PAID event from EVERY provider: handleEvent refuses to settle it unless this equals the
-   * transaction's price. An event that omits it (undefined/null) is refused as AMOUNT_MISSING.
+   * Số tiền (VNĐ nguyên) mà cổng báo đã thu, xem NormalizedWebhookEvent.paidAmountVnd.
+   * Event PAID của provider nào cũng BẮT BUỘC có; handleEvent chỉ settle khi số này đúng bằng giá của
+   * giao dịch. Thiếu (undefined/null) thì bị từ chối với kind AMOUNT_MISSING.
    */
   paidAmountVnd?: string | null;
-  /** Which door the event came through ('IPN' | 'RETURN' | 'POLL'), kept in the discrepancy record. */
+  /** Event đi vào bằng cửa nào ('IPN' | 'RETURN' | 'POLL'); được lưu lại trong bản ghi chênh lệch. */
   source?: string;
 }
 
 /**
- * What handleEvent did, for callers that must answer the gateway precisely (VNPay's IPN contract
- * distinguishes "confirmed", "already confirmed", "order not found" and "invalid amount").
- * Existing callers that ignore the return value are unaffected.
+ * Kết quả handleEvent trả về, để caller phản hồi cổng cho đúng: hợp đồng IPN của VNPay phân biệt
+ * "đã xác nhận", "đã xác nhận trước đó", "không thấy đơn" và "số tiền sai". Caller nào bỏ qua giá trị trả về
+ * thì không bị ảnh hưởng.
  */
 export type HandleEventOutcome =
-  | 'SETTLED'            // money moved (or, for a concurrent duplicate, had just moved) for this PAID event
-  | 'ALREADY_PAID'       // the transaction was already PAID — nothing moved
-  | 'DUPLICATE_EVENT'    // this exact provider event was already processed — nothing moved
-  | 'NOT_PAID_EVENT'     // the event reported a failure — nothing moved
-  | 'NOT_FOUND'          // no transaction of this provider with that reference
-  | 'PROVIDER_MISMATCH'  // (unreachable via the scoped lookup; kept as defence in depth)
-  | 'AMOUNT_MISMATCH'    // the gateway-reported amount differs from the price — recorded, nothing moved
-  | 'GATEWAY_DISABLED'   // this provider may not settle real money in this deployment (gateway-policy.ts) — nothing moved, retryable
-  | 'NOT_PAYABLE';       // the transaction is in a terminal state a payment must not revive (REFUNDED), or a retired flow
+  | 'SETTLED'            // tiền đã di chuyển (hoặc với bản trùng đồng thời thì vừa được di chuyển) cho event PAID này
+  | 'ALREADY_PAID'       // giao dịch đã PAID từ trước, không di chuyển gì
+  | 'DUPLICATE_EVENT'    // đúng event này của cổng đã xử lý rồi, không di chuyển gì
+  | 'NOT_PAID_EVENT'     // event báo thất bại, không di chuyển gì
+  | 'NOT_FOUND'          // không có giao dịch nào của provider này với mã tham chiếu đó
+  | 'PROVIDER_MISMATCH'  // (không tới được qua lookup đã giới hạn provider; giữ lại như lớp phòng thủ dự phòng)
+  | 'AMOUNT_MISMATCH'    // số tiền cổng báo khác giá đơn: đã ghi nhận, không di chuyển gì
+  | 'GATEWAY_DISABLED'   // provider này chưa được phép thu tiền thật ở môi trường này (gateway-policy.ts): không di chuyển gì, retry được
+  | 'NOT_PAYABLE';       // giao dịch ở trạng thái cuối mà thanh toán không được làm sống lại (REFUNDED), hoặc thuộc luồng đã ngừng
 
-/** The gateway's own transaction number, for the discrepancy record - provider-specific field names. */
+/** Mã giao dịch phía cổng (mỗi cổng một tên field), ghi vào bản ghi chênh lệch. */
 function gatewayTransactionNoOf(provider: PaymentProviderType, payload: Record<string, unknown> | undefined): string | null {
   const p = payload ?? {};
   const pick = (k: string) => (typeof p[k] === 'string' || typeof p[k] === 'number' ? String(p[k]) : null);
@@ -53,21 +53,22 @@ function gatewayTransactionNoOf(provider: PaymentProviderType, payload: Record<s
   }
 }
 
-/** The amount figure exactly as the gateway sent it (VNPay's is x100), for the discrepancy record. */
+/** Số tiền đúng như cổng gửi (VNPay là x100), ghi vào bản ghi chênh lệch. */
 function rawReportedAmountOf(provider: PaymentProviderType, payload: Record<string, unknown> | undefined): string | null {
   const v = (payload ?? {})[provider === 'VNPAY' ? 'vnp_Amount' : 'amount'];
   return typeof v === 'string' || typeof v === 'number' ? String(v) : null;
 }
 
 /**
- * Handles provider webhooks for WALLET_TOPUP transactions only — gym-membership and
- * PT-contract purchases no longer go through an external redirect, so this is now the
- * only purpose this handler ever needs to resolve.
+ * Xử lý event từ cổng thanh toán (IPN / return / poll) và settle giao dịch tương ứng.
+ * Thứ tự kiểm tra: trùng event -> tìm giao dịch theo provider -> khớp provider -> khớp số tiền ->
+ * cổng được phép thu tiền thật -> trạng thái giao dịch. Mọi đường vào settle đều đi qua hàm này.
+ * Nhánh WALLET_TOPUP chỉ còn cho dữ liệu cũ; các purpose khác settle qua settlePurchase.
  */
 export async function handleEvent(event: IncomingWebhookEvent): Promise<HandleEventOutcome> {
   const providerEnum = event.provider as PaymentProviderType;
 
-  // Idempotency: upsert event record; if already exists, skip
+  // Idempotency: upsert bản ghi event; nếu đã processedAt thì bỏ qua.
   const webhookRecord = await webhookRepository.upsert({
     provider: providerEnum,
     providerEventId: event.providerEventId,
@@ -87,40 +88,34 @@ export async function handleEvent(event: IncomingWebhookEvent): Promise<HandleEv
 
   const txn = await transactionRepository.findByProviderTransactionId(event.providerTransactionId, providerEnum);
   if (!txn) {
-    // Deliberately do NOT fall back to an unscoped (any-provider) lookup here:
-    // that fallback is exactly the bug this fixes — a webhook event for one
-    // provider must never be able to resolve to a transaction created under a
-    // different provider, even if the id happens to match. If a transaction
-    // exists under a different provider with this id, this is either a
-    // misconfigured provider name or a forged/mismatched event — both must
-    // be rejected, not silently matched.
+    // Cố ý KHÔNG fallback sang tìm không giới hạn provider: event của provider này không được phép
+    // khớp với giao dịch tạo ở provider khác dù trùng id. Nếu có giao dịch ở provider khác với id này thì
+    // hoặc cấu hình tên provider sai, hoặc event giả/lệch; cả hai đều phải bị từ chối chứ không được ghép bừa.
     logger.warn(`[WebhookService] No ${providerEnum} transaction found for providerTxnId=${event.providerTransactionId}`);
-    // NOT marked processed: an authentic paid callback for a reference we cannot find yet (the gateway order exists but
-    // our row does not - e.g. the insert after the gateway call failed and was repaired by hand) must not be answered
-    // "already processed" when the gateway retries. The row stays unprocessed so the retry is evaluated afresh.
+    // KHÔNG đánh dấu processed: callback thật cho một mã tham chiếu mà mình chưa tìm thấy (ví dụ đơn đã tạo
+    // ở cổng nhưng insert dòng của mình lỗi rồi được sửa tay) thì khi cổng gửi lại không được trả lời
+    // "đã xử lý". Để event ở trạng thái chưa xử lý thì lần retry sẽ được đánh giá lại từ đầu.
     return 'NOT_FOUND';
   }
 
-  // Provider match: the webhook's provider MUST equal the transaction's own provider. Without this,
-  // a webhook accepted under the weakest gateway's verification could complete a real VNPay/ZaloPay
-  // transaction if the attacker learns its providerTransactionId — crediting a wallet with no real
-  // money. Never credit across providers.
+  // Provider của event PHẢI trùng provider của giao dịch. Thiếu bước này, một webhook qua được xác thực
+  // của cổng yếu nhất có thể hoàn tất giao dịch VNPay/ZaloPay thật nếu kẻ tấn công biết
+  // providerTransactionId, tức là cộng ví mà không có tiền thật. Không bao giờ credit chéo provider.
   if (String(event.provider).toUpperCase() !== String(txn.provider).toUpperCase()) {
     logger.warn(`[WebhookService] Provider mismatch for txn ${txn.id}: event=${event.provider} txn=${txn.provider} — rejecting`);
     await webhookRepository.markProcessed(webhookRecord.id);
     return 'PROVIDER_MISMATCH';
   }
 
-  // Amount check — BEFORE anything is settled, activated or even looked at for "already PAID", in the
-  // order VNPay's own integration guide prescribes (order exists -> amount -> status). A signed
-  // "paid" callback only proves the gateway said something about this reference; the amount it
-  // reports must equal the price of the order, exactly, or no money may move (see gateway-amount.ts).
-  // A missing amount is a refusal too: "the gateway did not say how much" cannot settle a price.
-  // Enforced here, not only in the HTTP routes, so every route into settlement (IPN, browser
-  // return, querydr poll, /sync) is covered by the same rule and a future caller cannot forget it.
+  // Kiểm tra số tiền TRƯỚC mọi thứ khác (kể cả xét "đã PAID"), đúng thứ tự hướng dẫn của VNPay:
+  // đơn tồn tại -> số tiền -> trạng thái. Callback có chữ ký chỉ chứng minh cổng nói gì đó về mã này;
+  // số tiền cổng báo phải bằng đúng giá đơn thì mới được di chuyển tiền (xem gateway-amount.ts).
+  // Thiếu số tiền cũng bị từ chối vì "cổng không nói thu bao nhiêu" thì không thể settle một mức giá.
+  // Kiểm tra ở đây chứ không chỉ ở route HTTP để mọi đường vào settle (IPN, return trên trình duyệt,
+  // poll querydr, /sync) cùng một luật, caller mới sau này không thể quên.
   //
-  // This applies to EVERY provider (VNPay, ZaloPay): each provider converts its own wire format and
-  // unit to whole VND before calling here (VNPay x100, ZaloPay plain VND).
+  // Áp dụng cho MỌI provider (VNPay, ZaloPay): mỗi provider tự đổi định dạng/đơn vị của mình về VNĐ
+  // nguyên trước khi gọi vào đây (VNPay x100, ZaloPay là VNĐ thường).
   {
     const verdict = compareGatewayAmount(txn.amount, event.paidAmountVnd);
     if (!verdict.ok) {
@@ -136,9 +131,9 @@ export async function handleEvent(event: IncomingWebhookEvent): Promise<HandleEv
     }
   }
 
-  // A gateway nobody has verified against its production system may not book real money (see gateway-policy.ts).
-  // The event is NOT marked processed and the transaction is left alone: once the operator has verified the gateway
-  // and flipped the switch, the gateway's own retry (or the poll) settles it normally.
+  // Cổng chưa được xác minh trên hệ thống production thì không được ghi nhận tiền thật (xem gateway-policy.ts).
+  // Event KHÔNG bị đánh dấu processed và giao dịch giữ nguyên: khi vận hành đã xác minh cổng và bật cờ,
+  // lần gửi lại của cổng (hoặc poll) sẽ settle bình thường.
   if (!isGatewayEnabledForRealMoney(providerEnum)) {
     logger.error({
       error: `[WebhookService] ${providerEnum} is not enabled for production payments (${productionVerificationEnvName(providerEnum)}) — NOT settling transaction`,
@@ -148,19 +143,18 @@ export async function handleEvent(event: IncomingWebhookEvent): Promise<HandleEv
     return 'GATEWAY_DISABLED';
   }
 
-  // A REFUNDED transaction was settled and then given back; a payment arriving for it now must not
-  // flip it to PAID and credit escrow a second time. (CANCELLED/FAILED are different: the money for
-  // them was never booked, so a genuine exact-amount payment still settles and, if the order is no
-  // longer activatable, goes through activateOrRefund -> full refund to the client.)
+  // Giao dịch REFUNDED đã settle rồi hoàn lại; thanh toán đến sau không được đẩy nó về PAID và cộng
+  // escrow lần nữa. (CANCELLED/FAILED thì khác: tiền chưa từng được ghi sổ, nên khoản thanh toán đúng số
+  // tiền vẫn settle, và nếu đơn không còn kích hoạt được thì activateOrRefund hoàn đủ cho client.)
   if (txn.status === 'REFUNDED') {
     logger.warn(`[WebhookService] Transaction ${txn.id} is REFUNDED — ignoring payment event ${event.providerEventId}`);
     await webhookRepository.markProcessed(webhookRecord.id);
     return 'NOT_PAYABLE';
   }
 
-  // Purchases pay the gateway directly now, so a webhook can be settling a contract rather
-  // than a top-up. Both funnel through this one idempotent handler; only the allocation
-  // differs. (WALLET_TOPUP survives for historical rows — the top-up flow itself is gone.)
+  // Mua hàng trả thẳng qua cổng nên webhook có thể đang settle một hợp đồng chứ không chỉ top-up.
+  // Cả hai cùng đi qua handler idempotent này, chỉ khác cách phân bổ tiền. (WALLET_TOPUP chỉ còn cho
+  // dòng cũ; luồng top-up đã bỏ.)
   if (txn.purpose !== 'WALLET_TOPUP') {
     if (txn.status === 'PAID') {
       logger.info(`[WebhookService] Transaction ${txn.id} already settled — skipping`);
@@ -171,28 +165,27 @@ export async function handleEvent(event: IncomingWebhookEvent): Promise<HandleEv
       await settlePurchase(txn);
     } catch (err) {
       logger.error({ error: '[WebhookService] purchase settlement failed', transactionId: txn.id, message: (err as Error).message });
-      // Leave the webhook unprocessed so the reconciliation sweep retries it: a purchase the
-      // client actually paid for must not be dropped because one allocation attempt failed.
+      // Để webhook ở trạng thái chưa xử lý để sweep đối soát thử lại: khoản client đã trả thật
+      // không được rơi mất chỉ vì một lần phân bổ bị lỗi.
       throw err;
     }
     await webhookRepository.markProcessed(webhookRecord.id);
     return 'SETTLED';
   }
 
-  // Idempotent credit guard: a duplicate webhook delivery (or a late delivery after this
-  // transaction was already swept to FAILED by the stale-PROCESSING sweep — see
-  // reconciliation.service.ts) must never credit the wallet twice. Only skip if already
-  // PAID; a FAILED row is NOT skipped, since a late "actually succeeded" webhook must
-  // still be able to flip it to PAID and credit exactly once.
+  // Chống credit hai lần: webhook gửi trùng, hoặc gửi muộn sau khi giao dịch đã bị sweep PROCESSING quá hạn
+  // chuyển FAILED (xem reconciliation.service.ts), đều không được cộng ví hai lần. Chỉ bỏ qua khi đã PAID;
+  // dòng FAILED thì KHÔNG bỏ qua, vì webhook "thực ra đã thành công" đến muộn vẫn phải đẩy được về PAID
+  // và credit đúng một lần.
   if (txn.status === 'PAID') {
     logger.info(`[WebhookService] Transaction ${txn.id} already PAID — skipping duplicate credit`);
     await webhookRepository.markProcessed(webhookRecord.id);
     return 'ALREADY_PAID';
   }
 
-  // The top-up flow is retired and its credit has no escrow leg (it breaks escrow == sum of claims). A stray late
-  // callback for an old top-up row must not mint a wallet balance in production; it is recorded for an admin to
-  // give back at the gateway instead.
+  // Luồng top-up đã ngừng và khoản credit của nó không có chân escrow (làm lệch escrow == tổng các claim).
+  // Callback muộn của dòng top-up cũ không được tạo số dư ví ở production; ghi lại để admin hoàn tiền
+  // ở cổng.
   if (!isLegacyWalletTopupSettlementAllowed()) {
     await recordGatewayDiscrepancy({
       transactionId: txn.id,
@@ -224,13 +217,12 @@ export async function handleEvent(event: IncomingWebhookEvent): Promise<HandleEv
 }
 
 /**
- * A purchase the client paid for at the gateway: put the price into escrow and attribute it
- * to the three parties' pending buckets, then tell the owning service to activate.
+ * Khách đã trả ở cổng: đưa giá vào escrow, phân bổ cho pending của ba bên (PT, gym, nền tảng),
+ * rồi báo service sở hữu đơn để kích hoạt.
  *
- * The rate table and the parties are read back from the transaction's own metadata, frozen
- * there when checkout started. Re-deriving them now would apply whatever terms happen to be
- * current, which is wrong on two counts: the client agreed to the old ones, and a webhook
- * replayed during reconciliation days later would allocate differently from the original.
+ * Bảng tỷ lệ và các bên đọc lại từ metadata của chính giao dịch, đã đóng băng lúc bắt đầu checkout.
+ * Tính lại bây giờ sẽ áp điều khoản hiện hành, sai ở hai điểm: client đã đồng ý điều khoản cũ, và
+ * webhook replay lúc đối soát vài ngày sau sẽ phân bổ khác lần đầu.
  */
 async function settlePurchase(txn: {
   id: string;
@@ -266,16 +258,15 @@ async function settlePurchase(txn: {
     `[WebhookService] Settled ${txn.purpose} ${txn.id}: escrow=${result.escrowAfter} pending pt=${result.pending.pt} gym=${result.pending.gym} platform=${result.pending.platform}`,
   );
 
-  // Activation is the owning service's job (activate the contract, the membership, …) and is
-  // retried by the reconciliation sweep if it fails, so a hiccup there never unwinds money
-  // that has genuinely been received.
+  // Kích hoạt là việc của service sở hữu đơn (hợp đồng, membership, ...) và sweep đối soát sẽ thử lại
+  // nếu lỗi, nên sự cố ở bước này không bao giờ hoàn tác tiền đã nhận thật.
   try {
     const { activateOrRefund } = await import('./reconciliation.service');
     const fresh = await transactionRepository.findById(txn.id);
     if (fresh) {
-      // Activates, or — when user-service answers that the contract can no longer be activated
-      // by this payment — refunds the client in full. Anything else (transport, 5xx, a failed
-      // refund) lands in the catch below and is retried by the sweep.
+      // Kích hoạt, hoặc nếu user-service trả lời hợp đồng không còn kích hoạt được bằng khoản này thì
+      // hoàn đủ cho client. Các lỗi khác (transport, 5xx, hoàn tiền lỗi) rơi vào catch bên dưới
+      // và sweep sẽ thử lại.
       await activateOrRefund(fresh);
     } else {
       await transactionRepository.markActivated(txn.id);
@@ -286,30 +277,12 @@ async function settlePurchase(txn: {
 }
 
 /**
- * Actively confirms one PROCESSING transaction at its own gateway instead of waiting on a
- * webhook.
- *
- * Every live provider (VNPay querydr, ZaloPay /v2/query)
- * implements queryTransactionStatus() for exactly this "local/dev confirmation path" — see
- * each provider file — but until now nothing ever called it. VNPay alone had a working
- * confirmation route (the signed vnpay/return redirect); every other gateway's PROCESSING
- * purchase just sat until sweepStaleProcessing marked it FAILED after
- * NON_TOPUP_STALE_MINUTES, even when the gateway had genuinely captured the money. This is
- * the function that closes that gap — called from the reconciliation sweep for every
- * PROCESSING purchase, and from POST /me/payments/:id/sync for an immediate check.
- *
- * Reuses handleEvent for the actual settlement so a poll-confirmed payment goes through the
- * exact same idempotent path a real webhook would (provider-match guard, already-PAID guard,
- * frozen rate/party allocation) — this function only ever supplies the "PAID" signal.
- */
-/**
- * GAP-22: a gateway that SIGNS a definitive failure for a checkout (VNPay's return redirect with
- * vnp_ResponseCode 24 when the payer cancels, …) used to leave the transaction PENDING until the
- * stale sweep, so the result page said "Đang chờ xác nhận" for a payment that was already over.
- * Close it now — same provider-scoped lookup and provider-match rule as handleEvent, and only from
- * PENDING/PROCESSING (markFailedIfOpen). A later genuine PAID still settles a FAILED purchase
- * (handleEvent only skips PAID rows), so this can never lose a real payment.
- * The caller is responsible for having verified the provider's signature first.
+ * Khi cổng KÝ xác nhận thất bại dứt khoát (ví dụ return của VNPay với vnp_ResponseCode 24 khi người
+ * trả bấm huỷ), đóng giao dịch ngay thay vì để PENDING đến lúc sweep, tránh trang kết quả báo
+ * "Đang chờ xác nhận" cho khoản đã kết thúc. Dùng cùng cách tìm theo provider và luật khớp provider như
+ * handleEvent, và chỉ chuyển từ PENDING/PROCESSING (markFailedIfOpen). PAID thật đến sau vẫn settle được
+ * giao dịch FAILED (handleEvent chỉ bỏ qua dòng PAID) nên không thể làm mất khoản thanh toán thật.
+ * Caller phải tự xác minh chữ ký của provider trước.
  */
 export async function failFromSignedGatewayResult(event: {
   provider: string;
@@ -324,20 +297,25 @@ export async function failFromSignedGatewayResult(event: {
   return moved;
 }
 
+/**
+ * Chủ động hỏi cổng về một giao dịch chưa kết thúc (VNPay querydr, ZaloPay /v2/query) thay vì chờ webhook.
+ * Gọi từ sweep đối soát cho mọi giao dịch mua còn mở, và từ POST /me/payments/:id/sync để kiểm tra ngay.
+ *
+ * Hàm này chỉ cung cấp tín hiệu "PAID"; việc settle thật vẫn đi qua handleEvent nên poll cũng qua đúng
+ * các chốt như webhook (khớp provider, khớp số tiền, chống PAID hai lần, phân bổ theo snapshot đã đóng băng).
+ */
 export async function pollAndSettle(txn: PaymentTransaction): Promise<'PAID' | 'FAILED' | 'PENDING' | 'UNSUPPORTED'> {
-  // A direct-to-gateway checkout (membership/contract purchase) is created with status
-  // PENDING and never moves to PROCESSING anywhere in this codebase — only the old
-  // wallet-topup path used PROCESSING. Gating on PROCESSING alone made this a no-op for
-  // every real purchase: it would report a brand-new, still-unpaid PENDING transaction as
-  // FAILED without ever asking the gateway. Anything not already terminal is worth polling.
+  // Giao dịch mua trực tiếp qua cổng được tạo ở PENDING và không bao giờ sang PROCESSING (chỉ luồng top-up cũ
+  // dùng PROCESSING). Nếu chỉ poll PROCESSING thì mọi giao dịch mua thật đều bị bỏ qua và đơn PENDING chưa
+  // trả sẽ bị báo FAILED mà không hỏi cổng. Nên mọi trạng thái chưa kết thúc đều đáng poll.
   const TERMINAL = new Set(['PAID', 'FAILED', 'CANCELLED', 'REFUNDED']);
   if (TERMINAL.has(txn.status)) return txn.status === 'PAID' ? 'PAID' : 'FAILED';
 
-  // A stray row of a retired gateway (MOCK / MOMO / PAYOS) has nobody to ask: skip it instead of letting getProvider()
-  // throw on every reconciliation cycle / every /sync. The stale sweep still closes it out by age.
+  // Dòng của cổng đã gỡ (MOCK / MOMO / PAYOS) không còn ai để hỏi: bỏ qua thay vì để getProvider() ném lỗi
+  // mỗi chu kỳ đối soát / mỗi lần /sync. Sweep quá hạn vẫn đóng dòng đó theo tuổi.
   if (isRemovedProvider(txn.provider)) return 'UNSUPPORTED';
 
-  // Do not even ask a gateway that may not settle real money here (gateway-policy.ts).
+  // Cổng chưa được phép thu tiền thật thì cũng không hỏi (gateway-policy.ts).
   if (!isGatewayEnabledForRealMoney(txn.provider)) return 'UNSUPPORTED';
 
   const provider = getProvider(txn.provider);
@@ -351,8 +329,8 @@ export async function pollAndSettle(txn: PaymentTransaction): Promise<'PAID' | '
     metadata: txn.metadata,
   };
 
-  // A provider that reports what it collected (VNPay querydr) is asked through queryGatewayResult
-  // so the amount reaches handleEvent's check; a bare 'PAID' from it would be refused anyway.
+  // Provider báo kèm số tiền đã thu (VNPay querydr) thì hỏi qua queryGatewayResult để số tiền tới được
+  // bước kiểm tra của handleEvent; 'PAID' trơn từ nó cũng sẽ bị từ chối.
   let result: ProviderTxnStatus;
   let paidAmountVnd: string | null | undefined;
   let raw: Record<string, unknown> = {};
@@ -375,8 +353,8 @@ export async function pollAndSettle(txn: PaymentTransaction): Promise<'PAID' | '
       paidAmountVnd,
       source: 'POLL',
     });
-    // The gateway said "paid" but for a different amount: the transaction was NOT settled, so do not
-    // tell the caller (reconciliation log, /sync response) that it was.
+    // Cổng nói "đã trả" nhưng sai số tiền: giao dịch CHƯA được settle, nên không báo cho caller (log đối soát,
+    // response /sync) là đã settle.
     if (outcome === 'AMOUNT_MISMATCH') return 'FAILED';
     if (outcome === 'GATEWAY_DISABLED') return 'PENDING';
   }

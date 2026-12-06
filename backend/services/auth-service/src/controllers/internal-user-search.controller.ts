@@ -6,13 +6,13 @@ import { prisma } from "../repositories/auth.repository";
 import { foldVietnamese, nameMatchesQuery } from "../utils/vi-search";
 
 /**
- * gym-service owner member search (GET /owner/gyms/:gymId/memberships?q=): which of THESE users have a display name matching q.
+ * Tìm hội viên cho chủ phòng gym ở gym-service (GET /owner/gyms/:gymId/memberships?q=): trong số CÁC user này, ai có tên hiển thị khớp q.
  *
- * POST /auth/internal/users/search-by-name   header x-service-secret, body { userIds: string[1..500], q: string(2..64 after trim) }
- *   -> 200 { matchedIds: string[] }   (a subset of the supplied userIds - nothing else is ever returned: no name, e-mail or other user)
+ * POST /auth/internal/users/search-by-name   header x-service-secret, body { userIds: string[1..500], q: string(2..64 sau khi trim) }
+ *   -> 200 { matchedIds: string[] }   (tập con của userIds đã gửi, không trả gì khác: không tên, email hay user nào khác)
  *
- * The lookup is restricted to the supplied ids (`id IN (...)`), so this is a filter over a list the caller already holds, never a directory search.
- * Matching rules: utils/vi-search.ts. Same x-service-secret check as the other /auth/internal routes (401 when wrong, constant-time compare).
+ * Tra cứu chỉ trong các id được gửi (`id IN (...)`), nên đây là bộ lọc trên danh sách mà nơi gọi đã có, không phải tìm trong toàn bộ danh bạ.
+ * Quy tắc khớp: utils/vi-search.ts. Cùng cách kiểm tra x-service-secret như các route /auth/internal khác (sai thì 401, so sánh thời gian không đổi).
  */
 const INTERNAL_SERVICE_SECRET =
   process.env.INTERNAL_SERVICE_SECRET || "dev_internal_service_secret_change_in_production";
@@ -24,6 +24,7 @@ const bodySchema = z.object({
   q: z.string().trim().min(2).max(64),
 });
 
+// So secret bằng timingSafeEqual trên SHA-256 của hai phía để thời gian so sánh không lộ ký tự khớp
 function sameSecret(given: string | undefined): boolean {
   if (!given) return false;
   const digest = (v: string) => createHash("sha256").update(v).digest();
@@ -49,7 +50,7 @@ export const internalUserSearchController = {
         res.status(400).json({ error: "q quá ngắn" });
         return;
       }
-      // Only the supplied ids are read, and only the two name columns.
+      // Chỉ đọc các id được gửi, và chỉ hai cột tên.
       const users = await prisma.user.findMany({
         where: { id: { in: ids } },
         select: { id: true, firstName: true, lastName: true },

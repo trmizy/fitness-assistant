@@ -1,4 +1,4 @@
-/** N13F-04 - the refusal body for an original with no wallet references (paid at a gateway, or a top-up). */
+/** Body từ chối cho giao dịch gốc không có tham chiếu ví (trả ở cổng, hoặc là nạp ví). */
 export function noWalletRefundRefusal(original: { purpose?: string | null; relatedEntityType?: string | null }): { code: string; message: string } {
   if (original.purpose === 'PT_CONTRACT' || original.relatedEntityType === 'PT_CONTRACT') {
     return {

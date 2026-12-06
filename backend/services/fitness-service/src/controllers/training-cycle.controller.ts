@@ -30,7 +30,7 @@ export const trainingCycleController = {
   async start(req: AuthRequest, res: Response): Promise<void> {
     try {
       const body = createTrainingCycleSchema.parse(req.body ?? {});
-      // generic entry point: joins the active roadmap phase when the user has one
+      // điểm vào chung: vào phase roadmap đang active khi người dùng có một phase
       const cycle = await trainingCycleService.startCycleInActivePhase(
         req.user!.id,
         body.planId ?? null,
@@ -100,7 +100,7 @@ export const trainingCycleController = {
     }
   },
 
-  // Diet break / maintenance-phase modeling — "how close am I" status.
+  // Mô hình diet break / giai đoạn duy trì — trạng thái "còn cách bao xa".
   async dietBreakStatus(req: AuthRequest, res: Response): Promise<void> {
     try {
       const status = await trainingCycleService.getDietBreakStatus(req.params.id, req.user!.id);
@@ -130,8 +130,8 @@ export const trainingCycleController = {
     }
   },
 
-  // Phase 2 — nutrition recommendation accept/reject, independent from the
-  // training accept/reject above (spec §14/§15).
+  // Phase 2 — accept/reject đề xuất dinh dưỡng, độc lập với accept/reject tập
+  // luyện ở trên (spec §14/§15).
   async acceptNutritionRecommendation(req: AuthRequest, res: Response): Promise<void> {
     try {
       const body = recommendationDecisionSchema.parse(req.body ?? {});
@@ -276,7 +276,7 @@ export const trainingCycleController = {
     }
   },
 
-  // Phase 3 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md
+  // Phase 3 của docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md
   async sessionFeedbackSummary(req: AuthRequest, res: Response): Promise<void> {
     try {
       const result = await trainingCycleService.getSessionFeedbackSummary(req.params.id, req.user!.id);
@@ -286,9 +286,9 @@ export const trainingCycleController = {
     }
   },
 
-  // Phase 4 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — explicit
-  // trigger (mirrors POST /evaluate) since this calls the AI service and
-  // writes an audit row; never runs automatically on a GET.
+  // Phase 4 của docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — kích hoạt tường
+  // minh (phản chiếu POST /evaluate) vì lời gọi này gọi AI service và ghi một dòng audit;
+  // không bao giờ tự chạy trên một GET.
   async analyzeFeedback(req: AuthRequest, res: Response): Promise<void> {
     try {
       const result = await feedbackAnalysisService.analyzeCycleFeedback(req.params.id, req.user!.id);

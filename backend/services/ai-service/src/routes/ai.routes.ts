@@ -25,16 +25,16 @@ import fitnessAgentRoutes from "./fitness-agent.routes";
 
 const router = Router();
 
-// All /ai/* routes require a verified user identity.
+// Mọi route /ai/* đều yêu cầu danh tính đã xác minh (requireAuth). Router con (/agent, /sessions, /memories) thừa hưởng middleware này.
 router.use(requireAuth);
 router.use("/agent", fitnessAgentRoutes);
 
 router.use("/sessions", sessionRoutes);
 router.use("/memories", memoryRoutes);
 
-// Per-user buckets (20/60s ask, 10/60s expensive, 30/60s service-originated) live in
-// middleware/ai-rate-limiters.ts so a bucket shared across route files cannot drift.
-// Mounted after requireAuth: req.context.userId is only trustworthy from this point on.
+// Các bucket theo người dùng (ask 20/60s, expensive 10/60s, do service gọi 30/60s) nằm trong
+// middleware/ai-rate-limiters.ts để một bucket dùng chung giữa nhiều file route không bị lệch.
+// Mount sau requireAuth: chỉ từ đây req.context.userId mới đáng tin.
 
 router.post(
   "/ask",
@@ -52,10 +52,10 @@ router.post(
   aiController.askStream,
 );
 
-// "Tính macro cả ngày" from a free-text description (day-macro-estimate.ts) — read-only; one LLM extraction call per request.
+// "Tính macro cả ngày" từ mô tả tự do (day-macro-estimate.ts): chỉ đọc, mỗi request một lần gọi LLM để trích xuất.
 router.post("/nutrition/day-estimate", expensiveRateLimiter, dayMacroEstimateController.estimate);
 
-// "Giải thích thể trạng" for an InBody entry (docs/ai-product/inbody-interpretation-design.md) — read-only; one LLM call per request.
+// "Giải thích thể trạng" cho một bản ghi InBody (docs/ai-product/inbody-interpretation-design.md): chỉ đọc, mỗi request một lần gọi LLM.
 router.post("/inbody/interpret", expensiveRateLimiter, inbodyExplanationController.interpret);
 
 router.get(
@@ -72,8 +72,8 @@ router.post(
 
 router.get("/feedback/stats", aiController.getFeedbackStats);
 
-// The "ai-expensive" tier is shared with the vision routes (fitness-agent.routes.ts), the
-// /plans/* generate/adjust/explain routes and marketplace improvement suggestions.
+// Bucket "ai-expensive" dùng chung với các route vision (fitness-agent.routes.ts), các route
+// /plans/* generate/adjust/explain và gợi ý cải thiện của marketplace.
 router.post(
   "/generate-workout",
   expensiveRateLimiter,
@@ -81,58 +81,45 @@ router.post(
   aiController.generateWorkout,
 );
 
-// NOTE: POST /ai/generate-plan has been removed.
-// Use POST /plans/workout/generate instead (single canonical endpoint).
+// Lưu ý: POST /ai/generate-plan đã bị gỡ. Dùng POST /plans/workout/generate (endpoint chuẩn duy nhất).
 
-// Called by fitness-service (service-to-service, requireAuth accepts the
-// x-internal-token + x-user-id pair) after a training cycle completes.
+// fitness-service gọi (service-to-service; requireAuth nhận cặp x-internal-token + x-user-id) sau khi
+// một training cycle hoàn tất.
 //
-// The six routes below (analyze-cycle … explain-exercise-progression) are TRUSTED_SERVICE_ONLY:
-// they accept a body-supplied `userId` and a precomputed payload from fitness-service, which owns
-// the user/PT authorization for what it sends. They are not meant for end users, so
-// requireTrustedService refuses any caller that is not a bare service call (an end-user JWT, or the
-// gateway forwarding one — the gateway proxies all of /ai/*). internalAiRateLimiter then bounds
-// service-originated calls per originating user (req.context.userId from x-user-id), never per
-// body `userId`.
+// Sáu route bên dưới (analyze-cycle ... explain-exercise-progression) chỉ dành cho service tin cậy:
+// chúng nhận `userId` trong body và payload đã tính sẵn từ fitness-service, nơi chịu trách nhiệm phân quyền
+// user/PT cho dữ liệu nó gửi. Không dành cho người dùng cuối, nên requireTrustedService từ chối mọi caller
+// không phải lời gọi service trơn (JWT người dùng, hoặc gateway chuyển tiếp JWT; gateway proxy toàn bộ /ai/*).
+// internalAiRateLimiter giới hạn theo người dùng gốc (req.context.userId từ x-user-id), không bao giờ theo
+// `userId` trong body.
 router.post("/analyze-cycle", requireTrustedService, internalAiRateLimiter, cycleAnalysisController.analyzeCycle);
 
-// Adaptive Training Cycle Evaluation — called by fitness-service's
-// POST /training-cycles/:id/evaluate with an already-computed Decision
-// Engine result; this endpoint only explains it, never decides. Additive:
-// does not replace /analyze-cycle, which the legacy /complete flow still
-// calls unchanged.
+// Đánh giá Training Cycle thích ứng: fitness-service gọi từ POST /training-cycles/:id/evaluate kèm kết quả
+// Decision Engine đã tính sẵn; endpoint này chỉ giải thích, không quyết định. Bổ sung thêm, không thay
+// /analyze-cycle (luồng /complete cũ vẫn gọi nguyên trạng).
 router.post("/assess-cycle", requireTrustedService, internalAiRateLimiter, cycleAssessmentController.assessCycle);
 
-// Phase 4 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — called by
-// fitness-service with an already-computed (rule-based, no AI)
-// CycleFeedbackSummary; this endpoint only interprets/explains it, never
-// decides. Advisory-only signal, consumed by the Decision Engine (Phase 5)
-// as one input among several, never as the final decision.
+// Phase 4 của docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md: fitness-service gọi kèm CycleFeedbackSummary đã
+// tính sẵn theo luật (không dùng AI); endpoint này chỉ diễn giải. Chỉ là tín hiệu tham khảo, Decision
+// Engine (Phase 5) dùng như một đầu vào trong nhiều đầu vào, không phải quyết định cuối.
 router.post("/analyze-feedback", requireTrustedService, internalAiRateLimiter, feedbackAnalysisController.analyzeFeedback);
 
-// Phase 7 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — called by
-// fitness-service's coach.service.ts when a PT clicks "Gợi ý bằng AI" while
-// building a plan for a client. Returns a DRAFT only — never persisted as a
-// real plan here; the PT must review/edit and explicitly submit via the
-// existing POST /coach/clients/:clientId/plans.
+// Phase 7 của docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md: coach.service.ts của fitness-service gọi khi PT bấm
+// "Gợi ý bằng AI" lúc soạn plan cho client. Chỉ trả BẢN NHÁP, không lưu thành plan thật ở đây; PT phải
+// xem/sửa và tự gửi qua POST /coach/clients/:clientId/plans có sẵn.
 router.post("/generate-client-plan-draft", requireTrustedService, internalAiRateLimiter, clientPlanDraftController.generateDraft);
 
-// FitnessRoadmap AI Draft generation (Phase B of the roadmap next-phase
-// work) — called by fitness-service's POST /fitness-roadmaps/ai-draft.
-// Returns a DRAFT phase-sequence proposal only, never persisted here; the
-// user/PT must explicitly accept it via fitness-service's own
-// POST /fitness-roadmaps/ai-draft/accept before a real FitnessRoadmap row
-// is created. See docs/FITNESS_ROADMAP_AI_DRAFT_DESIGN.md.
+// Sinh bản nháp FitnessRoadmap (Phase B của roadmap next-phase): fitness-service gọi từ
+// POST /fitness-roadmaps/ai-draft. Chỉ trả đề xuất chuỗi phase dạng NHÁP, không lưu ở đây; user/PT phải
+// chấp nhận qua POST /fitness-roadmaps/ai-draft/accept của fitness-service thì mới tạo FitnessRoadmap thật.
+// Xem docs/FITNESS_ROADMAP_AI_DRAFT_DESIGN.md.
 router.post("/generate-roadmap-draft", requireTrustedService, internalAiRateLimiter, roadmapDraftController.generateDraft);
 
-// openGym FINAL P0 CLOSURE PASS — docs/TRAINING_PROGRESSION_ARCHITECTURE.md
-// §5. Called by fitness-service's GET /workouts/exercises/:id/progression/
-// explanation, an OPTIONAL, separate, slower endpoint the frontend calls
-// on demand — never a dependency of the fast, always-available deterministic
-// /workouts/exercises/:id/progression endpoint itself. Explains an
-// already-computed exercise-progression decision; the response schema has
-// no field for a decision/target at all, so there is no code path by which
-// this could ever override the deterministic engine's output.
+// openGym FINAL P0 CLOSURE PASS, docs/TRAINING_PROGRESSION_ARCHITECTURE.md §5. fitness-service gọi từ
+// GET /workouts/exercises/:id/progression/explanation, endpoint TÙY CHỌN, tách riêng và chậm hơn, frontend
+// gọi khi cần; không phải phụ thuộc của endpoint /workouts/exercises/:id/progression nhanh và luôn có.
+// Chỉ giải thích quyết định progression đã tính; schema response không có trường quyết định/mục tiêu,
+// nên không có đường nào để phần này ghi đè kết quả của engine xác định.
 router.post("/explain-exercise-progression", requireTrustedService, internalAiRateLimiter, exerciseProgressionExplanationController.explain);
 
 export default router;

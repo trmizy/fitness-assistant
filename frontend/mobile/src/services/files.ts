@@ -1,48 +1,46 @@
 import { Directory, File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 
-// Deliberately NOT `import { API_URL } from "./api"`: api.ts is about to depend on this module,
-// and a cycle between them is a real hazard for a mutable binding like API_URL. config/serverUrl
-// is the actual source of truth for the address anyway, and reading it per call means a server
-// address changed in-app applies to the very next download.
+// Cố ý KHÔNG import `API_URL` từ "./api": api.ts sắp phụ thuộc ngược vào module này, vòng import
+// với một binding có thể đổi giá trị như API_URL rất dễ lỗi. config/serverUrl mới là nguồn địa chỉ
+// thật, và đọc lại mỗi lần gọi nên đổi địa chỉ server trong app có hiệu lực ngay ở lần tải kế tiếp.
 import { apiBaseUrl } from "../config/serverUrl";
 import { tokenStore } from "./tokenStore";
 import { currentClientHeaders } from "./clientHeader";
 
 /**
- * The RN replacement for web's two file idioms, both of which are browser-only:
+ * Thay thế cho hai cách xử lý file chỉ có trên trình duyệt của bản web:
  *
- *  - private files shown in the UI: web fetched them as a Blob (auth header required) and made an
- *    object URL for `<img src>`/`<embed>`. There is no object URL here, so the bytes have to land
- *    in a real file whose `file://` URI an `<Image>`/viewer can point at.
- *  - downloads: web made a Blob URL and clicked a hidden `<a download>`. Native has no browser
- *    download; the file is written to app storage and handed to the OS share sheet instead.
+ *  - file riêng tư hiển thị trong UI: web tải về dạng Blob (cần header auth) rồi tạo object URL cho
+ *    `<img src>`/`<embed>`. RN không có object URL nên byte phải được ghi ra file thật, và UI trỏ
+ *    `<Image>`/viewer vào URI `file://` của file đó.
+ *  - tải xuống: web tạo Blob URL rồi click `<a download>` ẩn. Native không có cơ chế tải của trình duyệt;
+ *    file được ghi vào bộ nhớ app rồi đưa cho share sheet của hệ điều hành.
  *
- * See MOBILE_PLATFORM_ADAPTERS.md §3 (download) and §4 (viewing documents).
+ * Xem MOBILE_PLATFORM_ADAPTERS.md §3 (download) và §4 (xem tài liệu).
  *
- * Downloads go through expo-file-system's native downloader rather than axios, so the bytes never
- * pass through JS — that matters for the verification documents, which can be multi-megabyte PDFs.
- * The access token is attached by hand because this bypasses the axios interceptor.
+ * Việc tải đi qua downloader native của expo-file-system chứ không qua axios, nên byte không đi qua JS
+ * (quan trọng với tài liệu xác minh, có thể là PDF vài MB). Access token phải gắn tay vì luồng này
+ * không đi qua interceptor của axios.
  */
 
-/** Where downloaded files live. Cache, not documents: every file here is re-fetchable from the
- *  server, so the OS is free to reclaim the space under pressure. */
+/** Thư mục chứa file đã tải. Dùng cache chứ không dùng documents: file nào ở đây cũng tải lại được
+ *  từ server, nên hệ điều hành thu hồi dung lượng lúc thiếu bộ nhớ cũng không sao. */
 function downloadDirectory(): Directory {
   const dir = new Directory(Paths.cache, "downloads");
   if (!dir.exists) dir.create({ intermediates: true });
   return dir;
 }
 
-/** Strips anything that cannot safely be a file name on disk. */
+/** Thay mọi ký tự không an toàn làm tên file trên đĩa bằng "_". */
 function safeFileName(name: string): string {
   return name.replace(/[^a-zA-Z0-9._-]/g, "_") || "download";
 }
 
 /**
- * Downloads an authenticated endpoint to local storage and returns its `file://` URI.
+ * Tải một endpoint cần xác thực về bộ nhớ máy và trả về URI `file://` của nó.
  *
- * `path` is relative to the gateway, exactly as the axios services write it (e.g.
- * "/owner/branch-documents/abc123").
+ * `path` tính từ gateway, viết giống các service axios (vd "/owner/branch-documents/abc123").
  */
 export async function downloadAuthenticatedFile(
   path: string,
@@ -53,7 +51,7 @@ export async function downloadAuthenticatedFile(
 
   const downloaded = await File.downloadFileAsync(`${apiBaseUrl()}${path}`, destination, {
     headers: { ...currentClientHeaders(), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    // Re-downloading the same document must overwrite, not throw.
+    // Tải lại cùng một tài liệu phải ghi đè, không được ném lỗi.
     idempotent: true,
   });
 
@@ -61,8 +59,8 @@ export async function downloadAuthenticatedFile(
 }
 
 /**
- * Downloads a PRE-SIGNED storage URL (private evidence files) to local storage and returns its `file://` URI.
- * Deliberately sends NO Authorization header: the signature is in the URL, and S3 refuses a request that carries both.
+ * Tải URL pre-signed của storage (file bằng chứng riêng tư) về máy và trả về URI `file://`.
+ * Cố ý KHÔNG gửi header Authorization: chữ ký đã nằm trong URL, và S3 từ chối request mang cả hai.
  */
 export async function downloadPresignedFile(url: string, fileName: string): Promise<string> {
   const destination = new File(downloadDirectory(), safeFileName(fileName));
@@ -71,8 +69,8 @@ export async function downloadPresignedFile(url: string, fileName: string): Prom
 }
 
 /**
- * Hands a local file to the OS share sheet — the native equivalent of a browser download, and the
- * only way to get a file out of the app sandbox and into the user's own storage/apps.
+ * Đưa file local cho share sheet của hệ điều hành. Đây là tương đương "tải xuống" của trình duyệt, và là
+ * cách duy nhất để chuyển file ra khỏi sandbox của app sang bộ nhớ/app khác của người dùng.
  */
 export async function shareLocalFile(uri: string, mimeType?: string): Promise<void> {
   if (!(await Sharing.isAvailableAsync())) {
@@ -81,9 +79,8 @@ export async function shareLocalFile(uri: string, mimeType?: string): Promise<vo
   await Sharing.shareAsync(uri, mimeType ? { mimeType } : undefined);
 }
 
-/** Writes bytes the app already holds in memory to a local file and returns its URI. Used by the
- *  export endpoints, which need their response headers read (for the server's file name) and so
- *  cannot use the native downloader above. */
+/** Ghi dữ liệu app đang giữ trong bộ nhớ ra file local và trả về URI. Dùng cho các endpoint export:
+ *  chúng cần đọc response header (lấy tên file do server đặt) nên không dùng được downloader native ở trên. */
 export function writeLocalFile(fileName: string, contents: string): string {
   const file = new File(downloadDirectory(), safeFileName(fileName));
   if (file.exists) file.delete();
@@ -92,8 +89,8 @@ export function writeLocalFile(fileName: string, contents: string): string {
   return file.uri;
 }
 
-/** Same as writeLocalFile, for binary content the app holds as base64 (e.g. an SVG rendered to
- *  PNG with `toDataURL`, to hand to the share sheet for printing). */
+/** Giống writeLocalFile nhưng cho nội dung nhị phân app giữ dạng base64 (vd SVG vẽ ra PNG bằng
+ *  `toDataURL` để đưa cho share sheet in). */
 export function writeLocalBase64File(fileName: string, base64: string): string {
   const file = new File(downloadDirectory(), safeFileName(fileName));
   if (file.exists) file.delete();

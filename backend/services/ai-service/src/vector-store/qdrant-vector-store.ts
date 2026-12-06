@@ -9,6 +9,7 @@ import type {
 } from "./types";
 import { VectorDimensionMismatchError } from "./types";
 
+// Qdrant (mặc định): collection cosine một vector không đặt tên. Trả null nếu cấu hình vector không đọc được (vd vector đặt tên).
 function readQdrantVectorSize(info: unknown): number | null {
   const vectors = (info as { config?: { params?: { vectors?: unknown } } })
     ?.config?.params?.vectors as Record<string, unknown> | undefined;
@@ -17,6 +18,7 @@ function readQdrantVectorSize(info: unknown): number | null {
   return typeof size === "number" ? size : null;
 }
 
+// Nhận diện lỗi "collection chưa tồn tại" qua status 404 hoặc nội dung lỗi.
 function isNotFound(err: unknown): boolean {
   const status = (err as { status?: unknown })?.status;
   if (status === 404) return true;
@@ -24,6 +26,7 @@ function isNotFound(err: unknown): boolean {
   return /not\s*found|doesn't exist|does not exist/i.test(message);
 }
 
+// Qdrant thuần cosine, điểm trả về đã là cosine nên similarity = score, không cần chuẩn hoá.
 export class QdrantVectorStore implements VectorStore {
   readonly provider = "qdrant" as const;
 
@@ -60,6 +63,7 @@ export class QdrantVectorStore implements VectorStore {
     }
   }
 
+  // Tạo collection khi chưa có; nếu đã có mà lệch số chiều thì ném lỗi chứ không xoá/tạo lại.
   async ensureIndex(
     index: string,
     expectedSize = EMBEDDING_VECTOR_SIZE,
@@ -94,6 +98,7 @@ export class QdrantVectorStore implements VectorStore {
     });
   }
 
+  // wait: true để chờ ghi xong mới trả về (ingest cần đọc lại được ngay).
   async upsert(index: string, points: VectorPoint[]): Promise<void> {
     if (points.length === 0) return;
     await getQdrantClient().upsert(index, {

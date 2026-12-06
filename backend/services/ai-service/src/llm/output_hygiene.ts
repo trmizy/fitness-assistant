@@ -1,11 +1,11 @@
 /**
- * Removes INTERNAL context from user-facing answers (V1 RC1, 2026-11-12; REAL HTTP/API rc-verify-v1b):
- *  - evidence labels the prompt uses for retrieval (E1, E2 …): "Theo **E1**, deload nên…" (H-04), "(E2)", "[E1]",
- *    "According to E3, …" — the claim stays, the label goes (real citations like "ISSN (Jäger 2017)" are untouched);
- *  - references to material the user never saw: "tham khảo các mẫu thực đơn … ở trên" (B4-25: the RAG meal templates),
- *    "tài liệu đã cung cấp", "the meal plans provided above". The sentence is removed — unless the answer itself shows that
- *    material earlier (a menu above in the same answer is a legitimate reference).
- * Provenance remains in the logs (retrievalDocs, manifest). Deterministic; never returns an empty answer.
+ * Loại bỏ ngữ cảnh NỘI BỘ khỏi câu trả lời hiển thị cho người dùng (V1 RC1, 2026-11-12; REAL HTTP/API rc-verify-v1b):
+ *  - nhãn bằng chứng mà prompt dùng cho truy hồi (E1, E2 ...): "Theo **E1**, deload nên..." (H-04), "(E2)", "[E1]",
+ *    "According to E3, ..." - khẳng định được giữ, nhãn bị bỏ (trích dẫn thật như "ISSN (Jäger 2017)" không bị đụng tới);
+ *  - tham chiếu tới tài liệu người dùng chưa từng thấy: "tham khảo các mẫu thực đơn ... ở trên" (B4-25: các template thực đơn RAG),
+ *    "tài liệu đã cung cấp", "the meal plans provided above". Câu đó bị xoá - trừ khi chính câu trả lời đã hiện tài liệu đó
+ *    ở phía trên (một thực đơn nằm trên trong cùng câu trả lời là tham chiếu hợp lệ).
+ * Nguồn gốc vẫn còn trong log (retrievalDocs, manifest). Tất định; không bao giờ trả câu trả lời rỗng.
  */
 const LABEL = String.raw`\*{0,2}E\d{1,2}\*{0,2}`;
 const LEAD_VI = new RegExp(String.raw`(^|[\n.!?]\s*|[-*•]\s+)(?:theo|dựa trên|dựa theo|như)\s+${LABEL}\s*[,:]\s*(\p{L})`, "giu");
@@ -40,7 +40,7 @@ export function stripInternalReferences(answer: string): { answer: string; label
     return kept.join(" ");
   });
   text = lines.join("\n").replace(/[ \t]{2,}/g, " ").replace(/ +([.,;:!?])/g, "$1");
-  // never empty / meaningless (same rule as context_fidelity_guard.ts): < 3 words or < 15% of the original → keep the original
+  // không bao giờ rỗng / vô nghĩa (cùng quy tắc với context_fidelity_guard.ts): < 3 từ hoặc < 15% bản gốc -> giữ bản gốc
   if (text.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length < 3 || text.replace(/[^\p{L}\p{N}]/gu, "").length < 0.15 * answer.replace(/[^\p{L}\p{N}]/gu, "").length) return { answer, labels: 0, removedSentences: 0 };
   return { answer: labels || removedSentences ? text : answer, labels, removedSentences };
 }

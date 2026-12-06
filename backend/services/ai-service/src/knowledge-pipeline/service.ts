@@ -35,6 +35,8 @@ import type {
   WebPipelineResult,
 } from "./types";
 
+// Pipeline xử lý tài liệu: chèn tài liệu mới (trùng contentHash thì bỏ qua) -> chấm điểm -> cổng accept/review/reject -> (tuỳ chọn) kiểm trùng ngữ nghĩa -> chunk + embed vào kho vector.
+// Bốn nguồn: local evidence (jsonl), PubMed, RSS, web; mỗi lần chạy ghi một pipeline run và các metric.
 function emptyCounters(): PipelineCounters {
   return {
     crawled: 0,
@@ -46,6 +48,8 @@ function emptyCounters(): PipelineCounters {
   };
 }
 
+// Xử lý lần lượt từng tài liệu thô của một nguồn. Kết quả theo cổng: reject -> lưu REJECTED; review -> lưu REVIEW + đưa vào hàng đợi duyệt tay;
+// accept -> lưu SCORED rồi embed (trừ khi options.embed === false). force = ghi đè tài liệu đã có cùng contentHash.
 async function processRawDocuments(
   source: KnowledgeSource,
   docs: RawKnowledgeDocument[],
@@ -65,6 +69,7 @@ async function processRawDocuments(
       continue;
     }
 
+    // Bước chấm điểm bằng quy tắc; LLM safety judge (nếu bật) chỉ được phép thêm cờ unsafe, không gỡ cờ.
     let processed = processKnowledgeDocument(rawDoc, source.trustTier);
     if (KNOWLEDGE_PIPELINE.enableLlmSafetyJudge && !processed.safetyFlag) {
       const judge = await judgeDocumentSafety(rawDoc);
@@ -146,6 +151,7 @@ async function processRawDocuments(
   }
 }
 
+// Chạy thủ công từng nguồn: nạp tài liệu của nguồn, xử lý, rồi ghi kết quả pipeline run (SUCCESS/FAILED) kèm metric. Lỗi thì đánh dấu FAILED và ném tiếp.
 export async function runLocalEvidencePipeline(
   options: LocalEvidencePipelineOptions = {},
 ): Promise<LocalEvidencePipelineResult> {

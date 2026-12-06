@@ -21,18 +21,18 @@ interface OffProductResponse {
 const BASE_URL = "https://world.openfoodfacts.org";
 
 /**
- * Open Food Facts provider (SUPPLEMENTARY).
+ * Provider Open Food Facts (BỔ SUNG).
  *
- * This provider is used for:
- *   - Branded food lookups and barcode scanning
- *   - Ingredient text enrichment
- *   - Food images
+ * Provider này dùng cho:
+ *   - Tra cứu thực phẩm có thương hiệu và quét mã vạch
+ *   - Bổ sung văn bản thành phần
+ *   - Hình ảnh thực phẩm
  *
- * It is NOT authoritative for macro totals. When USDA data exists for the
- * same food, USDA calories/protein/carbs/fat always win.
+ * Nó KHÔNG có thẩm quyền về tổng macro. Khi đã có dữ liệu USDA cho cùng
+ * thực phẩm, calo/protein/carb/fat của USDA luôn thắng.
  *
  * API: https://wiki.openfoodfacts.org/API
- * License: ODbL — attribution required if republishing data.
+ * Giấy phép: ODbL - phải ghi nguồn nếu đăng lại dữ liệu.
  */
 export const openFoodFactsProvider = {
   /**

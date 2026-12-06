@@ -27,6 +27,7 @@ export const MAX_APPLICATION_PHOTOS = 20;
 /** Tệp tối đa cho MỘT giấy tờ — đủ cho CCCD hai mặt hay giấy phép vài trang, không thành kho ảnh. */
 export const MAX_FILES_PER_DOCUMENT = 4;
 
+// Content-Type phải nằm trong danh sách cho phép của đúng loại tệp (ảnh / giấy tờ / logo).
 export function isAllowedContentType(kind: UploadKind, contentType: string): boolean {
   return ALLOWED[kind].includes(contentType);
 }
@@ -66,6 +67,8 @@ export function detectContentType(head: Uint8Array): string | null {
 
 export type UploadCheck = { ok: true } | { ok: false; reason: string };
 
+// Thứ tự kiểm: định dạng khai báo -> kích thước (lấy mức nhỏ hơn giữa mức đã khai và trần toàn cục) ->
+// Content-Type S3 ghi nhận -> magic bytes thật. Mọi bước phải qua thì tệp mới được xác nhận.
 /** Kiểm sau khi tệp đã nằm trên S3 (HEAD + đọc đầu tệp): kích thước, loại khai báo và loại thật phải khớp. */
 export function validateStoredObject(params: {
   kind: UploadKind;

@@ -1,9 +1,9 @@
 import { prisma } from "../repositories/auth.repository";
 
 /**
- * Read-only helper behind the "an admin can't lock themselves out" rules (B42).
- * Kept in its own module so the (shared, other-session-owned) auth repository/service stay
- * untouched, and exposed as an object so tests can patch the count.
+ * Hàm chỉ đọc phục vụ quy tắc "admin không được tự khoá mình / không để hệ thống hết admin".
+ * Tách thành module riêng để repository/service auth dùng chung không phải sửa, và export dạng object
+ * để test thay được hàm đếm.
  */
 export const adminAccountGuard = {
   countActiveAdmins: (): Promise<number> =>

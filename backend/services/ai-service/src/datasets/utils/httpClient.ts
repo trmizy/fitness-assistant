@@ -3,9 +3,9 @@ import axios, { AxiosError, type AxiosRequestConfig } from "axios";
 const DEFAULT_TIMEOUT_MS = 10_000;
 
 /**
- * Lightweight axios wrapper used by dataset providers.
- * - Sets a default timeout so providers can never hang the server.
- * - Surfaces meaningful error messages (status + body) instead of raw Axios errors.
+ * Wrapper axios nhẹ dùng cho các provider dataset.
+ * - Đặt timeout mặc định để provider không bao giờ làm treo server.
+ * - Hiện thông báo lỗi có nghĩa (status + body) thay vì lỗi Axios thô.
  */
 export async function httpGet<T>(
   url: string,

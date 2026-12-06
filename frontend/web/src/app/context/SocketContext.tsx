@@ -21,6 +21,12 @@ type SocketContextValue = {
 
 const SocketContext = createContext<SocketContextValue | undefined>(undefined);
 
+/**
+ * Giữ kết nối realtime (socket của gateway, xem realtime/socketClient.ts) theo trạng thái đăng nhập:
+ * chưa đăng nhập hoặc tắt realtime thì ngắt socket; đăng nhập thì nối lại. Socket dùng chung cho
+ * thông báo/chat realtime. Đăng xuất thì ngắt socket; đăng nhập (kể cả tài khoản khác) thì nối lại và
+ * handshake lấy token hiện tại từ tokenStore (xem `auth` trong socketClient.ts), không dùng lại token cũ.
+ */
 export function SocketProvider({ children }: { children: ReactNode }) {
   const { isAuthenticated } = useApp();
   const [socket, setSocket] = useState<Socket | null>(null);
@@ -48,9 +54,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       setStatus("disconnected");
     };
     const handleConnectError = (err: Error) => {
-      // connect_error swallowed the actual reason before — surfacing it is the
-      // only way to diagnose transport/CORS/auth failures without a debugger
-      // attached, since the socket silently retries in the background otherwise.
+      // Trước đây connect_error nuốt mất lý do thật — log ra là cách duy nhất để chẩn đoán lỗi
+      // transport/CORS/auth khi không gắn debugger, vì socket tự retry âm thầm ở nền.
       console.error("[socket] connect_error:", err.message, err);
       setStatus("error");
     };

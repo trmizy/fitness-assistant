@@ -1,10 +1,10 @@
 /**
- * Shared embedding helpers for the seed/ingest scripts.
+ * Hàm embedding dùng chung cho các script seed/ingest.
  *
- * 2026-10-26: the first Bedrock (Cohere) ingest sent 20 single-text requests in parallel and was throttled
- * (HTTP 429 ThrottlingException) after ~240 rows, aborting the run. Cohere Embed on Bedrock accepts up to 96 texts per
- * request, so on Bedrock a whole batch goes out as ONE request, and any throttling is retried with exponential back-off.
- * Ollama / mock keep the per-text path unchanged.
+ * 2026-10-26: lần ingest Bedrock (Cohere) đầu tiên gửi song song 20 request một-văn-bản và bị throttle
+ * (HTTP 429 ThrottlingException) sau ~240 dòng, làm hỏng cả lượt chạy. Cohere Embed trên Bedrock nhận tối đa 96 văn bản mỗi
+ * request, nên trên Bedrock cả một lô được gửi trong MỘT request, và mọi lần bị throttle đều được thử lại với back-off luỹ thừa.
+ * Ollama / mock giữ nguyên đường đi từng văn bản.
  */
 import { EMBEDDING_PROVIDER, assertEmbeddingDimension } from "../../services/embedding-config";
 import { embedTextsWithCohere } from "../../services/bedrock.client";
@@ -12,6 +12,7 @@ import { llmService } from "../../services/llm.service";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Nhận diện lỗi bị giới hạn tốc độ (HTTP 429 hoặc nội dung throttle/too many requests), kể cả khi nằm trong `cause` lồng nhau.
 export function isThrottleError(err: unknown): boolean {
   const e = err as { name?: string; message?: string; status?: number; $metadata?: { httpStatusCode?: number }; cause?: unknown } | null;
   if (!e) return false;
@@ -20,7 +21,10 @@ export function isThrottleError(err: unknown): boolean {
   return e.cause ? isThrottleError(e.cause) : false;
 }
 
-/** Retries only throttling errors (anything else is a real failure and is thrown immediately). */
+/**
+ * Chỉ thử lại lỗi throttle (lỗi khác là lỗi thật và ném ngay). Tối đa 8 lần; thời gian chờ nhân đôi mỗi lần,
+ * bắt đầu 1.5 giây và trần 60 giây.
+ */
 export async function withThrottleBackoff<T>(fn: () => Promise<T>, maxAttempts = 8): Promise<T> {
   for (let attempt = 1; ; attempt += 1) {
     try {
@@ -34,10 +38,10 @@ export async function withThrottleBackoff<T>(fn: () => Promise<T>, maxAttempts =
   }
 }
 
-/** Rows per batch: one Cohere request carries a whole batch (max 96); Ollama keeps the original 20. */
+/** Số dòng mỗi lô: một request Cohere mang cả lô (tối đa 96, dùng 64 để có biên); Ollama giữ 20 như ban đầu. */
 export const EMBED_BATCH_SIZE = EMBEDDING_PROVIDER === "bedrock" ? 64 : 20;
 
-/** Embeds stored documents. Result order matches `texts`. */
+/** Embed các document sẽ được lưu (inputType "search_document", khác với "search_query" lúc truy vấn). Thứ tự kết quả khớp với `texts`. */
 export async function embedDocuments(texts: string[]): Promise<number[][]> {
   if (EMBEDDING_PROVIDER === "bedrock") {
     const vectors = await withThrottleBackoff(() => embedTextsWithCohere(texts, "search_document", { timeoutMs: 60_000 }));
@@ -51,7 +55,7 @@ export async function embedDocuments(texts: string[]): Promise<number[][]> {
   );
 }
 
-/** Single-text variant for the scripts that embed one chunk at a time. */
+/** Biến thể một văn bản cho các script embed từng chunk một. */
 export async function embedDocument(text: string): Promise<number[]> {
   return withThrottleBackoff(() => llmService.generateEmbedding(text, { inputType: "search_document", timeoutMs: 30_000 }));
 }

@@ -9,10 +9,10 @@ const INTERNAL_LABEL_REPLACEMENTS: Record<string, string> = {
   confidence: "độ tin cậy",
 };
 
-// Whole English assumption sentences produced by the deterministic engines (workout_plan_selector.ts,
-// recommendation_engine.ts) reached Vietnamese answers verbatim — and "low-confidence" was half-translated by the
-// label pass below into "low-độ tin cậy" (found by test/ai-quality-eval, 2026-11-08: 16/31 baseline answers).
-// Translated here, BEFORE the single-word label replacements.
+// Các câu giả định tiếng Anh nguyên câu do engine tất định sinh ra (workout_plan_selector.ts,
+// recommendation_engine.ts) từng lọt nguyên văn vào câu trả lời tiếng Việt - và "low-confidence" bị dịch nửa vời bởi bước thay nhãn
+// bên dưới thành "low-độ tin cậy" (tìm ra bởi test/ai-quality-eval, 2026-11-08: 16/31 câu trả lời baseline).
+// Dịch ở đây, TRƯỚC các phép thay nhãn từng từ.
 const ENGLISH_SENTENCE_REPLACEMENTS: Array<[RegExp, string]> = [
   [/Assumed (\d+) sessions per week due to missing training frequency\.?/gi, "Tạm tính $1 buổi tập/tuần vì chưa có số buổi tập của bạn."],
   [/No dietary preference provided; using a general mixed-food baseline template\.?/gi, "Chưa có sở thích ăn uống nên dùng mẫu thực phẩm đa dạng cơ bản."],

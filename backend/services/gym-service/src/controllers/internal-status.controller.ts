@@ -2,9 +2,9 @@ import { Request, Response } from 'express';
 import { prisma } from '../repositories/prisma';
 
 /**
- * FH-4 - READ-ONLY status facts about gym memberships, for payment-service's reconciliation report.
- * Returns ONLY { id, status, paymentTxnId, validUntil }: no client id, no gym id, no price, no free text.
- * Mounted under the service-secret router (internal.routes.ts). Never writes.
+ * FH-4 — dữ kiện trạng thái membership CHỈ ĐỌC cho báo cáo đối soát của payment-service. CHỈ trả { id, status,
+ * paymentTxnId, validUntil }: không client id, không gym id, không giá, không văn bản tự do. Mount dưới router có
+ * service-secret (internal.routes.ts). Không bao giờ ghi.
  */
 export const INTERNAL_STATUS_MAX_BATCH = 100;
 

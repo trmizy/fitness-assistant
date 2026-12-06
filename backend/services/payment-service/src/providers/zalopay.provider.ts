@@ -12,7 +12,7 @@ import type {
 import { parseGatewayAmountVnd } from './amount-util';
 import { safeEqualHex } from './signature-util';
 
-// ZaloPay Open API v2 — sandbox by default. Docs: https://docs.zalopay.vn/v2/
+// ZaloPay Open API v2, mặc định trỏ sandbox. Tài liệu: https://docs.zalopay.vn/v2/
 const ENDPOINT = process.env.ZALOPAY_ENDPOINT ?? 'https://sb-openapi.zalopay.vn';
 const APP_ID = process.env.ZALOPAY_APP_ID ?? '';
 const KEY1 = process.env.ZALOPAY_KEY1 ?? '';
@@ -31,12 +31,12 @@ function yymmdd(d: Date): string {
 }
 
 /**
- * Where ZaloPay sends the payer's browser after checkout (embed_data.redirecturl).
- * Mobile: ZaloPay's gateway page does not navigate to a custom scheme (`fitnessassistant://` left the payer
- * stuck on "THANH TOÁN THÀNH CÔNG"), so it returns to OUR https bridge GET /payments/zalopay/return, which
- * 302s to the deep link (see vnpay-return.routes.ts). Public base, same source as VNPay's return: the payer's
- * request door (returnBaseUrl) > ZALOPAY_RETURN_URL > the base of VNPAY_RETURN_URL.
- * Web: straight to the frontend result page, unchanged.
+ * URL mà ZaloPay đưa trình duyệt người trả về sau checkout (embed_data.redirecturl).
+ * Mobile: trang gateway của ZaloPay không điều hướng sang scheme tuỳ biến (`fitnessassistant://` làm người trả
+ * kẹt ở "THANH TOÁN THÀNH CÔNG"), nên nó về cầu https của mình GET /payments/zalopay/return, route này
+ * 302 sang deep link (xem vnpay-return.routes.ts). Base công khai lấy cùng nguồn với return của VNPay:
+ * địa chỉ request của người trả (returnBaseUrl) > ZALOPAY_RETURN_URL > base của VNPAY_RETURN_URL.
+ * Web: về thẳng trang kết quả của frontend.
  */
 export function buildRedirectUrl(transactionId: string, platform?: 'web' | 'mobile', returnBaseUrl?: string): string {
   if (platform === 'mobile') {
@@ -69,18 +69,15 @@ export class ZaloPayProvider implements PaymentProvider {
       throw new Error(`ZaloPay amount must be a positive integer VND, got ${amount}`);
     }
 
-    // app_trans_id MUST be `yyMMdd_<unique>` and unique per day. Derive from our txn id
-    // and persist it as providerTransactionId so callback/query always match.
+    // app_trans_id BẮT BUỘC có dạng `yyMMdd_<duy nhất>` và duy nhất trong ngày. Suy ra từ id giao dịch của
+    // mình và lưu làm providerTransactionId để callback/query luôn khớp.
     const appTransId = `${yymmdd(new Date())}_${transactionId.replace(/-/g, '').slice(0, 20)}`;
     const appTime = Date.now();
-    // Unlike VNPay (which comes back through this service's own /vnpay/return first), ZaloPay
-    // redirects straight to whatever URL is embedded here — has to be the right one already.
-    // Same reasoning as vnpay.provider.ts's effectiveReturnUrl: whatever door the payer's own
-    // request came in through (params.returnBaseUrl, from the gateway's x-public-base-url)
-    // wins over the static `.env` FRONTEND_URL — a LAN IP baked into `.env` goes stale the
-    // moment the dev machine's DHCP lease changes, same failure this fixed for VNPay already
-    // (confirmed by reproducing it: ZaloPay redirected to a stale 192.168.2.103 while the
-    // payer's browser was actually on 192.168.1.2, timing out).
+    // Khác VNPay (quay về /vnpay/return của service này trước), ZaloPay redirect thẳng tới URL nhúng ở đây
+    // nên nó phải đúng ngay từ đầu. Lý do giống effectiveReturnUrl trong vnpay.provider.ts: địa chỉ mà request
+    // của người trả đang đi vào (params.returnBaseUrl, từ x-public-base-url của gateway) được ưu tiên hơn
+    // FRONTEND_URL tĩnh trong `.env`, vì IP LAN ghi cứng sẽ cũ ngay khi DHCP của máy dev đổi lease (đã tái hiện:
+    // ZaloPay redirect tới 192.168.2.103 cũ trong khi trình duyệt người trả đang ở 192.168.1.2, bị timeout).
     const embedData = JSON.stringify({ redirecturl: buildRedirectUrl(transactionId, params.platform, params.returnBaseUrl) });
     const item = '[]';
     const appUser = 'gymcoach';
@@ -120,19 +117,19 @@ export class ZaloPayProvider implements PaymentProvider {
   }
 
   /**
-   * Callback body is `{ data, mac }`; mac = HMAC-SHA256(KEY2, data), `data` a JSON string.
+   * Body callback là `{ data, mac }`; mac = HMAC-SHA256(KEY2, data), `data` là một chuỗi JSON.
    *
-   * "Valid" means: the MAC is ours (KEY2), the order belongs to OUR app (data.app_id === ZALOPAY_APP_ID) and it names an
-   * app_trans_id. It does NOT mean "paid the right amount": data.amount is surfaced as `paidAmountVnd` (ZaloPay
-   * amounts are plain VND, no scaling) and handleEvent compares it with the transaction's price.
+   * "Hợp lệ" nghĩa là: MAC đúng của mình (KEY2), đơn thuộc APP của mình (data.app_id === ZALOPAY_APP_ID) và có
+   * app_trans_id. Nó KHÔNG có nghĩa "đã trả đúng số tiền": data.amount được trả ra ở `paidAmountVnd` (số tiền
+   * ZaloPay là VNĐ thường, không nhân hệ số) và handleEvent sẽ so với giá giao dịch.
    *
-   * ZaloPay only calls back for a successful charge, so a signed callback is PAID. Its retry contract: the merchant
-   * answers return_code 1 (success) or 2 (already processed) to stop the retries; anything else is retried - see
-   * webhook.routes.ts for how each of our outcomes is answered.
+   * ZaloPay chỉ gọi callback khi thu tiền thành công nên callback có chữ ký luôn là PAID. Hợp đồng retry của họ:
+   * merchant trả return_code 1 (thành công) hoặc 2 (đã xử lý) thì họ ngừng gửi lại, trả gì khác thì gửi lại;
+   * xem webhook.routes.ts về cách mỗi kết quả của mình được trả lời.
    */
   verifyWebhookSignature(rawBody: Buffer): WebhookVerifyResult {
-    // Fail closed: an empty KEY2 is a known, publicly-computable HMAC key —
-    // never treat "not configured" as "verification not needed."
+    // Fail closed: KEY2 rỗng là một khoá HMAC ai cũng tính được, nên không bao giờ coi "chưa cấu hình"
+    // là "không cần xác minh".
     if (!KEY2) {
       logger.error('[ZaloPay] ZALOPAY_KEY2 is not configured — rejecting webhook');
       return { valid: false, reason: 'BAD_SIGNATURE' };
@@ -160,7 +157,7 @@ export class ZaloPayProvider implements PaymentProvider {
     }
     if (!inner || typeof inner !== 'object') return { valid: false, reason: 'BAD_SIGNATURE' };
 
-    // Merchant: a callback signed with our key but carrying another app id is not for us.
+    // Merchant: callback ký bằng key của mình nhưng mang app_id khác thì không phải gửi cho mình.
     if (!APP_ID || String(inner.app_id ?? '') !== APP_ID) {
       logger.error({ error: '[ZaloPay] callback is for a different app_id than ours — refusing', receivedAppId: inner.app_id ?? null, appIdConfigured: Boolean(APP_ID) });
       return { valid: false, reason: 'MERCHANT_MISMATCH' };
@@ -185,10 +182,10 @@ export class ZaloPayProvider implements PaymentProvider {
   }
 
   /**
-   * Active poll via /v2/query - the local/dev confirmation path (no public callback needed). Returns 'PAID' only when
-   * ZaloPay says the order was paid AND the amount it reports equals this transaction's price; a paid order for a
-   * different amount is 'PENDING' here (never 'PAID', never silently dropped) - the settlement path
-   * (pollAndSettle -> handleEvent) uses queryGatewayResult() instead and records the discrepancy.
+   * Hỏi chủ động qua /v2/query, đường xác nhận cho local/dev (không cần callback công khai). Chỉ trả 'PAID' khi
+   * ZaloPay nói đơn đã trả VÀ số tiền cổng báo bằng giá giao dịch; đơn đã trả nhưng sai số tiền trả
+   * 'PENDING' ở đây (không bao giờ 'PAID', cũng không bị bỏ qua lặng lẽ); đường settle
+   * (pollAndSettle -> handleEvent) dùng queryGatewayResult() để ghi lại chênh lệch.
    */
   async queryTransactionStatus(txn: {
     id: string;
@@ -203,9 +200,9 @@ export class ZaloPayProvider implements PaymentProvider {
   }
 
   /**
-   * /v2/query, returning the gateway-reported amount alongside the status. The query response is not signed by ZaloPay
-   * (only our REQUEST carries a MAC), so the only trust anchor is TLS to ZALOPAY_ENDPOINT; the amount check below is
-   * what stops a wrong figure from settling.
+   * /v2/query, trả kèm số tiền cổng báo cùng status. Response của query không được ZaloPay ký (chỉ REQUEST của
+   * mình mới có MAC), nên điểm tựa tin cậy duy nhất là TLS tới ZALOPAY_ENDPOINT; việc kiểm tra số tiền
+   * phía sau mới là thứ chặn một con số sai được settle.
    */
   async queryGatewayResult(txn: {
     id: string;
@@ -227,7 +224,7 @@ export class ZaloPayProvider implements PaymentProvider {
       { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeout: 15_000 },
     );
 
-    // return_code: 1 = success (paid), 2 = failed, 3 = processing/pending.
+    // return_code: 1 = thành công (đã trả), 2 = thất bại, 3 = đang xử lý/chờ.
     const raw = data as unknown as Record<string, unknown>;
     if (data.return_code === 1) return { status: 'PAID', paidAmountVnd: parseGatewayAmountVnd(data.amount), raw };
     if (data.return_code === 2) return { status: 'FAILED', raw };
@@ -244,8 +241,8 @@ export class ZaloPayProvider implements PaymentProvider {
     const timestamp = Date.now();
     const uid = `${timestamp}${Math.floor(111 + Math.random() * 888)}`;
     const mRefundId = `${yymmdd(new Date())}_${APP_ID}_${uid}`;
-    // zp_trans_id is required by ZaloPay refund; here providerTransactionId is app_trans_id,
-    // so a real refund needs the stored zp_trans_id from the callback/query payload.
+    // ZaloPay yêu cầu zp_trans_id khi hoàn tiền; ở đây providerTransactionId lại là app_trans_id, nên hoàn
+    // tiền thật cần zp_trans_id đã lưu từ payload callback/query.
     const macData = `${APP_ID}|${providerTransactionId}|${amount}|${reason}|${timestamp}`;
     const body = new URLSearchParams({
       m_refund_id: mRefundId,

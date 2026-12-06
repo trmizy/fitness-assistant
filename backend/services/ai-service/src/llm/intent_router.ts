@@ -1,3 +1,5 @@
+// Router intent bằng luật regex (không dùng LLM): đoán loại yêu cầu (kế hoạch tập, đổi tần suất, lịch theo ngày, thực đơn, kiến thức chung...) từ câu hỏi đã chuẩn hoá,
+// rồi gateTemplateIntent chặn bớt các intent "kế hoạch mẫu" khi người dùng thật ra đang hỏi/than phiền. Thứ tự các điều kiện trong inferIntent() quyết định intent nào thắng.
 import type { IntentRoute, RoutedIntentType, UserProfile } from "./types";
 import { classifyMessageSpeechAct, foldVi, type SpeechAct } from "./speech_act";
 
@@ -10,7 +12,7 @@ function normalize(text: string): string {
 }
 
 function parseTrainingDays(question: string): number | undefined {
-  // Handles Vietnamese with/without diacritics: "5 buổi", "5 buoi", "5 sessions", "5 days"
+  // Hiểu tiếng Việt có/không dấu: "5 buổi", "5 buoi", "5 sessions", "5 days"
   const match = question.match(
     /(\d)\s*(?:bu[oô][i\u0300\u0301\u0303\u0309\u0323]?|sessions?|days?|ng[aà]y)/i,
   );
@@ -78,13 +80,14 @@ function isUnsafeWeightLoss(question: string): boolean {
   return hasRapidLoss || hasExtremePhrase || hasOneWeekTarget;
 }
 
+// Câu hỏi tư vấn/so sánh/chẩn đoán về tập luyện (không phải yêu cầu tạo lịch): có dấu hiệu hỏi so sánh, "vì sao không lên cơ", hay "sửa thế nào" mà không có động từ yêu cầu tạo kế hoạch và không phải câu dinh dưỡng.
 export function isTrainingAdviceQuestion(q: string): boolean {
   const lower = q.toLowerCase();
   const asksComparison = /c[aá]i n[aà]o|n[aà]o (?:t[oố]t|hi[eệ]u qu[aả]|hay) h[oơ]n|t[oố]t h[oơ]n/.test(lower);
   const asksDiagnosis =
     /(?:c[oơ]|c[aâ]n|s[uứ]c m[aạ]nh|ti[eế]n b[oộ]).{0,15}kh[oô]ng (?:l[eê]n|t[aă]ng|ti[eế]n|gi[aả]m)|n[eê]n thay [dđ][oổ]i|thay [dđ][oổ]i g[iì]|\bplateau\b/.test(lower);
-  // Technique / how-to / readiness questions ("Bulgarian split squat bị mất thăng bằng, sửa thế nào?", "vòng ba to hơn nhưng
-  // không muốn đùi to, tập sao?", "vừa sinh con 6 tuần, tập bụng được chưa?") were answered with a default session template
+  // Câu hỏi kỹ thuật / làm thế nào / sẵn sàng chưa ("Bulgarian split squat bị mất thăng bằng, sửa thế nào?", "vòng ba to hơn nhưng
+  // không muốn đùi to, tập sao?", "vừa sinh con 6 tuần, tập bụng được chưa?") từng bị trả lời bằng một buổi tập mẫu mặc định
   // (eval B4-16 / B4-49 / B4-37, 2026-11-11).
   const asksHow =
     /s[uử]a (?:th[eế] n[aà]o|sao|l[aạ]i)|t[aậ]p (?:sao|th[eế] n[aà]o)\s*[?.!]*$|l[aà]m sao|m[aấ]t th[aă]ng b[aằ]ng|[dđ][uư][oợ]c ch[uư]a|c[oó] sao kh[oô]ng|c[oó] h[aạ]i kh[oô]ng|sinh con|sau sinh|mang thai|c[oó] th[aậ]t s[uự]|t[aạ]i sao|v[iì] sao/.test(lower);
@@ -108,15 +111,15 @@ function inferIntent(question: string): RoutedIntentType {
     return "profile_completion_request";
   }
 
-  // Training ADVICE / comparison / diagnosis questions are coaching questions, not requests for a template workout:
+  // Câu hỏi TƯ VẤN / so sánh / chẩn đoán về tập luyện là câu hỏi huấn luyện, không phải yêu cầu một buổi tập mẫu:
   // "full body 3 buổi hay chia nhóm 5 buổi thì cái nào tăng cơ tốt hơn?", "tập PPL 6 tháng mà cơ không lên nữa, nên
-  // thay đổi gì?". Their words ("3 buổi/tuần", "legs", "tập") used to send them to the deterministic plan template, which
-  // answered with a default schedule and no reasoning (eval B1-01 / B1-15, 2026-11-10). They go to the model instead.
-  // An explicit creation request ("lên giúp tôi lịch tập…", "tạo…", "gợi ý…") is never treated as advice.
+  // thay đổi gì?". Các từ trong đó ("3 buổi/tuần", "legs", "tập") từng đẩy chúng vào template kế hoạch tất định, thứ
+  // chỉ trả lịch mặc định mà không có lập luận (eval B1-01 / B1-15, 2026-11-10). Nay chúng đi tới model.
+  // Yêu cầu tạo tường minh ("lên giúp tôi lịch tập...", "tạo...", "gợi ý...") không bao giờ bị coi là tư vấn.
   if (isTrainingAdviceQuestion(q)) return "general_fitness_knowledge";
 
   // frequency_change_request: "N buổi 1 tuần", "N buổi/tuần", "N sessions per week"
-  // Check BEFORE schedule_specific_day to prevent misfire on "5 buổi 1 tuần"
+  // Kiểm tra TRƯỚC schedule_specific_day để không bắt nhầm "5 buổi 1 tuần"
   if (
     /\d+\s*bu[oổ]i\s*[/]?\s*(?:\d+\s*)?(?:tu[aầ]n|week)/i.test(q) ||
     /\d+\s*bu[oổ]i\s*m[oỗ]i\s*tu[aầ]n/i.test(q) ||
@@ -126,8 +129,8 @@ function inferIntent(question: string): RoutedIntentType {
     return "frequency_change_request";
   }
 
-  // schedule_specific_day_request: asking about a specific named day — NOT a frequency expression
-  // "Thứ 2", "ngày 1", "ngày thứ 1" — but NOT "5 buổi 1 tuần"
+  // schedule_specific_day_request: hỏi về một ngày cụ thể có tên - KHÔNG phải cách nói tần suất
+  // "Thứ 2", "ngày 1", "ngày thứ 1" - nhưng KHÔNG phải "5 buổi 1 tuần"
   if (
     /(th[uứ]\s*(2|3|4|5|6|7|hai|ba|tứ?|tu|năm|nam|sáu|sau|bảy|bay))/i.test(q)
   ) {
@@ -136,7 +139,7 @@ function inferIntent(question: string): RoutedIntentType {
   if (/\bng[aà]y\s*(?:thứ?\s*)?(1|2|3|4|5|6|7)\b/i.test(q)) {
     return "schedule_specific_day_request";
   }
-  // "buổi 1" only when not part of frequency expression like "5 buổi 1 tuần"
+  // "buổi 1" chỉ tính khi không nằm trong cách nói tần suất như "5 buổi 1 tuần"
   const hasFrequency = /\d+\s*bu[oổ]i\s*\d/i.test(q);
   if (!hasFrequency && /\bbu[oổ]i\s*(1|2|3|4|5)\b/i.test(q)) {
     return "schedule_specific_day_request";
@@ -161,26 +164,21 @@ function inferIntent(question: string): RoutedIntentType {
     return "combined_plan_request";
   }
 
-  // nutrient_timing_request: focused pre/post-workout nutrition advice
+  // nutrient_timing_request: tư vấn dinh dưỡng tập trung vào trước/sau buổi tập
   // ("trước/sau tập nên ăn gì?", "pre workout ăn gì?", "quanh buổi tập nên
-  // ăn carb thế nào?", "tập lúc 6h tối thì ăn sao?") — checked BEFORE the
-  // generic meal_plan_request catch-all below, since that pattern's bare
-  // "ăn gì"/"cách ăn" would otherwise swallow these too and always trigger
-  // a full meal-plan generation instead of a direct answer to the timing
-  // question. Real bug found via E2E persona testing
+  // ăn carb thế nào?", "tập lúc 6h tối thì ăn sao?") - kiểm TRƯỚC meal_plan_request chung ở dưới,
+  // vì "ăn gì"/"cách ăn" trần của pattern đó sẽ nuốt luôn các câu này và luôn sinh cả thực đơn
+  // thay vì trả lời thẳng câu hỏi về thời điểm ăn. Lỗi thật tìm ra qua test persona E2E
   // (24-ai-nutrition-persona-b-c.spec.ts, Persona B).
-  // Real bug found via E2E persona testing (24-ai-nutrition-persona-b-c.spec.ts,
-  // Persona C): a bare `[aă]n` match is too loose — it also matches the "an"
-  // inside completely unrelated words like "an toàn" (safe) or "quan trọng"
-  // (important), which wrongly classified "creatine và caffeine trước buổi
-  // tập... liều lượng bao nhiêu là AN TOÀN?" (a supplement-safety question)
-  // as a nutrient_timing_request. Require "ăn" (with the diacritic — the
-  // only spelling that unambiguously means "eat") as its own standalone
-  // word instead of a bare substring.
-  // \b around "eat"/"meal" is required — without it, "eat" as a bare
-  // substring matches inside completely unrelated words like "creatine"
-  // ("cr-EAT-ine"), the exact word Persona C's supplement question uses.
-  // Same substring-match bug class as the "ăn"-in-"an toàn" fix above.
+  // Lỗi thật tìm ra qua test persona E2E (24-ai-nutrition-persona-b-c.spec.ts,
+  // Persona C): khớp `[aă]n` trần quá lỏng - nó cũng khớp "an" trong các từ hoàn toàn không liên quan
+  // như "an toàn" hay "quan trọng", nên phân loại nhầm "creatine và caffeine trước buổi
+  // tập... liều lượng bao nhiêu là AN TOÀN?" (câu hỏi an toàn thực phẩm bổ sung)
+  // thành nutrient_timing_request. Vì vậy bắt buộc "ăn" (có dấu - cách viết duy nhất chắc chắn nghĩa là "eat")
+  // là một từ đứng riêng thay vì chuỗi con trần.
+  // Bắt buộc có \b quanh "eat"/"meal" - nếu thiếu, "eat" như chuỗi con trần khớp bên trong các từ không liên quan
+  // như "creatine" ("cr-EAT-ine"), đúng từ mà câu hỏi thực phẩm bổ sung của Persona C dùng.
+  // Cùng loại lỗi khớp chuỗi con trần như bản sửa "ăn" trong "an toàn" ở trên.
   const mentionsEating =
     /\b(meal|eat)\b|bua|b[ữư]a|carb/i.test(q) ||
     /(?<![\p{L}])ăn(?![\p{L}])/iu.test(q);
@@ -308,6 +306,7 @@ function inferIntent(question: string): RoutedIntentType {
   return "general_fitness_knowledge";
 }
 
+// Các trường profile còn thiếu để cá nhân hoá câu trả lời (dùng cho câu hỏi bổ sung dữ liệu).
 function computeMissingFields(profile?: UserProfile): string[] {
   if (!profile) return ["profile"];
 
@@ -323,37 +322,37 @@ function computeMissingFields(profile?: UserProfile): string[] {
   return missing;
 }
 
-// Intents whose answer is a deterministic plan/routine TEMPLATE (orchestrator: not in llmIntents → responseFormatter).
+// Các intent có câu trả lời là TEMPLATE kế hoạch/buổi tập tất định (orchestrator: không nằm trong llmIntents -> responseFormatter).
 const TEMPLATE_INTENTS: ReadonlySet<RoutedIntentType> = new Set<RoutedIntentType>([
   "workout_plan_request",
   "frequency_change_request",
   "muscle_group_routine_request",
   "specific_exercise_request",
 ]);
-// The user asks for a LIST of exercises ("có những bài nào", "nên tập bài gì") — a routine answer is the right shape.
+// Người dùng xin DANH SÁCH bài tập ("có những bài nào", "nên tập bài gì") - câu trả lời kiểu routine là hình dạng đúng.
 const ASKS_FOR_EXERCISE_LIST = /\b(nhung bai|bai (tap )?nao|bai gi|tap (bai )?gi|nen tap gi|liet ke|which exercises?|what exercises?)\b/;
-// An explicit creation request or a stated wish for a plan ("lên giúp em…", "cho tôi lịch…", "em muốn một lịch tập…").
+// Yêu cầu tạo tường minh hoặc mong muốn có kế hoạch ("lên giúp em...", "cho tôi lịch...", "em muốn một lịch tập...").
 const ASKS_FOR_PLAN = /\b(len|tao|lap|xay dung|thiet ke|soan|goi y|de xuat|cho (toi|em|minh)|xin)\b.{0,40}\b(lich|ke hoach|giao an|chuong trinh|buoi tap|bai tap|routine|plan|split)\b|\b(muon|can|thich) (co )?(mot |1 )?(lich|ke hoach|giao an|chuong trinh|buoi tap|routine)\b|^(lich tap|chuong trinh tap|ke hoach tap|giao an|workout plan|plan tap|buoi tap|bai tap)\b|\b(muon|can) tap (chan|nguc|lung|vai|tay|bung|mong|day du|full body|toan than)\b/;
 
 /**
- * Speech-act gate in front of the template intents (eval 2026-11-11): the keyword rules alone decided "4 buổi một tuần, chia
- * lịch thế nào…?" (B1-10), "Tập 5 buổi mỗi tuần có quá nhiều không?" (B2-14) and "…chưa thấy cơ bụng đâu, nản quá" (B3-44)
- * were plan requests and answered them with a default template that ignored the question. A template is used only when the
- * user asks for a plan or a list of exercises; otherwise the router ABSTAINS and the model answers the actual question.
- * Explicit plan commands keep their deterministic path (day count / minimum exercises stay enforced there).
+ * Cổng speech-act đặt trước các intent dạng template (eval 2026-11-11): luật từ khoá một mình từng quyết "4 buổi một tuần, chia
+ * lịch thế nào...?" (B1-10), "Tập 5 buổi mỗi tuần có quá nhiều không?" (B2-14) và "...chưa thấy cơ bụng đâu, nản quá" (B3-44)
+ * là yêu cầu kế hoạch và trả lời bằng template mặc định bỏ qua câu hỏi. Nay chỉ dùng template khi
+ * người dùng xin kế hoạch hoặc danh sách bài tập; không thì router TỪ CHỐI (abstain) và model trả lời đúng câu hỏi thật.
+ * Lệnh tạo kế hoạch tường minh giữ đường tất định (số ngày / số bài tối thiểu vẫn được ép ở đó).
  */
 export function gateTemplateIntent(question: string, intent: RoutedIntentType): { intent: RoutedIntentType; speechAct: SpeechAct; abstainedFrom?: RoutedIntentType } {
   const speechAct = classifyMessageSpeechAct(question);
   if (!TEMPLATE_INTENTS.has(intent)) return { intent, speechAct };
   const f = foldVi(question);
-  // A STATEMENT keeps the template ("Chi tiết lịch tập 5 ngày tăng cơ bodyweight", "Tôi muốn giảm mỡ bụng, tập bụng mỗi ngày")
-  // unless it is venting / reporting a problem ("…chưa thấy cơ bụng đâu, nản quá") — that needs a reasoned reply, not a plan.
+  // Một câu KHẲNG ĐỊNH giữ template ("Chi tiết lịch tập 5 ngày tăng cơ bodyweight", "Tôi muốn giảm mỡ bụng, tập bụng mỗi ngày")
+  // trừ khi đó là than phiền / báo vấn đề ("...chưa thấy cơ bụng đâu, nản quá") - cần câu trả lời có lập luận, không phải một kế hoạch.
   if (speechAct === "STATEMENT") {
     const venting = /\b(nan|chan|met moi|that vong|buon|chua thay|khong thay|van chua|mai khong|khong tien bo|khong len|bi dung|plateau|stuck)\b/.test(f);
     return venting && !ASKS_FOR_PLAN.test(f) ? { intent: "general_fitness_knowledge", speechAct, abstainedFrom: intent } : { intent, speechAct };
   }
   if (speechAct === "COMMAND" || ASKS_FOR_PLAN.test(f) || ASKS_FOR_EXERCISE_LIST.test(f)) {
-    // …unless it is an evaluation question about a plan ("…có nhiều không", "…được không") rather than a request for one
+    // ...trừ khi đó là câu hỏi đánh giá một kế hoạch ("...có nhiều không", "...được không") chứ không phải yêu cầu tạo kế hoạch
     const evaluates = speechAct === "QUESTION" && /\b(co (qua )?(nhieu|it|du|nang|hop ly|on|tot|nen)|duoc khong|duoc chua|co sao|co hai|lieu)\b/.test(f) && !ASKS_FOR_EXERCISE_LIST.test(f) && !/\b(len|tao|lap|xay dung|thiet ke|soan)\b/.test(f);
     if (!evaluates) return { intent, speechAct };
   }

@@ -2,24 +2,22 @@ import { useCallback, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 /**
- * Pull-to-refresh for a screen backed by react-query.
+ * Kéo để làm mới cho màn dùng react-query.
  *
- * `refetchQueries` rather than `invalidateQueries` on purpose: invalidation marks the data stale
- * and returns immediately, so the spinner would snap away before anything arrived — the gesture
- * would look like it did nothing on a slow connection. Refetching resolves when the network work
- * actually finishes, which is what the user is waiting on.
+ * Cố ý dùng `refetchQueries` thay vì `invalidateQueries`: invalidate chỉ đánh dấu dữ liệu cũ rồi trả về ngay,
+ * spinner sẽ tắt trước khi có gì về, cử chỉ trông như không làm gì khi mạng chậm. Refetch chỉ resolve khi
+ * việc mạng thực sự xong, đúng thứ người dùng đang chờ.
  *
- * Errors are swallowed here by design: each query already renders its own error state, and a
- * rejected refetch must still end the spinner or the screen looks stuck.
+ * Lỗi bị nuốt có chủ đích: mỗi query đã tự hiện trạng thái lỗi của nó, và refetch bị từ chối vẫn phải tắt
+ * spinner, nếu không màn hình trông như bị treo.
  */
 export function usePullToRefresh(queryKeys: readonly unknown[][]) {
   const queryClient = useQueryClient();
   const [refreshing, setRefreshing] = useState(false);
 
-  // The key arrays are written inline at call sites, so their identity changes every render.
-  // Serializing gives a stable dependency (a handful of short keys), and the callback reads the keys
-  // back from that same string, so it can never refetch a stale set. react-query hashes keys with
-  // JSON too, so an `undefined` that serializes to `null` still matches the same query.
+  // Mảng key được viết trực tiếp ở nơi gọi nên identity đổi mỗi lần render. Serialize cho ra dependency ổn
+  // định (vài key ngắn), và callback đọc lại key từ chính chuỗi đó nên không bao giờ refetch một tập cũ.
+  // react-query cũng hash key bằng JSON, nên `undefined` serialize thành `null` vẫn khớp đúng query đó.
   const keysSignature = JSON.stringify(queryKeys);
 
   const onRefresh = useCallback(async () => {
@@ -28,7 +26,7 @@ export function usePullToRefresh(queryKeys: readonly unknown[][]) {
     try {
       await Promise.all(keys.map((queryKey) => queryClient.refetchQueries({ queryKey })));
     } catch {
-      // Intentionally ignored — see doc comment.
+      // Bỏ qua có chủ đích, xem comment đầu hàm.
     } finally {
       setRefreshing(false);
     }

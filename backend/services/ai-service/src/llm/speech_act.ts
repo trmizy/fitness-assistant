@@ -1,15 +1,15 @@
 /**
- * Deterministic speech-act classification of ONE user sentence (Vietnamese + English, diacritic-insensitive).
+ * Phân loại hành vi ngôn ngữ (speech act) tất định của MỘT câu người dùng (tiếng Việt + tiếng Anh, không phân biệt dấu).
  *
  *   QUESTION      "Em vừa sinh con được 6 tuần, giờ tập bụng được chưa?"  · "Tập 5 buổi mỗi tuần có nhiều không"
- *   HYPOTHETICAL  "Nếu tôi ăn chay thì có tăng cơ được không"           · "Giả sử tôi tập 6 buổi…"
+ *   HYPOTHETICAL  "Nếu tôi ăn chay thì có tăng cơ được không"           · "Giả sử tôi tập 6 buổi..."
  *   COMMAND       "Lên giúp em lịch tập 4 buổi"                          · "Hãy đổi bài squat"
  *   STATEMENT     "Tôi không ăn thịt"                                    · "Em thích tập buổi tối"
  *
- * Why it exists (eval 2026-11-11): the memory pipeline saved QUESTIONS as facts about the user ("…giờ tập bụng được chưa"
- * matched the "giờ tập" preference keyword) and the router sent advice QUESTIONS to plan-building templates. A negation is
- * NOT a question marker — "Tôi không ăn thịt" is a statement; only a sentence-final "không" / "chưa" asks something.
- * No LLM call: this runs on every turn.
+ * Tồn tại vì (eval 2026-11-11): pipeline bộ nhớ từng lưu CÂU HỎI thành dữ kiện về người dùng ("...giờ tập bụng được chưa"
+ * khớp từ khoá sở thích "giờ tập") và router đẩy các CÂU HỎI tư vấn vào template dựng kế hoạch. Phủ định KHÔNG phải dấu hiệu
+ * câu hỏi - "Tôi không ăn thịt" là khẳng định; chỉ "không" / "chưa" ở cuối câu mới là hỏi.
+ * Không gọi LLM: hàm này chạy ở mọi lượt chat.
  */
 export type SpeechAct = "QUESTION" | "HYPOTHETICAL" | "COMMAND" | "STATEMENT";
 
@@ -23,16 +23,16 @@ export function foldVi(text: string): string {
     .trim();
 }
 
-// "Nhớ giúp tôi là tôi ăn chay" — an explicit remember request carries a statement; classify what follows.
+// "Nhớ giúp tôi là tôi ăn chay" - một yêu cầu ghi nhớ tường minh mang một khẳng định; phân loại phần theo sau.
 const REMEMBER_PREFIX = /^(?:hay |ban )?(?:ghi )?nho(?: giup| ho)?(?: (?:toi|em|minh))?(?: (?:la|rang))?[,:]?\s+/;
 
 const HYPOTHETICAL = /(?:^|[\s,])(?:neu|gia su|gia du|lo nhu|trong truong hop|if|suppose|what if|imagine)\b/;
 
 const QUESTION_FINAL = /(?:\b(?:khong|chua|nhi|sao|gi|nao|the nao|ra sao|bao nhieu|bao lau|duoc khong|duoc chua|phai khong|dung khong|hay khong|chu))\s*[.!…]*$/;
-// "Tôi chưa tập bài nào" / "Em không ăn gì" — a negation followed by a sentence-final "nào/gì" is the "any" reading, not a question.
+// "Tôi chưa tập bài nào" / "Em không ăn gì" - phủ định theo sau là "nào/gì" cuối câu mang nghĩa "bất kỳ", không phải câu hỏi.
 const NEGATIVE_POLARITY_ANY = /\b(?:khong|chua|chang|cha)\b.*\b(?:nao|gi)\s*[.!…]*$/;
 const QUESTION_ANYWHERE = /\b(?:tai sao|vi sao|lam sao|lam the nao|nhu the nao|ra sao|bao nhieu|bao lau|khi nao|luc nao|o dau|co nen|co phai|lieu|nen.{1,60} (?:hay|hoac) |may (?:buoi|hiep|set|lan|kg|ngay|phut|gio|bua|rep))\b/;
-// A question word INSIDE the sentence: "Phụ nữ sau mãn kinh nên ưu tiên tập gì để giữ xương chắc", "bài nào tốt cho lưng".
+// Từ nghi vấn BÊN TRONG câu: "Phụ nữ sau mãn kinh nên ưu tiên tập gì để giữ xương chắc", "bài nào tốt cho lưng".
 const QUESTION_INTERIOR = /\b(?:nen|can|phai|co the)\b.{0,30}\b(?:gi|nao|bao nhieu)\b|\b(?:cai|bai|mon|loai|cach|kieu|luc) nao\b|\bgi (?:de|cho|thi|hon)\b/;
 const QUESTION_EN =/^(?:what|why|how|when|where|which|who|should|can|could|is|are|do|does|did|will|would|am i)\b/;
 
@@ -56,7 +56,7 @@ export function classifySpeechAct(sentence: string): SpeechAct {
   return "STATEMENT";
 }
 
-/** Whole-message view: a message is a QUESTION if any of its sentences asks something (the last one wins ties). */
+/** Nhìn cả tin nhắn: tin nhắn là QUESTION nếu bất kỳ câu nào hỏi gì đó (câu cuối thắng khi hoà). */
 export function classifyMessageSpeechAct(message: string): SpeechAct {
   const parts = message.split(/(?<=[.!?\n])\s+/).map((s) => s.trim()).filter(Boolean);
   const acts = parts.map(classifySpeechAct);

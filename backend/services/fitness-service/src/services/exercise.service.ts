@@ -23,9 +23,9 @@ const ACTIVITY_TYPES = new Set([
   "STRENGTH_MOBILITY",
 ]);
 const MOVEMENT_TYPES = new Set(["PUSH", "PULL", "HOLD", "STRETCH"]);
-// Roadmap P1.5 "Custom exercises" — same 5 values every other exercise's
-// loggingMode is already validated against elsewhere (no shared constant
-// existed to import; this mirrors ai.client.ts's own inline union).
+// Roadmap P1.5 "Custom exercises" — đúng 5 giá trị mà loggingMode của mọi bài tập
+// khác đã được validate ở nơi khác (không có hằng số dùng chung để import; phản chiếu
+// union inline của chính ai.client.ts).
 const LOGGING_MODES = new Set(["REPS_LOAD", "BODYWEIGHT_REPS", "TIME", "TIME_LOAD", "DISTANCE_TIME"]);
 const MUSCLE_GROUP_ALIASES: Record<string, string[]> = {
   back: ["lats", "middle back", "lower back", "traps"],
@@ -82,10 +82,9 @@ export const exerciseService = {
     type?: string;
     search?: string;
     ids?: string;
-    // Product Completeness pass — Exercise Library's "Difficulty filter if
-    // real" / "Logging-mode filter" (spec §16). Both are real, already-
-    // seeded columns (difficultyLevel, loggingMode) that had no filter
-    // wired to them before this.
+    // Product Completeness pass — "Difficulty filter if real" / "Logging-mode
+    // filter" của Exercise Library (spec §16). Cả hai là cột thật, đã seed
+    // (difficultyLevel, loggingMode) mà trước đây chưa có bộ lọc nào nối vào.
     difficulty?: string;
     loggingMode?: string;
     hasVideo?: string | boolean;
@@ -96,10 +95,9 @@ export const exerciseService = {
       ?.split(",")
       .map((id) => id.trim())
       .filter(Boolean);
-    // A batch-by-id lookup (e.g. AI plan display resolving exerciseId ->
-    // muscle/equipment metadata) is a different access pattern than
-    // browsing/searching the catalog — it wants every requested id back in
-    // one page, not the default 30/page browse limit.
+    // Tra cứu theo lô id (vd hiển thị AI plan giải quyết exerciseId -> metadata
+    // cơ/thiết bị) là kiểu truy cập khác với duyệt/tìm catalog — nó cần mọi id được yêu
+    // cầu trả về trong một trang, không phải giới hạn duyệt mặc định 30/trang.
     const page = idsFilter?.length ? 1 : boundedInt(filters.page, 1, 1, 10_000);
     const limit = idsFilter?.length
       ? boundedInt(idsFilter.length, 30, 1, 100)
@@ -107,25 +105,20 @@ export const exerciseService = {
     const and: any[] = [];
     if (idsFilter?.length) {
       and.push({ id: { in: idsFilter } });
-      // Deliberately NOT status-gated: this is the by-id resolution path
-      // (e.g. rendering an exercise already referenced by an existing
-      // workout plan/history) — an exercise that's already in someone's
-      // history must keep resolving regardless of its current catalog
-      // status, same "never let a catalog change corrupt history" rule
-      // applied everywhere else in this roadmap.
+      // Cố ý KHÔNG chặn theo status: đây là đường giải quyết theo id (vd hiển thị một bài
+            // tập đã được tham chiếu bởi một plan/lịch sử workout có sẵn) — một bài đã nằm trong
+            // lịch sử của ai đó phải tiếp tục resolve được bất kể status catalog hiện tại, cùng quy
+            // tắc "không bao giờ để thay đổi catalog làm hỏng lịch sử" áp ở mọi nơi khác của roadmap này.
     } else {
-      // Gate 6/12 hardening: the general browse/search/discover path must
-      // never surface an unreviewed import. All 883 pre-existing rows
-      // were explicitly backfilled to 'PUBLISHED', so this is purely
-      // additive for anything that existed before today.
+      // Gate 6/12 hardening: đường duyệt/tìm/khám phá chung không bao giờ được hiện một
+      // import chưa review. Cả 883 dòng có sẵn đã được backfill tường minh thành 'PUBLISHED',
+      // nên đây thuần là bổ sung cho mọi thứ tồn tại trước hôm nay.
       and.push({ status: "PUBLISHED" });
-      // Roadmap P1.5 "Custom exercises" — a USER_CUSTOM exercise is
-      // deliberately created with status: "PUBLISHED" too (so its OWNER
-      // can use/log it immediately, no admin approval step for their own
-      // private exercise — see the impact analysis's Scope decision), so
-      // `status` alone can never be what keeps it out of this PUBLIC,
-      // unauthenticated, ownership-blind search. Every pre-existing row
-      // is source: "SYSTEM" by default — purely additive.
+      // Roadmap P1.5 "Custom exercises" — một bài USER_CUSTOM cố ý cũng được tạo với
+      // status: "PUBLISHED" (để CHỦ của nó dùng/log ngay, không có bước admin duyệt cho bài
+      // riêng tư của chính họ — xem Scope decision của impact analysis), nên `status` một mình
+      // không bao giờ là thứ giữ nó ra khỏi tìm kiếm CÔNG KHAI, không xác thực, không biết chủ
+      // sở hữu này. Mọi dòng có sẵn mặc định là source: "SYSTEM" — thuần bổ sung.
       and.push({ source: "SYSTEM" });
     }
     const bodyPart = normalizeEnum(filters.bodyPart);
@@ -145,11 +138,10 @@ export const exerciseService = {
     if (activityType && ACTIVITY_TYPES.has(activityType))
       and.push({ typeOfActivity: activityType });
     if (type && MOVEMENT_TYPES.has(type)) and.push({ type });
-    // difficultyLevel is advisory free text ("beginner"|"intermediate"|
-    // "expert" per the schema comment), never a hard-validated enum, so
-    // this filter matches case-insensitively rather than against a fixed
-    // Set like the enum filters above — an unrecognized value just yields
-    // zero matches instead of silently being dropped.
+    // difficultyLevel là văn bản tự do mang tính tư vấn ("beginner"|"intermediate"|
+    // "expert" theo comment schema), không bao giờ là enum được validate cứng, nên bộ lọc này
+    // khớp không phân biệt hoa thường thay vì so với một Set cố định như các bộ lọc enum ở trên
+    // — giá trị không nhận ra chỉ cho ra không kết quả thay vì bị bỏ âm thầm.
     const difficulty = filters.difficulty?.trim().toLowerCase();
     if (difficulty) and.push({ difficultyLevel: { equals: difficulty, mode: "insensitive" } });
     const loggingMode = filters.loggingMode?.trim().toUpperCase();
@@ -208,9 +200,8 @@ export const exerciseService = {
     };
   },
 
-  // Product Completeness pass — now additionally includes aliases and
-  // media/license attribution (spec §17) alongside every field this
-  // endpoint already returned. Purely additive to the response shape.
+  // Product Completeness pass — giờ còn gồm alias và ghi nhận nguồn media/giấy phép
+  // (spec §17) bên cạnh mọi field endpoint này đã trả. Thuần bổ sung cho hình dạng phản hồi.
   async getExercise(id: string) {
     const exercise = await exerciseRepository.findByIdWithDetails(id);
     if (!exercise) throw { status: 404, message: "Exercise not found" };
@@ -221,11 +212,10 @@ export const exerciseService = {
     return exerciseRepository.create(data);
   },
 
-  // Gate 6 — real muscle-map data for the SVG UI. Never guesses: an
-  // exercise with zero ExerciseMuscle rows returns empty
-  // primary/secondary arrays plus an explicit `mapped: false` flag, so
-  // the frontend renders a clear "chưa có dữ liệu nhóm cơ" state instead
-  // of either crashing or silently showing nothing unexplained.
+  // Gate 6 — dữ liệu bản đồ cơ thật cho UI SVG. Không bao giờ đoán: một bài không có
+  // dòng ExerciseMuscle nào trả mảng primary/secondary rỗng cùng cờ tường minh
+  // `mapped: false`, để frontend hiện trạng thái "chưa có dữ liệu nhóm cơ" rõ ràng thay
+  // vì sập hay hiện trống không giải thích.
   async getMuscleMap(exerciseId: string) {
     const exercise = await exerciseRepository.findById(exerciseId);
     if (!exercise) throw { status: 404, message: "Exercise not found" };
@@ -250,11 +240,10 @@ export const exerciseService = {
   async listMuscles() {
     const muscles = await exerciseRepository.listAllMuscles();
     return muscles.map((m) => ({
-      // `id` is additive (existing callers only ever destructured the
-      // fields below) — the Muscle Library needs a stable identifier to
-      // pass to listExercisesByMuscle, and `code` already doubles as one,
-      // but exposing the real `id` too keeps the two aligned with how
-      // ExerciseMuscle.muscleId itself is stored.
+      // `id` là bổ sung (caller hiện có chỉ destructure các field bên dưới) — Muscle
+      // Library cần một định danh ổn định để truyền cho listExercisesByMuscle, và `code` vốn
+      // đã làm được việc đó, nhưng lộ `id` thật cũng giữ hai cái khớp với cách lưu
+      // ExerciseMuscle.muscleId.
       id: m.id,
       code: m.code,
       nameVi: m.nameVi,
@@ -264,10 +253,9 @@ export const exerciseService = {
     }));
   },
 
-  // Product Completeness pass — Muscle Library detail page. Reuses the
-  // exact ExerciseMuscle-backed mapping getMuscleMap already trusts (never
-  // the legacy muscleGroupsActivated array), just inverted: exercises FOR a
-  // muscle instead of muscles FOR an exercise.
+  // Product Completeness pass — trang chi tiết Muscle Library. Dùng lại đúng ánh xạ dựa
+  // trên ExerciseMuscle mà getMuscleMap đã tin (không bao giờ là mảng muscleGroupsActivated
+  // cũ), chỉ đảo chiều: các bài tập CHO một cơ thay vì các cơ CHO một bài tập.
   async listExercisesByMuscle(
     muscleIdOrCode: string,
     filters: { page?: string | number; limit?: string | number },
@@ -296,13 +284,12 @@ export const exerciseService = {
   },
 
   /**
-   * Roadmap P1.5 "Custom exercises"
-   * (docs/features/CUSTOM_EXERCISES_IMPACT_ANALYSIS.md). Reuses
-   * detectDuplicate (the catalog's own bulk-import dedup pipeline)
-   * UNCHANGED — a high-confidence match blocks creation and returns the
-   * candidate(s) for the USER to confirm, exactly like an admin reviewer
-   * would, unless `confirmCreateAnyway` is explicitly set.
-   */
+     * Roadmap P1.5 "Custom exercises"
+     * (docs/features/CUSTOM_EXERCISES_IMPACT_ANALYSIS.md). Dùng lại NGUYÊN
+     * detectDuplicate (pipeline chống trùng khi import hàng loạt của catalog) — một
+     * kết quả khớp độ tin cậy cao chặn việc tạo và trả (các) ứng viên cho NGƯỜI DÙNG
+     * xác nhận, giống hệt một reviewer admin, trừ khi `confirmCreateAnyway` được đặt tường minh.
+     */
   async createCustomExercise(
     userId: string,
     input: {
@@ -324,10 +311,9 @@ export const exerciseService = {
     const bodyPart = normalizeEnum(input.bodyPart);
     const type = normalizeEnum(input.type);
     const loggingMode = input.loggingMode?.trim().toUpperCase();
-    // Same enums every other exercise (including the 1002-row seeded
-    // catalog) is already validated against — a custom exercise never
-    // bypasses this (roadmap's own "do not allow custom exercise to
-    // bypass safety/data validation").
+    // Cùng các enum mà mọi bài tập khác (kể cả catalog đã seed 1002 dòng) được validate
+    // — một bài tự tạo không bao giờ qua mặt điều này ("không cho bài tự tạo qua mặt
+    // validate an toàn/dữ liệu" của chính roadmap).
     if (!typeOfActivity || !ACTIVITY_TYPES.has(typeOfActivity)) {
       throw { status: 400, message: `typeOfActivity must be one of: ${[...ACTIVITY_TYPES].join(", ")}` };
     }
@@ -405,9 +391,9 @@ export const exerciseService = {
     return { blocked: false, exercise: created };
   },
 
-  /** Owner-scoped only — never surfaced via the public GET /exercises
-   * search (see impact analysis's Scope decision: no catalog contamination
-   * by construction, not by a filter that could be forgotten elsewhere). */
+  /** Chỉ theo chủ sở hữu — không bao giờ hiện qua tìm kiếm công khai
+     * GET /exercises (xem Scope decision của impact analysis: không làm bẩn catalog theo
+     * cách xây, không phải bằng một bộ lọc có thể bị quên ở nơi khác). */
   async listMyCustomExercises(userId: string) {
     return prisma.exercise.findMany({
       where: { source: "USER_CUSTOM", ownerId: userId, archivedAt: null },
@@ -415,9 +401,9 @@ export const exerciseService = {
     });
   },
 
-  /** Soft-delete only — the row (and every WorkoutExercise/
-   * WorkoutProgramExercise FK to it) stays intact; it just stops
-   * appearing in listMyCustomExercises. */
+  /** Chỉ xóa mềm — dòng (và mọi FK của WorkoutExercise/
+     * WorkoutProgramExercise tới nó) vẫn nguyên; nó chỉ không còn xuất hiện trong
+     * listMyCustomExercises. */
   async archiveCustomExercise(userId: string, exerciseId: string) {
     const existing = await prisma.exercise.findFirst({
       where: { id: exerciseId, source: "USER_CUSTOM" },

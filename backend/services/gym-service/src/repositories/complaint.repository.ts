@@ -2,9 +2,8 @@ import { Prisma, ComplaintStatus } from '../generated/prisma';
 import { prisma } from './prisma';
 
 /**
- * GYM_MANAGEMENT master spec, Phase 5 — one shared table for every complaint source (see
- * schema.prisma's doc comment on GymComplaint). No business logic here — that lives in
- * complaint.service.ts.
+ * GYM_MANAGEMENT master spec, Phase 5 — một bảng chung cho mọi nguồn khiếu nại (xem doc của schema.prisma về
+ * GymComplaint). Không có logic nghiệp vụ ở đây — nó nằm ở complaint.service.ts.
  */
 export const complaintRepository = {
   create(data: Prisma.GymComplaintUncheckedCreateInput) {
@@ -19,7 +18,7 @@ export const complaintRepository = {
   listAll(status?: ComplaintStatus, page?: { limit?: number; offset?: number }) {
     return prisma.gymComplaint.findMany({
       where: status ? { status } : undefined,
-      // id as the tie-break keeps a page boundary stable when two complaints share a timestamp
+      // id làm tiêu chí phá hòa giữ ranh giới trang ổn định khi hai khiếu nại cùng timestamp
       orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
       ...(page?.limit !== undefined ? { take: page.limit } : {}),
       ...(page?.offset ? { skip: page.offset } : {}),
@@ -30,7 +29,7 @@ export const complaintRepository = {
     return prisma.gymComplaint.count({ where: status ? { status } : undefined });
   },
 
-  /** The COMPLAINTS tab on a partner's detail page. */
+  /** Tab KHIẾU NẠI trên trang chi tiết của một partner. */
   listForPartner(partnerId: string) {
     return prisma.gymComplaint.findMany({ where: { partnerId }, orderBy: { createdAt: 'desc' } });
   },
@@ -49,9 +48,8 @@ export const complaintRepository = {
   },
 
   /**
-   * Defense-in-depth for the private photo-serving route: an ADMIN may view a photo token
-   * only once it's actually attached to a submitted complaint (not while it's still an
-   * orphaned upload nobody has attached to anything yet).
+   * Phòng thủ nhiều lớp cho route phục vụ ảnh riêng tư: ADMIN chỉ xem được một token ảnh khi nó thật sự đã được đính
+   * vào một khiếu nại đã nộp (không phải khi còn là upload mồ côi chưa gắn vào đâu).
    */
   async existsWithPhotoToken(token: string): Promise<boolean> {
     const count = await prisma.gymComplaint.count({ where: { photoTokens: { has: token } } });

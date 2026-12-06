@@ -1,15 +1,15 @@
 import { QueryClient } from "@tanstack/react-query";
 
 /**
- * Ported from web's routes.tsx, same options. `refetchOnWindowFocus` stays off here for the same
- * reason it is off there, plus a mobile-specific one: AppContext already refreshes the access
- * token on every foreground return, and refetching every query on top of that would turn each
- * app switch into a burst of requests.
+ * Port từ routes.tsx của web, cùng tuỳ chọn. `refetchOnWindowFocus` tắt vì cùng lý do như web, cộng thêm
+ * một lý do riêng của mobile: AppContext đã refresh access token mỗi lần quay lại foreground, nếu còn refetch
+ * mọi query nữa thì mỗi lần chuyển app sẽ thành một loạt request dồn dập.
+ * Cache này gắn với người dùng hiện tại; AppContext gọi `queryClient.clear()` khi đăng nhập/đăng xuất/hết phiên.
  */
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      // Avoid repeated retries for auth/client-side errors that only slow initial render.
+      // Không retry với lỗi auth/phía client (HTTP < 500) vì chỉ làm chậm lần render đầu; lỗi khác retry tối đa 1 lần.
       retry: (failureCount, error: any) => {
         const status = error?.response?.status;
         if (typeof status === "number" && status < 500) return false;

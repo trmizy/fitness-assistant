@@ -1,9 +1,9 @@
 /**
- * Ensures the underlying async fn is called at most once while a result is
- * in-flight. Concurrent callers share the same pending promise and each
- * receive the resolved value when it settles.
+ * Bảo đảm hàm async bên dưới chỉ chạy tối đa một lần khi kết quả còn đang chờ. Các nơi gọi đồng thời dùng chung
+ * một promise và cùng nhận giá trị khi nó hoàn tất (nhiều request cùng gặp 401 thì chỉ refresh token một lần).
+ * Khi `sessionKey` đổi (đổi phiên đăng nhập) thì không dùng lại promise của phiên cũ.
  *
- * Zero browser dependencies — importable in Node.js unit tests.
+ * Không phụ thuộc trình duyệt, import được trong unit test Node.js.
  */
 export function makeRefreshOnce<T>(fn: () => Promise<T>, sessionKey: () => unknown = () => 0): () => Promise<T> {
   let pending: Promise<T> | null = null;

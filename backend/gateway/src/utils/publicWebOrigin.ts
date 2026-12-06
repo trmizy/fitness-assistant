@@ -13,8 +13,9 @@ import fs from "fs";
  * Tệp chỉ có hiệu lực khi còn "sống": script chạm (touch) nó mỗi ~30 giây trong lúc tunnel chạy; quá
  * STALE_MS không được chạm (tunnel đã tắt, cửa sổ bị đóng) thì bỏ qua để link không trỏ vào tunnel chết.
  */
-const STALE_MS = 2 * 60 * 1000;
-const CACHE_MS = 5 * 1000;
+const STALE_MS = 2 * 60 * 1000; // tệp quá 2 phút không được chạm thì coi như tunnel đã tắt
+const CACHE_MS = 5 * 1000; // lưu kết quả đọc tệp 5 giây để khỏi đọc đĩa mỗi request
+// Chỉ nhận dạng https://<domain>, không cổng/đường dẫn
 const ORIGIN_RE = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
 
 let cache: { at: number; value: string | null } | null = null;

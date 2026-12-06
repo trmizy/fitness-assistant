@@ -48,15 +48,13 @@ import {
 } from "./rules";
 
 /**
- * DISPUTE CASE slice 1 - case management core (docs/DISPUTE_CASE_DESIGN_V2_1.md). RECORDS and DECIDES; EXECUTES NOTHING.
+ * Lõi quản lý hồ sơ tranh chấp (docs/DISPUTE_CASE_DESIGN_V2_1.md). GHI NHẬN và QUYẾT ĐỊNH; KHÔNG THỰC THI GÌ.
  *
- * What this file never does, on purpose: call resolveDispute / claimRuling or any payment-service WRITE, touch a session, a contract's
- * quota or a settlement row. The only payment-service calls are the read-only ledger lookups of financial.ts. An approved decision stays
- * `DECISION_APPROVED` with execution = "BLOCKED: SLICE_2_NOT_ENABLED" until Slice 2 exists.
+ * File này có chủ đích không bao giờ: gọi resolveDispute / claimRuling hay bất kỳ thao tác GHI nào của payment-service, đụng buổi, hạn mức của hợp đồng hay dòng tất toán. Các lời gọi payment-service duy nhất là các tra cứu
+ * sổ cái chỉ đọc của financial.ts. Một quyết định đã duyệt giữ `DECISION_APPROVED` với execution = "BLOCKED: SLICE_2_NOT_ENABLED" tới khi giai đoạn 2 tồn tại.
  *
- * Concurrency: every mutation takes `SELECT ... FOR UPDATE` on the case row, then still changes status through a compare-and-swap on
- * (id, version, status), and writes its DisputeCaseEvent in the SAME transaction. Identity is a parameter (`Actor`, from the gateway's
- * verified x-user-id / x-user-role) - nothing here reads a user id from a request body.
+ * Đồng thời: mỗi thao tác ghi lấy `SELECT ... FOR UPDATE` trên dòng hồ sơ, rồi vẫn đổi trạng thái bằng compare-and-swap trên (id, version, status), và ghi DisputeCaseEvent của nó trong CÙNG transaction.
+ * Danh tính là một tham số (`Actor`, từ x-user-id / x-user-role đã xác minh) và không nơi nào ở đây đọc user id từ body request.
  */
 export interface Actor {
   id: string;
@@ -80,7 +78,7 @@ const assertInvestigator = (a: Actor, c: CaseRow) => {
 };
 const classificationRequired = () =>
   caseError(409, "CLASSIFICATION_REQUIRED", "Hồ sơ còn ở phân loại tạm (LEGACY_UNCLASSIFIED). Điều tra viên cần phân loại trước khi ghi kết luận hoặc lập đề xuất");
-/** R-10: `allowed` is always the REAL answer. allowedKind STATUSES = the case statuses in which the action is possible; TARGETS = the statuses this case may move to now. */
+/** `allowed` luôn là câu trả lời THẬT. allowedKind STATUSES = các trạng thái hồ sơ mà hành động có thể thực hiện; TARGETS = các trạng thái mà hồ sơ này có thể chuyển tới lúc này. */
 const OPEN_STATUSES: readonly string[] = (Object.keys(TRANSITIONS) as CaseStatus[]).filter((s) => !isTerminal(s));
 const stateNotAllowed = (c: CaseRow, allowed: readonly string[], allowedKind: "STATUSES" | "TARGETS" = "STATUSES") =>
   caseError(409, "CASE_STATE_NOT_ALLOWED", "Trạng thái hiện tại của hồ sơ không cho phép thao tác này", { status: c.status, allowed, allowedKind });
@@ -107,8 +105,8 @@ function summary(c: CaseRow) {
 }
 
 /**
- * R-04: display names of the people of a case, from the existing profile source (user_profiles.first_name / last_name; never the e-mail). A user with no profile or no name is
- * null; the whole lookup failing is an empty map. A name is a convenience, so it NEVER fails the read.
+ * Tên hiển thị của những người trong một hồ sơ, từ nguồn profile sẵn có (user_profiles.first_name / last_name; không bao giờ email). User không có profile hoặc tên thì là null; cả lần tra cứu lỗi thì là map rỗng.
+ * Tên chỉ là tiện lợi nên KHÔNG BAO GIỜ làm lỗi lần đọc.
  */
 async function displayNames(ids: Array<string | null | undefined>): Promise<Map<string, string | null>> {
   const out = new Map<string, string | null>();
@@ -149,7 +147,7 @@ async function lockCase(tx: Tx, caseId: string): Promise<CaseRow> {
   return c;
 }
 
-/** Compare-and-swap on (id, version, status). Writes nothing else; the transition is recorded in the ctx and its event written by `mutate`. */
+/** Compare-and-swap trên (id, version, status). Không ghi gì khác; việc chuyển được ghi trong ctx và event của nó do `mutate` ghi. */
 async function casStatus(ctx: Ctx, c: CaseRow, to: CaseStatus, note?: string): Promise<void> {
   if (!canTransition(c.status as CaseStatus, to)) throw stateNotAllowed(c, TRANSITIONS[c.status as CaseStatus], "TARGETS");
   const r = await ctx.tx.disputeCase.updateMany({
@@ -162,7 +160,7 @@ async function casStatus(ctx: Ctx, c: CaseRow, to: CaseStatus, note?: string): P
   c.version += 1;
 }
 
-/** A5: closes a case with CLOSED + closeReason (+ the audit event of the caller). Never touches the session, money or quota. Compare-and-swap like every status change. */
+/** Đóng một hồ sơ bằng CLOSED + closeReason (+ event audit của người gọi). Không bao giờ đụng buổi, tiền hay hạn mức. Compare-and-swap như mọi thay đổi trạng thái. */
 async function casClose(ctx: Ctx, c: CaseRow, closeReason: string, note?: string): Promise<void> {
   const r = await ctx.tx.disputeCase.updateMany({
     where: { id: c.id, version: c.version, status: c.status },
@@ -300,7 +298,7 @@ const statementHash = (s: { partyRole: string; version: number; text: string; su
 
 const slotKey = (source: string, subject: string) => `${source}\u0000${subject}`;
 
-/** Heads (latest version) of the SYSTEM-collected evidence slots of a case. Party documents have unique subjects and are not slots. */
+/** Các đầu (version mới nhất) của các slot bằng chứng do HỆ THỐNG thu thập của một hồ sơ. Tài liệu của các bên có chủ đề duy nhất nên không phải slot. */
 async function systemHeads(db: Db, caseId: string) {
   const rows = await db.disputeCaseEvidence.findMany({
     where: { caseId, submittedBy: null },
@@ -315,7 +313,7 @@ async function systemHeads(db: Db, caseId: string) {
   return heads;
 }
 
-/** F5: the cross-service evidence of a case's session, read WITHOUT a transaction (null when the case or session is unknown: the caller's own checks answer that). */
+/** Bằng chứng liên service của buổi thuộc một hồ sơ, đọc KHÔNG trong transaction (null khi hồ sơ hoặc buổi không rõ: kiểm tra của chính bên gọi sẽ trả lời). */
 async function prefetchForCase(caseId: string): Promise<EvidenceDraft[] | null> {
   if (!UUID_RE.test(caseId)) return null;
   const pre = await prisma.disputeCase.findUnique({ where: { id: caseId }, select: { sessionId: true } });
@@ -328,8 +326,7 @@ export const disputeCaseService = {
   // ── Intake ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   /**
-   * Admin opens the case of a session that is DISPUTED or PT_NO_SHOW_REPORTED. Idempotent: an open case of the session is returned, not
-   * duplicated (and the database enforces it with a partial unique index). Reads every source read-only; writes only dispute_case* rows.
+   * Admin mở hồ sơ của một buổi đang DISPUTED hoặc PT_NO_SHOW_REPORTED. Idempotent: hồ sơ đang mở của buổi được trả lại, không tạo trùng (và DB ép bằng partial unique index). Đọc mọi nguồn chỉ đọc; chỉ ghi các dòng dispute_case*.
    */
   async openCase(actor: Actor, sessionId: string, idempotencyKey?: string) {
     assertAdmin(actor);
@@ -351,9 +348,9 @@ export const disputeCaseService = {
     }
     const open = await prisma.disputeCase.findFirst({ where: { sessionId, status: { notIn: [...TERMINAL_STATUSES] as any } } });
     if (open) return { result: { created: false, case: summary(open) }, replayed: false };
-    // A5: a session whose case was CLOSED is never reopened by opening another case (no endless reopen); the close reason is on the closed case.
-    // E2 (Ngai, 05/11): the ONE exception - a case closed as NOT_A_DISPUTE leaves the session DISPUTED with its money standing still, so the session may get ONE new case through this normal path (four-eyes
-    // downstream, never the legacy one-admin door). Not after any other closure, and not a third case: if the new case is also closed NOT_A_DISPUTE the session is refused here. The link is audited.
+    // Buổi có hồ sơ đã bị CLOSED không bao giờ được mở lại bằng cách mở hồ sơ khác (không mở lại vô hạn); lý do đóng nằm trên hồ sơ đã đóng.
+    // Ngoại lệ DUY NHẤT: hồ sơ đóng với NOT_A_DISPUTE để buổi vẫn DISPUTED với tiền đứng yên, nên buổi được có MỘT hồ sơ mới qua đường thường này (bốn mắt phía sau, không bao giờ qua cửa cũ một admin).
+    // Không sau lý do đóng nào khác, và không hồ sơ thứ ba: nếu hồ sơ mới cũng đóng NOT_A_DISPUTE thì buổi bị từ chối ở đây. Liên kết được audit.
     const closedAll = await prisma.disputeCase.findMany({ where: { sessionId, status: "CLOSED" }, select: { id: true, closeReason: true }, orderBy: { createdAt: "desc" } });
     let predecessorId: string | null = null;
     if (closedAll.length > 0) {
@@ -425,7 +422,7 @@ export const disputeCaseService = {
           return {
             caseId: created.id,
             result: { created: true, case: summary(created) },
-            // A session whose dispute_type is NULL is taken in as a PROVISIONAL classification; sessions.dispute_type is not written.
+            // Buổi có dispute_type NULL được nhận vào như một phân loại TẠM; sessions.dispute_type không bị ghi.
             ...(provisional ? { note: "Phân loại tạm: buổi tập chưa có loại khiếu nại (dispute_type rỗng). Điều tra viên cần phân loại trước khi ghi kết luận" } : {}),
             detail: { evidenceRows: collected.evidence.length, legacyStatements: collected.statements.length, ...(predecessorId ? { previousCaseId: predecessorId } : {}), ...(provisional ? { provisionalClassification: "LEGACY_UNCLASSIFIED" } : {}) },
           };
@@ -466,8 +463,7 @@ export const disputeCaseService = {
             unchanged += 1;
             continue;
           }
-          // F5: a source that cannot be read RIGHT NOW must not bury data that was read before. The good row stays the head; the slot is reported so the
-          // admin knows it was not refreshed, and the next recollect (after the source answers) appends the real new version.
+          // Một nguồn không đọc được NGAY LÚC NÀY không được chôn dữ liệu đã đọc trước đó. Dòng tốt vẫn là đầu; slot được báo để admin biết nó chưa được làm mới, và lần thu thập lại sau (khi nguồn trả lời) ghi thêm version mới thật.
           if (head && d.captureStatus === "UNAVAILABLE" && head.captureStatus !== "UNAVAILABLE") {
             skippedUnavailable.push(`${d.source}#${d.subject}`);
             continue;
@@ -485,8 +481,8 @@ export const disputeCaseService = {
   async assign(actor: Actor, caseId: string, investigatorId: string | undefined, idempotencyKey?: string) {
     assertAdmin(actor);
     const target = investigatorId ?? actor.id;
-    // F9: the person handed the case must be a real, active ADMIN (same check as the late-open hand-over). The caller themselves is an authenticated admin already.
-    // The lookup is a network call: it is made here, before the transaction.
+    // Người được giao hồ sơ phải là ADMIN thật, đang hoạt động (cùng kiểm tra với bàn giao late-open). Người gọi vốn đã là admin được xác thực.
+    // Việc tra cứu là một lời gọi mạng: làm ở đây, trước transaction.
     if (target !== actor.id) await assertRealAdmin(target);
     return mutate({
       actor,
@@ -508,8 +504,7 @@ export const disputeCaseService = {
   },
 
   /**
-   * The generic status move (COLLECTING / AWAITING_PARTIES / ASSESSING / TECH_RECONCILIATION / REJECTED_INTAKE). Before an investigator is
-   * assigned (INTAKE) any admin may move the case; afterwards only the assigned investigator.
+   * Việc chuyển trạng thái chung (COLLECTING / AWAITING_PARTIES / ASSESSING / TECH_RECONCILIATION / REJECTED_INTAKE). Trước khi giao điều tra viên (INTAKE) admin nào cũng chuyển được hồ sơ; sau đó chỉ điều tra viên được giao.
    */
   async transition(actor: Actor, caseId: string, to: CaseStatus, o: { reason?: string; note?: string }, idempotencyKey?: string) {
     assertAdmin(actor);
@@ -567,8 +562,7 @@ export const disputeCaseService = {
   // ── Investigation records (investigator only) ─────────────────────────────────────────────────────────────────────
 
   /**
-   * Investigator classifies a provisional LEGACY_UNCLASSIFIED case into one of the three real types (event CLASSIFIED). It writes the case row
-   * only: sessions.dispute_type is never touched.
+   * Điều tra viên phân loại một hồ sơ LEGACY_UNCLASSIFIED tạm thời vào một trong ba loại thật (event CLASSIFIED). Chỉ ghi dòng hồ sơ: sessions.dispute_type không bao giờ bị đụng.
    */
   async classify(actor: Actor, caseId: string, type: CaseType, idempotencyKey?: string) {
     assertAdmin(actor);
@@ -696,8 +690,8 @@ export const disputeCaseService = {
   },
 
   /**
-   * Records the finding (investigation completed = FINDING_RECORDED). INSUFFICIENT_EVIDENCE continues to POLICY_PENDING in the same
-   * transaction (it decides nothing). NOT_A_DISPUTE is recorded and the case stays FINDING_RECORDED: no proposal exists for it (DESIGN_REQUIRED).
+   * Ghi nhận phát hiện (điều tra xong = FINDING_RECORDED). INSUFFICIENT_EVIDENCE tiếp tục sang POLICY_PENDING trong cùng transaction (nó không quyết gì). NOT_A_DISPUTE được ghi và hồ sơ ở lại FINDING_RECORDED:
+   * không có đề xuất cho nó (DESIGN_REQUIRED).
    */
   async recordFinding(actor: Actor, caseId: string, b: { finding: FindingKind; reasoning: string }, idempotencyKey?: string) {
     assertAdmin(actor);
@@ -742,16 +736,16 @@ export const disputeCaseService = {
   },
 
   /**
-   * Builds the proposal. The outcome is computed here from the latest finding (never read from the request). B-1: a session with any trace
-   * of PT_LATE_ARRIVAL:<sessionId> gets executionBlockedReason = D77_COMBINATION_UNRESOLVED for ALL three outcomes; the case still goes on.
+   * Dựng đề xuất. Kết quả được tính ở đây từ phát hiện mới nhất (không bao giờ đọc từ request). Buổi có bất kỳ dấu vết nào của PT_LATE_ARRIVAL:<sessionId> nhận executionBlockedReason = D77_COMBINATION_UNRESOLVED
+   * cho CẢ ba kết quả; hồ sơ vẫn đi tiếp.
    */
   async propose(actor: Actor, caseId: string, note: string | undefined, idempotencyKey?: string) {
     assertAdmin(actor);
     requireUuid(caseId);
     const pre = await prisma.disputeCase.findUnique({ where: { id: caseId }, select: { sessionId: true, status: true, investigatorId: true } });
     if (!pre) throw notFoundCase();
-    // The ledger is asked BEFORE the transaction opens (a network call must not hold the case lock); the settlement row is re-read inside it.
-    // Only worth asking when the caller could actually propose; if the case reaches that state under us, run() asks for a retry.
+    // Sổ cái được hỏi TRƯỚC khi mở transaction (lời gọi mạng không được giữ khoá hồ sơ); dòng tất toán được đọc lại bên trong.
+    // Chỉ đáng hỏi khi bên gọi thực sự đề xuất được; nếu hồ sơ tới trạng thái đó ngay dưới chân ta thì run() xin thử lại.
     const askLedger = pre.status === "FINDING_RECORDED" && pre.investigatorId === actor.id;
     let late: { exists: boolean } = { exists: false };
     if (askLedger) {
@@ -784,14 +778,12 @@ export const disputeCaseService = {
         }
         const lateNow = late.exists || !!(await ctx.tx.sessionSettlement.findUnique({ where: { idempotencyKey: `PT_LATE_ARRIVAL:${c.sessionId}` }, select: { id: true } }));
         if (outcome === "CANCELLED" && lateNow) {
-          // I6 = A (Ngai, 31/10): a session with a D77 late-arrival compensation cannot be ruled CANCELLED. No proposal is created (so nothing can be
-          // approved or executed); the case waits for policy / a verification of the late arrival. Nothing is written to the session, quota or money.
+          // Buổi có khoản đền đến muộn D77 không được phán CANCELLED. Không tạo đề xuất (nên không gì được duyệt hay thực thi); hồ sơ chờ chính sách / xác minh việc đến muộn. Không ghi gì vào buổi, hạn mức hay tiền.
           const reason = "I6: buổi có khoản đền đến muộn (D77) không thể phán quyết HUỶ. Chờ xác minh khoản đền đến muộn / chính sách, chưa tạo đề xuất";
           await casStatus(ctx, c, "POLICY_PENDING", reason);
           return {
             caseId: c.id,
-            // F4: NO proposal was created. `proposalCreated:false` + `proposal:null` say so explicitly; the HTTP status is 200 (the request was processed and the case
-            // moved to POLICY_PENDING), never 201 (nothing was created).
+            // KHÔNG có đề xuất nào được tạo. `proposalCreated:false` + `proposal:null` nói rõ điều đó; HTTP là 200 (request đã được xử lý và hồ sơ chuyển sang POLICY_PENDING), không bao giờ 201 (không tạo gì).
             result: { proposalCreated: false, proposal: null, policyPending: true, blocked: CANCELLED_BLOCKED_BY_D77, caseStatus: c.status, reason, nextStep: "Xác minh khoản đền đến muộn của buổi rồi ghi kết luận khác, hoặc chờ quyết định chính sách" },
             note: reason,
           };
@@ -819,8 +811,8 @@ export const disputeCaseService = {
   },
 
   /**
-   * D-NEW-12: the assigned investigator PROPOSES whether the case's contract falls under the current policy. ONE contract (the case's own), at least one evidence row of THIS case,
-   * reasoning required. Nothing is approved by this call. A new review may name the one it supersedes (it must be of the same contract).
+   * Điều tra viên được giao ĐỀ XUẤT hợp đồng của hồ sơ có thuộc chính sách hiện hành không. MỘT hợp đồng (của chính hồ sơ), ít nhất một dòng bằng chứng của hồ sơ NÀY, bắt buộc có lập luận. Lời gọi này không duyệt gì.
+   * Một review mới có thể nêu review mà nó thay thế (phải cùng hợp đồng).
    */
   async proposePolicyEligibility(
     actor: Actor,
@@ -851,15 +843,15 @@ export const disputeCaseService = {
         const row = await ctx.tx.disputeCasePolicyEligibilityReview.create({
           data: { caseId: c.id, contractId: c.contractId, result: b.result, evidenceIds: ids, reasoning: b.reasoning, proposedBy: actor.id, supersedesId: b.supersedesId ?? null },
         });
-        // Q4: the append-only DisputeCaseEvent written by mutate() in THIS transaction is the audit of the proposal (who, which result, which evidence, what it supersedes).
+        // DisputeCaseEvent chỉ ghi thêm do mutate() ghi trong CHÍNH transaction này là audit của đề xuất (ai, kết quả nào, bằng chứng nào, thay thế gì).
         return { caseId: c.id, result: { reviewId: row.id, result: row.result, contractId: c.contractId, approved: false }, note: b.reasoning, detail: { reviewId: row.id, contractId: c.contractId, result: row.result, evidenceIds: ids, supersedesId: b.supersedesId ?? null } };
       },
     });
   },
 
   /**
-   * D-NEW-12: an INDEPENDENT admin approves the proposal (same four-eyes and conflict-of-interest rules as the decision: not the proposer, not the case's investigator, not a party,
-   * must declare no conflict). One call approves ONE review. The approval is the one-time stamp of the append-only row.
+   * Một admin ĐỘC LẬP duyệt đề xuất (cùng quy tắc bốn mắt và xung đột lợi ích như quyết định: không phải người đề xuất, không phải điều tra viên của hồ sơ, không phải một bên, phải khai không có xung đột).
+   * Một lần gọi duyệt MỘT review. Lần duyệt là dấu một lần của dòng chỉ ghi thêm.
    */
   async approvePolicyEligibility(actor: Actor, caseId: string, reviewId: string, b: { reason: string; conflictOfInterestDeclaredNone: boolean }, idempotencyKey?: string) {
     assertAdmin(actor);
@@ -887,13 +879,13 @@ export const disputeCaseService = {
         if (row.approvedAt) throw caseError(409, "POLICY_REVIEW_ALREADY_APPROVED", "Kết luận chính sách này đã được duyệt");
         const stamped = await ctx.tx.disputeCasePolicyEligibilityReview.updateMany({ where: { id: row.id, approvedAt: null }, data: { approvedBy: actor.id, approvedAt: new Date() } });
         if (stamped.count !== 1) throw versionConflict();
-        // Q4: the append-only event of THIS transaction is the audit of the one-time approval: the approver is the authenticated actor (event.actor_user_id), the proposer is recorded next to it.
+        // Event chỉ ghi thêm của transaction NÀY là audit của lần duyệt một lần: người duyệt là actor đã xác thực (event.actor_user_id), người đề xuất được ghi bên cạnh.
         return { caseId: c.id, result: { reviewId: row.id, result: row.result, contractId: row.contractId, approved: true }, note: b.reason, detail: { reviewId: row.id, contractId: row.contractId, result: row.result, proposedBy: row.proposedBy, approvedBy: actor.id, conflictOfInterestDeclaredNone: b.conflictOfInterestDeclaredNone } };
       },
     });
   },
 
-  /** Investigator acknowledges that evidence changed after the proposal; the approver's `evidenceChangeAcknowledged` is only honoured after this. */
+  /** Điều tra viên xác nhận đã biết bằng chứng đổi sau đề xuất; `evidenceChangeAcknowledged` của người duyệt chỉ được tôn trọng sau bước này. */
   async acknowledgeEvidenceChange(actor: Actor, caseId: string, note: string, idempotencyKey?: string) {
     assertAdmin(actor);
     const prefetched = await prefetchForCase(caseId);
@@ -938,7 +930,7 @@ export const disputeCaseService = {
             select: { id: true, sensitivity: true, submittedBy: true, submittedRole: true, verificationStatus: true },
           });
           if (!ev) throw caseError(404, "EVIDENCE_NOT_FOUND", "Không tìm thấy bằng chứng trong hồ sơ này");
-          // Hardening P0: evidence a party submitted about itself (unverified), anything not server-verified, anything not NORMAL: never handed over.
+          // Bằng chứng một bên tự nộp về chính mình (chưa xác minh), bất cứ thứ gì server chưa xác minh, bất cứ thứ gì không NORMAL: không bao giờ được giao cho bên kia.
           const refusal = shareRefusalReason(ev);
           if (refusal) {
             throw caseError(
@@ -970,9 +962,8 @@ export const disputeCaseService = {
   // ── Closing a case WITHOUT a decision (never money) ──────────────────────────────────────────────────────────────────
 
   /**
-   * An ORPHAN case: its session left dispute (ruled through the old route, or the PT agreed to the no-show report) while the case was still open. Any ADMIN who
-   * is not a party closes it with a reason. The case becomes REJECTED_INTAKE (terminal; closeReason ORPHAN_SESSION_LEFT_DISPUTE) so it stops blocking the late-open
-   * path and the one-open-case-per-session rule. Writes the case row, its event and the notices ONLY: no session, quota, settlement or ledger row is touched.
+   * Hồ sơ MỒ CÔI: buổi của nó đã rời trạng thái tranh chấp (phán qua route cũ, hoặc PT đồng ý với báo cáo no-show) trong khi hồ sơ vẫn mở. Admin nào không phải một bên cũng đóng được kèm lý do. Hồ sơ thành REJECTED_INTAKE
+   * (trạng thái cuối; closeReason ORPHAN_SESSION_LEFT_DISPUTE) để thôi chặn đường late-open và quy tắc một hồ sơ mở mỗi buổi. CHỈ ghi dòng hồ sơ, event và thông báo: không đụng buổi, hạn mức, tất toán hay sổ cái.
    */
   async closeOrphan(actor: Actor, caseId: string, reason: string, idempotencyKey?: string) {
     assertAdmin(actor);
@@ -1005,8 +996,8 @@ export const disputeCaseService = {
   },
 
   /**
-   * The investigator recorded NOT_A_DISPUTE: closes the case with a reason. The case becomes REJECTED_INTAKE (closeReason NOT_A_DISPUTE). The SESSION is not
-   * touched (what happens to such a session is a pending policy decision): it stays in dispute and returns to the queue as a session without a case.
+   * Điều tra viên ghi NOT_A_DISPUTE: đóng hồ sơ kèm lý do. Hồ sơ thành REJECTED_INTAKE (closeReason NOT_A_DISPUTE). BUỔI không bị đụng (việc gì xảy ra với buổi như vậy là một quyết định chính sách còn chờ):
+   * nó vẫn ở trạng thái tranh chấp và trở lại hàng đợi như một buổi chưa có hồ sơ.
    */
   async closeNotADispute(actor: Actor, caseId: string, reason: string, idempotencyKey?: string) {
     assertAdmin(actor);
@@ -1031,9 +1022,9 @@ export const disputeCaseService = {
   },
 
   /**
-   * A5/C1: the normal end of a case whose approved decision WAS executed (execStatus BUSINESS_DONE): CLOSED, closeReason EXECUTED (APPEAL_CONCLUDED when appeals took part). ONE admin who is
-   * not a party may do it - it has no money effect and can never release money, skip an approved decision, or run one: an approved decision that is not BUSINESS_DONE is refused. It is
-   * also refused while an appeal is undecided or a consequence of an appeal is still OPEN. Whether the money axis is final is NOT decided here: `financial` and `closure` keep saying so.
+   * Kết thúc bình thường của hồ sơ có quyết định đã duyệt ĐÃ được thực thi (execStatus BUSINESS_DONE): CLOSED, closeReason EXECUTED (APPEAL_CONCLUDED khi có kháng cáo). MỘT admin không phải một bên làm được,
+   * vì nó không có tác dụng lên tiền và không bao giờ giải ngân tiền, bỏ qua quyết định đã duyệt hay chạy nó: quyết định đã duyệt mà chưa BUSINESS_DONE thì bị từ chối. Cũng bị từ chối khi kháng cáo chưa quyết hoặc một hệ quả của kháng cáo còn OPEN.
+   * Trục tiền đã chốt hay chưa KHÔNG được quyết ở đây: `financial` và `closure` vẫn nói điều đó.
    */
   async closeExecuted(actor: Actor, caseId: string, reason: string, idempotencyKey?: string) {
     assertAdmin(actor);
@@ -1064,7 +1055,7 @@ export const disputeCaseService = {
 
   // ── Four-eyes decision ────────────────────────────────────────────────────────────────────────────────────────────
 
-  /** C3: an unreadable evidence source at approval is counted, backed off and escalated (recordEvidenceSourceFailure); every other outcome is unchanged. */
+  /** Nguồn bằng chứng không đọc được lúc duyệt thì được đếm, back-off và leo thang (recordEvidenceSourceFailure); mọi kết quả khác không đổi. */
   async decide(
     actor: Actor,
     caseId: string,
@@ -1113,8 +1104,7 @@ export const disputeCaseService = {
         if (b.result === "APPROVED") {
           // Evidence-change guard, inside the SAME transaction as the CAS to DECISION_APPROVED (§1.6.4).
           const guard = await evidenceGuard(ctx.tx, c, proposal.evidenceSnapshot as unknown as SnapshotEntry[], prefetched);
-          // F5: a live source that cannot be read right now (while the stored copy holds real data) is UNKNOWN, not "changed": refuse (fail-closed) with a retryable
-          // code. Nothing needs acknowledging and nothing is recorded; the approval works as soon as the source answers again.
+          // Một nguồn sống không đọc được lúc này (trong khi bản đã lưu có dữ liệu thật) là KHÔNG BIẾT chứ không phải "đã đổi": từ chối (fail-closed) kèm mã có thể thử lại. Không gì cần xác nhận và không ghi gì; việc duyệt chạy được ngay khi nguồn trả lời lại.
           if (guard.unreadableLive.length > 0) {
             throw caseError(503, "EVIDENCE_SOURCE_UNAVAILABLE", "Chưa đọc được một nguồn bằng chứng (chat hoặc phòng tập) nên chưa kiểm tra được bằng chứng có thay đổi hay không. Vui lòng thử duyệt lại sau", {
               unreadable: guard.unreadableLive,
@@ -1155,8 +1145,7 @@ export const disputeCaseService = {
             result: b.result,
             caseStatus: c.status,
             outcome: proposal.outcome,
-            // An approval NEVER executes: no session, quota, settlement or ledger row is touched by it. Execution is a separate call (execute); the case's
-            // execStatus says where it is.
+            // Duyệt KHÔNG BAO GIỜ thực thi: không đụng buổi, hạn mức, tất toán hay sổ cái. Thực thi là một lời gọi riêng (execute); execStatus của hồ sơ cho biết nó ở đâu.
             ...(b.result === "APPROVED" ? { execStatus: c.execStatus, executionBlockedReason: proposal.executionBlockedReason } : {}),
           },
           note: b.reason,
@@ -1191,9 +1180,8 @@ export const disputeCaseService = {
   },
 
   /**
-   * The queue of sessions that need (or have) a case: every session in dispute (DISPUTED) or waiting for the PT's answer to a no-show report (PT_NO_SHOW_REPORTED),
-   * with whether a case exists. `hasCase` = a case that is open or whose decision was approved (a closed-without-decision case does not count: the session
-   * is back in the queue). No age or deadline is computed: there is no approved timing rule.
+   * Hàng đợi các buổi cần (hoặc đã có) hồ sơ: mọi buổi đang tranh chấp (DISPUTED) hoặc chờ PT trả lời báo cáo no-show (PT_NO_SHOW_REPORTED), kèm việc đã có hồ sơ chưa. `hasCase` = hồ sơ đang mở hoặc quyết định đã duyệt
+   * (hồ sơ đóng mà không có quyết định không tính: buổi trở lại hàng đợi). Không tính tuổi hay hạn: chưa có quy tắc thời gian được duyệt.
    */
   async listDeadlines(actor: Actor, caseId: string) {
     assertAdmin(actor);
@@ -1262,8 +1250,8 @@ export const disputeCaseService = {
   },
 
   /**
-   * R-02: the REAL verdict of every Dispute flag in THIS process (the same function the guards call: "true" AND NODE_ENV=test AND an accepted isolated DB), read-only.
-   * `refusedBecause` says why a flag is off although the variable asks for on. The UI hides what is false and never guesses.
+   * Kết luận THẬT của mọi cờ Dispute trong tiến trình NÀY (cùng hàm mà các chốt chặn gọi: "true" VÀ NODE_ENV=test VÀ một DB cô lập đã chấp nhận), chỉ đọc. `refusedBecause` nói vì sao một cờ tắt dù biến yêu cầu bật.
+   * UI ẩn thứ sai và không bao giờ đoán.
    */
   async listAdmins(actor: Actor) {
     assertAdmin(actor);
@@ -1300,7 +1288,7 @@ export const disputeCaseService = {
     };
   },
 
-  /** R-19: the access log of ONE case, read-only (reading it writes nothing, so the audit cannot grow by being read). Newest first. */
+  /** Nhật ký truy cập của MỘT hồ sơ, chỉ đọc (đọc nó không ghi gì nên audit không phình lên vì bị đọc). Mới nhất trước. */
   async accessLog(actor: Actor, caseId: string, q: { action?: "VIEW_CASE" | "VIEW_EVIDENCE"; limit: number; offset: number }) {
     assertAdmin(actor);
     requireUuid(caseId);
@@ -1321,7 +1309,7 @@ export const disputeCaseService = {
     };
   },
 
-  /** R-16: an admin reads ONE session (GET /sessions/:id is refused to admins). Explicit field list, no contract money; the open case (if any) is named. */
+  /** Admin đọc MỘT buổi (GET /sessions/:id bị từ chối với admin). Danh sách trường tường minh, không có tiền hợp đồng; hồ sơ đang mở (nếu có) được nêu tên. */
   async getSessionForAdmin(actor: Actor, sessionId: string) {
     assertAdmin(actor);
     if (!sessionId || sessionId.length > 64) throw caseError(404, "SESSION_NOT_FOUND", "Không tìm thấy buổi tập");
@@ -1363,7 +1351,7 @@ export const disputeCaseService = {
     };
   },
 
-  /** The policy-eligibility (D-NEW-12) reviews of a contract, read-only: who proposed, who approved, when, which one is the current one. */
+  /** Các review điều kiện chính sách của một hợp đồng, chỉ đọc: ai đề xuất, ai duyệt, khi nào, cái nào là hiện hành. */
   async listPolicyReviewsForContract(actor: Actor, contractId: string) {
     assertAdmin(actor);
     return policyReviewsOf(prisma, contractId);
@@ -1457,8 +1445,8 @@ export const disputeCaseService = {
       case: { ...withNames(c, await displayNames([c.clientUserId, c.ptUserId, c.investigatorId])), sessionStatus, orphan: isOrphanCase(c.status, sessionStatus) },
       claims,
       issues,
-      // The admin sees plainly which rows are a party's unverified claim (effective status even for a row written before the column existed).
-      // The stored-file key is internal: it never leaves the server (the file is read through the evidence-file route).
+      // Admin thấy rõ dòng nào là lời khẳng định chưa xác minh của một bên (trạng thái hiệu lực kể cả với dòng ghi trước khi có cột).
+      // Khoá file lưu là nội bộ: không bao giờ rời server (file được đọc qua route evidence-file).
       evidence: evidence.map((e) => ({ ...e, payload: publicEvidencePayload(e.payload), verificationStatus: effectiveVerificationStatus(e), partySubmitted: isPartySubmitted(e), provenanceLabel: provenanceLabelVi(e.provenanceType) })),
       statements,
       shares,
@@ -1584,7 +1572,7 @@ export const disputeCaseService = {
     };
   },
 
-  /** A party's statement. Version is computed here: version > 1 needs a supplement reason. A PT under restriction may still submit (no restriction check on purpose). */
+  /** Lời khai của một bên. Version được tính ở đây: version > 1 cần lý do bổ sung. PT đang bị hạn chế vẫn nộp được (cố ý không kiểm hạn chế). */
   async submitStatement(actor: Actor, caseId: string, b: { text: string; supplementReason?: string }, idempotencyKey?: string) {
     requireUuid(caseId);
     try {
@@ -1629,7 +1617,7 @@ export const disputeCaseService = {
     }
   },
 
-  /** EXTERNAL_DOCUMENT metadata: a description and the document's sha256 as the party computed it. No file is stored in Slice 1. */
+  /** Metadata EXTERNAL_DOCUMENT: một mô tả và sha256 của tài liệu do bên đó tự tính. Giai đoạn 1 không lưu file nào. */
   async submitEvidence(actor: Actor, caseId: string, b: { description: string; sha256: string; title?: string; fileName?: string }, idempotencyKey?: string) {
     requireUuid(caseId);
     return mutate({
@@ -1652,7 +1640,7 @@ export const disputeCaseService = {
             subject: `PARTY_DOC:${randomUUID()}`,
             eventAt: null,
             captureStatus: "OK",
-            // Hardening P0: always RESTRICTED + CLIENT_CLAIMED_UNVERIFIED, whatever the request says (the body schema is strict).
+            // Luôn RESTRICTED + CLIENT_CLAIMED_UNVERIFIED, request nói gì cũng vậy (schema body là strict).
             sensitivity: "RESTRICTED",
             payload: {
               description: b.description,
@@ -1675,9 +1663,8 @@ export const disputeCaseService = {
   },
 
   /**
-   * Slice 2 / S2.8 (dev / test only, flag DISPUTE_CASE_EVIDENCE_STORAGE_ENABLED): a party uploads an evidence FILE. The server decides the type from the bytes,
-   * caps the size, stores it under an opaque key and computes the sha256 itself: the row is SERVER_VERIFIED - for the file bytes only. Whatever the party says
-   * about the file stays their claim; the row is still RESTRICTED and a party-submitted row can NEVER be shared with the other side (share -> 409).
+   * (Chỉ dev / test, cờ DISPUTE_CASE_EVIDENCE_STORAGE_ENABLED) một bên upload FILE bằng chứng. Server quyết loại file từ các byte, giới hạn kích thước, lưu dưới khoá mờ và tự tính sha256: dòng là SERVER_VERIFIED, chỉ cho các byte của file.
+   * Mọi điều bên đó nói về file vẫn là lời khẳng định của họ; dòng vẫn RESTRICTED và dòng do một bên nộp KHÔNG BAO GIỜ chia sẻ được cho bên kia (share -> 409).
    */
   async submitEvidenceFile(
     actor: Actor,
@@ -1749,7 +1736,7 @@ export const disputeCaseService = {
     }
   },
 
-  /** Reads one stored evidence file: its SUBMITTER, or an ADMIN who is not a party of the case. Every read is logged; the hash is re-checked before the bytes leave. */
+  /** Đọc một file bằng chứng đã lưu: NGƯỜI NỘP nó, hoặc một ADMIN không phải một bên của hồ sơ. Mọi lần đọc được log; hash được kiểm lại trước khi byte rời đi. */
   async readEvidenceFile(actor: Actor, caseId: string, evidenceId: string) {
     if (!evidenceStorageEnabled()) throw caseError(404, "FEATURE_DISABLED", "Chức năng lưu tệp bằng chứng chưa được bật");
     requireUuid(caseId);
@@ -1797,7 +1784,7 @@ export interface QueueQuery {
   offset: number;
 }
 
-/** The evidence payload as an admin / party may see it: the internal storage key of a stored file is removed (the file is read through the evidence-file route). */
+/** Payload bằng chứng như admin / bên liên quan được thấy: khoá lưu trữ nội bộ của file đã lưu bị bỏ (file được đọc qua route evidence-file). */
 export function publicEvidencePayload(payload: unknown): unknown {
   const p = payload as { storedFile?: Record<string, unknown> } | null | undefined;
   if (!p || typeof p !== "object" || !p.storedFile || typeof p.storedFile !== "object") return payload;
@@ -1861,8 +1848,8 @@ const agreementViewOf = (a: { id: string; outcome: string; contentHash: string; 
 });
 
 /**
- * B5: how "done" a case really is. `fullyResolved` is false while an appeal is undecided or a consequence of an appeal is OPEN or NEEDS_RECONCILIATION - also AFTER the case is CLOSED.
- * `moneyAxisSettled` is never true while a money consequence is unsettled; the derived `financial` view is never rewritten to look finished.
+ * Hồ sơ thật sự "xong" tới đâu. `fullyResolved` là false khi một kháng cáo chưa quyết hoặc một hệ quả của kháng cáo còn OPEN hay NEEDS_RECONCILIATION, kể cả SAU khi hồ sơ CLOSED.
+ * `moneyAxisSettled` không bao giờ true khi còn hệ quả tiền chưa tất toán; view `financial` suy ra không bao giờ bị viết lại cho có vẻ đã xong.
  */
 export function closureOf(c: { status: string; closeReason: string | null }, appeals: Array<{ id: string; status: string; consequences: Array<{ id: string; kind: string; status: string }> }>) {
   const unresolved = appeals.flatMap((a) => a.consequences.filter((x) => x.status !== "RESOLVED").map((x) => ({ appealId: a.id, consequenceId: x.id, kind: x.kind, status: x.status })));
@@ -1880,8 +1867,8 @@ export function closureOf(c: { status: string; closeReason: string | null }, app
 }
 
 /**
- * R-14: the event line an admin reads. The raw payload (request hash, the stored answer of an idempotent call) and the idempotency key never leave the server; `summary` keeps only
- * the SHORT scalar facts the action recorded in payload.detail (ids, counts, results). Newest first.
+ * Dòng event mà admin đọc. Payload thô (hash request, câu trả lời đã lưu của lời gọi idempotent) và khoá idempotency không bao giờ rời server; `summary` chỉ giữ các dữ kiện vô hướng NGẮN mà hành động ghi trong payload.detail
+ * (id, số đếm, kết quả). Mới nhất trước.
  */
 export function eventSummaries(events: Array<{ id: string; action: string; actorUserId: string; actorRole: string; fromStatus: string | null; toStatus: string | null; note: string | null; createdAt: Date; payload: unknown }>) {
   const scalar = (v: unknown) => v === null || typeof v === "number" || typeof v === "boolean" || (typeof v === "string" && v.length <= 300);
@@ -1912,7 +1899,7 @@ function executionBlockers(c: CaseRow, proposal: { executionBlockedReason: strin
   return out;
 }
 
-/** The execution axis as the admin reads it: the real execStatus, the decision it belongs to, the reason it waits, and the history from the append-only table. */
+/** Trục thực thi như admin đọc: execStatus thật, quyết định nó thuộc về, lý do nó chờ, và lịch sử từ bảng chỉ ghi thêm. */
 function executionView(
   c: CaseRow,
   proposal: { id: string; outcome: string; executionBlockedReason: string | null } | null,
@@ -1941,13 +1928,12 @@ function executionView(
 // ── Evidence-change guard & access log ───────────────────────────────────────────────────────────────────────────────
 
 /**
- * What changed since the proposal's snapshot: rows written after it, plus any live source whose current hash differs from the latest stored
- * row (a change nobody has re-collected yet). Pure reads; callable inside the approve transaction.
+ * Cái gì đã đổi kể từ snapshot của đề xuất: các dòng ghi sau nó, cộng mọi nguồn sống có hash hiện tại khác dòng đã lưu mới nhất (thay đổi mà chưa ai thu thập lại). Chỉ đọc; gọi được trong transaction duyệt.
  */
 /**
- * INT-06: read-only preview of what the approve guard will say about evidence, computed from STORED rows only (same diffAgainstSnapshot / changeAcknowledged as the guard).
- * It CANNOT know about a live source (chat / gym) that changed but was not re-collected yet, nor one that cannot be read now: those need the network read of evidenceGuard at approve time,
- * so `liveSourcesChecked` is false and `needsRecollect` is only ever true for what is knowable (never here). The approve call stays the authority.
+ * Bản xem trước chỉ đọc điều chốt chặn duyệt sẽ nói về bằng chứng, tính chỉ từ các dòng ĐÃ LƯU (cùng diffAgainstSnapshot / changeAcknowledged với chốt chặn).
+ * Nó KHÔNG biết một nguồn sống (chat / gym) đã đổi mà chưa thu thập lại, hay nguồn không đọc được lúc này: những việc đó cần lần đọc mạng của evidenceGuard lúc duyệt, nên `liveSourcesChecked` là false
+ * và `needsRecollect` chỉ true với điều biết được (không bao giờ ở đây). Lời gọi duyệt vẫn là thẩm quyền.
  */
 async function evidenceChangeView(c: CaseRow, snapshot: SnapshotEntry[], evidence: Array<{ id: string; contentHash: string; createdAt: Date }>, statements: Array<{ id: string; contentHash: string; createdAt: Date }>) {
   const r = diffAgainstSnapshot({
@@ -2010,9 +1996,9 @@ async function logAccess(db: Db, rows: Array<{ caseId: string; viewer: Actor; ac
 }
 
 /**
- * C3 (Ngai 05/11): EVIDENCE_SOURCE_UNAVAILABLE is not left to the caller. Each refusal is recorded (append-only event, outside the failed transaction), the answer carries a backoff
- * (30 s, 60 s, 120 s ... capped at 8 min: ADVICE, the next try still reads the live source), and after EVIDENCE_RETRY.maxAttempts consecutive failures the case is ESCALATED
- * (escalated flag, event, notice) with the responsible admin (the investigator) named. A decision or an execution start ends the streak. It moves no money and approves nothing.
+ * EVIDENCE_SOURCE_UNAVAILABLE không được bỏ mặc cho bên gọi. Mỗi lần từ chối được ghi (event chỉ ghi thêm, ngoài transaction đã lỗi), câu trả lời mang một back-off (30 giây, 60, 120 ... tối đa 8 phút: chỉ là LỜI KHUYÊN, lần thử sau
+ * vẫn đọc nguồn sống), và sau EVIDENCE_RETRY.maxAttempts lần thất bại liên tiếp hồ sơ được LEO THANG (cờ escalated, event, thông báo) và nêu tên admin chịu trách nhiệm (điều tra viên). Một quyết định hoặc một lần bắt đầu thực thi
+ * chấm dứt chuỗi. Không di chuyển tiền và không duyệt gì.
  */
 export const EVIDENCE_RETRY = { maxAttempts: 5, baseSeconds: 30, capSeconds: 480 } as const;
 const STREAK_RESET_ACTIONS = ["DECISION_APPROVED", "DECISION_REJECTED", "EXECUTION_STARTED"];

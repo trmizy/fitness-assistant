@@ -5,27 +5,20 @@ import { prisma } from '../repositories/prisma';
 import { PLATFORM_ESCROW_ID, PLATFORM_REVENUE_ID } from './wallet.service';
 
 /**
- * The system-wide money invariant.
+ * Bất biến tiền của cả hệ thống.
  *
- *   ESCROW.available = Σ (pending + available + locked) over every non-ESCROW wallet
+ *   ESCROW.available = Σ (pending + available + locked) trên mọi ví không phải ESCROW
  *
- * ESCROW is custodial: it is the single account holding all cash taken in through the
- * gateways and not yet paid out. Every other wallet is a *claim* on that cash — a PT's
- * pending earnings, a gym's withdrawable balance, a client's refund, the platform's own
- * earned revenue. Claims must sum to holdings; any gap means money was created or destroyed
- * somewhere and the ledger can no longer be trusted.
+ * ESCROW là ví lưu ký: một tài khoản duy nhất giữ toàn bộ tiền mặt đã nhận qua các cổng mà chưa chi ra. Mọi ví khác là một *quyền đòi* trên số tiền mặt đó: pending
+ * của PT, số dư rút được của gym, tiền hoàn của client, doanh thu đã kiếm của nền tảng. Tổng các quyền đòi phải bằng số đang giữ; có chênh lệch nghĩa là tiền bị tạo
+ * ra hay mất đi ở đâu đó và không còn tin được sổ cái.
  *
- * NOTE — this differs from the task brief, which listed only PT/GYM wallets plus client
- * wallets on the right-hand side. That version cannot hold: the payment step credits the
- * platform's pending bucket with platformRate × P out of the same P added to ESCROW, so
- * omitting the platform's own claim leaves a permanent shortfall of exactly the commission.
- * REVENUE is included here instead, and stays included until a payout debits both it and
- * ESCROW — the same way a PT withdrawal does.
+ * Lưu ý: cách này khác đề bài ban đầu, vốn chỉ liệt kê ví PT/GYM cộng ví client ở vế phải. Cách đó không đúng: bước thanh toán ghi có vào bucket pending của nền tảng
+ * platformRate × P từ cùng khoản P đã vào ESCROW, nên bỏ quyền đòi của chính nền tảng sẽ để lại thiếu hụt vĩnh viễn đúng bằng hoa hồng. Vì vậy REVENUE được tính vào đây
+ * và tiếp tục được tính cho đến khi một khoản chi debit cả nó lẫn ESCROW, giống một lần rút của PT.
  *
- * P0 cluster F — locked included: a withdrawal request approval moves money AVAILABLE ->
- * LOCKED (still someone's claim, just reserved for an imminent payout), not out of the
- * platform's custody — only the actual payout (markPaid's escrow debit) does that. Omitting
- * `locked` here would make every approval look like a drift of exactly the approved amount.
+ * Đã tính cả locked: duyệt yêu cầu rút chuyển tiền AVAILABLE -> LOCKED (vẫn là quyền đòi của ai đó, chỉ là giữ chỗ cho khoản chi sắp tới), không ra khỏi sự lưu ký
+ * của nền tảng; chỉ khoản chi thật (debit escrow của markPaid) mới làm vậy. Bỏ `locked` ra thì mỗi lần duyệt sẽ trông như drift đúng bằng số tiền được duyệt.
  */
 export interface ReconciliationReport {
   escrow: string;
@@ -37,7 +30,7 @@ export interface ReconciliationReport {
     ptPending: string;
     ptAvailable: string;
     ptLocked: string;
-    /** FH-9: earned PT money held back per contract (not withdrawable). A claim on ESCROW like AVAILABLE. */
+    /** Thu nhập PT bị giữ lại theo từng hợp đồng (không rút được). Là quyền đòi trên ESCROW như AVAILABLE. */
     ptHoldback: string;
     gymPending: string;
     gymAvailable: string;
@@ -45,7 +38,7 @@ export interface ReconciliationReport {
     platformRevenuePending: string;
     platformRevenueAvailable: string;
   };
-  /** Wallets whose balances have gone negative — always a bug, never expected. */
+  /** Các ví có số dư âm: luôn là bug, không bao giờ được mong đợi. */
   negativeWallets: { id: string; ownerType: string; ownerId: string; available: string; pending: string; locked: string; holdback: string }[];
 }
 
@@ -86,8 +79,7 @@ export async function buildReconciliationReport(): Promise<ReconciliationReport>
   const revenue = pick('PLATFORM', PLATFORM_REVENUE_ID);
   const escrowRow = pick('PLATFORM', PLATFORM_ESCROW_ID);
 
-  // A client wallet only ever holds refunds, and those are withdrawable, but count all three
-  // buckets so an accidental pending/locked credit shows up as a claim rather than as drift.
+  // Ví client chỉ giữ tiền hoàn và những khoản đó rút được, nhưng đếm cả ba bucket để khoản pending/locked ghi nhầm hiện ra như quyền đòi thay vì như drift.
   const claims = zero
     .plus(client.pending).plus(client.available).plus(client.locked).plus(client.holdback)
     .plus(pt.pending).plus(pt.available).plus(pt.locked).plus(pt.holdback)
@@ -132,7 +124,7 @@ export async function buildReconciliationReport(): Promise<ReconciliationReport>
   };
 }
 
-/** Throws unless the invariant holds exactly — for use in tests after each scenario. */
+/** Ném lỗi trừ khi bất biến đúng chính xác, dùng trong test sau mỗi kịch bản. */
 export async function assertInvariant(context = ''): Promise<ReconciliationReport> {
   const report = await buildReconciliationReport();
   if (!report.balanced) {
@@ -149,21 +141,20 @@ export async function assertInvariant(context = ''): Promise<ReconciliationRepor
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// G-06 - run history. An append-only record of balance checks: one row when an admin presses "Chạy đối soát và lưu"
-// (POST /admin/payments/reconciliation/runs) and one row when the 5-minute job sees something NEW. A plain
-// GET /admin/payments/reconciliation is read-only and writes nothing. The history is evidence only: nothing reads
-// it back to change a balance.
+// Lịch sử các lần chạy. Bản ghi chỉ thêm của các lần kiểm tra số dư: một dòng khi admin bấm "Chạy đối soát và lưu"
+// (POST /admin/payments/reconciliation/runs) và một dòng khi job 5 phút thấy điều MỚI. GET /admin/payments/reconciliation thường
+// chỉ đọc và không ghi gì. Lịch sử chỉ là bằng chứng: không gì đọc lại nó để đổi số dư.
 // ---------------------------------------------------------------------------------------------------------------------
 
 export type ReconciliationTrigger = 'ADMIN' | 'JOB';
 export type ReconciliationRunStatus = 'BALANCED' | 'DRIFT' | 'ERROR';
 
-/** Same admin cannot record two runs closer than this. */
+/** Cùng một admin không được ghi hai lần chạy gần nhau hơn khoảng này. */
 export const ADMIN_RUN_MIN_INTERVAL_MS = 30_000;
-/** The job always records at least one run per this window, even when nothing changed (a heartbeat). */
+/** Job luôn ghi ít nhất một lần chạy trong mỗi cửa sổ này, kể cả khi không có gì đổi (heartbeat). */
 export const JOB_HEARTBEAT_MS = 60 * 60_000;
 
-/** What a stored run's `summary` holds: figures already in the report (decimal strings) plus a count. No wallet or owner ids. */
+/** `summary` của một lần chạy đã lưu chứa gì: các con số đã có trong báo cáo (chuỗi thập phân) cộng một số đếm. Không có id ví hay chủ ví. */
 export function buildRunSummary(report: ReconciliationReport): Prisma.InputJsonObject {
   return { breakdown: { ...report.breakdown }, negativeWalletCount: report.negativeWallets.length };
 }
@@ -233,9 +224,8 @@ export class ReconciliationTooSoonError extends Error {
 }
 
 /**
- * Admin "run and save". Throttled per admin: a run by the same admin less than ADMIN_RUN_MIN_INTERVAL_MS ago throws
- * ReconciliationTooSoonError (nothing is run). A report failure records an ERROR run (best effort) and rethrows; a failure to
- * write the run also throws (this call exists to record).
+ * Admin "chạy và lưu". Giới hạn theo từng admin: lần chạy của cùng admin cách chưa tới ADMIN_RUN_MIN_INTERVAL_MS ném ReconciliationTooSoonError (không chạy gì). Báo cáo
+ * lỗi thì ghi một lần chạy ERROR (best effort) rồi ném lại; ghi lần chạy lỗi cũng ném (lời gọi này tồn tại để ghi).
  */
 export async function runAndRecordAdminReconciliation(adminId: string, now: Date = new Date()): Promise<ReconciliationRunDto> {
   const last = await prisma.reconciliationRun.findFirst({
@@ -255,16 +245,16 @@ export async function runAndRecordAdminReconciliation(adminId: string, now: Date
   return toRunDto(await persistReportRun(report, startedAt, 'ADMIN', adminId));
 }
 
-/** The figures the job compares between two passes. */
+/** Các con số mà job so sánh giữa hai lượt. */
 export interface RunFingerprint {
   status: string;
-  /** Decimal string with 2 decimals, or null (ERROR). */
+  /** Chuỗi thập phân 2 chữ số, hoặc null (ERROR). */
   drift: string | null;
 }
 
 /**
- * Job dedupe rule (pure): record when there is no previous run, when the status or the drift differs from the LATEST run of any
- * trigger, or when the latest JOB run is older than JOB_HEARTBEAT_MS (or there is none).
+ * Luật khử trùng của job (thuần): ghi khi chưa có lần chạy trước, khi status hoặc drift khác lần chạy GẦN NHẤT của bất kỳ trigger nào, hoặc khi lần chạy JOB gần nhất cũ hơn
+ * JOB_HEARTBEAT_MS (hoặc chưa có).
  */
 export function shouldRecordJobRun(
   current: RunFingerprint,
@@ -278,7 +268,7 @@ export function shouldRecordJobRun(
   return { record: false, reason: 'UNCHANGED' };
 }
 
-/** One pass of the job: checks the ledger and records a JOB run only when it has something new (see shouldRecordJobRun). */
+/** Một lượt của job: kiểm tra sổ cái và chỉ ghi một lần chạy JOB khi có điều mới (xem shouldRecordJobRun). */
 export async function recordJobRunIfChanged(now: Date = new Date()): Promise<{ recorded: boolean; reason: string; runId: string | null }> {
   const startedAt = new Date();
   let report: ReconciliationReport | null = null;

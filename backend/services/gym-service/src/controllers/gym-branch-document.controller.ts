@@ -27,10 +27,11 @@ export const gymBranchDocumentController = {
     }
   },
 
-  /** Runs AFTER branchDocumentPhotoController.uploadMiddleware — one round trip (upload +
-   * attach), unlike GymComplaint's two-step upload-then-submit dance, which exists only
-   * because a complaint row doesn't exist yet at photo-picking time. A branch's Gym row
-   * already exists by Step 6, so there's nothing to defer attaching to. */
+  /**
+   * Chạy SAU branchDocumentPhotoController.uploadMiddleware — một vòng (tải lên + đính kèm), khác kiểu hai bước
+   * tải-rồi-nộp của GymComplaint, vốn chỉ có vì dòng khiếu nại chưa tồn tại lúc chọn ảnh. Dòng Gym của chi nhánh đã có
+   * từ Bước 6 nên không có gì để hoãn việc đính kèm.
+   */
   async attach(req: Request, res: Response) {
     if (!req.file) {
       res.status(400).json({ success: false, error: { message: 'Chưa chọn tệp' } });

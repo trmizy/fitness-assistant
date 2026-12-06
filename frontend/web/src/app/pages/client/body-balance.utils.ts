@@ -1,5 +1,5 @@
 /**
- * "Cân bằng cơ thể" against published reference ranges (Ngài 5/10) — replaces the radar that divided
+ * "Cân bằng cơ thể" against published reference ranges (chốt 5/10) — replaces the radar that divided
  * each axis by an arbitrary constant (weight/100, muscle/50, fat/30, BMI/35, BMR/2500), whose shape
  * carried no meaning.
  *

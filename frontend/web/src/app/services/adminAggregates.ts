@@ -1,12 +1,12 @@
 /**
- * Admin aggregates (dashboard KPIs, user list), composed in the browser from routes every
- * deployment exposes.
+ * Số liệu tổng hợp cho admin (KPI dashboard, danh sách user), ghép ngay tại trình duyệt từ các
+ * route mà mọi kiểu triển khai đều có.
  *
- * `GET /admin/dashboard` and `GET /admin/users` only ever existed in the Express gateway. The
- * AWS deployment has no gateway — API Gateway sends `/admin/{proxy+}` straight to the user
- * Lambda, which has neither route — so both answered 404. This reproduces the gateway's
- * aggregation (backend/gateway/src/routes/proxy.routes.ts, utils/adminUserView.ts) over the
- * underlying per-service routes, which work identically behind the gateway and on AWS.
+ * `GET /admin/dashboard` và `GET /admin/users` chỉ từng tồn tại ở gateway Express. Bản triển khai
+ * AWS không có gateway — API Gateway chuyển `/admin/{proxy+}` thẳng vào user Lambda, nơi không có
+ * hai route này — nên cả hai trả 404. File này tái tạo phép tổng hợp của gateway
+ * (backend/gateway/src/routes/proxy.routes.ts, utils/adminUserView.ts) trên các route từng service,
+ * vốn chạy giống nhau sau gateway lẫn trên AWS. Quyền admin vẫn do backend kiểm tra ở từng route.
  */
 import { api } from "./api";
 
@@ -36,7 +36,7 @@ function roleLabel(role: string | null | undefined): "Admin" | "PT" | "Gym Owner
   }
 }
 
-/** `isActive` missing means "not known to be locked". */
+/** Thiếu `isActive` nghĩa là "không biết là đã bị khoá". */
 function userStatus(isActive: boolean | null | undefined): "Active" | "Inactive" {
   return isActive === false ? "Inactive" : "Active";
 }
@@ -53,7 +53,7 @@ export async function getAdminUsers(): Promise<{ total: number; users: any[] }> 
     api.get("/auth/users", authHeaderless),
     api.get("/profile/admin/contracts/summary", authHeaderless),
   ]);
-  // The user list is the whole point of this page — surface its failure instead of an empty table.
+  // Danh sách user là mục đích chính của trang — báo lỗi của nó thay vì hiện bảng rỗng.
   if (usersRes.status === "rejected") throw usersRes.reason;
 
   const authUsers = (usersRes.value.data?.users ?? []) as AuthUser[];
@@ -84,19 +84,19 @@ export async function getAdminUsers(): Promise<{ total: number; users: any[] }> 
 
 export async function getAdminDashboard(): Promise<any> {
   const started = Date.now();
-  // Two waves of two, not four at once: each call makes its Lambda invoke the auth Lambda to
-  // verify the token, and the AWS account caps Lambda concurrency at 10.
+  // Hai đợt, mỗi đợt hai lời gọi, không gọi cả bốn cùng lúc: mỗi lời gọi khiến Lambda của nó phải
+  // gọi auth Lambda để xác minh token, mà tài khoản AWS giới hạn đồng thời Lambda ở mức 10.
   const [usersResult, ptsResult] = await Promise.allSettled([
     api.get("/auth/users", authHeaderless),
     api.get("/profile/pts", authHeaderless),
   ]);
   const [statsResult, reconResult] = await Promise.allSettled([
     api.get("/profile/admin/stats", authHeaderless),
-    // 409 (unbalanced) is still data we want to show.
+    // 409 (sổ cái lệch) vẫn là dữ liệu cần hiển thị.
     api.get("/admin/payments/reconciliation", { ...authHeaderless, validateStatus: () => true }),
   ]);
 
-  // Nothing to show if the user list itself is unreachable (e.g. expired session / offline).
+  // Không có gì để hiển thị nếu chính danh sách user không gọi được (vd. phiên hết hạn / offline).
   if (usersResult.status === "rejected" && statsResult.status === "rejected") {
     throw usersResult.reason;
   }
@@ -178,9 +178,9 @@ export async function getAdminDashboard(): Promise<any> {
       status: userStatus(u.isActive),
     })),
     ocrStats: statsRes?.data?.ocrStats ?? { total: 0, extracted: 0, manual: 0, pending: 0 },
-    // Per-service health probing is gateway-only (no equivalent on AWS); the UI hides this.
+    // Kiểm tra sức khoẻ từng service chỉ có ở gateway (AWS không có tương đương); UI ẩn mục này.
     monitor: null,
-    // null (not zeros) when payment-service didn't answer.
+    // null (không phải số 0) khi payment-service không trả lời.
     money: recon
       ? {
           escrow: recon.escrow,

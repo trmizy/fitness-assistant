@@ -1,20 +1,18 @@
 import { Prisma } from '../generated/prisma';
 
 /**
- * Every money formula for a PT contract, as pure functions over Decimal.
+ * Mọi công thức tiền của hợp đồng PT, dưới dạng hàm thuần trên Decimal.
  *
- * Nothing here touches the database, the clock, or configuration it was not handed. That is
- * deliberate: these are the rules the whole system's correctness rests on, so they have to be
- * checkable by arithmetic alone. The ledger side (contract-ledger.service) does the moving.
+ * Ở đây không đụng DB, đồng hồ hay cấu hình nào không được truyền vào. Cố ý như vậy: đây là các quy tắc mà tính đúng đắn của cả
+ * hệ thống dựa vào, nên phải kiểm tra được chỉ bằng số học. Phần di chuyển tiền do contract-ledger.service làm.
  */
 
 const D = (v: Prisma.Decimal.Value) => new Prisma.Decimal(v);
 export const ZERO = D(0);
 export const ONE = D(1);
 
-// Decimal carries 20 significant digits by default. The largest amount this system can hold
-// is Decimal(14,2) — 16 digits — so division stays exact far below a đồng and no intermediate
-// rounding is ever needed. Only the final writes round, under the rules in splitThreeWays.
+// Decimal mặc định giữ 20 chữ số có nghĩa. Số tiền lớn nhất hệ thống chứa được là Decimal(14,2), 16 chữ số, nên phép chia
+// chính xác tới dưới một đồng và không cần làm tròn trung gian. Chỉ khi ghi cuối cùng mới làm tròn, theo quy tắc của splitThreeWays.
 
 export type TerminationReason =
   | 'CLIENT_CANCELLED'
@@ -23,32 +21,27 @@ export type TerminationReason =
   | 'MUTUAL'
   | 'EXPIRED'
   | 'COMPLETED'
-  // Vòng 4 / Phase E2 — client-initiated, after a 3rd confirmed PT no-show on this contract
-  // (user-service enforces the count before ever sending this reason here). Same
-  // 100%-of-remaining formula as PT_BANNED/MUTUAL below — the PT is at fault either way.
+  // Client chủ động kết thúc sau lần PT no-show thứ 3 đã xác nhận trên hợp đồng này (user-service kiểm số lần trước khi gửi lý do này
+  // sang đây). Dùng cùng công thức 100% phần còn lại như PT_BANNED/MUTUAL bên dưới: dù thế nào PT cũng là bên có lỗi.
   | 'PT_REPEATED_NO_SHOW'
-  // The client leaves because the PT is administratively suspended and cannot deliver. Not the
-  // client's choice to walk away (so no cancellation fee) and not proof of PT fault (so no
-  // compensation out of the PT's held-back earnings, no penalty, no receivable): it is settled
-  // exactly as MUTUAL is — 100% of the unused value back to the client, parties keep what the
-  // delivered sessions earned. A separate reason from MUTUAL only so the ledger can tell the two
-  // apart (the refund row's description embeds the reason) and so it can never be mistaken for
-  // a PT-fault ending (PT_FAULT_REASONS deliberately does not list it).
+  // Client rời đi vì PT bị đình chỉ hành chính và không thể dạy. Không phải lựa chọn bỏ đi của client (nên không có phí huỷ) và cũng không
+  // phải bằng chứng PT có lỗi (nên không bồi thường từ tiền giữ lại của PT, không phạt, không receivable): settle y hệt MUTUAL, hoàn 100%
+  // giá trị chưa dùng cho client, các bên giữ phần các buổi đã giao kiếm được. Tách khỏi MUTUAL chỉ để sổ cái phân biệt được hai loại
+  // (mô tả dòng hoàn tiền chứa lý do) và để không bao giờ bị nhầm với kết thúc do lỗi PT (PT_FAULT_REASONS cố ý không liệt kê nó).
   | 'CLIENT_EXIT_DUE_TO_PT_RESTRICTION'
-  // D49: the platform itself ends the service (a permanent PT ban, a closed PT account ...). Not the client's choice (no
-  // cancellation fee) and NOT proof of PT fault: settled exactly as MUTUAL is - 100% of the unused value back to the client,
-  // the parties keep what the delivered sessions earned, the PT's held-back money goes back to the PT. It replaces PT_BANNED for
-  // every new ending; PT_BANNED stays in this union only so that an ending recorded under it can still be replayed.
+  // Nền tảng tự kết thúc dịch vụ (cấm PT vĩnh viễn, đóng tài khoản PT ...). Không phải lựa chọn của client (không phí huỷ) và KHÔNG phải bằng
+  // chứng PT có lỗi: settle y hệt MUTUAL, hoàn 100% giá trị chưa dùng cho client, các bên giữ phần các buổi đã giao kiếm được, tiền PT bị giữ
+  // lại trả về PT. Nó thay PT_BANNED cho mọi lần kết thúc mới; PT_BANNED còn trong union chỉ để lần kết thúc đã ghi dưới tên đó vẫn phát lại được.
   | 'SERVICE_DISCONTINUED_BY_PLATFORM';
 
-/** Share of a contract each party is entitled to. Frozen onto the contract when it is signed. */
+/** Tỷ lệ mỗi bên được hưởng trên một hợp đồng. Đóng băng vào hợp đồng khi ký. */
 export interface RateTable {
   platformRate: Prisma.Decimal;
   ptRate: Prisma.Decimal;
   gymRate: Prisma.Decimal;
 }
 
-/** One amount per party. */
+/** Một số tiền cho mỗi bên. */
 export interface PartySplit {
   pt: Prisma.Decimal;
   gym: Prisma.Decimal;
@@ -56,11 +49,10 @@ export interface PartySplit {
 }
 
 /**
- * D77 - late-arrival compensation is deducted from the value of THAT late session: each party's share of the session
- * is reduced by exactly its portion of the compensation already paid to the client. Both figures are read from the
- * ledger (the PT_LATE_ARRIVAL operation of the session), never from the caller.
- *   settled  the session was released / resolved with the deduction applied: the parties were released (share - portion)
- *   open     the session is still unresolved at the exit: its held value is (share - portion)
+ * Bồi thường đi trễ được trừ vào giá trị CỦA CHÍNH buổi đi trễ đó: phần của mỗi bên trong buổi bị giảm đúng bằng phần của bên đó trong khoản
+ * bồi thường đã trả cho client. Cả hai số đều đọc từ sổ cái (thao tác PT_LATE_ARRIVAL của buổi), không bao giờ từ caller.
+ *   settled  buổi đã được release / phân xử có áp khoản trừ: các bên được release (phần chia - phần bồi thường)
+ *   open     buổi vẫn chưa phân xử lúc rời đi: giá trị đang giữ của nó là (phần chia - phần bồi thường)
  */
 export interface LateArrivalDeductions {
   settled: PartySplit;
@@ -68,55 +60,46 @@ export interface LateArrivalDeductions {
 }
 
 export interface ContractMoneyInput {
-  /** P — total contract value. */
+  /** P: tổng giá trị hợp đồng. */
   price: Prisma.Decimal;
-  /** N — total sessions. */
+  /** N: tổng số buổi. */
   totalSessions: number;
-  /** u — sessions that count as used (see countsAsUsed). */
+  /** u: số buổi tính là đã dùng (xem countsAsUsed). */
   usedSessions: number;
   /**
-   * Cụm A1 — sessions consumed via cash compensation (a PT no-show), not by being trained.
-   * user-service's getRemainingEntitlements() has always subtracted this alongside
-   * usedSessions (money-flow plan 1.5); this formula module did not know the field existed,
-   * so the two services disagreed on how many sessions a contract still owes — a client
-   * compensated for a no-show could still get the same session's value back again on
-   * cancellation. Optional, defaulting to 0, so no existing caller that predates
-   * compensatedSessions has to change to keep compiling.
+   * Số buổi đã dùng nhờ bồi thường bằng tiền mặt (PT no-show), không phải do được dạy. getRemainingEntitlements() của user-service
+   * luôn trừ số này cùng với usedSessions; module công thức này trước đây không biết field tồn tại nên hai service bất đồng về số buổi
+   * hợp đồng còn nợ: client đã được bồi thường no-show vẫn có thể nhận lại giá trị của buổi đó khi huỷ. Tuỳ chọn, mặc định 0, để caller
+   * có trước field này không phải sửa gì vẫn compile.
    */
   compensatedSessions?: number;
   /**
-   * Sessions that are neither "used" nor "unused" at the moment the contract ends: the PT
-   * reported them delivered and the client has not confirmed yet, or they are under dispute.
-   * Their value (n × one session's value — see unresolvedHeldValue) is outside every figure
-   * termination computes: it is not refunded to the client, not part of any party's final
-   * entitlement, and not topped up — it stays in the three parties' pending for this contract
-   * until each session is resolved one way or the other (contract-ledger.service
-   * #resolveUnresolvedSession). Optional, defaulting to 0, so every caller that predates it
-   * settles exactly as before.
+   * Số buổi không phải "đã dùng" cũng không phải "chưa dùng" lúc hợp đồng kết thúc: PT báo đã giao mà client chưa xác nhận, hoặc đang tranh
+   * chấp. Giá trị của chúng (n × giá trị một buổi, xem unresolvedHeldValue) nằm ngoài mọi con số mà chấm dứt tính: không hoàn cho client,
+   * không thuộc quyền lợi cuối của bên nào, không bù thêm; nó ở lại trong pending của ba bên cho hợp đồng này cho đến khi từng buổi được
+   * phân xử một chiều hay chiều kia (contract-ledger.service#resolveUnresolvedSession). Tuỳ chọn, mặc định 0, nên mọi caller có trước nó
+   * settle y như cũ.
    */
   unresolvedSessions?: number;
-  /** D77, see LateArrivalDeductions. Absent: no session of this contract had its late-arrival compensation deducted. */
+  /** Xem LateArrivalDeductions. Không có: không buổi nào của hợp đồng này bị trừ bồi thường đi trễ. */
   lateArrival?: LateArrivalDeductions;
   rates: RateTable;
   /**
-   * The PT holdback rate THIS contract carries (`h`): the share of the PT's expected income whose
-   * first earnings the PT does not get to withdraw until the contract has ended and is reconciled. Read by computeTermination only — for the compensation a PT-fault ending owes
-   * the client (see holdbackCompensationTarget) — and by the ledger, which holds the money back
-   * session by session (contract-ledger.service#releaseSession). FH-9: the rate applies to the PT's
-   * expected income on the contract (see holdbackTarget), never to the client's payment.
+   * Tỷ lệ PT holdback CỦA hợp đồng này (`h`): phần thu nhập dự kiến của PT mà những khoản kiếm đầu tiên PT không được rút cho đến khi hợp đồng
+   * kết thúc và đối soát xong. Chỉ computeTermination đọc, để tính khoản bồi thường mà kết thúc do lỗi PT nợ client (xem
+   * holdbackCompensationTarget), và sổ cái đọc để giữ tiền theo từng buổi (contract-ledger.service#releaseSession). Tỷ lệ áp dụng lên thu nhập
+   * dự kiến của PT trên hợp đồng (xem holdbackTarget), không bao giờ lên khoản client trả.
    *
-   * Deliberately an input and not a constant in this module. It is a term of the individual
-   * contract, like the rate table: a PT can only be held to a term they agreed to, so the caller
-   * passes the value frozen onto the contract — never a figure that is merely current policy.
-   * Optional, defaulting to 0, so every contract that carries no holdback (all of them, until
-   * the terms-acceptance feature exists) and every caller that does not send it settles exactly
-   * as it always has.
+   * Cố ý là input chứ không phải hằng số của module. Nó là điều khoản của từng hợp đồng, như bảng tỷ lệ: PT chỉ có thể bị ràng buộc bởi điều
+   * khoản mình đã đồng ý, nên caller truyền giá trị đã đóng băng vào hợp đồng, không bao giờ là con số chỉ là chính sách hiện hành.
+   * Tuỳ chọn, mặc định 0, nên hợp đồng không có holdback (tất cả, cho đến khi có tính năng chấp nhận điều khoản) và caller không gửi nó
+   * settle y như xưa nay.
    */
   ptHoldbackRate?: Prisma.Decimal;
 }
 
-// ── Configuration ────────────────────────────────────────────────────────────
-// Env is read once at module load so a formula can never change value mid-request.
+// ── Cấu hình ─────────────────────────────────────────────────────────────────
+// Env chỉ đọc một lần khi load module để công thức không bao giờ đổi giá trị giữa chừng một request.
 
 function envRate(name: string, fallback: string): Prisma.Decimal {
   const raw = process.env[name];
@@ -128,12 +111,12 @@ function envRate(name: string, fallback: string): Prisma.Decimal {
   return parsed;
 }
 
-/** Share of the unused value a client gets back when they walk away themselves. */
+/** Tỷ lệ giá trị chưa dùng mà client nhận lại khi tự bỏ đi. */
 export const CLIENT_CANCEL_REFUND_RATE = envRate('CONTRACT_CLIENT_CANCEL_REFUND_RATE', '0.90');
-/** The platform's commission floor — a contract may never be signed below it. */
+/** Sàn hoa hồng của nền tảng: hợp đồng không bao giờ được ký dưới mức này. */
 export const MIN_PLATFORM_RATE = envRate('MIN_PLATFORM_RATE', '0.10');
 
-// ── Session accounting ───────────────────────────────────────────────────────
+// ── Đếm buổi ─────────────────────────────────────────────────────────────────
 
 export type SessionStatusForMoney =
   | 'REQUESTED'
@@ -145,11 +128,10 @@ export type SessionStatusForMoney =
   | 'NO_SHOW';
 
 /**
- * Whether a session consumes one of the client's paid slots.
+ * Một buổi có tiêu thụ một suất đã trả của client hay không.
  *
- * A no-show splits on fault: the client failing to turn up burns the session, the PT failing
- * to turn up does not — the client is owed that session back (and is compensated for it
- * separately, see computeNoShowCompensation).
+ * No-show tách theo bên có lỗi: client không đến thì buổi bị đốt, PT không đến thì không: client được nợ lại buổi đó (và được bồi thường
+ * riêng cho nó, xem computeNoShowCompensation).
  */
 export function countsAsUsed(status: SessionStatusForMoney, noShowFault?: 'CLIENT' | 'PT' | null): boolean {
   if (status === 'COMPLETED') return true;
@@ -157,7 +139,7 @@ export function countsAsUsed(status: SessionStatusForMoney, noShowFault?: 'CLIEN
   return false;
 }
 
-// ── Core quantities ──────────────────────────────────────────────────────────
+// ── Các đại lượng cốt lõi ────────────────────────────────────────────────────
 
 function validate(input: ContractMoneyInput): void {
   if (input.price.lessThan(0)) throw new Error('price must be >= 0');
@@ -190,32 +172,29 @@ function validate(input: ContractMoneyInput): void {
   assertRatesValid(input.rates);
 }
 
-/** unit = P / N, unrounded. */
+/** unit = P / N, chưa làm tròn. */
 export function unitValue(price: Prisma.Decimal, totalSessions: number): Prisma.Decimal {
   if (totalSessions <= 0) throw new Error('totalSessions must be > 0');
   return price.div(totalSessions);
 }
 
 /**
- * remaining = P × (N − consumed) / N — the value of the sessions not yet consumed.
+ * remaining = P × (N − consumed) / N: giá trị các buổi chưa tiêu thụ.
  *
- * consumed = usedSessions + compensatedSessions (cụm A1). A session the client was already
- * paid cash compensation for (a PT no-show) is just as "spent" against the contract's
- * entitlement as one they actually trained — leaving it out of `consumed` handed that
- * session's value back to the client a second time on cancellation, on top of the cash
- * compensation already paid.
+ * consumed = usedSessions + compensatedSessions. Buổi mà client đã được bồi thường tiền mặt (PT no-show) cũng "đã tiêu" vào quyền lợi của hợp
+ * đồng như buổi thực sự tập; bỏ nó khỏi `consumed` từng trả lại giá trị buổi đó cho client lần thứ hai khi huỷ, chồng lên khoản bồi thường tiền mặt
+ * đã trả.
  */
 export function remainingValue(input: ContractMoneyInput): Prisma.Decimal {
   validate(input);
-  // An unresolved session is not "never delivered" — it may have been taught — so its value is
-  // not part of what can be refunded. It leaves `remaining` exactly like a used one does, and
-  // is held apart (unresolvedHeldValue) until it is resolved.
+  // Buổi chưa phân xử không phải "chưa từng giao" (có thể đã dạy) nên giá trị của nó không thuộc phần được hoàn. Nó rời `remaining`
+  // y như buổi đã dùng, và được giữ riêng (unresolvedHeldValue) cho đến khi phân xử.
   const consumed = input.usedSessions + (input.compensatedSessions ?? 0) + (input.unresolvedSessions ?? 0);
   const unused = input.totalSessions - consumed;
   return input.price.mul(unused).div(input.totalSessions);
 }
 
-// ── Rate table ───────────────────────────────────────────────────────────────
+// ── Bảng tỷ lệ ───────────────────────────────────────────────────────────────
 
 export function assertRatesValid(rates: RateTable): void {
   const { platformRate, ptRate, gymRate } = rates;
@@ -226,19 +205,18 @@ export function assertRatesValid(rates: RateTable): void {
     throw new Error(`platformRate must be >= ${MIN_PLATFORM_RATE.toString()}, got ${platformRate.toString()}`);
   }
   const sum = platformRate.plus(ptRate).plus(gymRate);
-  // Exact equality, not a tolerance: these are stored decimals chosen by a human, so a sum
-  // that is off by 0.0001 is a data-entry mistake, not floating-point noise to absorb.
+  // So sánh bằng chính xác, không dùng dung sai: đây là các số thập phân lưu do người chọn, nên tổng lệch 0.0001 là lỗi nhập liệu chứ không
+  // phải nhiễu số thực để bỏ qua.
   if (!sum.equals(ONE)) {
     throw new Error(`platformRate + ptRate + gymRate must equal exactly 1, got ${sum.toString()}`);
   }
 }
 
 /**
- * The rate table a new contract should carry.
+ * Bảng tỷ lệ mà một hợp đồng mới nên mang.
  *
- * An online contract uses no gym floor space, and an independent contract has no gym at all —
- * in both cases the gym's share collapses into the PT's rather than silently paying a gym
- * that contributed nothing.
+ * Hợp đồng online không dùng mặt bằng gym, và hợp đồng độc lập không có gym: cả hai trường hợp phần của gym dồn vào phần của PT thay vì lặng lẽ
+ * trả cho một gym không đóng góp gì.
  */
 export function resolveRates(params: {
   platformRate?: Prisma.Decimal;
@@ -256,15 +234,13 @@ export function resolveRates(params: {
   return rates;
 }
 
-// ── Rounding ─────────────────────────────────────────────────────────────────
+// ── Làm tròn ─────────────────────────────────────────────────────────────────
 
 /**
- * Splits `total` three ways by rate, in whole đồng, with the sum guaranteed to equal `total`.
+ * Chia `total` ba phần theo tỷ lệ, theo đồng nguyên, tổng chắc chắn bằng `total`.
  *
- * PT and gym round DOWN and the platform absorbs whatever is left over. Someone has to take
- * the remainder — if all three rounded independently the parts would not add up, and the gap
- * would have to come out of escrow, which is other people's money. The platform is the only
- * party that can be short-changed without wronging anyone.
+ * PT và gym làm tròn XUỐNG, nền tảng nhận phần còn lại. Phải có bên nhận phần dư: nếu ba bên làm tròn độc lập thì các phần không cộng lại, và
+ * chênh lệch sẽ phải lấy từ escrow, là tiền của người khác. Nền tảng là bên duy nhất có thể bị thiệt mà không làm hại ai.
  */
 export function splitThreeWays(
   total: Prisma.Decimal,
@@ -288,7 +264,7 @@ export function splitThreeWays(
   return { pt, gym, platform };
 }
 
-/** Client-facing amounts round UP in the client's favour; the platform eats the difference. */
+/** Số tiền client nhận được làm tròn LÊN có lợi cho client; nền tảng chịu phần chênh. */
 export function roundForClient(amount: Prisma.Decimal): Prisma.Decimal {
   return amount.toDecimalPlaces(0, Prisma.Decimal.ROUND_UP);
 }
@@ -296,9 +272,8 @@ export function roundForClient(amount: Prisma.Decimal): Prisma.Decimal {
 // ── PT holdback ──────────────────────────────────────────────────────────────
 
 /**
- * Rate is a share of the price, so 0..1. Refusing a malformed value loudly is deliberate: a
- * caller that sends a holdback rate meant to hold something back, and gets "no holdback" on a
- * typo, would pay the PT in full without anyone noticing.
+ * Tỷ lệ là một phần của giá nên nằm trong 0..1. Từ chối giá trị sai định dạng một cách ồn ào là cố ý: caller gửi tỷ lệ holdback định giữ
+ * tiền mà gõ nhầm thành "không holdback" sẽ trả đủ cho PT mà không ai hay.
  */
 export function assertHoldbackRateValid(rate: Prisma.Decimal | undefined): void {
   if (rate !== undefined && (!rate.isFinite() || rate.lessThan(0) || rate.greaterThan(1))) {
@@ -307,22 +282,21 @@ export function assertHoldbackRateValid(rate: Prisma.Decimal | undefined): void 
 }
 
 /**
- * The PT's expected income on a contract: what the PT ends up with if every session is delivered and nothing is deducted -
- * the PT part of the three-way split of the WHOLE price under the contract's frozen rates (the same figure the final settlement
- * of a completed contract pays: terminateContract's entitlement.pt). Never the client's payment, never the current agreement.
+ * Thu nhập dự kiến của PT trên một hợp đồng: số PT nhận cuối cùng nếu mọi buổi được giao và không bị trừ gì, tức phần PT của phép chia ba
+ * TOÀN BỘ giá theo tỷ lệ đã đóng băng của hợp đồng (cùng con số mà lần settle cuối của hợp đồng hoàn tất trả: entitlement.pt của terminateContract).
+ * Không bao giờ là khoản client trả, không bao giờ là thoả thuận hiện hành.
  */
 export function ptExpectedIncome(price: Prisma.Decimal, rates: RateTable): Prisma.Decimal {
   return splitThreeWays(price, rates).pt;
 }
 
 /**
- * H - FH-9. How much of the PT's earnings on ONE contract is held back: h x (the PT's expected income on that contract), in WHOLE
- * dong, rounded DOWN (the sub-dong remainder is never held - it goes to the PT with the first payout).
+ * H: số thu nhập của PT trên MỘT hợp đồng bị giữ lại = h x (thu nhập dự kiến của PT trên hợp đồng đó), theo đồng NGUYÊN, làm tròn XUỐNG (phần
+ * lẻ dưới một đồng không bao giờ bị giữ, nó đi cho PT cùng lần trả đầu tiên).
  *
- * The base is the PT's expected income computed from the CONTRACT'S frozen rates - NOT the client's payment (price) and never today's
- * agreement. It therefore never touches the gym's or the platform's share, never another contract, and can never exceed what the PT
- * can earn on the contract. Every amount in the pot is a whole dong (session shares are whole dong, see computeSessionRelease), so the
- * target must be one too.
+ * Cơ sở là thu nhập dự kiến của PT tính từ tỷ lệ ĐÃ ĐÓNG BĂNG của hợp đồng, KHÔNG phải khoản client trả (price) và không bao giờ là thoả thuận
+ * hiện tại. Vì vậy nó không bao giờ chạm phần của gym hay nền tảng, không chạm hợp đồng khác, và không bao giờ vượt số PT có thể kiếm trên hợp
+ * đồng. Mọi số trong hũ là đồng nguyên (phần chia của buổi là đồng nguyên, xem computeSessionRelease) nên mục tiêu cũng phải vậy.
  */
 export function holdbackTarget(price: Prisma.Decimal, rate: Prisma.Decimal | undefined, rates: RateTable): Prisma.Decimal {
   assertHoldbackRateValid(rate);
@@ -331,19 +305,17 @@ export function holdbackTarget(price: Prisma.Decimal, rate: Prisma.Decimal | und
 }
 
 /**
- * Splits ONE session's PT share between "held back" and "released to available".
+ * Chia phần PT của MỘT buổi giữa "giữ lại" và "release sang available".
  *
- * The PT's earnings from the first payable sessions fill the pot until it holds `target`; everything
- * after that is paid out in full. `share` is what the PT ACTUALLY earns for the session (after the D77
- * late-arrival deduction; a PT no-show earns nothing, so nothing is held for it). After u sessions the PT
- * has been released exactly max(0, E − H) where E = what they earned on them, and holds min(E, H):
+ * Thu nhập của PT từ các buổi trả được đầu tiên lấp hũ cho đến khi nó đủ `target`; sau đó mọi thứ được trả đủ. `share` là số PT THỰC SỰ kiếm
+ * được ở buổi đó (sau khoản trừ đi trễ; PT no-show không kiếm gì nên không giữ gì cho nó). Sau u buổi PT được release đúng max(0, E − H),
+ * với E = số đã kiếm trên các buổi đó, và đang giữ min(E, H):
  *
- *   held     = clamp(target − heldBefore, 0, share)   // this session's contribution to the pot
+ *   held     = clamp(target − heldBefore, 0, share)   // phần buổi này đóng góp vào hũ
  *   released = share − held
  *
- * (1,000,000 / 20 sessions / PT 0.90 / h 0.10: shares of 45,000, target 90,000: S1 and S2 release 0 and
- * hold 45,000 each, then 45,000 each is released.) Pure, so the cumulative property can be
- * checked by arithmetic alone.
+ * (1.000.000 / 20 buổi / PT 0,90 / h 0,10: phần chia 45.000, target 90.000: S1 và S2 release 0 và giữ 45.000 mỗi buổi, sau đó mỗi buổi release
+ * 45.000.) Hàm thuần nên tính chất tích luỹ kiểm tra được chỉ bằng số học.
  */
 export function splitReleaseWithHoldback(
   share: Prisma.Decimal,
@@ -357,11 +329,11 @@ export function splitReleaseWithHoldback(
 }
 
 /**
- * The endings that are the PT's fault. The only ones that can draw on the held-back pot.
+ * Các kết thúc do lỗi của PT. Chỉ những loại này mới được rút từ hũ tiền giữ.
  *
- * FH-9 / D49: PT_BANNED is NOT here any more. A ban (or any restriction) is the platform's decision, not proof that this PT failed this
- * client; "ban = compensate every client" was rejected (D31/D44/D49). New bans end contracts as SERVICE_DISCONTINUED_BY_PLATFORM; an
- * old ending recorded as PT_BANNED is replayed from the ledger with the same amounts and owes no holdback compensation either.
+ * PT_BANNED không còn ở đây: cấm (hay hạn chế) là quyết định của nền tảng, không chứng minh PT này làm hỏng với client này; "cấm = bồi thường mọi
+ * client" đã bị bác. Các lần cấm mới kết thúc hợp đồng dưới tên SERVICE_DISCONTINUED_BY_PLATFORM; lần kết thúc cũ ghi là PT_BANNED được phát
+ * lại từ sổ cái với đúng các số đó và cũng không nợ bồi thường holdback.
  */
 export const PT_FAULT_REASONS: ReadonlySet<TerminationReason> = new Set<TerminationReason>([
   'PT_CANCELLED',
@@ -369,18 +341,15 @@ export const PT_FAULT_REASONS: ReadonlySet<TerminationReason> = new Set<Terminat
 ]);
 
 /**
- * The value a PT-fault ending is measured on.
+ * Giá trị mà một lần kết thúc do lỗi PT được đo trên đó.
  *
- *   PT_CANCELLED              the value of the sessions that will now never be delivered — the
- *                             same `remaining` the refund is taken on (never used, never
- *                             compensated).
- *   PT_REPEATED_NO_SHOW       that remaining value PLUS the value of the sessions already
- *                             compensated as PT no-shows (compensatedSessions × price / N).
- *                             A PT who stops turning up must never come out cheaper than one who
- *                             says so honestly and cancels: those sessions were just as
- *                             undelivered, the client was merely paid for them in instalments.
+ *   PT_CANCELLED              giá trị các buổi từ giờ không bao giờ được giao: cùng `remaining` mà khoản hoàn tiền tính trên đó
+ *                             (chưa dùng, chưa bồi thường).
+ *   PT_REPEATED_NO_SHOW       phần còn lại đó CỘNG giá trị các buổi đã bồi thường như PT no-show (compensatedSessions × price / N).
+ *                             PT thôi không đến không bao giờ được rẻ hơn PT nói thẳng và huỷ: các buổi đó cũng chưa được giao,
+ *                             client chỉ được bồi thường cho chúng theo từng đợt.
  *
- * Both reduce to P × (N − u − c)/N and P × (N − u)/N. Zero for every other reason.
+ * Hai trường hợp quy về P × (N − u − c)/N và P × (N − u)/N. Bằng 0 với mọi lý do khác.
  */
 export function holdbackCompensationBase(
   input: ContractMoneyInput,
@@ -394,10 +363,9 @@ export function holdbackCompensationBase(
 }
 
 /**
- * h × base for a PT-fault ending, in whole đồng rounded UP (like every amount a client
- * receives), or zero when the reason is not the PT's fault or the contract carries no holdback.
- * This is only the ceiling: the ledger pays the smaller of it and what is still held back for
- * the PT on that contract, and never funds the difference from anywhere else.
+ * h × base cho một lần kết thúc do lỗi PT, theo đồng nguyên làm tròn LÊN (như mọi số client nhận), hoặc 0 khi lý do không phải lỗi của PT hoặc
+ * hợp đồng không có holdback. Đây chỉ là trần: sổ cái trả số nhỏ hơn giữa nó và số còn giữ cho PT trên hợp đồng đó, và không bao giờ lấy phần
+ * chênh từ chỗ nào khác.
  */
 export function holdbackCompensationTarget(
   input: ContractMoneyInput,
@@ -413,52 +381,45 @@ export function holdbackCompensationTarget(
 
 export interface TerminationOutcome {
   reason: TerminationReason;
-  /** Value of the sessions never delivered (never used, never compensated). */
+  /** Giá trị các buổi chưa bao giờ được giao (chưa dùng, chưa bồi thường). */
   remaining: Prisma.Decimal;
-  /** Paid back to the client's wallet, rounded in their favour. */
+  /** Số trả lại ví client, làm tròn có lợi cho client. */
   refund: Prisma.Decimal;
   /**
-   * P − compensationValue − refund − (value held for unresolved sessions): what is shared out
-   * between the parties NOW. With no unresolved sessions this is exactly P − compensation − refund.
+   * P − compensationValue − refund − (giá trị giữ cho các buổi chưa phân xử): số được chia cho các bên NGAY BÂY GIỜ.
+   * Khi không có buổi chưa phân xử thì đúng bằng P − compensation − refund.
    */
   withheld: Prisma.Decimal;
   /**
-   * What a PT-fault ending (PT_CANCELLED, PT_BANNED, PT_REPEATED_NO_SHOW) owes the CLIENT on
-   * top of the refund, BEFORE it is capped by what is actually held back for the PT — whole
-   * đồng, rounded up in the client's favour. Zero for every other reason and for a contract
-   * with no holdback rate.
+   * Mục tiêu bồi thường mà một lần kết thúc do lỗi PT (PT_CANCELLED, PT_REPEATED_NO_SHOW) nợ CLIENT thêm vào khoản hoàn, TRƯỚC khi bị kẹp theo số
+   * thực sự đang giữ cho PT: đồng nguyên, làm tròn lên có lợi cho client. Bằng 0 với mọi lý do khác và với hợp đồng không có tỷ lệ holdback.
    *
-   * It is a target, not a payment: the ledger pays min(this, the amount still held for the PT
-   * on this contract) and never anything from the PT's available balance or the platform's
-   * pocket (contract-ledger.service#terminateContract). It sits outside `refund`, `withheld`
-   * and `entitlement`, which is why adding it leaves the reconciliation of those three
-   * untouched.
+   * Đây là mục tiêu chứ không phải khoản trả. Hiện nó chỉ mang tính thông tin (h x giá trị chưa giao của lần kết thúc do lỗi PT): sổ cái không dự
+   * trữ gì cho nó, vì PT kết thúc thì client được hoàn đủ từ tiền riêng của hợp đồng. Khoản bồi thường lỗi-PT thật chỉ được trả theo quyết định
+   * của admin, không bao giờ từ số dư available của PT hay túi của nền tảng (contract-ledger.service#terminateContract). Nó nằm ngoài `refund`,
+   * `withheld` và `entitlement`, nên thêm nó vào không làm đổi phép đối soát của ba số đó.
    */
-  /** Informational only (h x the undelivered value of a PT-fault ending). Since the owner closeout the ledger reserves NOTHING for it: a PT ending refunds the client in full from the contract's own funds. */
   ptFaultCompensationTarget: Prisma.Decimal;
   /**
-   * Final entitlement per party for everything that is settled at termination = rate × (P −
-   * compensation − refund), exact to the đồng, MINUS the share of the unresolved sessions held
-   * back (`unresolvedHeld`). Those come to the party only if the session is later resolved as
-   * delivered, so the final total a party can reach is this plus its unresolved share.
+   * Quyền lợi cuối của mỗi bên cho phần được settle lúc kết thúc = rate × (P − compensation − refund), chính xác đến đồng, TRỪ phần của bên đó
+   * trong các buổi chưa phân xử đang giữ (`unresolvedHeld`). Các phần đó chỉ về tay bên đó nếu buổi sau này được phân xử là đã giao, nên tổng cuối
+   * cùng một bên có thể đạt là số này cộng phần chưa phân xử của họ.
    */
   entitlement: { pt: Prisma.Decimal; gym: Prisma.Decimal; platform: Prisma.Decimal };
   /**
-   * The value of the unresolved sessions that stays in the parties' pending for this contract:
-   * per party and in total, whole đồng. All zero when unresolvedSessions is 0. Conservation:
-   * refund + Σ entitlement + unresolvedHeld.total = P − compensationValue, always.
+   * Giá trị các buổi chưa phân xử nằm lại trong pending của các bên cho hợp đồng này, theo từng bên và tổng, đồng nguyên. Tất cả bằng 0 khi
+   * unresolvedSessions là 0. Bảo toàn: refund + Σ entitlement + unresolvedHeld.total = P − compensationValue − (các khoản bồi thường đi trễ
+   * đã tính hoặc đang nợ), luôn luôn; computeTermination ném lỗi nếu không cân.
    */
   unresolvedHeld: { pt: Prisma.Decimal; gym: Prisma.Decimal; platform: Prisma.Decimal; total: Prisma.Decimal };
 }
 
 /**
- * What each party ends up with when a contract stops early, for every reason.
+ * Mỗi bên nhận bao nhiêu khi hợp đồng dừng sớm, với mọi lý do.
  *
- * The refund is a share of the UNUSED value, never of the whole contract. A flat 10% of P
- * would make the refund go negative on any contract longer than 10 sessions: a 20-session,
- * 2.000.000đ contract cancelled after 19 sessions would withhold 1.900.000 + 200.000 =
- * 2.100.000 — more than the client ever paid. Charging the fee against `remaining` keeps the
- * result in [0, remaining] for every N.
+ * Khoản hoàn là một phần của giá trị CHƯA DÙNG, không phải của cả hợp đồng. Nếu trừ phẳng 10% của P thì hoàn tiền thành số âm với hợp đồng dài hơn
+ * 10 buổi: hợp đồng 20 buổi, 2.000.000đ, huỷ sau 19 buổi sẽ giữ 1.900.000 + 200.000 = 2.100.000, nhiều hơn client từng trả. Tính phí trên
+ * `remaining` giữ kết quả trong [0, remaining] với mọi N.
  */
 export function computeTermination(
   input: ContractMoneyInput,
@@ -470,7 +431,7 @@ export function computeTermination(
   let rawRefund: Prisma.Decimal;
   switch (reason) {
     case 'CLIENT_CANCELLED':
-      // The client walks away by choice and forfeits a slice of what is left.
+      // Client tự bỏ đi và mất một phần của số còn lại.
       rawRefund = remaining.mul(CLIENT_CANCEL_REFUND_RATE);
       break;
     case 'PT_BANNED':
@@ -479,15 +440,14 @@ export function computeTermination(
     case 'SERVICE_DISCONTINUED_BY_PLATFORM':
     case 'PT_REPEATED_NO_SHOW':
     case 'PT_CANCELLED':
-      // The client is made whole. That the PT must also compensate them is a separate matter —
-      // see holdbackCompensationTarget below, which pays out of the PT's held-back earnings only.
-      // CLIENT_EXIT_DUE_TO_PT_RESTRICTION shares this arm with MUTUAL on purpose (same refund,
-      // same arithmetic) but is not in PT_FAULT_REASONS, so that compensation is zero for it.
+      // Client được hoàn đủ. Việc PT còn phải bồi thường cho họ là chuyện riêng, xem holdbackCompensationTarget bên dưới (chỉ lấy từ tiền thu
+      // nhập PT bị giữ). CLIENT_EXIT_DUE_TO_PT_RESTRICTION dùng chung nhánh này với MUTUAL có chủ ý (cùng khoản hoàn, cùng phép tính) nhưng không
+      // thuộc PT_FAULT_REASONS nên bồi thường bằng 0.
       rawRefund = remaining;
       break;
     case 'EXPIRED':
     case 'COMPLETED':
-      // Nothing is owed back: the client either used the contract up or let it lapse.
+      // Không nợ lại gì: client đã dùng hết hợp đồng hoặc để nó hết hạn.
       rawRefund = ZERO;
       break;
     default: {
@@ -496,20 +456,17 @@ export function computeTermination(
     }
   }
 
-  // Cụm A1 — what compensateNoShow ACTUALLY paid out per compensated session: one session's value rounded UP to a
-  // whole đồng (computeNoShowCompensation). When the price does not divide evenly, c × the exact unit is a fraction
-  // of a đồng below the cash that really left pending, and a refund rounded up on top of it can exceed what is left
-  // of the price (5.000.000 / 12 sessions, one no-show, a full refund: 4.583.334 + 416.667 = P + 1). The refund is
-  // therefore capped at what remains of the price after the compensation cash, so the figure quoted by the preview,
-  // the figure credited and the pending the contract really holds are one and the same number.
+  // Số mà compensateNoShow THỰC SỰ đã trả cho mỗi buổi được bồi thường: giá trị một buổi làm tròn LÊN đồng nguyên (computeNoShowCompensation).
+  // Khi giá không chia hết, c × đơn giá chính xác thấp hơn tiền mặt thật sự đã rời pending một phần đồng, và khoản hoàn làm tròn lên chồng lên đó có
+  // thể vượt phần còn lại của giá (5.000.000 / 12 buổi, một no-show, hoàn đủ: 4.583.334 + 416.667 = P + 1). Nên khoản hoàn bị kẹp ở phần còn lại của giá
+  // sau khi trừ tiền bồi thường, để con số bản xem trước báo, con số ghi có và pending hợp đồng thực sự giữ là cùng một số.
   const compensationCash = Prisma.Decimal.min(
     roundForClient(unitValue(input.price, input.totalSessions)).mul(input.compensatedSessions ?? 0),
     input.price,
   );
-  // The refund can also never exceed what the contract's pending really holds once the sessions already paid out are
-  // taken away. Per-session releases and the held value use the unit rounded DOWN (computeSessionRelease), the refund
-  // is rounded UP: on a price that does not divide evenly the three can overlap by a few dong, and the ledger would
-  // then credit the client less than the preview quoted. Capping here makes the quote and the credit one number.
+  // Khoản hoàn cũng không bao giờ vượt số pending của hợp đồng thực sự còn giữ sau khi trừ các buổi đã trả. Release từng buổi và giá trị đang giữ dùng
+  // đơn giá làm tròn XUỐNG (computeSessionRelease), còn khoản hoàn làm tròn LÊN: với giá không chia hết, ba số này có thể chồng nhau vài đồng, và sổ cái
+  // sẽ ghi có cho client ít hơn bản xem trước báo. Kẹp ở đây làm báo giá và ghi có là một số.
   const unitFloor = computeSessionRelease(input.price, input.totalSessions, input.rates).unit;
   const afterPaidOut = input.price
     .minus(unitFloor.mul(input.usedSessions + (input.unresolvedSessions ?? 0)))
@@ -520,21 +477,15 @@ export function computeTermination(
     throw new Error(`refund ${refund.toString()} exceeds contract price ${input.price.toString()}`);
   }
 
-  // Cụm A1 — a compensated (PT no-show) session's value already left the system entirely
-  // before termination ever runs: compensateNoShow already debited this exact amount out of
-  // the three parties' pending/available buckets and credited it to the client, as a separate
-  // ledger operation with its own idempotency key. `entitlement` here must not re-claim that
-  // value for the parties, or settleParty (contract-ledger.service.ts) tries to top a party up
-  // using pending money that compensation already took — a silent shortfall, not a thrown
-  // error, because settleParty clamps to whatever pending actually holds.
+  // Giá trị buổi đã bồi thường (PT no-show) đã rời hệ thống hoàn toàn trước khi chấm dứt chạy: compensateNoShow đã debit đúng số này khỏi các bucket
+  // pending/available của ba bên và ghi có cho client, là một thao tác sổ cái riêng với khoá idempotency riêng. `entitlement` ở đây không được đòi lại
+  // giá trị đó cho các bên, nếu không settleParty (contract-ledger.service.ts) sẽ cố bù cho một bên bằng tiền pending mà bồi thường đã lấy: thiếu hụt
+  // âm thầm chứ không ném lỗi, vì settleParty kẹp theo số pending thực có.
   const compensationValue = compensationCash;
-  // The split is taken on EVERYTHING that is not refunded, exactly as if the unresolved sessions
-  // had been delivered — so a contract whose unresolved sessions all turn out delivered ends with
-  // the very figures it would have had if they had been confirmed before the exit. The held
-  // value is then carved out of each party's share (never more than the share itself, which
-  // only matters in a sub-đồng rounding corner) and stays in pending instead of being topped up.
-  // D77: the late-arrival compensation already paid to the client (deducted from the sessions it was paid for) is
-  // outside the parties' pot exactly like a no-show compensation is.
+  // Phép chia ba tính trên MỌI THỨ không được hoàn, y như thể các buổi chưa phân xử đã được giao: hợp đồng mà các buổi chưa phân xử cuối cùng đều hoá ra
+  // đã giao sẽ kết thúc với đúng các con số như khi chúng được xác nhận trước lúc rời đi. Giá trị đang giữ sau đó được cắt ra khỏi phần của mỗi bên
+  // (không bao giờ nhiều hơn chính phần đó, chỉ đáng kể ở góc làm tròn dưới một đồng) và ở lại trong pending thay vì được bù.
+  // Bồi thường đi trễ đã trả cho client (trừ vào các buổi mà nó đã được trả cho) nằm ngoài hũ của các bên, giống như bồi thường no-show.
   const lateSettled = input.lateArrival?.settled ?? { pt: ZERO, gym: ZERO, platform: ZERO };
   const lateOpen = input.lateArrival?.open ?? { pt: ZERO, gym: ZERO, platform: ZERO };
   const lateAllTotal = lateSettled.pt.plus(lateSettled.gym).plus(lateSettled.platform).plus(lateOpen.pt).plus(lateOpen.gym).plus(lateOpen.platform);
@@ -547,17 +498,16 @@ export function computeTermination(
     gym: Prisma.Decimal.max(idealHeldGross.gym.minus(lateOpen.gym), ZERO),
     platform: Prisma.Decimal.max(idealHeldGross.platform.minus(lateOpen.platform), ZERO),
   };
-  // What each party's pending for this contract can really hold at this point: its share of the whole price, less
-  // what the per-session releases (floor-unit splits) and the compensations (ceil-unit splits) already took out of
-  // it. The platform takes the remainder of EVERY split, so across N sessions its releases can add up to a few dong
-  // more than its share of the price; holding more than the party has would only be clamped by the ledger and then
-  // disagree with the quote. Capping the hold here makes the quoted figure and the held figure one number.
+  // Pending của mỗi bên cho hợp đồng này thực sự giữ được bao nhiêu lúc này: phần của họ trong cả giá, trừ số mà release từng buổi (chia theo đơn giá
+  // làm tròn xuống) và các khoản bồi thường (chia theo đơn giá làm tròn lên) đã lấy ra. Nền tảng nhận phần dư của MỌI lần chia, nên qua N buổi các lần release
+  // của nó có thể cộng lại nhiều hơn phần của nó trong giá vài đồng; giữ nhiều hơn số bên đó có thì sổ cái chỉ kẹp lại rồi lệch với báo giá.
+  // Kẹp phần giữ ở đây làm số báo giá và số giữ là một.
   const wholeSplit = splitThreeWays(input.price, input.rates);
   const onePaid = computeSessionRelease(input.price, input.totalSessions, input.rates);
   const oneComp = splitThreeWays(roundForClient(unitValue(input.price, input.totalSessions)), input.rates);
   const spentOf = (key: 'pt' | 'gym' | 'platform') =>
     onePaid[key].mul(input.usedSessions).plus(oneComp[key].mul(input.compensatedSessions ?? 0));
-  // (a late-arrival compensation on a session that is still held was taken out of this pending and has not been given back)
+  // (khoản bồi thường đi trễ trên buổi đang giữ đã bị lấy ra khỏi pending này và chưa được hoàn lại)
   const pendingNow = (key: 'pt' | 'gym' | 'platform') => Prisma.Decimal.max(wholeSplit[key].minus(spentOf(key)).minus(lateOpen[key]), ZERO);
   const heldPt = Prisma.Decimal.min(idealHeld.pt, fullEntitlement.pt, pendingNow('pt'));
   const heldGym = Prisma.Decimal.min(idealHeld.gym, fullEntitlement.gym, pendingNow('gym'));
@@ -582,12 +532,10 @@ export function computeTermination(
 }
 
 /**
- * What `n` unresolved sessions hold back: n × one session's value, in the SAME unit and the SAME
- * three-way split releaseSession moves for a single session (computeSessionRelease), so that
- * resolving a session as delivered later moves exactly the amount that is held for it.
- * Whole đồng by construction: the unit is rounded down, PT and gym round down within it and the
- * platform takes the remainder. The sub-đồng left over from P / N is NOT held — it stays in the
- * exit settlement (the refund is rounded up on the exact value, the parties share the rest).
+ * `n` buổi chưa phân xử giữ lại bao nhiêu: n × giá trị một buổi, theo CÙNG đơn vị và CÙNG phép chia ba mà releaseSession chuyển cho một buổi
+ * (computeSessionRelease), để khi một buổi sau đó được phân xử là đã giao thì số tiền chuyển đúng bằng số đang giữ cho nó. Đồng nguyên theo cách xây:
+ * đơn vị làm tròn xuống, PT và gym làm tròn xuống trong đó và nền tảng nhận phần dư. Phần lẻ dưới một đồng của P / N KHÔNG được giữ: nó ở lại
+ * trong lần settle lúc rời đi (khoản hoàn làm tròn lên trên giá trị chính xác, các bên chia phần còn lại).
  */
 export function unresolvedHeldValue(
   price: Prisma.Decimal,
@@ -602,13 +550,11 @@ export function unresolvedHeldValue(
   return { pt, gym, platform, total: pt.plus(gym).plus(platform), unit: one.unit };
 }
 
-// ── Per-session release ──────────────────────────────────────────────────────
+// ── Release theo từng buổi ───────────────────────────────────────────────────
 
 /**
- * How much moves from each party's pending bucket to their available bucket when one session
- * is confirmed. Releasing per session (rather than at contract end) keeps the pending bucket
- * exactly equal to the value of the undelivered sessions — which is precisely the pot a
- * refund draws on, so the two mechanisms line up without extra bookkeeping.
+ * Số tiền chuyển từ bucket pending sang bucket available của mỗi bên khi một buổi được xác nhận. Release theo từng buổi (thay vì cuối hợp đồng) giữ
+ * bucket pending đúng bằng giá trị các buổi chưa giao, tức đúng cái hũ mà hoàn tiền rút từ đó, nên hai cơ chế khớp nhau mà không cần sổ phụ.
  */
 export function computeSessionRelease(
   price: Prisma.Decimal,
@@ -620,14 +566,11 @@ export function computeSessionRelease(
 }
 
 /**
- * A session the PT failed to attend. The client is compensated one session's value in cash,
- * charged to the three parties in proportion — the platform does not get to keep commission
- * on a session that never happened.
+ * Buổi mà PT không đến. Client được bồi thường giá trị một buổi bằng tiền mặt, tính cho ba bên theo tỷ lệ; nền tảng không được giữ hoa hồng của
+ * một buổi chưa từng diễn ra.
  *
- * The caller must also increment the contract's compensatedSessions by one (never decrement
- * totalSessions, which is immutable once signed — see money-flow plan 1.5). Compensating the
- * client AND leaving the entitlement unconsumed would hand them this session's value twice:
- * once as cash now, once again as `remaining` on a later cancellation (cụm A1).
+ * Caller cũng phải tăng compensatedSessions của hợp đồng thêm một (không bao giờ giảm totalSessions, bất biến sau khi ký). Bồi thường client MÀ để quyền
+ * lợi không bị tiêu thụ sẽ đưa họ giá trị buổi này hai lần: một lần bằng tiền mặt bây giờ, một lần nữa trong `remaining` khi huỷ sau đó.
  */
 export function computeNoShowCompensation(
   price: Prisma.Decimal,
@@ -640,16 +583,12 @@ export function computeNoShowCompensation(
 }
 
 /**
- * Open-room online sessions — the PT joined, but after the grace window (currently 15
- * minutes past the scheduled start). Lighter than a full no-show: the PT did show up, so the
- * client's entitlement is NOT touched (they neither lose the session nor get it re-billed),
- * but they are compensated in cash for the lost time — at HALF a full no-show's rate.
+ * Buổi online ở phòng mở: PT vào phòng nhưng sau thời gian ân hạn (hiện là 15 phút sau giờ bắt đầu). Nhẹ hơn no-show đầy đủ: PT có đến, nên quyền lợi
+ * của client KHÔNG bị đụng tới (không mất buổi cũng không bị tính lại), nhưng họ được bồi thường tiền mặt cho thời gian bị mất, ở mức MỘT NỬA của no-show.
  *
- * Deliberately a separate, additive function rather than a parameter added to
- * computeNoShowCompensation above — that formula is relied on elsewhere exactly as it already
- * behaves and must never change shape for its existing callers. This one simply calls it and
- * keeps half of the result; if the full-no-show rate is ever retuned, this stays in lockstep
- * by construction instead of drifting out of sync with a second hardcoded formula.
+ * Cố ý là hàm riêng, thêm vào, chứ không phải tham số thêm vào computeNoShowCompensation ở trên: công thức đó được nơi khác dựa vào đúng như hiện tại
+ * và không bao giờ được đổi dạng với caller cũ. Hàm này chỉ gọi nó rồi giữ một nửa kết quả; nếu mức no-show đầy đủ có chỉnh lại thì hàm này đi theo
+ * theo cấu trúc thay vì lệch với một công thức thứ hai viết cứng.
  */
 export function computeLateArrivalCompensation(
   price: Prisma.Decimal,
@@ -662,13 +601,13 @@ export function computeLateArrivalCompensation(
   return { compensation, ...split };
 }
 
-// ── Reporting ────────────────────────────────────────────────────────────────
+// ── Báo cáo ──────────────────────────────────────────────────────────────────
 
 export interface MoneyBreakdown {
   price: string;
   totalSessions: number;
   usedSessions: number;
-  /** Cụm A1 — sessions consumed via cash compensation rather than being trained. */
+  /** Số buổi đã dùng nhờ bồi thường bằng tiền mặt thay vì được dạy. */
   compensatedSessions: number;
   unit: string;
   remaining: string;
@@ -676,17 +615,15 @@ export interface MoneyBreakdown {
   released: { pt: string; gym: string; platform: string };
   stillPending: { pt: string; gym: string; platform: string };
   /**
-   * What the client would get back if the contract ended right now for `reasonUsed` — computed by
-   * computeTermination, the same function and the same inputs terminateContract uses, so the
-   * preview can never disagree with the money that really moves. (The name is historical: it
-   * was the client-cancellation figure before the reason became selectable.)
+   * Số client nhận lại nếu hợp đồng kết thúc ngay bây giờ vì `reasonUsed`, do computeTermination tính, cùng hàm và cùng input mà terminateContract dùng,
+   * nên bản xem trước không bao giờ lệch với tiền thật sự di chuyển. (Tên là tên cũ: trước đây là số khi client huỷ, trước khi lý do chọn được.)
    */
   refundIfCancelledNow: string;
-  /** The termination reason the figure above was computed for. */
+  /** Lý do chấm dứt mà con số trên được tính cho. */
   reasonUsed: TerminationReason;
-  /** Present only when unresolvedSessions > 0: how many sessions are neither used nor unused. */
+  /** Chỉ có khi unresolvedSessions > 0: số buổi không phải đã dùng cũng không phải chưa dùng. */
   unresolvedSessions?: number;
-  /** Present only when unresolvedSessions > 0: the value that stays held until they are resolved. */
+  /** Chỉ có khi unresolvedSessions > 0: giá trị được giữ lại cho đến khi chúng được phân xử. */
   unresolvedAmountHeld?: string;
 }
 
@@ -704,9 +641,8 @@ export function buildMoneyBreakdown(input: ContractMoneyInput, reason: Terminati
     gym: perSession.gym.mul(u).minus(lateSettled.gym),
     platform: perSession.platform.mul(u).minus(lateSettled.platform),
   };
-  // Cụm A1 — compensateNoShow already debited this amount out of pending/available for a
-  // compensated session, same as `released` does for a used one. stillPending must subtract
-  // both, or a compensated contract's preview shows pending money that was already paid out.
+  // compensateNoShow đã debit số này khỏi pending/available cho buổi được bồi thường, giống như `released` làm cho buổi đã dùng. stillPending phải trừ cả
+  // hai, nếu không bản xem trước của hợp đồng đã bồi thường sẽ hiện tiền pending đã được trả ra rồi.
   const compensationValue = input.price.mul(c).div(input.totalSessions);
   const compensationSplit = splitThreeWays(
     compensationValue.toDecimalPlaces(0, Prisma.Decimal.ROUND_DOWN),

@@ -14,22 +14,22 @@ import { hasPartnerPermission } from "../../src/features/gymOwner/permissions";
 import { usePendingCheckinExceptionCount } from "../../src/features/gymOwner/usePendingCheckinExceptionCount";
 
 /**
- * Gym owner workspace. Five tabs for the owner (was six with "Ví"); the design prototype's `gymTabs` had three — deliberately fewer than
- * the other actors, because the brand/branch management this role does is depth-first (a branch,
- * then its plans, then its documents) rather than spread across peers.
+ * Workspace chủ gym. Năm tab cho chủ gym (trước là sáu khi còn "Ví"); `gymTabs` của bản thiết kế mẫu có ba tab,
+ * cố ý ít hơn các vai trò khác vì việc quản lý thương hiệu/chi nhánh của vai trò này đi theo chiều sâu (một
+ * chi nhánh, rồi các gói của nó, rồi tài liệu) chứ không dàn ngang.
  *
- * The one-owner-one-brand invariant this workspace must never violate: nothing here — or in any
- * screen below — creates or selects a brand. gym-service resolves it from ownership and ignores a
- * client-supplied brandId (see features/gymOwner/gymOwner.ts).
+ * Bất biến một-chủ-một-thương-hiệu mà workspace này không được vi phạm: không có gì ở đây hay ở màn nào bên dưới
+ * tạo hoặc chọn thương hiệu. gym-service suy ra từ quyền sở hữu và bỏ qua brandId do client gửi
+ * (xem features/gymOwner/gymOwner.ts).
  *
- * Two guards, in order: role first (is this even a gym owner?), then partner access (has their
- * application actually been approved?). The second one fails CLOSED — see RequirePartnerAccess.
+ * Hai guard theo thứ tự: vai trò trước (có phải chủ gym không?), rồi quyền đối tác (hồ sơ đã được duyệt chưa?).
+ * Guard thứ hai fail CLOSED, xem RequirePartnerAccess.
  */
 const gymTabs: WorkspaceTab[] = [
   { name: "dashboard", label: "Tổng quan", icon: LayoutDashboard },
   { name: "gyms", label: "Phòng gym", icon: Building2 },
-  // N15M-08 / N15M-10 — one home per narrow role: the receptionist's desk and the accountant's read-only finance.
-  // "Ví" is no longer a tab: it is a drill-down of "Tài chính" (hidden route `wallet`, see hiddenRoutes).
+  // N15M-08 / N15M-10: mỗi vai trò hẹp có một "nhà" riêng: quầy của lễ tân và phần tài chính chỉ-đọc của kế toán.
+  // "Ví" không còn là tab mà là màn đi sâu của "Tài chính" (route ẩn `wallet`, xem hiddenRoutes).
   { name: "front-desk", label: "Quầy lễ tân", icon: ConciergeBell },
   { name: "finance", label: "Tài chính", icon: Receipt },
   // Tab thứ tư, ngoài `gymTabs` ba tab của bản thiết kế: WB-18 (hồ sơ chủ gym) là màn web mọc thêm
@@ -48,16 +48,17 @@ export default function GymOwnerLayout() {
   );
 }
 
-/** Listing Management (M2): "Tin đăng & tiện ích" is a drill-down from Phòng gym / the branch screen, never a tab. */
+/** Listing Management (M2): "Tin đăng & tiện ích" là màn đi sâu từ Phòng gym / màn chi nhánh, không bao giờ là tab. */
 const LISTING_HIDDEN_ROUTES = ["listing"];
 
-// `wallet`: former tab "Ví", now opened from "Tài chính" (owner only; the screen re-checks finance.wallet.view). Kept as a hidden route so old links work.
+// `wallet`: trước là tab "Ví", nay mở từ "Tài chính" (chỉ chủ gym; màn tự kiểm lại finance.wallet.view). Giữ làm route ẩn để link cũ vẫn dùng được.
 const hiddenRoutes = [...LISTING_HIDDEN_ROUTES, "plans", "collaborations", "managers", "checkin-qr", "branch", "wallet"];
 
 /**
- * Tab bar per role (staffRoles.ts, mirrors gym-service default-deny permissions): owner = Tổng quan / Phòng gym / Quầy lễ tân /
- * Tài chính (có Ví & rút tiền) / Hồ sơ; manager = Tổng quan / Phòng gym / Quầy lễ tân / Hồ sơ; receptionist = Quầy lễ tân + Hồ sơ; accountant =
- * Tài chính + Hồ sơ. A tab a role cannot use is hidden (href null) rather than shown and 403'd. Role not known yet → only Hồ sơ (fail-closed).
+ * Tab bar theo vai trò (staffRoles.ts, phản chiếu quyền default-deny của gym-service): chủ gym = Tổng quan / Phòng gym / Quầy lễ tân /
+ * Tài chính (có Ví & rút tiền) / Hồ sơ; quản lý = Tổng quan / Phòng gym / Quầy lễ tân / Hồ sơ; lễ tân = Quầy lễ tân + Hồ sơ; kế toán =
+ * Tài chính + Hồ sơ. Tab mà vai trò không dùng được thì ẩn (href null) thay vì hiện rồi bị 403; đây chỉ là ẩn giao diện,
+ * backend vẫn kiểm quyền. Chưa biết vai trò thì chỉ hiện Hồ sơ (fail-closed).
  */
 function GymTabs() {
   const { user } = useApp();
@@ -67,7 +68,7 @@ function GymTabs() {
   });
   const keep: string[] = staffTabsFor(status.data);
   const dropped = ALL_STAFF_TABS.filter((n) => !keep.includes(n));
-  // Item 6: badge on "Quầy lễ tân" = check-in exception requests waiting for this owner / manager to approve (polls every 30 s).
+  // Item 6: badge trên "Quầy lễ tân" = số yêu cầu ngoại lệ check-in đang chờ chủ gym / quản lý này duyệt (poll mỗi 30 giây).
   const canApproveExceptions = keep.includes("front-desk") && hasPartnerPermission(status.data, "checkin.exception.approve");
   const pendingExceptions = usePendingCheckinExceptionCount(canApproveExceptions);
   return (

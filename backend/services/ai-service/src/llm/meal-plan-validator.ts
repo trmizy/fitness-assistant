@@ -4,29 +4,24 @@ import type { z } from "zod";
 export type MealPlanDraft = z.infer<typeof MealPlanDraftSchema>;
 
 /**
- * Semantic (not just type-level) validation for the LLM's mealPlanDraft.
- * Reproduced bug (§3.5 of the training-cycle bug report): the LLM returned
- * TDEE=1680, calorieTarget=1730 ("-5%" adjustment claimed) with
- * macros protein=145g/carb=290g/fat=65g — whose energy content is
- * 145*4+290*4+65*9=2325 kcal, a 595 kcal mismatch against the stated
- * target, and a target HIGHER than TDEE despite a claimed cut. Zod's
- * `MealPlanDraftSchema` only checks each field is a number — it has no way
- * to catch either problem. The LLM must never be trusted to do this
- * arithmetic itself (see the "code tính số liệu, LLM chỉ diễn giải"
- * principle already used elsewhere in this codebase for the Decision
- * Engine) — this module is the deterministic check + correction.
+ * Kiểm tra NGỮ NGHĨA (không chỉ kiểu dữ liệu) cho mealPlanDraft do LLM sinh ra.
+ * Lỗi đã tái hiện (§3.5 của báo cáo lỗi training-cycle): LLM trả TDEE=1680, calorieTarget=1730 (khai là điều chỉnh "-5%")
+ * với macro protein=145g/carb=290g/fat=65g - năng lượng của chúng là 145*4+290*4+65*9=2325 kcal, lệch 595 kcal so với
+ * mục tiêu đã nêu, và mục tiêu CAO HƠN TDEE dù khai là giảm. `MealPlanDraftSchema` của Zod chỉ kiểm từng trường là số -
+ * không có cách nào bắt được cả hai vấn đề. Không bao giờ được tin LLM tự làm phép tính này (xem nguyên tắc
+ * "code tính số liệu, LLM chỉ diễn giải" đã dùng ở nơi khác trong codebase cho Decision Engine) - module này là
+ * bước kiểm tra + hiệu chỉnh tất định.
  */
 
-/** kcal/g constants (protein/carb 4, fat 9) — standard Atwater factors, not
- * a per-product tunable. */
+/** hằng số kcal/g (protein/carb 4, fat 9) - hệ số Atwater chuẩn, không phải
+ * tham số chỉnh theo từng sản phẩm. */
 function macroEnergyKcal(macros: MealPlanDraft["macros"]): number {
   return macros.proteinG * 4 + macros.carbG * 4 + macros.fatG * 9;
 }
 
-/** Absolute tolerance between stated calorieTarget and what its own macros
- * actually add up to. 50 kcal is roughly one typical rounding/unit-of-food
- * slip (e.g. one macro rounded to the nearest 5g) — anything wider means
- * the numbers don't actually describe the same plan. */
+/** Dung sai tuyệt đối giữa calorieTarget đã nêu và tổng năng lượng thực của chính các macro đó.
+ * 50 kcal xấp xỉ một sai lệch làm tròn/đơn vị thực phẩm điển hình (vd một macro làm tròn tới 5g) -
+ * rộng hơn nghĩa là các con số không thực sự mô tả cùng một kế hoạch. */
 export const CALORIE_MACRO_TOLERANCE_KCAL = 50;
 
 /** Sane absolute bounds for an adult daily calorie figure — product safety

@@ -1,3 +1,5 @@
+// Các endpoint /internal/* dành cho service khác gọi (ai-service, user-service) — xác thực bằng internalAuthMiddleware,
+// danh tính lấy từ req.user.id do middleware đặt, không từ body. Phần lớn là cấp dữ liệu catalog/dinh dưỡng cho AI sinh plan.
 import { Request, Response } from "express";
 import { exerciseRepository } from "../repositories/exercise.repository";
 import { equipmentRepository } from "../repositories/equipment.repository";
@@ -16,7 +18,7 @@ import { formatZodErrors } from "../utils/workout-validation";
 import { bootstrapNutritionForUser } from "../services/nutrition-onboarding-bootstrap.service";
 import { maybeAutoTriggerInBodyReassessment } from "../services/inbody-reassessment.service";
 
-// Equipment allowed per training location / preference
+// Thiết bị được phép theo địa điểm tập / lựa chọn thiết bị
 const HOME_EQUIPMENT = [
   "BODYWEIGHT",
   "DUMBBELLS",
@@ -25,8 +27,8 @@ const HOME_EQUIPMENT = [
   "MEDICINE_BALL",
   "FOAM_ROLLER",
 ];
-// Fisher-Yates — used to de-bias candidate pools that were fetched in a
-// fixed sort order (see exercisesForAiPlans) before truncating to a limit.
+// Fisher-Yates — dùng để khử thiên lệch cho các nhóm ứng viên được lấy theo thứ tự
+// sắp xếp cố định (xem exercisesForAiPlans) trước khi cắt về giới hạn.
 function shuffleInPlace<T>(arr: T[]): T[] {
   for (let i = arr.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -36,8 +38,8 @@ function shuffleInPlace<T>(arr: T[]): T[] {
 }
 
 /**
- * Exercises a user may see (user scope): not archived, and a PUBLISHED SYSTEM exercise or the user's OWN USER_CUSTOM one.
- * Same rule as plan-equipment-validator.service.ts / exercise-reference-resolver.service.ts (visibilityWhere, user scope).
+ * Các bài tập một người dùng được thấy (phạm vi user): chưa archive, và là bài SYSTEM đã PUBLISHED hoặc bài USER_CUSTOM CỦA CHÍNH họ.
+ * Cùng quy tắc với plan-equipment-validator.service.ts / exercise-reference-resolver.service.ts (visibilityWhere, phạm vi user).
  */
 export function muscleProfileVisibilityWhere(userId: string) {
   return {
@@ -73,17 +75,14 @@ export const internalController = {
         equipmentPreference,
       } = req.query as Record<string, string>;
 
-      // Gym-onboarding project: if this user has completed the granular
-      // equipment step (real UserEquipment rows), that is strictly more
-      // precise than the old coarse trainingLocation/equipmentPreference
-      // selector and supersedes it entirely — never both at once, since
-      // intersecting them could only ever narrow the pool incorrectly (e.g.
-      // a user who owns a medicine ball but picked equipmentPreference=
-      // MIXED_GYM, which doesn't include MEDICINE_BALL, would otherwise
-      // lose exercises they can actually do). Users who haven't set
-      // granular equipment yet (the common case for every pre-existing
-      // user, and any new user who skips that onboarding step) fall through
-      // to the exact old behavior — fully backward compatible, see §48.
+      // Dự án Gym-onboarding: nếu người dùng này đã hoàn thành bước chọn thiết bị chi
+      // tiết (các dòng UserEquipment thật), nó chính xác hơn hẳn bộ chọn thô cũ
+      // trainingLocation/equipmentPreference và thay thế hoàn toàn bộ đó — không bao giờ
+      // dùng cả hai, vì giao nhau chỉ có thể thu hẹp pool sai (vd người có medicine ball
+      // nhưng chọn equipmentPreference=MIXED_GYM, vốn không gồm MEDICINE_BALL, sẽ mất
+      // những bài họ thật sự làm được). Người dùng chưa đặt thiết bị chi tiết (trường hợp
+      // phổ biến với mọi người dùng cũ, và người mới bỏ qua bước onboarding đó) rơi về
+      // đúng hành vi cũ — tương thích ngược hoàn toàn, xem §48.
       const userId = req.user?.id;
       let ownedEquipmentIds: Set<string> | null = null;
       if (userId && !equipment) {
@@ -95,13 +94,12 @@ export const internalController = {
       if (bodyPart) where.bodyPart = bodyPart;
       if (typeOfActivity) where.typeOfActivity = typeOfActivity;
 
-      // Equipment filter: explicit param > granular UserEquipment (post-
-      // filtered below, not applied to `where`) > equipmentPreference >
-      // trainingLocation
+      // Bộ lọc thiết bị: tham số tường minh > UserEquipment chi tiết (lọc sau,
+      // không áp vào `where`) > equipmentPreference > trainingLocation
       if (equipment) {
         where.typeOfEquipment = equipment;
       } else if (ownedEquipmentIds) {
-        // no where.typeOfEquipment clause — filtered deterministically below
+        // không có mệnh đề where.typeOfEquipment — được lọc tất định ở bên dưới
       } else if (equipmentPreference) {
         const pref = String(equipmentPreference).toUpperCase();
         if (pref === "MACHINE_ONLY") {
@@ -114,10 +112,10 @@ export const internalController = {
         if (loc === "HOME") {
           where.typeOfEquipment = { in: HOME_EQUIPMENT };
         }
-        // GYM with no pref → no equipment restriction
+        // GYM không có lựa chọn riêng → không giới hạn thiết bị
       }
 
-      // Muscle group filter (explicit)
+      // Bộ lọc nhóm cơ (tường minh)
       if (muscleGroup) {
         where.muscleGroupsActivated = { has: muscleGroup };
       } else if (goal) {
@@ -159,7 +157,7 @@ export const internalController = {
           g === "TANG_CO" ||
           g === "MUSCLE"
         ) {
-          // For muscle gain: STRICTLY prefer strength/resistance, exclude pure cardio
+          // Với tăng cơ: ưu tiên NGHIÊM NGẶT bài sức mạnh/kháng lực, loại bài cardio thuần
           mapped = {
             AND: [
               { NOT: { typeOfActivity: "CARDIO" } },
@@ -195,50 +193,43 @@ export const internalController = {
         if (mapped) Object.assign(where, mapped);
       }
 
-      // Fetch with a higher limit so the worker has a full catalog to filter per-day
+      // Lấy với giới hạn cao hơn để worker có đủ catalog để lọc theo từng ngày
       let lim = 300;
       if (limit) {
         const n = Number(limit);
         if (Number.isFinite(n) && n > 0) lim = Math.min(500, Math.trunc(n));
       }
 
-      // Gate 6/12 hardening (exercise/anatomy data-expansion roadmap):
-      // never let an unreviewed, freshly-imported exercise reach a real
-      // AI-generated plan. Not user-overridable — this is a hard floor,
-      // not a filter option. All 883 pre-existing rows were explicitly
-      // backfilled to 'PUBLISHED' by the migration that introduced this
-      // column, so this is purely additive for every exercise that
-      // existed before today; it only ever narrows the pool for NEW
-      // imports still in STAGING/REVIEW_REQUIRED.
+      // Gate 6/12 hardening (lộ trình mở rộng dữ liệu bài tập/giải phẫu): không bao
+      // giờ để một bài tập mới import chưa review lọt vào một plan do AI sinh thật.
+      // Người dùng không ghi đè được — đây là sàn cứng, không phải tùy chọn lọc. Cả 883
+      // dòng có sẵn đã được migration thêm cột này backfill tường minh thành 'PUBLISHED',
+      // nên với mọi bài tồn tại trước hôm nay điều này thuần là bổ sung; nó chỉ thu hẹp
+      // pool cho các import MỚI còn ở STAGING/REVIEW_REQUIRED.
       where.status = "PUBLISHED";
-      // 2026-10-22 live incident: this endpoint's candidate pool was
-      // missing the archivedAt exclusion that
-      // plan-equipment-validator.service.ts's final visibility check
-      // already requires (status=PUBLISHED AND archivedAt=null) — an
-      // archived-but-still-PUBLISHED exercise could reach the AI worker's
-      // candidate pool, get selected into a plan, then get rejected by
-      // that final check, failing the whole plan closed. Same
-      // "archived = never reaches a plan" invariant as the status gate
-      // above, just the missing other half of it.
+      // Sự cố thật ngày 2026-10-22: pool ứng viên của endpoint này thiếu điều kiện loại
+      // archivedAt mà phép kiểm tra visibility cuối của plan-equipment-validator.service.ts
+      // đã đòi (status=PUBLISHED AND archivedAt=null) — một bài đã archive nhưng vẫn
+      // PUBLISHED có thể vào pool ứng viên của worker AI, được chọn vào plan, rồi bị check
+      // cuối từ chối, làm cả plan fail closed. Cùng bất biến "đã archive = không bao giờ vào
+      // plan" như cổng status ở trên, chỉ là nửa còn thiếu của nó.
       where.archivedAt = null;
 
       const result = await exerciseRepository.findMany(where);
-      // 2026-10-25 live incident: PUBLISHED alone is not "visible to this
-      // user" — plan-equipment-validator.service.ts's final check accepts
-      // only (PUBLISHED + SYSTEM) or the caller's OWN USER_CUSTOM exercise.
-      // Another user's PUBLISHED USER_CUSTOM row (e.g. a custom "Hip Thrust")
-      // leaked into every user's candidate pool, got picked into a plan, then
-      // failed that final check -> "equipment_constraint_violation" and the
-      // whole plan failed closed. Filter per user here, after the (shared,
-      // cached) findMany, to the exact same visibility rule.
+      // Sự cố thật ngày 2026-10-25: PUBLISHED một mình không phải "người dùng này thấy
+      // được" — check cuối của plan-equipment-validator.service.ts chỉ chấp nhận
+      // (PUBLISHED + SYSTEM) hoặc bài USER_CUSTOM CỦA CHÍNH người gọi. Một dòng
+      // USER_CUSTOM PUBLISHED của người dùng khác (vd "Hip Thrust" tự tạo) lọt vào pool
+      // ứng viên của mọi người dùng, được chọn vào plan, rồi fail check cuối ->
+      // "equipment_constraint_violation" và cả plan fail closed. Ở đây lọc theo từng người
+      // dùng, sau findMany (dùng chung, có cache), theo đúng cùng quy tắc visibility.
       let candidates = (result.data as any[]).filter(
         (ex) => ex.source === "SYSTEM" || (ex.source === "USER_CUSTOM" && !!userId && ex.ownerId === userId),
       );
 
-      // Deterministic equipment gate (never delegated to the LLM — see
-      // equipment-availability.util.ts). Applied here, before the
-      // shuffle/truncate below, so the candidate pool the AI worker
-      // actually sees never contains an exercise this user can't do.
+      // Cổng thiết bị tất định (không bao giờ giao cho LLM — xem
+      // equipment-availability.util.ts). Áp ở đây, trước bước xáo/cắt bên dưới, nên pool
+      // ứng viên mà worker AI thật sự thấy không bao giờ chứa bài người dùng này không làm được.
       let equipmentFilteredCount = 0;
       if (ownedEquipmentIds) {
         const links = await prisma.exerciseEquipment.findMany({
@@ -258,16 +249,14 @@ export const internalController = {
         equipmentFilteredCount = before - candidates.length;
       }
 
-      // exerciseRepository.findMany always orders by exerciseName ASC (the
-      // right default for a browsable catalog page). When a `where` filter
-      // matches more rows than `lim`, slicing straight off that alphabetical
-      // order used to hand the AI worker a candidate pool dominated by
-      // A/B-named exercises every time — the worker's own per-day scoring
-      // and the LLM's requested ordering can only work with what's in this
-      // pool, so an alphabetically-biased pool produced alphabetically-
-      // clustered plans regardless of how well those later steps worked.
-      // Shuffle before truncating so the candidate pool is a representative
-      // sample instead of a fixed alphabetical prefix.
+      // exerciseRepository.findMany luôn sắp theo exerciseName ASC (mặc định đúng cho
+      // trang catalog duyệt được). Khi một bộ lọc `where` khớp nhiều dòng hơn `lim`, cắt
+      // thẳng từ thứ tự bảng chữ cái đó từng đưa cho worker AI một pool ứng viên bị chi
+      // phối bởi các bài tên A/B mọi lần — việc chấm điểm theo ngày của chính worker và
+      // thứ tự mà LLM yêu cầu chỉ làm việc được với những gì có trong pool này, nên pool
+      // lệch theo bảng chữ cái tạo ra plan co cụm theo bảng chữ cái dù các bước sau tốt đến
+      // đâu. Xáo trước khi cắt để pool ứng viên là một mẫu đại diện thay vì tiền tố bảng
+      // chữ cái cố định.
       const pool = shuffleInPlace([...candidates]);
       const selectedPool = pool.slice(0, lim);
       const [equipmentLinksForResponse, muscleLinksForResponse] =
@@ -415,30 +404,25 @@ export const internalController = {
       const commonSql = commonKeywords
         .map((keyword) => `name ILIKE '%${escapeLike(keyword)}%'`)
         .join(" OR ");
-      // Part 6/8 hardening: is_supplement (backfilled by migration
-      // 20260819000000_add_food_serving_metadata from the same name
-      // classification the excludedKeywords list above already uses, now
-      // backed by real per-row data instead of a query-time regex) is
-      // excluded outright — "food first, supplements are opt-in" (Part 8)
-      // means the auto-generated catalog an AI meal plan draws from should
-      // never silently include them. food_form/realistic_serving_max_g
-      // are passed through so nutrition.processor.ts can use the real
-      // per-food cap instead of falling back to its own keyword guess.
+      // Part 6/8 hardening: is_supplement (được migration
+      // 20260819000000_add_food_serving_metadata backfill từ chính cách phân loại tên mà
+      // danh sách excludedKeywords ở trên đã dùng, giờ dựa trên dữ liệu thật theo từng dòng
+      // thay vì regex lúc truy vấn) bị loại hẳn — "thực phẩm trước, thực phẩm bổ sung là
+      // tùy chọn" (Part 8) nghĩa là catalog tự sinh mà một plan bữa ăn AI lấy từ đó không bao
+      // giờ được tự ý chứa chúng. food_form/realistic_serving_max_g được chuyển tiếp để
+      // nutrition.processor.ts dùng mức trần thật theo từng món thay vì dự đoán theo từ khóa
+      // của riêng nó.
       //
-      // Root-cause fix (found via a real muscle-gain E2E generation that
-      // consistently undershot its carb/calorie targets): a single query
-      // ordered purely `ORDER BY protein DESC LIMIT 500` is a top-500-by-
-      // protein slice of ~13k rows — every genuine low-protein whole-food
-      // carb source (rice, potato, banana, oats — all present in
-      // commonKeywords above) ranks far outside that cutoff and was never
-      // returned at all. nutrition.processor.ts's meal builder was then
-      // forced to build the "carb role" out of whatever high-protein items
-      // happened to make the cut (e.g. nonfat dry milk), which structurally
-      // cannot hit a carb-gram target without also blowing the protein
-      // target. Fetch three separately-ranked, balanced slices instead —
-      // protein-dense, carb-dense, fat-dense — and merge them, so the
-      // downstream role-based selection actually has real candidates for
-      // every macro, not just protein.
+      // Sửa tận gốc (tìm ra qua một lần sinh E2E tăng cơ thật luôn thiếu mục tiêu
+      // carb/calo): một truy vấn đơn sắp thuần `ORDER BY protein DESC LIMIT 500` là lát
+      // top-500-theo-protein của ~13k dòng — mọi nguồn carb nguyên thực phẩm ít protein thật
+      // (cơm, khoai tây, chuối, yến mạch — đều có trong commonKeywords ở trên) xếp xa ngoài
+      // ngưỡng đó và không bao giờ được trả về. Bộ dựng bữa của nutrition.processor.ts khi
+      // đó buộc phải dựng "vai trò carb" từ những món giàu protein tình cờ lọt (vd sữa bột
+      // gầy), thứ về cấu trúc không thể đạt mục tiêu gram carb mà không làm vượt mục tiêu
+      // protein. Thay vào đó lấy ba lát được xếp hạng riêng, cân bằng — giàu protein, giàu
+      // carb, giàu chất béo — rồi gộp, để việc chọn theo vai trò ở hạ nguồn thật sự có ứng
+      // viên cho mọi macro, không chỉ protein.
       const whereClause = `
         calories BETWEEN 20 AND 600
         AND is_supplement = false
@@ -465,9 +449,10 @@ export const internalController = {
           LIMIT ${PER_AXIS_LIMIT}
         `),
       ]);
-      // Curated everyday foods (prisma/seed_everyday_foods.ts): real USDA rows with a Vietnamese display name, returned
-      // regardless of the keyword filter above (cooking oil and avocado are everyday fat sources it excludes). Listed
-      // first so their name survives the merge. ai-service prefers them for meal plans (test/ai-quality-eval, 2026-11-08).
+      // Món ăn hằng ngày được tuyển chọn (prisma/seed_everyday_foods.ts): các dòng USDA thật có
+      // tên hiển thị tiếng Việt, được trả bất kể bộ lọc từ khóa ở trên (dầu ăn và bơ là nguồn
+      // chất béo hằng ngày mà nó loại). Liệt kê trước để tên của chúng còn nguyên sau khi gộp.
+      // ai-service ưu tiên chúng cho plan bữa ăn (test/ai-quality-eval, 2026-11-08).
       const curatedRows = await prisma.$queryRawUnsafe<any[]>(`
         SELECT f.id, f.name, f.calories, f.protein, f.carbs, f.fats, f.food_form, f.realistic_serving_max_g, a.alias AS vi_name
         FROM foods f JOIN food_aliases a ON a.food_id = f.id AND a.source = 'everyday_curated' AND a.language = 'vi'
@@ -501,10 +486,10 @@ export const internalController = {
     }
   },
 
-  // ai-service calls this to gate marketplace plan reviews: only a user who
-  // actually finished a training cycle built on this plan may rate it.
-  // COMPLETED and ANALYZED both count — a cycle is "finished" as soon as it
-  // closes, regardless of whether the (fire-and-forget) AI analysis landed.
+  // ai-service gọi cái này để chặn việc đánh giá plan marketplace: chỉ người dùng thật sự
+  // đã kết thúc một training cycle dựng trên plan này mới được đánh giá.
+  // COMPLETED và ANALYZED đều tính — một cycle là "đã kết thúc" ngay khi nó đóng, bất kể phân
+  // tích AI (fire-and-forget) đã về hay chưa.
   async hasCompletedCycleForPlan(req: AuthRequest, res: Response): Promise<void> {
     try {
       const { sourcePlanId } = req.query as Record<string, string>;
@@ -524,8 +509,8 @@ export const internalController = {
     }
   },
 
-  // ai-service calls this when generating/adjusting a plan, to feed the
-  // most recently finished cycle's decision/progressSignals into the prompt.
+  // ai-service gọi cái này khi sinh/chỉnh một plan, để đưa quyết định/progressSignals của
+  // cycle vừa kết thúc gần nhất vào prompt.
   async getLatestClosedCycle(req: AuthRequest, res: Response): Promise<void> {
     try {
       const userId = req.user!.id;
@@ -540,11 +525,11 @@ export const internalController = {
     }
   },
 
-  // AI Nutrition Cycle Engine (Gymini) — user-service calls this exactly
-  // once per user, right after OnboardingWizardPage's final submit flips
-  // hasCompletedOnboarding false->true (see profileService.upsertProfile).
-  // Idempotent — see nutrition-onboarding-bootstrap.service.ts's own doc
-  // comment for why a retry/refresh never creates a duplicate active plan.
+  // AI Nutrition Cycle Engine (Gymini) — user-service gọi đúng một lần cho mỗi
+  // người dùng, ngay sau khi lần gửi cuối của OnboardingWizardPage đổi
+  // hasCompletedOnboarding false->true (xem profileService.upsertProfile). Idempotent — xem
+  // doc của nutrition-onboarding-bootstrap.service.ts về lý do retry/refresh không bao giờ
+  // tạo plan active trùng.
   async bootstrapNutrition(req: AuthRequest, res: Response): Promise<void> {
     try {
       const userId = req.user!.id;
@@ -556,13 +541,13 @@ export const internalController = {
     }
   },
 
-  // INTERNAL — canonical muscle data for up to 200 Exercise ids: { exercises: [{ id, name, bodyPart, muscleGroups }] }.
-  // Unknown ids are simply absent from the result (the caller must treat "not returned" as "unknown", never as "safe").
-  // Authorization (2026-11-12, V2 Gate 2): only exercises VISIBLE to the caller are returned — the same rule as
-  // plan-equipment-validator.service.ts and exercise-reference-resolver.service.ts (user scope): not archived, and either a
-  // PUBLISHED SYSTEM exercise or the caller's OWN USER_CUSTOM exercise. The caller is req.user.id set by internalAuthMiddleware
-  // (x-user-id from a trusted internal service holding x-internal-token) — never an id from the body. An id the caller may not
-  // see is treated exactly like an id that does not exist (absent, same 200 shape, nothing in the response or log names it).
+  // INTERNAL — dữ liệu cơ chuẩn cho tối đa 200 Exercise id: { exercises: [{ id, name, bodyPart, muscleGroups }] }.
+  // Id không biết thì đơn giản không có trong kết quả (caller phải coi "không trả về" là "chưa biết", không bao giờ là "an toàn").
+  // Phân quyền (2026-11-12, V2 Gate 2): chỉ trả các bài người gọi THẤY ĐƯỢC — cùng quy tắc với
+  // plan-equipment-validator.service.ts và exercise-reference-resolver.service.ts (phạm vi user): chưa archive, và là bài SYSTEM đã
+  // PUBLISHED hoặc bài USER_CUSTOM CỦA CHÍNH người gọi. Người gọi là req.user.id do internalAuthMiddleware đặt (x-user-id từ một service
+  // nội bộ tin cậy có x-internal-token) — không bao giờ là id từ body. Một id người gọi không được thấy được đối xử y hệt một id không
+  // tồn tại (vắng mặt, cùng dạng 200, không có gì trong phản hồi hay log nêu tên nó).
   async exerciseMuscleProfiles(req: AuthRequest, res: Response): Promise<void> {
     try {
       const userId = typeof req.user?.id === "string" ? req.user.id.trim() : "";
@@ -580,7 +565,7 @@ export const internalController = {
         select: { id: true, exerciseName: true, bodyPart: true, muscleGroupsActivated: true, source: true, ownerId: true, status: true, archivedAt: true },
       });
       type Row = { id: string; exerciseName: string; bodyPart: string; muscleGroupsActivated: string[]; source: string; ownerId: string | null; status: string; archivedAt: Date | null };
-      // defence in depth: the same rule re-checked on the rows, so a query change can never widen what is returned
+      // phòng thủ theo chiều sâu: cùng quy tắc được kiểm lại trên các dòng, nên một thay đổi truy vấn không bao giờ mở rộng được thứ được trả về
       const visible = (rows as Row[]).filter((r) => r.archivedAt === null && ((r.source === "SYSTEM" && r.status === "PUBLISHED") || (r.source === "USER_CUSTOM" && r.ownerId === userId)));
       res.json({
         success: true,
@@ -592,8 +577,8 @@ export const internalController = {
     }
   },
 
-  // Vietnamese + original names, how-to, common mistakes and safety notes for a small set of canonical Exercise ids. Source = the catalog (never a model);
-  // only CURATED/REVIEWED guidance is returned, missing data is reported as such so callers fall back to the English name.
+  // Tên tiếng Việt + tên gốc, cách làm, lỗi thường gặp và lưu ý an toàn cho một tập nhỏ Exercise id chuẩn. Nguồn = catalog (không bao giờ là model);
+  // chỉ trả hướng dẫn đã CURATED/REVIEWED, dữ liệu thiếu được báo là thiếu để caller rơi về tên tiếng Anh.
   async exerciseLocalized(req: AuthRequest, res: Response): Promise<void> {
     try {
       const userId = typeof req.user?.id === "string" ? req.user.id.trim() : "";
@@ -612,13 +597,11 @@ export const internalController = {
     }
   },
 
-  // Hardening pass §7/§8 — ai-service calls this as a FINAL, authoritative
-  // equipment-compliance check on a specific generated plan's exact
-  // exerciseIds, right before persisting it. Deliberately separate from
-  // /internal/exercises/for-ai-plans (which is sampled/bounded — up to 500
-  // exercises per call — and therefore not safe to treat as a complete
-  // ground truth for a post-hoc check); this endpoint checks only the small
-  // exact set a real plan used, so it can never produce a false positive.
+  // Hardening pass §7/§8 — ai-service gọi cái này như một check CUỐI, có thẩm quyền về
+  // tuân thủ thiết bị trên đúng exerciseIds của một plan đã sinh, ngay trước khi lưu. Cố ý tách
+  // khỏi /internal/exercises/for-ai-plans (vốn là mẫu/có giới hạn — tối đa 500 bài mỗi lần
+  // gọi — nên không an toàn để coi là sự thật đầy đủ cho check sau-sự-kiện); endpoint này chỉ
+  // kiểm tập nhỏ chính xác mà một plan thật đã dùng, nên không bao giờ cho dương tính giả.
   async validatePlanEquipment(req: AuthRequest, res: Response): Promise<void> {
     try {
       const userId = req.user!.id;
@@ -635,15 +618,13 @@ export const internalController = {
     }
   },
 
-  // INTERNAL — called by ai-service when a Marketplace Personalized PT
-  // Service order is ACCEPTED by the buyer, to commit the PT's delivered
-  // draft (stored on PersonalizedServiceOrder.draftContent, same shape as
-  // createManualProgramSchema) into the CLIENT's real WorkoutProgram +
-  // WorkoutSchedule. x-user-id is the BUYER/client (whose schedule this
-  // becomes), never the PT — reuses workoutService.createManualProgram
-  // unchanged, the exact same commit path coach.service.ts's
-  // createAndAssignPlan already uses for Contract-based PT coaching, so
-  // there is exactly one "assign a program to a user" implementation.
+  // INTERNAL — ai-service gọi khi một đơn Marketplace Personalized PT Service được
+  // người mua CHẤP NHẬN, để commit bản nháp mà PT đã giao (lưu trên
+  // PersonalizedServiceOrder.draftContent, cùng dạng với createManualProgramSchema) thành
+  // WorkoutProgram + WorkoutSchedule thật của CLIENT. x-user-id là người MUA/client (người mà
+  // lịch này sẽ thuộc về), không phải PT — dùng nguyên workoutService.createManualProgram, đúng
+  // đường commit mà createAndAssignPlan của coach.service.ts đã dùng cho PT theo Contract, nên
+  // chỉ có đúng một cách cài đặt "gán một program cho một người dùng".
   async commitManualProgram(req: AuthRequest, res: Response): Promise<void> {
     try {
       const userId = req.user!.id;
@@ -664,11 +645,10 @@ export const internalController = {
     }
   },
 
-  // AI Nutrition Cycle Engine (Gymini) Phase 3 — user-service calls this
-  // (fire-and-forget, best-effort) right after a new InBody entry is
-  // recorded. Returns immediately — the actual evaluation (if triggered)
-  // runs detached inside this service; see inbody-reassessment.service.ts
-  // for the full gating/no-spam design.
+  // AI Nutrition Cycle Engine (Gymini) Phase 3 — user-service gọi (fire-and-forget,
+  // best-effort) ngay sau khi một bản ghi InBody mới được ghi. Trả về ngay — việc đánh giá thật
+  // (nếu được kích hoạt) chạy tách rời bên trong service này; xem inbody-reassessment.service.ts
+  // về thiết kế đầy đủ của việc chặn/chống spam.
   async checkInBodyReassessment(req: AuthRequest, res: Response): Promise<void> {
     try {
       const userId = req.user!.id;
@@ -680,11 +660,11 @@ export const internalController = {
     }
   },
 
-  // INTERNAL — called by ai-service's marketplace browse() to filter out listings whose
-  // exercises don't actually resolve against this service's real exercise catalog (often
-  // leftover E2E-fixture content — "Fixture Exercise 1" etc.) before a real user can hit
-  // them and get "Unable to map AI exercises to exercise master" on Apply. Batched (one
-  // catalog fetch for the whole pool) rather than one call per listing.
+  // INTERNAL — được marketplace browse() của ai-service gọi để lọc bỏ các listing có
+  // bài tập không ánh xạ được vào catalog bài tập thật của service này (thường là nội dung
+  // fixture E2E còn sót — "Fixture Exercise 1" v.v.) trước khi một người dùng thật chạm tới
+  // và gặp "Unable to map AI exercises to exercise master" khi Apply. Theo lô (một lần
+  // lấy catalog cho cả pool) thay vì một lời gọi mỗi listing.
   async validateMarketplaceSchedules(req: AuthRequest, res: Response): Promise<void> {
     try {
       const { schedules } = req.body as {

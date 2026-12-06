@@ -6,7 +6,7 @@ import type { UploadFile } from "../services/api";
 
 export type PickedFile = UploadFile & { isImage: boolean };
 
-// Same cap the server's multer applies to PT documents (10 MB).
+// Cùng giới hạn mà multer của server áp cho tài liệu PT (10 MB).
 const MAX_BYTES = 10 * 1024 * 1024;
 
 function extType(name: string): string {
@@ -16,7 +16,7 @@ function extType(name: string): string {
   return "image/jpeg";
 }
 
-/** One picked image → an upload descriptor declaring the file's REAL type. */
+/** Một ảnh đã chọn -> descriptor để upload, khai đúng loại THẬT của tệp. */
 function assetToFile(a: ImagePicker.ImagePickerAsset, maxBytes: number): PickedFile {
   if (a.fileSize && a.fileSize > maxBytes) throw new Error(`Ảnh quá lớn (tối đa ${Math.round(maxBytes / 1024 / 1024)} MB).`);
   // Khai đúng loại byte THẬT của tệp. Trước đây giả định picker luôn nén lại thành JPEG (quality < 1) —
@@ -53,8 +53,8 @@ async function fromDocuments(): Promise<PickedFile | null> {
  * Phase 12). Trước ở `features/ptApplication/` vì lúc đó chỉ một nơi dùng; chuyển ra `lib` khi nơi
  * thứ hai xuất hiện, thay vì chép thành bản thứ hai.
  *
- * Ask where the file comes from, then pick it. `allowPdf` adds "Tệp PDF" (certificates); identity
- * photos and portfolio are images only, like web's accept lists. Resolves null on cancel.
+ * Hỏi người dùng lấy tệp từ đâu rồi cho chọn. `allowPdf` thêm lựa chọn "Tệp PDF" (chứng chỉ); ảnh giấy tờ
+ * tuỳ thân và portfolio chỉ nhận ảnh, giống danh sách accept của web. Resolve null khi người dùng huỷ.
  */
 export function pickApplicationFile(allowPdf: boolean): Promise<PickedFile | null> {
   return new Promise((resolve, reject) => {
@@ -64,7 +64,7 @@ export function pickApplicationFile(allowPdf: boolean): Promise<PickedFile | nul
     const buttons = [
       { text: "Chụp ảnh", onPress: run(() => fromCameraOrLibrary("camera")) },
       { text: "Thư viện ảnh", onPress: run(() => fromCameraOrLibrary("library")) },
-      // Android shows at most three buttons — with "Tệp PDF" there, cancel is a tap outside.
+      // Android hiện tối đa ba nút: khi có "Tệp PDF" thì không còn nút huỷ, huỷ bằng cách chạm ra ngoài.
       allowPdf ? { text: "Tệp PDF", onPress: run(fromDocuments) } : { text: "Huỷ", style: "cancel" as const, onPress: () => resolve(null) },
     ];
     Alert.alert("Chọn tệp", undefined, buttons, { cancelable: true, onDismiss: () => resolve(null) });
@@ -72,9 +72,9 @@ export function pickApplicationFile(allowPdf: boolean): Promise<PickedFile | nul
 }
 
 /**
- * 14B.5 — several gallery photos at once (web's multi-file input), or one from the camera. `limit`
- * is how many the gallery still has room for; `maxBytes` the endpoint's own cap (gym photos: 8 MB).
- * Resolves [] on cancel.
+ * 14B.5: chọn nhiều ảnh thư viện cùng lúc (tương đương ô nhập nhiều tệp của web), hoặc một ảnh từ camera. `limit`
+ * là số ảnh thư viện còn chỗ chứa; `maxBytes` là giới hạn riêng của endpoint (ảnh phòng gym: 8 MB).
+ * Resolve [] khi người dùng huỷ.
  */
 export function pickImages(limit: number, maxBytes = MAX_BYTES): Promise<PickedFile[]> {
   return new Promise((resolve, reject) => {

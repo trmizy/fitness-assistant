@@ -5,10 +5,9 @@ import { requireRole } from "../middleware/requireRole.middleware";
 
 const router = Router();
 
-// Mounted under /admin/ai/marketplace — reuses the API gateway's existing
-// ADMIN-only "/admin/ai" proxy gate, so no separate gateway route is needed.
-// requireRole is defense-in-depth, not a replacement — see admin.routes.ts's
-// identical comment (AWS deployment audit, section 17).
+// Mount dưới /admin/ai/marketplace: dùng lại cổng proxy "/admin/ai" chỉ cho ADMIN của API gateway nên không
+// cần route gateway riêng. requireRole là phòng thủ bổ sung, không thay thế; xem comment tương tự trong
+// admin.routes.ts (audit triển khai AWS, mục 17).
 router.use(requireAuth);
 router.use(requireRole(["ADMIN"]));
 

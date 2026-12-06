@@ -29,8 +29,10 @@ import {
  */
 
 const ALL_DOC_TYPES: readonly string[] = APPLICATION_DOC_TYPES;
+// Intent tải lên chỉ hợp lệ 10 phút kể từ lúc presign; quá hạn thì confirm trả 410.
 const INTENT_TTL_MS = 10 * 60 * 1000;
 
+// Chỉ chủ sở hữu (OWNER) đã có hồ sơ đối tác mới được tải tệp; nhân viên/vai trò khác bị 403.
 function requireOwnerIds(ctx: PartnerContext) {
   if (!ctx.partnerId || !ctx.accountId) {
     throw appError('Chưa có hồ sơ đối tác — hãy khởi tạo hồ sơ trước', 403, 'NO_PARTNER_ACCOUNT');
@@ -104,6 +106,7 @@ function nextDocumentState(doc: { status: string; version: number } | null, file
   };
 }
 
+// Tệp không đạt kiểm tra: xoá luôn khỏi S3 và xoá intent, rồi trả 422 (lỗi xoá chỉ được bỏ qua/log).
 async function rejectAndCleanup(intentId: string, key: string, reason: string): Promise<never> {
   await partnerS3.deleteObject(key).catch((e) => logger.warn({ err: (e as Error).message }, 'Không xoá được tệp bị từ chối'));
   await prisma.partnerUploadIntent.delete({ where: { id: intentId } }).catch(() => undefined);
@@ -138,6 +141,7 @@ export const partnerUploadService = {
     if (!Number.isFinite(input.sizeBytes) || input.sizeBytes <= 0) {
       throw appError('Kích thước tệp không hợp lệ', 400, 'INVALID_SIZE');
     }
+    // Kiểm sơ bộ theo kích thước client khai; kích thước thật vẫn được S3 policy và bước confirm kiểm lại.
     if (input.sizeBytes > MAX_UPLOAD_BYTES) {
       throw appError(`Tệp tối đa ${Math.round(MAX_UPLOAD_BYTES / (1024 * 1024))} MB`, 413, 'FILE_TOO_LARGE');
     }
@@ -153,6 +157,7 @@ export const partnerUploadService = {
     } else if (input.kind === 'LOGO') {
       const partner = await prisma.gymPartner.findUnique({ where: { id: partnerId }, select: { brandId: true } });
       if (!partner?.brandId) throw appError('Hãy đặt tên thương hiệu trước khi tải logo', 409, 'BRAND_REQUIRED');
+      // Logo gắn với thương hiệu của partner nên phải có brand trước.
       segment = 'brand';
     } else {
       const gym = await draftGym(ownerId);
@@ -167,6 +172,7 @@ export const partnerUploadService = {
 
     // Khoá do SERVER sinh, gắn với partner. Client không chọn được bất kỳ phần nào của nó.
     const objectKey = `partner-applications/${partnerId}/${segment}/${randomUUID()}.${extensionFor(input.contentType)}`;
+    // Ghi intent trước khi ký link; confirm sau này chỉ đi theo intent này.
     const intent = await prisma.partnerUploadIntent.create({
       data: {
         partnerId,
@@ -209,6 +215,7 @@ export const partnerUploadService = {
     const head = await partnerS3.headObject(intent.objectKey);
     if (!head) throw appError('Chưa thấy tệp trên máy chủ — hãy tải lên rồi xác nhận lại', 409, 'UPLOAD_NOT_FOUND');
 
+    // Khi bật cờ này, tệp phải đã được S3 mã hoá phía server (header ServerSideEncryption) mới nhận.
     if (process.env.PARTNER_S3_REQUIRE_SSE === 'true' && !head.serverSideEncryption) {
       return rejectAndCleanup(intent.id, intent.objectKey, 'Tệp chưa được mã hoá phía máy chủ');
     }
@@ -225,6 +232,7 @@ export const partnerUploadService = {
 
     const basename = intent.objectKey.split('/').pop() as string;
 
+    // Logo: ghi khoá mới vào brand, khoá cũ chỉ được lưu trong audit (không xoá khỏi S3).
     if (intent.kind === 'LOGO') {
       const partner = await prisma.gymPartner.findUnique({ where: { id: partnerId }, select: { brandId: true } });
       const brand = partner?.brandId ? await prisma.gymBrand.findUnique({ where: { id: partner.brandId } }) : null;
@@ -246,6 +254,7 @@ export const partnerUploadService = {
       return { kind: 'LOGO' as const, brandId: brand.id };
     }
 
+    // Ảnh chi nhánh: chỉ gắn được vào chi nhánh nháp của chính owner; ảnh đầu tiên làm ảnh bìa.
     if (intent.kind === 'PHOTO') {
       const gym = await draftGym(ownerId);
       if (!gym || gym.id !== intent.gymId) {
@@ -341,6 +350,7 @@ export const partnerUploadService = {
     const { partnerId } = requireOwnerIds(ctx);
     assertEditable(ctx);
     const removed = await prisma.$transaction(async (tx) => {
+      // Khoá hồ sơ partner trong transaction để các thao tác trên cùng hồ sơ chạy tuần tự.
       await lockPartner(tx, partnerId);
       const doc = await tx.gymPartnerDocument.findUnique({
         where: { partnerId_docType: { partnerId, docType } },
@@ -436,8 +446,8 @@ export const partnerUploadService = {
     if (orderedIds.length !== photos.length || !orderedIds.every((id) => known.has(id)) || new Set(orderedIds).size !== orderedIds.length) {
       throw appError('Danh sách sắp xếp không khớp với ảnh hiện có', 400, 'INVALID_ORDER');
     }
-    // PUT /owner/application/photos/reorder is a save step of the wizard: its legacy-compat evidence (Listing Management B3) is
-    // written in the same transaction as the new order.
+    // PUT /owner/application/photos/reorder là một bước lưu của wizard: bằng chứng legacy-compat
+    // (Listing Management B3) được ghi cùng transaction với thứ tự mới.
     await prisma.$transaction(async (tx) => {
       await lockPartner(tx, partnerId);
       for (const [index, id] of orderedIds.entries()) await tx.gymPhoto.update({ where: { id }, data: { sortOrder: index } });

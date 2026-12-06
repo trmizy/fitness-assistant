@@ -436,7 +436,7 @@ export async function findDiscoveryPtPageIds(
   const hasExplicitLocFilter = filters.provinceCode !== undefined || filters.wardCode !== undefined;
   const activeLocCond = hasExplicitLocFilter ? Prisma.sql`true` : hasActiveLocationSql();
 
-  // Mode filter is driven by the packages the PT is currently selling (Ngài 15/11, N13B-06), not by
+  // Mode filter is driven by the packages the PT is currently selling (chốt 15/11, N13B-06), not by
   // the application's service_mode: for ONLINE/OFFLINE the pkg_flags CTE is already restricted to
   // for-sale packages of that session_mode, so the pkg_flags inner join is the filter itself.
   if (filters.sessionMode === "OFFLINE") {
@@ -839,7 +839,7 @@ export async function searchDiscoveryPtPageIds(
         ? Prisma.sql`true`
         : Prisma.sql`pf.has_online_pkg`;
 
-  // Package-driven (Ngài 15/11, N13B-06): ONLINE/OFFLINE rely on pkg_flags being restricted to
+  // Package-driven (chốt 15/11, N13B-06): ONLINE/OFFLINE rely on pkg_flags being restricted to
   // for-sale packages of that session_mode (inner join); HYBRID needs both kinds of package.
   if (mode === "ONLINE") {
     // nothing extra: pkg_flags inner join already requires a for-sale ONLINE package.

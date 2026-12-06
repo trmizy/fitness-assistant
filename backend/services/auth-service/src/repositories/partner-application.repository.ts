@@ -12,6 +12,7 @@ export const partnerApplicationRepository = {
       orderBy: { createdAt: "desc" },
     }),
 
+  // Mỗi lần "start" tạo một dòng token mới (chỉ lưu hash)
   createToken: (data: { email: string; tokenHash: string; expiresAt: Date }) =>
     prisma.partnerApplicationToken.create({ data }),
 

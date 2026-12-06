@@ -14,9 +14,9 @@ import { paymentClient } from "../../clients/payment.client";
 import { logger } from "@gym-coach/shared";
 
 /**
- * DISPUTE V2.1 PROCESS (Ngai 05/11/2026): mutual agreement, appeal (review request), the consequences of an appeal (B2-B4), the quota correction (B3), the held-money decision and the
- * visible stuck queue. Every mutating route is behind the fail-closed flag DISPUTE_CASE_APPEALS_ENABLED (409 DISPUTE_PROCESS_DISABLED). Case-level actions go through the same lock + CAS +
- * append-only event + Idempotency-Key wrapper as every other case action. NOTHING here executes a ruling or pays: the money path stays the executor (and payment-service).
+ * QUY TRÌNH DISPUTE V2.1: thoả thuận chung, kháng cáo (yêu cầu xét lại), hệ quả của kháng cáo (B2-B4), sửa hạn mức (B3), quyết định về tiền đang giữ và hàng đợi bế tắc nhìn thấy được. Mọi route có ghi nằm sau cờ fail-closed
+ * DISPUTE_CASE_APPEALS_ENABLED (409 DISPUTE_PROCESS_DISABLED). Các hành động cấp hồ sơ đi qua cùng lớp bọc khoá + CAS + event chỉ ghi thêm + Idempotency-Key như mọi hành động khác của hồ sơ.
+ * KHÔNG gì ở đây thực thi một phán quyết hay trả tiền: đường tiền vẫn là executor (và payment-service).
  */
 export { APPEAL_WINDOW_DAYS };
 const OUTCOME_LABEL_VI: Record<string, string> = {
@@ -33,11 +33,11 @@ const requireFlag = () => {
 };
 const text = (s: unknown) => String(s ?? "");
 
-/** content both parties confirm: it names the case, the session and the outcome - nothing else can be agreed to by confirming this hash */
+/** nội dung cả hai bên xác nhận: nó nêu hồ sơ, buổi và kết quả, không gì khác có thể được đồng ý bằng cách xác nhận hash này */
 export const agreementHash = (caseId: string, sessionId: string, outcome: string) => contentHashOf({ kind: "DISPUTE_AGREEMENT", caseId, sessionId, outcome });
 
 export const processService = {
-  // ── Mutual agreement ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  // ── Thoả thuận chung ──
 
   async proposeAgreement(actor: Actor, caseId: string, b: { outcome: "COMPLETED" | "CANCELLED" | "PT_NO_SHOW_CONFIRMED"; note: string }, key?: string) {
     requireFlag();
@@ -62,7 +62,7 @@ export const processService = {
     });
   },
 
-  /** A party confirms the SAME content: it must send the hash of exactly what was proposed. Both confirmed -> AGREED. Nothing is executed. */
+  /** Một bên xác nhận CÙNG nội dung: phải gửi hash của đúng thứ được đề xuất. Cả hai xác nhận -> AGREED. Không thực thi gì. */
   async confirmAgreement(actor: Actor, caseId: string, agreementId: string, b: { contentHash: string }, key?: string) {
     requireFlag();
     __internals.requireUuid(caseId);
@@ -84,8 +84,7 @@ export const processService = {
         await ctx.tx.disputeCaseAgreementConfirmation.create({ data: { agreementId: ag.id, partyRole: role, userId: actor.id, confirmedHash: b.contentHash } });
         const both = new Set([...ag.confirmations.map((x) => x.partyRole), role]).size === 2;
         if (both) await ctx.tx.disputeCaseAgreement.update({ where: { id: ag.id }, data: { status: "AGREED", agreedAt: clockNow() } });
-        // N13D-04: once both sides agree there is nothing left to wait for from the parties - the case moves to ASSESSING by itself (existing
-        // COLLECTING / AWAITING_PARTIES -> ASSESSING transitions) so the investigator can record the finding without a manual status change.
+        // Khi cả hai bên đã đồng ý thì không còn gì phải chờ từ các bên: hồ sơ tự chuyển sang ASSESSING (các bước COLLECTING / AWAITING_PARTIES -> ASSESSING sẵn có) để điều tra viên ghi phát hiện mà không cần đổi trạng thái thủ công.
         if (both && (c.status === "COLLECTING" || c.status === "AWAITING_PARTIES")) {
           await __internals.casStatus(ctx, c, "ASSESSING", "Hai bên đã cùng xác nhận phương án chung");
         }
@@ -113,7 +112,7 @@ export const processService = {
     });
   },
 
-  /** An AGREED agreement becomes a finding; the NORMAL proposal -> four-eyes approval -> executor path follows (nothing is executed here). */
+  /** Một thoả thuận AGREED trở thành một phát hiện; đường THƯỜNG đề xuất -> duyệt bốn mắt -> executor theo sau (ở đây không thực thi gì). */
   async recordAgreementFinding(actor: Actor, caseId: string, agreementId: string, key?: string) {
     requireFlag();
     __internals.assertAdmin(actor);
@@ -151,7 +150,7 @@ export const processService = {
     return { items: rows.map(agreementView) };
   },
 
-  // ── Appeal (review request) ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  // ── Kháng cáo (yêu cầu xét lại) ──
 
   async requestAppeal(actor: Actor, caseId: string, b: { reason: string }, key?: string) {
     requireFlag();
@@ -168,7 +167,7 @@ export const processService = {
         if (!role) throw caseError(404, "CASE_NOT_FOUND", "Không tìm thấy hồ sơ khiếu nại");
         const appealable = c.status === "DECISION_APPROVED" || (c.status === "CLOSED" && ["EXECUTED", "APPEAL_CONCLUDED"].includes(text(c.closeReason)));
         if (!appealable) throw __internals.stateNotAllowed(c, ["DECISION_APPROVED", "CLOSED"]);
-        // the window opens at the moment the CONCLUSION notice to THIS party was validly recorded (in-app); no recorded notice, no window
+        // cửa sổ mở từ lúc thông báo KẾT LUẬN cho CHÍNH bên này được ghi hợp lệ (trong app); không thông báo đã ghi thì không có cửa sổ
         const notice = await ctx.tx.disputeCasePartyNotice.findFirst({ where: { caseId: c.id, userId: actor.id, kind: "CONCLUSION" }, orderBy: [{ recordedAt: "desc" }, { id: "desc" }] });
         if (!notice) throw caseError(409, "APPEAL_NOTICE_NOT_RECORDED", "Chưa có thông báo kết luận được ghi nhận cho bạn nên chưa mở thời hạn xem xét lại");
         const closesAt = new Date(notice.recordedAt.getTime() + APPEAL_WINDOW_DAYS * DAY_MS);
@@ -205,8 +204,8 @@ export const processService = {
   },
 
   /**
-   * The reviewer decides. The outcome ONLY records a NEW finding that references the old one (supersedesId) - nothing is rewritten, nothing is executed. Consequences are RECORDED and settled by
-   * their own routes: MONEY never becomes a debt here (NEEDS_RECONCILIATION), QUOTA needs the four-eyes correction, PT_AT_FAULT is recorded and escalated only.
+   * Người xét quyết định. Kết quả CHỈ ghi một phát hiện MỚI tham chiếu phát hiện cũ (supersedesId): không viết lại gì, không thực thi gì. Hệ quả được GHI NHẬN và tất toán qua route riêng của chúng: TIỀN không bao giờ thành nợ ở đây
+   * (NEEDS_RECONCILIATION), QUOTA cần việc sửa bốn mắt, PT_AT_FAULT chỉ được ghi và leo thang.
    */
   async decideAppeal(
     actor: Actor,
@@ -217,7 +216,7 @@ export const processService = {
   ) {
     requireFlag();
     __internals.assertAdmin(actor);
-    // E5: an established amount + responsible party is valid ONLY for the finding that establishes who is responsible (the PT was absent -> the PT); anything else cannot be "established" here.
+    // Số tiền đã xác lập + bên chịu trách nhiệm chỉ hợp lệ với phát hiện xác lập ai chịu trách nhiệm (PT vắng mặt -> PT); thứ khác không thể được "xác lập" ở đây.
     for (const k of b.consequences ?? []) {
       if (k.amountVnd === undefined) continue;
       if (b.result !== "NEW_FINDING" || b.finding !== "VERIFIED_PT_ABSENT" || k.responsibleParty !== "PT") {
@@ -246,8 +245,8 @@ export const processService = {
           const f = await ctx.tx.disputeCaseFinding.create({ data: { caseId: c.id, finding: b.finding!, reasoning: b.reasoning, recordedBy: actor.id, supersedesId: previous?.id ?? null } });
           newFindingId = f.id;
           for (const k of b.consequences ?? []) {
-            // B2: the approved finding carries no amount and no responsible party, so a money consequence is NEVER a formal obligation here: it needs reconciliation.
-            // B4: a reversed ptAtFault is recorded and escalated only. B3: a quota effect waits for its own four-eyes correction.
+            // Phát hiện đã duyệt không mang số tiền và bên chịu trách nhiệm, nên một hệ quả tiền KHÔNG BAO GIỜ là nghĩa vụ chính thức ở đây: nó cần đối soát.
+            // Một ptAtFault bị đảo chỉ được ghi và leo thang. Một tác động hạn mức chờ việc sửa bốn mắt riêng của nó.
             const status = k.kind === "MONEY" ? "NEEDS_RECONCILIATION" : k.kind === "PT_AT_FAULT" ? "RESOLVED" : "OPEN";
             const detail =
               k.kind === "MONEY"
@@ -275,8 +274,8 @@ export const processService = {
         };
       },
     });
-    // E5: AFTER the decision committed (never an HTTP call inside the case transaction): every MONEY consequence whose finding ESTABLISHED an amount and a responsible party asks payment-service for the formal
-    // obligation. Idempotent; a failure leaves the consequence NEEDS_RECONCILIATION (no fake debt) and the retry route finishes it.
+    // SAU khi quyết định commit (không bao giờ có lời gọi HTTP trong transaction của hồ sơ): mọi hệ quả TIỀN mà phát hiện đã XÁC LẬP số tiền và bên chịu trách nhiệm đều xin payment-service nghĩa vụ chính thức.
+    // Idempotent; thất bại để hệ quả ở NEEDS_RECONCILIATION (không có nợ giả) và route thử lại hoàn tất nó.
     const rows = await processService.createObligationsForAppeal(actor, caseId, appealId);
     const res = decided.result as any;
     if (res && typeof res === "object" && Array.isArray(res.consequences)) {
@@ -288,7 +287,7 @@ export const processService = {
 
   // ── E5: the formal obligation after a won appeal ────────────────────────────────────────────────
 
-  /** Tries to create the obligation of every MONEY consequence of an appeal that carries an established request. Returns id -> status after the attempt. Never throws for a payment-service failure. */
+  /** Cố tạo nghĩa vụ của mọi hệ quả TIỀN của một kháng cáo có yêu cầu đã xác lập. Trả id -> trạng thái sau lần thử. Không bao giờ ném lỗi vì sự cố payment-service. */
   async createObligationsForAppeal(actor: Actor, caseId: string, appealId: string): Promise<Map<string, string>> {
     const out = new Map<string, string>();
     const rows = await prisma.disputeCaseAppealConsequence.findMany({ where: { caseId, appealId, kind: "MONEY" } });
@@ -348,7 +347,7 @@ export const processService = {
         reason: `Kháng nghị ${cons.appealId} được chấp nhận: ${cons.note ?? ""}`.slice(0, 2000),
       });
     } catch (e: any) {
-      // payment-service refused with a definite 4xx (contract mismatch, amount above the payment ...): say so; anything else (down, 5xx) is the caller's "try again"
+      // payment-service từ chối dứt khoát bằng 4xx (hợp đồng không khớp, số tiền vượt khoản thanh toán ...): nói rõ; mọi thứ khác (sập, 5xx) là "thử lại" của bên gọi
       const st = e?.response?.status;
       const code = e?.response?.data?.error?.code;
       if (typeof st === "number" && st >= 400 && st < 500 && typeof code === "string") throw caseError(st === 400 ? 422 : st, code, String(e?.response?.data?.error?.message ?? "payment-service từ chối tạo khoản nợ"));
@@ -367,7 +366,7 @@ export const processService = {
     return { consequenceId: cons.id, status: "OBLIGATION_OPEN" as string, obligation };
   },
 
-  /** Reads the obligation's live state; when it is SETTLED (paid and verified, resolved, paid via the ledger) the consequence becomes RESOLVED. Waived / still owed: it stays open. */
+  /** Đọc trạng thái sống của nghĩa vụ; khi nó SETTLED (đã trả và xác minh, đã giải quyết, đã trả qua sổ cái) thì hệ quả thành RESOLVED. Đã miễn / còn nợ: giữ mở. */
   async syncAppealObligation(actor: Actor, caseId: string, consequenceId: string) {
     requireFlag();
     __internals.assertAdmin(actor);
@@ -404,7 +403,7 @@ export const processService = {
     return { items: rows };
   },
 
-  // ── B3: quota correction after an appeal ───────────────────────────────────────────────────────────────────────────────────────────────
+  // ── B3: sửa hạn mức sau kháng cáo ──
 
   async proposeQuotaCorrection(actor: Actor, caseId: string, consequenceId: string, b: { delta: number; reason: string }, key?: string) {
     requireFlag();
@@ -431,7 +430,7 @@ export const processService = {
     });
   },
 
-  /** Applied in ONE transaction under the CONTRACT lock: re-read the quota, bounds, compare-and-set on the value read, stamp the correction, settle the consequence, audit. History (sessions) is never touched. */
+  /** Áp dụng trong MỘT transaction dưới khoá HỢP ĐỒNG: đọc lại hạn mức, các giới hạn, compare-and-set trên giá trị đã đọc, đóng dấu việc sửa, tất toán hệ quả, audit. Lịch sử (các buổi) không bao giờ bị đụng. */
   async approveQuotaCorrection(actor: Actor, caseId: string, correctionId: string, b: { reason: string; conflictOfInterestDeclaredNone: boolean }, key?: string) {
     requireFlag();
     __internals.assertAdmin(actor);
@@ -483,7 +482,7 @@ export const processService = {
     return { result: result as Record<string, unknown>, replayed: false as const };
   },
 
-  // ── Held money: the mandatory decision every 7 days ────────────────────────────────────────────────────────────────────────────────────
+  // ── Tiền đang giữ: quyết định bắt buộc mỗi 7 ngày ──
 
   async listHeldMoney(actor: Actor, q: { overdue?: boolean; limit: number; offset: number }) {
     __internals.assertAdmin(actor);
@@ -537,7 +536,7 @@ export const processService = {
     });
   },
 
-  // ── The visible deadlock queue ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+  // ── Hàng đợi bế tắc nhìn thấy được ──
 
   async stuckQueue(actor: Actor, q: { kind?: "POLICY_PENDING" | "NEEDS_HUMAN" | "EXEC_BLOCKED"; limit: number; offset: number }) {
     __internals.assertAdmin(actor);

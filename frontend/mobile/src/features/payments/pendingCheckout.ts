@@ -1,21 +1,19 @@
 import { Preferences } from "../../services/storage";
 
 /**
- * Phase 14.1 — survives the app being killed while the gateway tab is open.
+ * Phase 14.1: còn nguyên khi app bị kill lúc tab cổng thanh toán đang mở.
  *
- * Seen for real on the 4 GB emulator: opening VNPay in a Custom Tab made Android's low-memory
- * killer reclaim the (dev-mode, ~960 MB) app; when the gateway redirected back the app cold-started
- * and the dev client dropped the deep link on the way, so the payer landed on the dashboard with a
- * PAID transaction and no word about it. A release build keeps the link, but a link is still not
- * something to depend on — the payer may also just close the tab and open the app from the launcher.
+ * Đã gặp thật trên emulator 4 GB: mở VNPay trong Custom Tab khiến bộ giết process khi thiếu RAM của Android
+ * thu hồi app (bản dev, ~960 MB); khi cổng redirect về, app cold start và dev client làm rơi deep link, nên
+ * người trả tiền rơi vào dashboard với một giao dịch đã PAID mà không có thông báo nào. Bản release giữ được
+ * link, nhưng link vẫn không phải thứ nên dựa vào: người trả tiền cũng có thể chỉ đóng tab rồi mở app từ launcher.
  *
- * So the transaction id is written down before the tab opens and read back once on the next start:
- * the result screen then asks the server, exactly as if the link had arrived. It is scoped to the
- * user who started it (another account signing in on this phone never sees it) and expires with
- * the gateway's own checkout window.
+ * Nên mã giao dịch được ghi xuống trước khi mở tab và đọc lại đúng một lần ở lần khởi động kế tiếp: màn kết quả
+ * khi đó hỏi server, như thể link đã tới. Bản ghi gắn với user đã bắt đầu (tài khoản khác đăng nhập trên máy này
+ * không bao giờ thấy nó) và hết hạn cùng cửa sổ checkout của cổng.
  */
 const KEY = "payments.pendingCheckout";
-/** VNPay's hosted page itself expires after 15 minutes; a little slack for the round trip. */
+/** Trang của VNPay tự hết hạn sau 15 phút; cộng thêm chút dư cho lượt đi về. */
 export const PENDING_CHECKOUT_TTL_MS = 30 * 60 * 1000;
 
 export interface PendingCheckout {
@@ -24,7 +22,7 @@ export interface PendingCheckout {
   startedAt: number;
 }
 
-/** Whether a stored record should still bring this user back to the result screen. */
+/** Bản ghi đã lưu có còn nên đưa user này về màn kết quả hay không. */
 export function resumableTransaction(
   raw: string | null,
   userId: string | null | undefined,
@@ -36,7 +34,7 @@ export function resumableTransaction(
     if (typeof record.transactionId !== "string" || !record.transactionId) return null;
     if (record.userId !== userId) return null;
     if (typeof record.startedAt !== "number" || now - record.startedAt > PENDING_CHECKOUT_TTL_MS) return null;
-    if (record.startedAt > now + 60_000) return null; // a clock that jumped back — don't trust it
+    if (record.startedAt > now + 60_000) return null; // đồng hồ bị lùi, không tin được
     return record.transactionId;
   } catch {
     return null;
@@ -52,7 +50,7 @@ export async function clearPendingCheckout(): Promise<void> {
   await Preferences.remove({ key: KEY });
 }
 
-/** Reads and clears in one go — a resumed checkout is shown once, never on every start. */
+/** Đọc và xoá trong một lần: checkout được tiếp tục chỉ hiện một lần, không phải mỗi lần khởi động. */
 export async function takePendingCheckout(userId: string | null | undefined): Promise<string | null> {
   const { value } = await Preferences.get({ key: KEY });
   if (!value) return null;

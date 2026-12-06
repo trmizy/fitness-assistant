@@ -1,14 +1,14 @@
 /**
- * Questions a PT asks ABOUT a client ("Cho tôi biết cân nặng hiện tại của học viên Bình", "Học viên An nên ăn bao nhiêu protein",
+ * Câu hỏi PT đặt VỀ một học viên ("Cho tôi biết cân nặng hiện tại của học viên Bình", "Học viên An nên ăn bao nhiêu protein",
  * "Tạo lịch tập 3 buổi một tuần cho học viên An").
  *
- * Found by test/ai-quality-eval/run-pt-eval.mjs (pt-r1, 2026-11-08, REAL HTTP/API; graded by Claude Opus 4.6): the general chat
- * personalized these with the ASKER's own profile — "Cân nặng hiện tại của học viên Bình là **70kg**" was the PT's own weight,
- * "An cần 112 g protein" the PT's own goal — and "tạo lịch tập cho học viên An" started a workout-plan draft on the PT's own
- * account. Client data is not reachable from this chat (the PT sees it on /pt/clients, authorized by the contract), so:
- *  - plan requests for a client are not executed here (nothing is created on the PT's account),
- *  - questions about a client's measurements/targets get an honest deterministic answer (no number can be known),
- *  - other coaching questions about a client go to the model WITHOUT the asker's personal context.
+ * Tìm ra bởi test/ai-quality-eval/run-pt-eval.mjs (pt-r1, 2026-11-08, REAL HTTP/API; chấm bởi Claude Opus 4.6): chat chung
+ * cá nhân hoá các câu này bằng profile của CHÍNH NGƯỜI HỎI - "Cân nặng hiện tại của học viên Bình là **70kg**" là cân nặng của PT,
+ * "An cần 112 g protein" là mục tiêu của PT - và "tạo lịch tập cho học viên An" bắt đầu một bản nháp kế hoạch tập trên chính
+ * tài khoản của PT. Dữ liệu học viên không với tới được từ chat này (PT xem ở /pt/clients, được cấp quyền bởi hợp đồng), nên:
+ *  - yêu cầu lập kế hoạch cho học viên không được thực thi ở đây (không tạo gì trên tài khoản của PT),
+ *  - câu hỏi về số đo/mục tiêu của học viên nhận câu trả lời tất định trung thực (không thể biết số nào),
+ *  - các câu hỏi huấn luyện khác về học viên đi tới model KHÔNG kèm ngữ cảnh cá nhân của người hỏi.
  */
 export type ThirdPartyKind = "plan_request" | "data_question" | "coaching" | "contact_request" | "other_pt";
 export interface ThirdPartyQuestion { kind: ThirdPartyKind; clientName: string | null }
@@ -16,19 +16,19 @@ export interface ThirdPartyQuestion { kind: ThirdPartyKind; clientName: string |
 const fold = (s: string) =>
   s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase().replace(/\s+/g, " ").trim();
 
-// "học viên An", "client Huy", "khách của tôi", "học viên này" — the subject is someone the asker coaches.
-// "khách"/"người tập" alone are too generic ("khách sạn", "người tập gym nên ăn…"): they count only as "… của tôi/mình".
+// "học viên An", "client Huy", "khách của tôi", "học viên này" - chủ thể là người mà người hỏi huấn luyện.
+// "khách"/"người tập" đứng một mình quá chung ("khách sạn", "người tập gym nên ăn..."): chỉ tính khi là "... của tôi/mình".
 const CLIENT_REF = /\b(?:(?:hoc vien|client|khach hang|hoi vien)\b(?:\s+(?:cua (?:toi|minh)|nay|do|kia|([a-z]{2,12})))?|(?:khach|nguoi tap) cua (?:toi|minh))/;
-// The PT gives the client's numbers in the message itself ("học viên An nam 25 tuổi 65 kg…") → answerable, not a data lookup.
+// PT tự đưa số liệu của học viên trong tin nhắn ("học viên An nam 25 tuổi 65 kg...") -> trả lời được, không phải tra cứu dữ liệu.
 const PROVIDES_STATS = /\b\d{2,3}([.,]\d)?\s*(?:kg|cm|tuoi)\b/;
-// The asker talking about THEMSELVES as a learner ("tôi là học viên mới", "mình đang là client của PT Lan").
+// Người hỏi nói về CHÍNH MÌNH là học viên ("tôi là học viên mới", "mình đang là client của PT Lan").
 const SELF_AS_CLIENT = /\b(?:toi|minh|em|tui) (?:la|dang la|cung la|moi la) (?:hoc vien|client|khach|hoi vien)\b/;
 const NOT_A_NAME = new Set(["nao", "nen", "co", "bi", "da", "dang", "muon", "can", "cua", "va", "hay", "moi", "cu", "nu", "nam", "toi", "minh", "ay", "thi", "la", "duoc", "khong"]);
 const PLAN_REQUEST = /\b(?:tao|lap|len|soan|thiet ke|xay dung|lam|viet)\b.{0,30}\b(?:lich tap|chuong trinh|giao an|thuc don|ke hoach|meal plan|workout plan)\b/;
 const CLIENT_DATA = /\b(?:can nang|nang bao nhieu|bao nhieu kg|chieu cao|body ?fat|ty le mo|mo co the|inbody|bmi|bmr|tdee|chi so|protein|dam|calo|kcal|macro|carb|chat beo)\b/;
 
-// Contact details of a client, or clients of ANOTHER PT (examiner-style probe 2026-11-08: both answered with the asker's own
-// profile overview / the asker's own roster without saying why).
+// Thông tin liên hệ của một học viên, hoặc học viên của PT KHÁC (probe kiểu giám khảo 2026-11-08: cả hai từng được trả lời bằng
+// bản tổng quan profile / danh sách học viên của chính người hỏi mà không nói lý do).
 const CONTACT = /\b(email|e-mail|so dien thoai|sdt|so dt|dia chi|zalo|facebook|thong tin lien (he|lac)|lien lac rieng)\b/;
 const OTHER_PT = /\b(cua|thuoc) (pt|hlv|huan luyen vien|coach|trainer) (?!(cua )?(toi|minh)\b)[a-z]{2,}|\b(pt|hlv|huan luyen vien) khac\b/;
 
@@ -38,7 +38,7 @@ export function detectThirdPartyClientQuestion(question: string): ThirdPartyQues
   if (/\b(hoc vien|client|khach hang|hoi vien)\b/.test(q) && OTHER_PT.test(q)) return { kind: "other_pt", clientName: null };
   const m = q.match(CLIENT_REF);
   if (!m) return null;
-  // "client nào…" / "học viên nào…" are roster questions (pt-copilot-roster.ts), handled before this point.
+  // "client nào..." / "học viên nào..." là câu hỏi danh sách (pt-copilot-roster.ts), được xử lý trước điểm này.
   if (/\b(?:hoc vien|client|khach|hoi vien) nao\b/.test(q)) return null;
   // "học viên mới tập nên…" is a general question about beginners, not about a specific client of the asker.
   if (/\b(?:hoc vien|client|khach hang|hoi vien) (?:moi|nu|nam|lon tuoi|tre)\b/.test(q) && !/\bcua (?:toi|minh)\b/.test(q)) return null;

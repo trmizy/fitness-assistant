@@ -1,19 +1,17 @@
 /**
- * Admin finance read API (BE-1: G-04 list, G-05 detail, G-14 whitelist) - READ ONLY.
+ * API đọc tài chính cho admin (danh sách, chi tiết, whitelist) - CHỈ ĐỌC.
  *
- * Every row that leaves this file goes through an explicit-whitelist mapper below; a Prisma row is never spread.
- * Never returned: PaymentTransaction.extraData / metadata / idempotencyKey / requestFingerprint / payerWalletId /
- * receiverWalletId / initiatedBy, LedgerOperation.result / requestFingerprint, PaymentWebhookEvent.payload,
- * obligation/holdback keys, approval refs, notes and operator ids.
+ * Mọi dòng rời file này đều qua một mapper whitelist tường minh bên dưới; không bao giờ spread một dòng Prisma. Không bao giờ trả: PaymentTransaction.extraData / metadata / idempotencyKey / requestFingerprint / payerWalletId /
+ * receiverWalletId / initiatedBy, LedgerOperation.result / requestFingerprint, PaymentWebhookEvent.payload, khoá nghĩa vụ/holdback, mã tham chiếu duyệt, ghi chú và id người vận hành.
  *
- * Money is returned as the decimal STRING exactly as stored (Decimal.toFixed(column scale), never rounded).
+ * Tiền được trả dạng chuỗi thập phân đúng như đã lưu (Decimal.toFixed(scale của cột), không bao giờ làm tròn).
  */
 import { z } from 'zod';
 import { Prisma, PaymentStatus, PaymentProviderType, PurposeType } from '../generated/prisma';
 import { prisma } from '../repositories/prisma';
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Query validation (G-04)
+// Kiểm tra query
 // ---------------------------------------------------------------------------------------------------------------------
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -54,12 +52,11 @@ export const adminTransactionsQuerySchema = z
 export type AdminTransactionsQuery = z.output<typeof adminTransactionsQuerySchema>;
 
 // ---------------------------------------------------------------------------------------------------------------------
-// DTOs + whitelist mappers (G-14)
+// DTO + mapper whitelist
 // ---------------------------------------------------------------------------------------------------------------------
 
 const iso = (d: Date | null | undefined): string | null => (d ? d.toISOString() : null);
-// Columns are Decimal(12|14,2) / Decimal(5,4): toFixed(scale) prints exactly the stored digits ("299999.80", not toString()'s
-// "299999.8") and cannot round, because the stored value never has more fractional digits than the column scale.
+// Các cột là Decimal(12|14,2) / Decimal(5,4): toFixed(scale) in đúng các chữ số đã lưu ("299999.80", không phải "299999.8" của toString()) và không thể làm tròn, vì giá trị đã lưu không bao giờ có nhiều chữ số lẻ hơn scale của cột.
 const money = (d: Prisma.Decimal): string => d.toFixed(2);
 const moneyOrNull = (d: Prisma.Decimal | null): string | null => (d === null ? null : d.toFixed(2));
 
@@ -202,10 +199,10 @@ export interface AdminTransactionDetail {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Reads
+// Các truy vấn đọc
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** Exact-match only (no LIKE scan): `q` must equal one of these columns. */
+/** Chỉ khớp chính xác (không quét LIKE): `q` phải bằng đúng một trong các cột này. */
 function buildWhere(q: AdminTransactionsQuery): Prisma.PaymentTransactionWhereInput {
   const and: Prisma.PaymentTransactionWhereInput[] = [];
   if (q.q !== undefined) {
@@ -250,7 +247,7 @@ async function list(q: AdminTransactionsQuery) {
   };
 }
 
-/** `null` when the transaction does not exist. */
+/** `null` khi giao dịch không tồn tại. */
 async function detail(id: string): Promise<AdminTransactionDetail | null> {
   const txn = await prisma.paymentTransaction.findUnique({ where: { id } });
   if (!txn) return null;
@@ -290,5 +287,5 @@ async function detail(id: string): Promise<AdminTransactionDetail | null> {
   };
 }
 
-/** Object (not bare functions) so route tests can replace a method without touching the database. */
+/** Là object (không phải các hàm rời) để test route thay được một method mà không đụng database. */
 export const adminTransactionsService = { list, detail };

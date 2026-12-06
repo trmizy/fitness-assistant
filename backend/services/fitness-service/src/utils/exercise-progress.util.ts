@@ -2,41 +2,29 @@
  * Roadmap P3.3 "Exercise progress charts" (§ 23,
  * docs/features/EXERCISE_PROGRESS_CHARTS_IMPACT_ANALYSIS.md).
  *
- * Pure per-session aggregation over one exercise's real completed
- * `WorkoutSet` rows for a single workout — never `WorkoutExercise`'s
- * coarser aggregate weight/reps/sets fields. That distinction is not
- * theoretical here: P3.2's own integration test caught those aggregate
- * fields silently under-reporting real per-set data (see
- * ACTIVITY_HEATMAP_IMPACT_ANALYSIS.md's "Real bug found and fixed"). The
- * same class of bug is avoided here by construction, reading only
- * `WorkoutSet` rows from the start.
+ * Tổng hợp thuần theo từng buổi trên các dòng `WorkoutSet` hoàn thành thật của một bài trong một
+ * workout — không bao giờ dùng các field tổng thô hơn weight/reps/sets của `WorkoutExercise`. Phân
+ * biệt đó không phải lý thuyết: integration test của chính P3.2 bắt được các field tổng đó báo thiếu
+ * âm thầm dữ liệu theo từng set thật (xem "Real bug found and fixed" của ACTIVITY_HEATMAP_IMPACT_ANALYSIS.md).
+ * Cùng lớp lỗi được tránh ở đây theo cách xây, chỉ đọc các dòng `WorkoutSet` ngay từ đầu.
  *
- * §23 lists 7 trend types (weight / rep / e1RM / best-set / duration /
- * distance-pace / bodyweight-rep) with an explicit warning: "do not
- * graph 'weight' for exercises where weight is not meaningful." This
- * module deliberately does NOT decide which lines to show for which
- * `Exercise.loggingMode` — every field below is computed independently
- * and left `null` when the session has no set with that dimension
- * populated (the same "explicit unknown, never guessed" convention
- * `WorkoutSet`'s own schema comments already establish). The caller
- * (the frontend chart) decides which lines to render based on
- * `loggingMode` + which fields are non-null — kept in one place (the UI
- * component) rather than duplicated as mode-branching logic here too.
+ * §23 liệt kê 7 loại xu hướng (weight / rep / e1RM / best-set / duration / distance-pace /
+ * bodyweight-rep) kèm cảnh báo tường minh: "do not graph 'weight' for exercises where weight is not
+ * meaningful." Module này cố ý KHÔNG quyết định dòng nào hiện cho `Exercise.loggingMode` nào — mọi
+ * field bên dưới được tính độc lập và để `null` khi buổi không có set nào có chiều đó (cùng quy ước
+ * "chưa biết tường minh, không bao giờ đoán" mà comment schema của `WorkoutSet` đã đặt). Caller
+ * (biểu đồ frontend) quyết định dòng nào hiển thị dựa trên `loggingMode` + field nào khác null — giữ
+ * ở một nơi (component UI) thay vì nhân đôi thành logic rẽ nhánh theo chế độ ở đây nữa.
  *
- * "rep trend" vs "bodyweight-rep trend": both read the exact same
- * `maxReps` field here — §23 lists them as two separate line names
- * because they apply to two different `loggingMode`s (REPS_LOAD vs
- * BODYWEIGHT_REPS), not because they're computed differently. Labeling
- * that distinction is a presentation concern, left to the frontend.
+ * "rep trend" so với "bodyweight-rep trend": cả hai đọc đúng cùng field `maxReps` ở đây — §23 liệt
+ * kê chúng thành hai tên dòng riêng vì áp cho hai `loggingMode` khác nhau (REPS_LOAD so với
+ * BODYWEIGHT_REPS), không phải vì tính khác nhau. Gắn nhãn phân biệt đó là việc trình bày, để frontend.
  *
- * "best-set trend": the roadmap lists this as its own trend line
- * alongside e1RM trend. Scope decision (see impact analysis): the
- * "best set" of a session is defined as the completed set with the
- * highest estimated 1RM (the standard way to compare sets of differing
- * weight/rep combinations) — so `bestSetWeightKg`/`bestSetReps` here
- * are exactly the (weight, reps) pair that produced `bestEstimated1RmKg`.
- * The e1RM trend is the numeric line; the best-set trend is that same
- * point's underlying (weight, reps) detail, e.g. for a tooltip.
+ * "best-set trend": roadmap liệt kê nó thành một dòng riêng bên cạnh xu hướng e1RM. Quyết định
+ * phạm vi (xem impact analysis): "set tốt nhất" của một buổi được định nghĩa là set hoàn thành có
+ * e1RM ước tính cao nhất (cách chuẩn để so các set có tổ hợp tạ/rep khác nhau) — nên
+ * `bestSetWeightKg`/`bestSetReps` ở đây đúng là cặp (tạ, rep) tạo ra `bestEstimated1RmKg`.
+ * Xu hướng e1RM là dòng số; xu hướng best-set là chi tiết (tạ, rep) bên dưới của chính điểm đó, vd cho tooltip.
  */
 
 export interface CompletedSetInput {
@@ -60,10 +48,9 @@ export interface SessionProgressPoint {
   bestPaceSecPerKm: number | null;
 }
 
-/** Epley e1RM, duplicated here would be a second copy of the formula —
- * always import estimate1RM from estimated-1rm.util.ts instead. Kept as
- * a thin local wrapper only so this file's own doc comment can explain
- * the "best set = highest e1RM" definition next to where it's used. */
+/** Epley e1RM; nhân đôi nó ở đây sẽ là một bản thứ hai của công thức —
+ * luôn import estimate1RM từ estimated-1rm.util.ts. Chỉ giữ như một wrapper cục bộ mỏng để doc
+ * của chính file này giải thích định nghĩa "set tốt nhất = e1RM cao nhất" ngay cạnh nơi dùng nó. */
 import { estimate1RM } from "./estimated-1rm.util";
 
 export function computeSessionProgressPoint(
@@ -82,8 +69,8 @@ export function computeSessionProgressPoint(
   let bestPaceSecPerKm: number | null = null;
 
   for (const s of sets) {
-    // Weight trend — heaviest completed set this session, regardless of
-    // reps (tracks "how much load," independent of "how many reps").
+    // Xu hướng tạ — set hoàn thành nặng nhất của buổi này, bất kể số rep
+    // (theo dõi "bao nhiêu tải", độc lập với "bao nhiêu rep").
     if (s.weight != null && s.weight > 0) {
       if (maxWeightKg == null || s.weight > maxWeightKg) {
         maxWeightKg = s.weight;
@@ -91,16 +78,16 @@ export function computeSessionProgressPoint(
       }
     }
 
-    // Rep / bodyweight-rep trend — highest single-set rep count this
-    // session, across any modality that logs reps at all.
+    // Xu hướng rep / bodyweight-rep — số rep của một set cao nhất trong buổi này,
+    // qua mọi chế độ có log rep.
     if (s.reps != null && s.reps > 0) {
       if (maxReps == null || s.reps > maxReps) {
         maxReps = s.reps;
       }
     }
 
-    // e1RM / best-set trend — only meaningful when a set has BOTH a
-    // real added weight and a rep count (estimate1RM's own precondition).
+    // Xu hướng e1RM / best-set — chỉ có nghĩa khi một set có CẢ tạ ngoài thật
+    // lẫn số rep (điều kiện tiên quyết của chính estimate1RM).
     if (s.weight != null && s.weight > 0 && s.reps != null && s.reps > 0) {
       const e1rm = estimate1RM(s.weight, s.reps);
       if (bestEstimated1RmKg == null || e1rm > bestEstimated1RmKg) {
@@ -110,24 +97,24 @@ export function computeSessionProgressPoint(
       }
     }
 
-    // Duration trend — longest completed hold/interval this session
-    // (TIME / TIME_LOAD exercises).
+    // Xu hướng thời lượng — lần giữ/khoảng hoàn thành dài nhất của buổi này
+    // (bài TIME / TIME_LOAD).
     if (s.durationSeconds != null && s.durationSeconds > 0) {
       if (maxDurationSeconds == null || s.durationSeconds > maxDurationSeconds) {
         maxDurationSeconds = s.durationSeconds;
       }
     }
 
-    // Distance trend — farthest completed set this session (DISTANCE_TIME).
+    // Xu hướng quãng đường — set hoàn thành xa nhất của buổi này (DISTANCE_TIME).
     if (s.distanceMeters != null && s.distanceMeters > 0) {
       if (maxDistanceMeters == null || s.distanceMeters > maxDistanceMeters) {
         maxDistanceMeters = s.distanceMeters;
       }
     }
 
-    // Pace trend — only computable from a set that logged BOTH duration
-    // and distance together (a single "ran 5km in 25min" set, not a mix
-    // of two different sets). Fastest (lowest sec/km) set wins.
+    // Xu hướng pace — chỉ tính được từ một set đã log CẢ thời lượng và quãng
+    // đường cùng nhau (một set "chạy 5km trong 25 phút", không phải trộn hai set
+    // khác nhau). Set nhanh nhất (sec/km thấp nhất) thắng.
     if (
       s.durationSeconds != null &&
       s.durationSeconds > 0 &&

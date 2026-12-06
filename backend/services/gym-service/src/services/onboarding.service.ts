@@ -29,7 +29,7 @@ const CURRENT_TERMS_VERSION = process.env.PARTNER_TERMS_VERSION || '2026-01';
  */
 export const onboardingService = {
   /**
-   * B09 (Ngài chốt): tài khoản nhận tiền CHỈ được khai SAU khi Gymini duyệt hồ sơ. Ứng viên đang điền/đang chờ duyệt/bị
+   * B09 (đã chốt): tài khoản nhận tiền CHỈ được khai SAU khi Gymini duyệt hồ sơ. Ứng viên đang điền/đang chờ duyệt/bị
    * trả về/bị từ chối gọi vào đây thì 403 PAYOUT_REQUIRES_APPROVAL (trước đây lưu được, rồi lúc duyệt hồ sơ nhảy thẳng
    * sang ACTIVE, bỏ qua bước APPROVED_PAYOUT_PENDING). Tạm khoá/chấm dứt/trạng thái lạ: 403 PAYOUT_NOT_AVAILABLE.
    * Điều khoản (terms) và số điện thoại (contact) KHÔNG bị chặn: cả hai là một phần của chính hồ sơ ứng tuyển
@@ -85,8 +85,9 @@ export const onboardingService = {
     // contactPhone: trang hồ sơ cá nhân của chủ gym/quản lý đọc số hiện tại từ đây (không có endpoint đọc riêng).
     return {
       role: account.role,
-      // Item 5 (Ngài chốt): MỘT nguồn sự thật cho FE — danh sách quyền của vai trò, lấy từ cùng catalogue mà
-      // requirePermission dùng (partner-permissions.ts). FE render nút ghi theo đây (fail-closed), không tự giữ bảng quyền.
+      // Item 5 (đã chốt): MỘT nguồn sự thật cho FE — danh sách quyền của vai trò, lấy từ cùng catalogue mà
+      // requirePermission dùng (partner-permissions.ts). FE render nút ghi theo đây (fail-closed), không tự giữ bảng
+      // quyền.
       permissions: permissionsOf(account.role),
       steps,
       completed,
@@ -118,7 +119,8 @@ export const onboardingService = {
    * song song; ở đây chỉ giữ số điện thoại, thứ duy nhất gym-service thật sự sở hữu. */
   async submitContact(accountId: string, phone: unknown) {
     if (typeof phone !== 'string' || !phone.trim()) throw err('Số điện thoại là bắt buộc', 400);
-    // N-A-02: "abc" used to be saved and finished the step; the same format rule as the PT application phone (C1-08).
+    // N-A-02: "abc" từng được lưu và hoàn tất bước; nay áp cùng quy tắc định dạng với số điện thoại của hồ sơ PT
+    // (C1-08).
     if (!isValidPhoneNumber(phone)) throw err(PHONE_INVALID_MESSAGE, 400, 'INVALID_PHONE_NUMBER');
     await partnerRepository.updateAccount(accountId, { contactPhone: phone.trim() });
     return this.maybeCompleteOnboarding(accountId);
@@ -162,7 +164,8 @@ export const onboardingService = {
       payoutBankAccountNumber: accountNumber,
       payoutBankAccountHolder: accountHolder,
     });
-    // B09: MỌI lần đổi thông tin nhận tiền (kể cả lần khai đầu, và khi chỉ đổi ngân hàng/chủ tài khoản) đều có dòng nhật ký
+    // B09: MỌI lần đổi thông tin nhận tiền (kể cả lần khai đầu, và khi chỉ đổi ngân hàng/chủ tài khoản) đều có dòng
+    // nhật ký
     // kiểm toán - chỉ 4 số cuối, không bao giờ số đầy đủ. Dùng hành động PARTNER_UPDATED sẵn có (metadata.field =
     // 'payoutBank') nên không phải đổi schema/enum.
     const hadAccount = !!before?.payoutBankAccountNumber;
@@ -186,7 +189,8 @@ export const onboardingService = {
         },
       });
     }
-    // Email báo chủ sở hữu CHỈ khi đổi một tài khoản đã có (không phải lần khai đầu), để ai chiếm phiên đổi số cũng bị phát hiện.
+    // Email báo chủ sở hữu CHỈ khi đổi một tài khoản đã có (không phải lần khai đầu), để ai chiếm phiên đổi số cũng bị
+    // phát hiện.
     if (changed && hadAccount && actor?.email) {
       await authClient
         .sendEmail({

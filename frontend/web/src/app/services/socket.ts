@@ -4,21 +4,19 @@ import { ensureFreshAccessToken } from "./session";
 import { tokenStore } from "./tokenStore";
 import { answerTokenRequest } from "./socketTokenAuth";
 
-// Empty string = same-origin (current page), proxied by Vite in dev under
-// "/chat-socket.io" (see vite.config.ts) to chat-service's real
-// "/socket.io" path — a distinct proxy path is needed because chat-service
-// runs a SEPARATE Socket.IO server from the gateway's, and both default to
-// the same "/socket.io" path, which would otherwise collide on one origin.
-// Set VITE_CHAT_WS_URL to an absolute URL to bypass the proxy and connect
-// directly to chat-service, which still expects its own real "/socket.io"
-// path in that case.
-// A stored runtime override (in-app "Cấu hình máy chủ") routes chat through the
-// gateway's "/chat-socket.io" proxy so a tunnel only needs ONE public URL — see
-// config/serverUrl.ts.
+// Socket của chat-service (chat + tín hiệu cuộc gọi), tách khỏi socket của gateway.
 //
-// Evaluated lazily inside getSocket() (not at module load) so it picks up
-// serverUrl.ts's fetched /runtime-config.json once that resolves, instead of
-// freezing on the build-time value the instant this module is first imported.
+// URL rỗng = cùng origin với trang hiện tại; ở dev Vite proxy "/chat-socket.io" (xem
+// vite.config.ts) sang "/socket.io" thật của chat-service. Cần path proxy riêng vì
+// chat-service chạy một server Socket.IO KHÁC với gateway, và cả hai mặc định dùng
+// "/socket.io" nên sẽ đụng nhau trên cùng một origin.
+// Đặt VITE_CHAT_WS_URL là URL tuyệt đối để bỏ qua proxy và nối thẳng chat-service (khi đó
+// vẫn dùng path "/socket.io" thật của nó).
+// Nếu có override runtime đã lưu (màn "Cấu hình máy chủ" trong app) thì chat đi qua proxy
+// "/chat-socket.io" của gateway, để tunnel chỉ cần MỘT URL công khai — xem config/serverUrl.ts.
+//
+// Tính lazy trong getSocket() (không tính lúc load module) để lấy được /runtime-config.json
+// mà serverUrl.ts fetch về, thay vì chốt cứng giá trị lúc build ngay khi module được import lần đầu.
 let socket: Socket | null = null;
 
 export function getSocket(): Socket {
@@ -26,34 +24,34 @@ export function getSocket(): Socket {
     const { url: CHAT_WS_URL, path: CHAT_WS_PATH } = chatSocketTarget();
     socket = io(CHAT_WS_URL, {
       path: CHAT_WS_PATH,
-      // Same reasoning as the gateway socket: refresh first, so a reconnect after a long
-      // pause does not hand chat-service an expired token and then keep retrying with it.
+      // Giống socket của gateway: refresh trước, để reconnect sau một khoảng nghỉ dài không đưa
+      // chat-service token hết hạn rồi cứ thử lại mãi với token đó.
       auth: async (cb) => {
-        // A failed refresh must still answer the handshake (with whatever token there is): a callback that
-        // is never called leaves the socket "connecting" forever and no later attempt is ever made.
+        // Refresh lỗi vẫn phải trả lời handshake (với token đang có): callback không bao giờ được gọi
+        // sẽ để socket "connecting" mãi và không có lần thử lại nào sau đó.
         try {
           await ensureFreshAccessToken();
         } catch {
-          /* fall through with the stored token; the server decides */
+          /* dùng token đang lưu; server sẽ quyết định */
         }
-        // Vòng 4 / Phase D3 — tokenStore is fresh right after the await above.
+        // Vòng 4 / Phase D3 — tokenStore vừa được làm mới sau await ở trên.
         cb({ token: tokenStore.get() });
       },
       autoConnect: false,
-      // Voice/video call signaling still runs on chat-service until the call
-      // service is moved behind the gateway socket.
+      // Tín hiệu gọi thoại/video vẫn chạy trên chat-service cho tới khi call service được
+      // chuyển ra sau socket của gateway.
       transports: ["websocket"],
-      // Never give up: after 5 failed attempts the socket used to stay dead until a page reload, and a dead
-      // call socket means "B calls A and A never rings" (ND-08). The default back-off caps at 5 s.
+      // Không bao giờ bỏ cuộc: sau 5 lần thất bại socket từng chết cho tới khi reload trang, mà socket
+      // gọi chết nghĩa là "B gọi A nhưng A không đổ chuông" (ND-08). Back-off mặc định tối đa 5 giây.
       reconnectionAttempts: Infinity,
       timeout: 5000,
     });
-    // CALL-01: chat-service asks for a live token when its handshake copy has expired (see socketTokenAuth.ts).
+    // CALL-01: chat-service xin token còn sống khi bản nó giữ từ lúc handshake đã hết hạn (xem socketTokenAuth.ts).
     socket.on("auth:request_token", (ack: unknown) => {
       void answerTokenRequest(ack, { ensureFresh: ensureFreshAccessToken, readToken: () => tokenStore.get() });
     });
-    // The server cuts a socket whose token it refused or could not renew (socket.io never auto-reconnects after a
-    // server-side disconnect): try once with a freshly refreshed token. A dead session is refused again at the handshake.
+    // Server ngắt socket có token bị từ chối hoặc không gia hạn được (socket.io không tự reconnect sau khi server
+    // chủ động ngắt): thử nối lại một lần với token vừa refresh. Phiên đã chết thì handshake lại bị từ chối.
     socket.on("disconnect", (reason: string) => {
       if (reason === "io server disconnect") setTimeout(() => socket?.connect(), 500);
     });

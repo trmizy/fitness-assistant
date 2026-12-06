@@ -31,7 +31,7 @@ import { pickAgentImage, type PickedImage } from "../../src/features/coach/pickI
 const sessionsKey = (userId: string) => ["ai-sessions", userId] as const;
 
 /**
- * WB-12 — AI Coach, opened from the floating button (Ngài's choice 22/9: follow web's
+ * WB-12 — AI Coach, opened from the floating button (product choice 22/9: follow web's
  * AICoachFloatingButton/Panel, not a chat-tab entry). Visual source: the design's `Chat mode="AI
  * Coach"`; behaviour: web's `AICoachPage` in its compact (single-pane) form — a thread view with
  * a history list one tap away.

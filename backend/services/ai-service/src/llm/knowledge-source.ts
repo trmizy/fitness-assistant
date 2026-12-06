@@ -1,11 +1,11 @@
 /**
- * Phase 4.6 — explicit source classes + provenance for retrieved knowledge
+ * Phase 4.6 - lớp nguồn tường minh + nguồn gốc (provenance) cho tri thức được truy hồi
  * (docs/ai-product/phase4-6-rag-grounding-hardening.md).
  *
- * Pure, no I/O. The class is decided from ingestion identity + payload facts,
- * not from a collection name alone, and is what lets the generator context
- * (and a later "nguồn nào?" answer) tell scientific evidence from internal
- * reference text, synthetic FAQ and the exercise catalog.
+ * Hàm thuần, không I/O. Lớp được quyết định từ định danh ingest + dữ kiện payload,
+ * không chỉ từ tên collection, và chính nó cho phép ngữ cảnh gửi cho model
+ * (và một câu trả lời "nguồn nào?" sau này) phân biệt bằng chứng khoa học với
+ * văn bản tham khảo nội bộ, FAQ tổng hợp và danh mục bài tập.
  */
 
 export type SourceClass =
@@ -15,25 +15,25 @@ export type SourceClass =
   | "CATALOG"               // exercise catalog rows (exercises)
   | "OTHER";
 
-/** how far a bibliographic field can be trusted (Phase 4.7R) */
+/** mức độ tin cậy của một trường thư mục (Phase 4.7R) */
 export type ProvenanceState = "VERIFIED" | "SOURCE_PROVIDED" | "INGESTION_DERIVED" | "UNKNOWN";
 
 export interface RetrievedKnowledgeSource {
   sourceClass: SourceClass;
   sourceId: string | null;
   title: string | null;
-  /** a real publisher/organisation only — never the collector ("PubMed E-utilities", "Curated Local Evidence JSONL") */
+  /** chỉ là nhà xuất bản / tổ chức thật - không bao giờ là bên thu thập ("PubMed E-utilities", "Curated Local Evidence JSONL") */
   publisher: string | null;
-  /** publication year ONLY when yearProvenance === "VERIFIED"; an unverified pipeline date is never exposed here */
+  /** năm xuất bản CHỈ khi yearProvenance === "VERIFIED"; năm của pipeline chưa xác minh không bao giờ được hiện ở đây */
   year: number | null;
   url: string | null;
   section: string | null;
-  /** true for generated content that must never be presented as research */
+  /** true cho nội dung do máy sinh mà không bao giờ được trình bày như nghiên cứu */
   synthetic: boolean;
   evidenceLevel: string | null;
   yearProvenance?: ProvenanceState;
   publisherProvenance?: ProvenanceState;
-  /** the ingestion channel (feed / API / local dataset) — kept for audit, never rendered as a publisher */
+  /** kênh ingest (feed / API / dataset cục bộ) - giữ để kiểm toán, không bao giờ hiển thị như nhà xuất bản */
   collectedVia?: string | null;
 }
 
@@ -50,13 +50,13 @@ function str(v: unknown): string | null {
 const yearInRange = (y: number) => Number.isFinite(y) && y >= 1950 && y <= 2100;
 
 /**
- * Publication year with provenance (Phase 4.7R). Only a year the source itself states is exposed as `year`:
- *   VERIFIED         — the bibliographic parenthetical in the curated title ("(Guest et al. 2021)", "(2017)"), or a
- *                      feed `published_at` that the source URL independently corroborates (".../releases/2026/05/...")
- *   SOURCE_PROVIDED  — a pipeline `published_at` nothing corroborates (PubMed month-granular dates are written as the
- *                      first of the month): kept in `unverifiedYear`, NOT rendered as a publication year
- *   INGESTION_DERIVED— the date equals the collection/ingestion timestamp
- *   UNKNOWN          — nothing usable
+ * Năm xuất bản kèm nguồn gốc (Phase 4.7R). Chỉ năm mà chính nguồn nêu mới được hiện ở `year`:
+ *   VERIFIED         - dấu ngoặc thư mục trong tiêu đề curated ("(Guest et al. 2021)", "(2017)"), hoặc một
+ *                      `published_at` của feed mà URL nguồn xác nhận độc lập (".../releases/2026/05/...")
+ *   SOURCE_PROVIDED  - `published_at` của pipeline mà không gì xác nhận (ngày PubMed độ chi tiết theo tháng được ghi là
+ *                      ngày đầu tháng): giữ ở `unverifiedYear`, KHÔNG hiển thị như năm xuất bản
+ *   INGESTION_DERIVED- ngày bằng timestamp collection/ingest
+ *   UNKNOWN          - không có gì dùng được
  */
 export function resolveYear(payload: Record<string, unknown>): { year: number | null; state: ProvenanceState; unverifiedYear: number | null } {
   const title = str(payload.title) ?? "";
@@ -76,7 +76,7 @@ export function resolveYear(payload: Record<string, unknown>): { year: number | 
   return { year: null, state: "UNKNOWN", unverifiedYear: null };
 }
 
-/** Names that identify HOW a document was collected, not who published it. */
+/** Các tên cho biết tài liệu được thu thập NHƯ THẾ NÀO, không phải ai xuất bản. */
 const COLLECTOR_NAME = /(e-?utilities|jsonl|\brss\b|pipeline|crawler|scraper|\bfeed\b|dataset|import)/i;
 
 export function resolvePublisher(payload: Record<string, unknown>): { publisher: string | null; state: ProvenanceState; collectedVia: string | null } {
@@ -88,7 +88,7 @@ export function resolvePublisher(payload: Record<string, unknown>): { publisher:
   return { publisher: name, state: "SOURCE_PROVIDED", collectedVia: name };
 }
 
-/** Last path segment without extension, e.g. data/processed/evidence/issn-protein-2017.jsonl → issn-protein-2017 */
+/** Đoạn đường dẫn cuối bỏ phần mở rộng, vd data/processed/evidence/issn-protein-2017.jsonl -> issn-protein-2017 */
 function fileStem(p: string | null): string | null {
   if (!p) return null;
   const base = p.split(/[\\/]/).pop() ?? p;
@@ -103,7 +103,7 @@ export function classifySource(collection: string, payload: Record<string, unkno
     const level = str(payload.evidence_level) ?? "unknown";
     const createdFrom = str(payload.created_from) ?? "";
     if (sourceType === "coach_public_method" || createdFrom === "training_methods_manual_dataset") return "CURATED_REFERENCE";
-    // internal coach guidance / practitioner synthesis is curated but NOT research, even when stored as a "curated_summary"
+    // hướng dẫn nội bộ của coach / tổng hợp của người hành nghề là curated nhưng KHÔNG phải nghiên cứu, kể cả khi lưu dưới dạng "curated_summary"
     if (PRACTITIONER_LEVELS.has(level)) return "CURATED_REFERENCE";
     if (SCIENTIFIC_LEVELS.has(level)) return "CURATED_EVIDENCE";
     if (sourceType === "paper" || sourceType === "curated_summary") return level === "unknown" ? "CURATED_REFERENCE" : "CURATED_EVIDENCE";
@@ -145,10 +145,10 @@ export function buildKnowledgeSource(collection: string, payload: Record<string,
   };
 }
 
-// ── Phase 4.6: the small structured context the generator receives ───────────
+// ── Phase 4.6: ngữ cảnh có cấu trúc nhỏ mà bộ sinh câu trả lời nhận ──
 
 export interface KnowledgeContextItem {
-  /** the passage that supports a claim — trimmed, never a raw payload */
+  /** đoạn nâng đỡ một khẳng định - đã cắt gọn, không bao giờ là payload thô */
   claimSupportText: string;
   source: RetrievedKnowledgeSource;
   relevance: "PRIMARY" | "SECONDARY";
@@ -186,7 +186,7 @@ function cite(s: RetrievedKnowledgeSource): string {
   return `${who}${ref}`;
 }
 
-/** Labelled blocks: scientific evidence is distinguishable from internal reference, synthetic fallback and the exercise catalog. */
+/** Các khối có nhãn: bằng chứng khoa học phân biệt được với tham khảo nội bộ, fallback tổng hợp và danh mục bài tập. */
 export function renderKnowledgeContext(items: KnowledgeContextItem[], conflict?: { sources: Array<{ title: string | null; range: [number, number] }>; unit: string } | null): string {
   const by = (c: SourceClass) => items.filter((i) => i.source.sourceClass === c);
   const blocks: string[] = [];

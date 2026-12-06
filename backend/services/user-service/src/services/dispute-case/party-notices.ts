@@ -3,19 +3,19 @@ import type { Prisma } from "../../generated/prisma";
 import { HOUR_MS } from "./clock";
 
 /**
- * V2.1 (Ngai 05/11/2026) response clocks. LEAF module (imports no case service) so the notice sender and the case service can both use it.
+ * Đồng hồ phản hồi V2.1. Module LÁ (không import service hồ sơ nào) để cả bên gửi thông báo lẫn service hồ sơ cùng dùng được.
  *
- *   start      the moment the in-app notification to THAT party was VALIDLY recorded (the stored notification row's createdAt) - never email / push, and no row = no clock.
- *   length     PT answering a no-show report 48 h; first response of each party 72 h; each supplement round 48 h. Continuous hours.
- *   pause      while the party's account is locked in auth-service (the sweep adds the locked time to `paused_seconds`; a clock never expires while paused).
- *   expiry     NO_RESPONSE_RECORDED + the step moves; it NEVER rules against the silent party and never pays.
+ *   bắt đầu   lúc thông báo trong app cho CHÍNH bên đó được ghi HỢP LỆ (createdAt của dòng thông báo đã lưu), không bao giờ email / push, và không có dòng = không có đồng hồ.
+ *   độ dài    PT trả lời báo cáo no-show 48 giờ; phản hồi đầu của mỗi bên 72 giờ; mỗi vòng bổ sung 48 giờ. Số giờ liên tục.
+ *   tạm dừng  khi tài khoản bên đó bị khoá ở auth-service (sweep cộng thời gian bị khoá vào `paused_seconds`; đồng hồ không bao giờ hết hạn khi đang tạm dừng).
+ *   hết hạn   NO_RESPONSE_RECORDED + bước đi tiếp; KHÔNG BAO GIỜ phán chống lại bên im lặng và không bao giờ trả tiền.
  */
 export type DeadlineKind = "PT_NO_SHOW_ANSWER" | "FIRST_RESPONSE" | "SUPPLEMENT_ROUND";
 export const DEADLINE_HOURS: Readonly<Record<DeadlineKind, 48 | 72>> = { PT_NO_SHOW_ANSWER: 48, FIRST_RESPONSE: 72, SUPPLEMENT_ROUND: 48 };
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
-/** When a clock runs out: start + hours + the seconds the party's account spent locked. A clock that is paused right now has no due time (it cannot expire). */
+/** Khi một đồng hồ hết: bắt đầu + số giờ + số giây tài khoản bên đó bị khoá. Đồng hồ đang tạm dừng lúc này không có hạn (không thể hết). */
 export function deadlineDueAt(d: { startedAt: Date; hours: number; pausedSeconds: number; pausedAt: Date | null }): Date | null {
   if (d.pausedAt) return null;
   return new Date(d.startedAt.getTime() + d.hours * HOUR_MS + d.pausedSeconds * 1000);
@@ -30,7 +30,7 @@ export async function recordPartyNotice(
   return db.disputeCasePartyNotice.create({ data: n });
 }
 
-/** FIRST_RESPONSE until the party has submitted anything in this case, SUPPLEMENT_ROUND for every later request. */
+/** FIRST_RESPONSE cho tới khi bên đó nộp bất cứ thứ gì trong hồ sơ, SUPPLEMENT_ROUND cho mọi yêu cầu sau. */
 async function kindFor(db: Db, caseId: string, userId: string): Promise<DeadlineKind> {
   const [st, ev] = await Promise.all([
     db.disputeCaseStatement.count({ where: { caseId, authorUserId: userId, source: "SUBMITTED" } }),
@@ -39,7 +39,7 @@ async function kindFor(db: Db, caseId: string, userId: string): Promise<Deadline
   return st + ev > 0 ? "SUPPLEMENT_ROUND" : "FIRST_RESPONSE";
 }
 
-/** Starts the response clock of a party from a recorded notice. One OPEN clock per (case, user, kind): a second request while one runs does not restart it. */
+/** Khởi động đồng hồ phản hồi của một bên từ một thông báo đã ghi. Mỗi (hồ sơ, user, loại) một đồng hồ MỞ: yêu cầu thứ hai khi một cái đang chạy không khởi động lại nó. */
 export async function startResponseDeadline(db: Db, n: { caseId: string; sessionId: string; userId: string; partyRole: "CLIENT" | "PT"; startedAt: Date; noticeId?: string }) {
   const kind = await kindFor(db, n.caseId, n.userId);
   const open = await db.disputeCaseDeadline.findFirst({ where: { caseId: n.caseId, userId: n.userId, status: "OPEN" } });
@@ -49,7 +49,7 @@ export async function startResponseDeadline(db: Db, n: { caseId: string; session
   });
 }
 
-/** The party answered (statement / evidence): every open clock of that party in the case is satisfied. */
+/** Bên đó đã trả lời (lời khai / bằng chứng): mọi đồng hồ mở của bên đó trong hồ sơ được đánh dấu thoả. */
 export async function satisfyDeadlines(db: Db, caseId: string, userId: string, at: Date = new Date()): Promise<number> {
   const r = await db.disputeCaseDeadline.updateMany({ where: { caseId, userId, status: "OPEN" }, data: { status: "SATISFIED", satisfiedAt: at, pausedAt: null } });
   return r.count;

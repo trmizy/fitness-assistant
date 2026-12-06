@@ -13,16 +13,15 @@ interface WgerPaginatedResponse<T> {
 }
 
 /**
- * wger exercise provider (SUPPLEMENTARY).
+ * Provider bài tập wger (BỔ SUNG).
  *
- * wger (https://wger.de) is an open-source fitness manager that exposes a
- * REST API with a comprehensive exercise catalog, ingredient database, and
- * nutrition plans.
+ * wger (https://wger.de) là trình quản lý fitness mã nguồn mở có REST API
+ * với danh mục bài tập đầy đủ, cơ sở dữ liệu nguyên liệu và kế hoạch dinh dưỡng.
  *
- * For this integration we use:
- *   - Exercise search and catalog (REST API v2)
+ * Với tích hợp này chúng ta dùng:
+ *   - Tìm kiếm và danh mục bài tập (REST API v2)
  *
- * License: AGPLv3 (server-side use, API consumption is fine).
+ * Giấy phép: AGPLv3 (dùng phía server, việc gọi API là chấp nhận được).
  */
 export const wgerProvider = {
   /**

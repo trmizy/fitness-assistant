@@ -10,12 +10,11 @@ import {
 } from "./rules";
 
 /**
- * Backend completion: the actions an ADMIN may take on a case RIGHT NOW, computed on the server from the case state and the actor (self-approval /
- * conflict-of-interest aware) so that the frontend never guesses. PURE (no database, no network); the service feeds it rows it already read.
+ * Các hành động ADMIN được làm trên một hồ sơ NGAY LÚC NÀY, tính ở server từ trạng thái hồ sơ và người thực hiện (biết tự duyệt / xung đột lợi ích) để frontend không phải đoán. THUẦN (không DB, không mạng); service đưa vào
+ * các dòng đã đọc.
  *
- * It mirrors the checks the write paths make (same constants, same `checkApprover`); the write path stays the authority: an action listed as allowed can
- * still be refused by a check this function cannot see (the ledger being unreadable when proposing, a changed piece of evidence when approving, ...).
- * The reverse never holds: an action listed as not allowed is refused by the server.
+ * Nó phản chiếu các kiểm tra mà đường ghi làm (cùng hằng số, cùng `checkApprover`); đường ghi vẫn là thẩm quyền: một hành động được liệt kê là cho phép vẫn có thể bị từ chối bởi một kiểm tra mà hàm này không thấy
+ * (sổ cái không đọc được lúc đề xuất, một bằng chứng đã đổi lúc duyệt, ...). Chiều ngược lại không bao giờ xảy ra: hành động được liệt kê là không cho phép thì server từ chối.
  */
 export interface AllowedActionsInput {
   actor: { id: string; role: string };
@@ -50,7 +49,7 @@ export interface V21Facts {
     reviewerId: string | null;
     consequences: ReadonlyArray<{ id: string; kind: string; status: string; amountRequested: boolean; corrections: ReadonlyArray<{ id: string; proposedBy: string; appliedAt: Date | null }> }>;
   }>;
-  /** proposers and approvers of every proposal of the case (the appeal reviewer must not be one of them) */
+  /** người đề xuất và người duyệt của mọi đề xuất trong hồ sơ (người xét kháng cáo không được nằm trong số đó) */
   involvedIds: string[];
   replacement: { hasApprovedDecision: boolean; effectCode: string | null; pending: ReadonlyArray<{ id: string; proposedBy: string }> };
   /** open held-money review ids of the case's session */
@@ -65,7 +64,7 @@ export interface ActionVerdict {
   code?: string;
   /** Vietnamese, no internal enum */
   message?: string;
-  /** extra choices (transition: the target states; approvePolicyEligibility: the reviews the actor may approve) */
+  /** lựa chọn thêm (transition: các trạng thái đích; approvePolicyEligibility: các review mà người thực hiện được duyệt) */
   options?: string[];
 }
 
@@ -92,7 +91,7 @@ export const ACTION_NAMES = [
   "closeOrphan",
   "closeExecuted",
   "readEvidenceFile",
-  // V2.1 process (mutual agreement, appeal, consequences, replacement, held money, contract-level policy)
+  // Quy trình V2.1 (thoả thuận chung, kháng cáo, hệ quả, thay thế, tiền đang giữ, chính sách cấp hợp đồng)
   "proposeAgreement",
   "withdrawAgreement",
   "recordAgreementFinding",
@@ -111,7 +110,7 @@ export const ACTION_NAMES = [
 ] as const;
 export type ActionName = (typeof ACTION_NAMES)[number];
 
-/** A session that is no longer in dispute (neither DISPUTED nor waiting for the PT's answer to a no-show report): a case still open on it is an orphan. */
+/** Buổi không còn bị tranh chấp (không DISPUTED, cũng không chờ PT trả lời báo cáo no-show): hồ sơ vẫn mở trên nó là hồ sơ mồ côi. */
 export const sessionStillInDispute = (sessionStatus: string | null): boolean => sessionStatus === "DISPUTED" || sessionStatus === "PT_NO_SHOW_REPORTED";
 export const isOrphanCase = (status: string, sessionStatus: string | null): boolean => sessionStatus !== null && !isTerminal(status as CaseStatus) && !sessionStillInDispute(sessionStatus);
 
@@ -138,11 +137,11 @@ export function computeAllowedActions(i: AllowedActionsInput): Record<ActionName
 
   const out = {} as Record<ActionName, ActionVerdict>;
 
-  // assign: any admin, not terminal; the chosen target is checked (real admin, not a party) by the server when the call is made.
+  // assign: admin nào cũng được, hồ sơ chưa ở trạng thái cuối; người được chọn được server kiểm (admin thật, không phải một bên) khi gọi.
   out.assign = adminOnly() ?? notTerminal() ?? ok();
   out.recollect = adminOnly() ?? notTerminal() ?? ok();
 
-  // transition: before an investigator exists any admin may move an INTAKE case; afterwards only the investigator.
+  // transition: khi chưa có điều tra viên thì admin nào cũng chuyển được hồ sơ INTAKE; sau đó chỉ điều tra viên.
   {
     const base = adminOnly() ?? notTerminal() ?? (status !== "INTAKE" ? investigatorOnly() : null);
     if (base) out.transition = base;
@@ -168,7 +167,7 @@ export function computeAllowedActions(i: AllowedActionsInput): Record<ActionName
         : null) ??
     ok();
 
-  // decide (approve / reject): four-eyes and conflict-of-interest aware. The declaration of "no conflict" is the approver's own tick, assumed true here.
+  // decide (duyệt / từ chối): bốn mắt và biết xung đột lợi ích. Lời khai "không có xung đột" là ô tick của chính người duyệt, ở đây giả định là đúng.
   {
     const base = adminOnly() ?? stateOnly(["AWAITING_APPROVAL"]) ?? classified();
     if (base) out.decide = base;
@@ -247,7 +246,7 @@ export function computeAllowedActions(i: AllowedActionsInput): Record<ActionName
 
   out.readEvidenceFile = adminOnly() ?? notParty() ?? (i.flags.evidenceStorageEnabled ? null : no("FEATURE_DISABLED", "Chức năng lưu tệp bằng chứng chưa được bật")) ?? ok();
 
-  // ── V2.1 process actions. Same order as the services: (admin) -> flag -> party/investigator -> state -> object. ──
+  // ── Hành động của quy trình V2.1. Cùng thứ tự với các service: (admin) -> cờ -> bên liên quan/điều tra viên -> trạng thái -> đối tượng. ──
   const v: V21Facts = i.v21 ?? { agreements: [], appeals: [], involvedIds: [], replacement: { hasApprovedDecision: false, effectCode: null, pending: [] }, openHeldReviewIds: [], pendingContractPolicyReviews: [] };
   const processFlag = (): ActionVerdict | null => (i.flags.appealsEnabled ? null : no("DISPUTE_PROCESS_DISABLED", "Chức năng thoả thuận, xem xét lại và hiệu chỉnh buổi chưa được bật"));
   const replacementFlag = (): ActionVerdict | null => (i.flags.decisionReplacementEnabled ? null : no("DECISION_REPLACEMENT_DISABLED", "Chức năng thay thế quyết định đã duyệt đang tắt"));
@@ -359,7 +358,7 @@ export function computeAllowedActions(i: AllowedActionsInput): Record<ActionName
 
   out.decideHeldMoney = adminOnly() ?? processFlag() ?? (v.openHeldReviewIds.length ? ok(v.openHeldReviewIds) : no("HELD_REVIEW_NOT_FOUND", "Buổi của hồ sơ này không có khoản giữ nào đang chờ rà soát"));
 
-  // contract-level policy review (the contract of this case): no flag; admin -> party of the contract -> object
+  // review chính sách cấp hợp đồng (hợp đồng của hồ sơ này): không cờ; admin -> bên của hợp đồng -> đối tượng
   out.proposeContractPolicy = adminOnly() ?? (isParty ? no("CONFLICT_OF_INTEREST", "Quản trị viên là một bên của hợp đồng nên không được đề xuất kết luận chính sách") : null) ?? ok();
   out.approveContractPolicy = (() => {
     const base = adminOnly();
@@ -374,7 +373,7 @@ export function computeAllowedActions(i: AllowedActionsInput): Record<ActionName
   return out;
 }
 
-// ── Party side (client / PT): the same idea for the routes under /dispute-cases ─────────────────────────────────────────────────────────────────
+// ── Phía các bên (client / PT): cùng ý tưởng cho các route dưới /dispute-cases ──
 export const PARTY_ACTION_NAMES = ["addStatement", "addEvidence", "addEvidenceFile", "confirmAgreement", "requestAppeal"] as const;
 export type PartyActionName = (typeof PARTY_ACTION_NAMES)[number];
 

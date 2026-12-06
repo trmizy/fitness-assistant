@@ -9,16 +9,12 @@ import { requireRealPtDocument } from "../utils/uploaded-file-sniff";
 
 const router = Router();
 
-// PT application documents (national ID, portrait, certificates) must PERSIST — unlike InBody's
-// transient OCR upload, there is no S3 migration for these yet (see
-// docs/features/USER_SERVICE_LAMBDA_IMPACT_ANALYSIS.md). Lambda's only writable path, /tmp, is
-// ephemeral per-invocation, so redirecting there would silently pretend persistence works when
-// it doesn't (explicitly forbidden — a doomed write is worse than a clear "unavailable"
-// response). This uses the FUNCTION form of `destination`, which does not itself trigger
-// multer's eager `mkdirSync` at construction time (only the string-shorthand `dest` option
-// does — see profile.routes.ts's comment), so building `upload` here is safe either way; it is
-// still gated for consistency and to keep the actual doomed disk write from ever being attempted
-// on Lambda (a bare 500/ENOENT instead of the controlled response below).
+// Giấy tờ hồ sơ PT (CCCD, ảnh chân dung, chứng chỉ) phải được lưu LÂU DÀI, khác với upload OCR tạm của InBody; luồng multipart
+// này chỉ ghi ra đĩa local. /tmp là chỗ ghi duy nhất của Lambda nhưng mất theo từng lần invoke, nên chuyển hướng vào đó sẽ giả vờ
+// lưu được trong khi không lưu (cấm: ghi hỏng còn tệ hơn trả "không khả dụng" rõ ràng). Trên Lambda dùng luồng presign S3
+// (/me/upload/presign + /confirm). Dùng dạng HÀM của `destination` nên không kích hoạt `mkdirSync` ngay lúc khởi tạo của multer
+// (chỉ tuỳ chọn `dest` dạng chuỗi mới làm vậy, xem comment trong profile.routes.ts); vẫn chặn trên Lambda cho nhất quán và để
+// không bao giờ thử ghi đĩa trên Lambda (sẽ ra 500/ENOENT trơ trọi thay vì phản hồi 410 có kiểm soát bên dưới).
 const upload = isLambdaRuntime()
   ? null
   : multer({
@@ -48,9 +44,8 @@ const upload = isLambdaRuntime()
       },
     });
 
-// Document download — signature-gated (see ptDocumentUrl.util.ts), not
-// authMiddleware-gated: this URL is loaded via plain <img src=...>, which
-// cannot attach an Authorization header. No auth middleware here on purpose.
+// Tải giấy tờ: được bảo vệ bằng chữ ký trên URL (xem ptDocumentUrl.util.ts), không dùng authMiddleware vì URL này được tải bằng
+// <img src=...> thường, không gắn được header Authorization. Cố ý không có auth middleware ở đây.
 router.get(
   "/documents/s3",
   ptApplicationController.getS3Document as any,
@@ -60,12 +55,12 @@ router.get(
   ptApplicationController.getDocument as any,
 );
 
-// D25 - PT terms (served text + acceptance). Any signed-in user: an applicant reads/confirms before submitting,
-// an approved PT re-confirms when the version changes.
+// Điều khoản dành cho PT (nội dung + việc đồng ý). Mọi user đã đăng nhập đều gọi được: ứng viên đọc/xác nhận trước khi nộp,
+// PT đã duyệt xác nhận lại khi phiên bản điều khoản đổi.
 router.get("/terms", authMiddleware, ptApplicationController.getTerms as any);
 router.post("/terms/accept", authMiddleware, ptApplicationController.acceptTerms as any);
 
-// Applicant routes
+// Route của ứng viên: userId luôn lấy từ token (req.user.id), không đọc từ body.
 router.get("/me", authMiddleware, ptApplicationController.getMe as any);
 router.post(
   "/me/draft",
@@ -77,7 +72,7 @@ router.post(
   authMiddleware,
   ptApplicationController.submit as any,
 );
-// Wrap multer so file-too-large → 413 and bad-format → 400 instead of leaking 500.
+// Bọc multer để file quá lớn trả 413 và sai định dạng trả 400, không để lọt thành 500. Trên Lambda trả 410 (không có đĩa bền).
 function handleDocumentUpload(
   req: Request,
   res: Response,
@@ -105,6 +100,7 @@ function handleDocumentUpload(
   });
 }
 
+// Thứ tự: đăng nhập -> multer (kiểm đuôi + MIME khai báo, tối đa 10MB) -> requireRealPtDocument (kiểm byte thật của file) -> controller.
 router.post(
   "/me/upload",
   authMiddleware,
@@ -112,6 +108,7 @@ router.post(
   requireRealPtDocument,
   ptApplicationController.upload as any,
 );
+// Luồng S3: presign cấp URL PUT có hạn cho key của chính user, confirm kiểm key đó thuộc về user rồi trả ref s3://.
 router.post(
   "/me/upload/presign",
   authMiddleware,
@@ -123,7 +120,7 @@ router.post(
   ptApplicationController.confirmUpload as any,
 );
 
-// Admin routes
+// Route của admin: ngoài authMiddleware còn bắt buộc vai trò ADMIN (roleMiddleware).
 router.get(
   "/admin",
   authMiddleware,

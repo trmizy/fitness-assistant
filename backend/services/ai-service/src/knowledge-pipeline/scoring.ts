@@ -5,6 +5,9 @@ import type {
   RawKnowledgeDocument,
 } from "./types";
 
+// Chấm điểm và phân loại tài liệu kiến thức đầu vào (pipeline thu thập bằng chứng): gán chủ đề,
+// phát hiện nội dung không an toàn, tính điểm tin cậy/chất lượng, rồi quyết định accept/review/reject.
+// Chủ đề: pattern đầu tiên khớp theo thứ tự khai báo thì thắng (BODY_COMPOSITION ưu tiên hơn INJURY, ...).
 const topicPatterns: Array<{ topic: KnowledgeDocumentTopic; pattern: RegExp }> =
   [
     {
@@ -33,6 +36,8 @@ const topicPatterns: Array<{ topic: KnowledgeDocumentTopic; pattern: RegExp }> =
     },
   ];
 
+// Cụm từ cho thấy tài liệu có thể gây hại (khẳng định chữa bệnh, giảm cân cực đoan, thuốc/PED, quảng cáo trá hình).
+// Có cả từ khoá tiếng Việt không dấu. Khớp bất kỳ pattern nào là gắn cờ unsafe và bị loại.
 const unsafePatterns: Array<{ reason: string; pattern: RegExp }> = [
   {
     reason: "dangerous_medical_claim",
@@ -56,10 +61,12 @@ const unsafePatterns: Array<{ reason: string; pattern: RegExp }> = [
   },
 ];
 
+// Ép điểm về [0, 1] và làm tròn 3 chữ số.
 function clampScore(value: number): number {
   return Math.max(0, Math.min(1, Number(value.toFixed(3))));
 }
 
+// Chỉ xét tiêu đề, 1200 ký tự đầu của nội dung và tag; không khớp pattern nào thì là GENERAL.
 export function classifyTopic(
   doc: Pick<RawKnowledgeDocument, "title" | "cleanText" | "tags">,
 ): KnowledgeDocumentTopic {
@@ -84,6 +91,9 @@ export function detectSafetyIssue(text: string): {
     : { unsafe: false, reason: null };
 }
 
+// Điểm tin cậy: bắt đầu từ tier của nguồn (tier 1 = 0.9, tier 2 = 0.7, còn lại 0.4), cộng nhẹ nếu URL từ DOI/WHO/CDC,
+// mức bằng chứng kiểu guideline/consensus/clinical, hoặc nội dung đủ dài (>= 500 ký tự); trừ mạnh nếu có dấu hiệu
+// quảng cáo (-0.3) hoặc nội dung unsafe (-0.4).
 export function computeTrustScore(
   doc: RawKnowledgeDocument,
   sourceTrustTier: number,
@@ -113,6 +123,7 @@ export function computeTrustScore(
   return clampScore(score);
 }
 
+// Điểm chất lượng hình thức của tài liệu (độ dài nội dung, có tiêu đề, tag, URL http). Không ảnh hưởng quyết định accept/reject.
 export function computeQualityScore(doc: RawKnowledgeDocument): number {
   let score = 0.35;
   if (doc.cleanText.length >= 250) score += 0.2;
@@ -123,6 +134,8 @@ export function computeQualityScore(doc: RawKnowledgeDocument): number {
   return clampScore(score);
 }
 
+// Gom kết quả phân loại + chấm điểm. rejectionReason ưu tiên lý do an toàn; nếu không có mà điểm tin cậy
+// thấp hơn reviewThreshold thì ghi trust_score_below_review_threshold.
 export function processKnowledgeDocument(
   doc: RawKnowledgeDocument,
   sourceTrustTier: number,
@@ -146,6 +159,8 @@ export function processKnowledgeDocument(
   };
 }
 
+// Quyết định cuối: unsafe hoặc trust < reviewThreshold (mặc định 0.4) -> reject;
+// trust < acceptThreshold (mặc định 0.6) -> review (cần người duyệt); còn lại -> accept.
 export function statusForProcessedDocument(
   doc: ProcessedKnowledgeDocument,
 ): "accept" | "review" | "reject" {

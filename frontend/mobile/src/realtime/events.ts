@@ -1,6 +1,6 @@
 /**
- * Realtime event names + payload types shared with the gateway socket. Ported from web's
- * `realtime/events.ts`; names must match `backend/gateway/src/socket/events.ts` exactly.
+ * Tên sự kiện realtime và kiểu payload dùng chung với socket của gateway. Port từ `realtime/events.ts`
+ * của web; tên phải khớp CHÍNH XÁC với `backend/gateway/src/socket/events.ts`.
  */
 export const REALTIME_EVENTS = {
   notificationNew: "notification:new",

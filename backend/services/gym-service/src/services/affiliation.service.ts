@@ -13,7 +13,8 @@ export const affiliationService = {
 
   async invite(gymId: string, ownerId: string, ptId: string, data: { employmentType?: string; commissionRate?: number; visibility?: string }) {
     await gymService.getOwnedGym(gymId, ownerId);
-    // N13E-04: a real, active trainer only (a customer's id or an unknown id no longer leaves a dangling PENDING invitation); after the ownership check so it is no probe for strangers
+    // N13E-04: chỉ nhận huấn luyện viên thật, đang hoạt động (id của khách hàng hay id không biết không còn để lại lời
+    // mời PENDING mồ côi); đặt sau phép kiểm quyền sở hữu nên không là công cụ dò cho người lạ.
     ptId = await assertInvitablePt(ptId);
     try {
       return await affiliationRepository.create({
@@ -25,7 +26,7 @@ export const affiliationService = {
         invitedBy: ownerId,
       });
     } catch (e: any) {
-      // (gymId, ptId) is unique: a second invite is a clear 409, not a raw Prisma 500.
+      // (gymId, ptId) là unique: lời mời thứ hai là một 409 rõ ràng, không phải 500 thô từ Prisma.
       if (e?.code === 'P2002') throw err('Huấn luyện viên này đã được mời hoặc đã thuộc chi nhánh này', 409, 'AFFILIATION_ALREADY_EXISTS');
       throw e;
     }

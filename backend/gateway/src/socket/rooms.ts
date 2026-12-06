@@ -1,5 +1,6 @@
 import type { SocketUser } from "./events";
 
+// Quy ước tên room Socket.IO của gateway.
 export function userRoom(userId: string): string {
   return `user:${userId}`;
 }
@@ -28,6 +29,7 @@ export function dashboardRoom(scope: string): string {
   return `dashboard:${scope}`;
 }
 
+// Room mặc định mỗi user được vào khi kết nối: room cá nhân, room theo role, và room trainer/client/admin tuỳ role.
 export function roomsForUser(user: SocketUser): string[] {
   const rooms = [userRoom(user.id), roleRoom(user.role)];
 

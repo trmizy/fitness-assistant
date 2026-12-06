@@ -1,8 +1,9 @@
+// Nạp các template thực đơn từ file CSV trong data/ (lazy, cache trong bộ nhớ) và chọn kế hoạch gần nhất với mục tiêu calo + số bữa + sở thích.
 import * as fs from "fs";
 import * as path from "path";
 import type { MealItem, MealPlanTemplate } from "./types";
 
-// Path: src/llm/ → src/ → ai-service/ → services/ → backend/ → project root / data/
+// Đường dẫn: src/llm/ -> src/ -> ai-service/ -> services/ -> backend/ -> thư mục gốc dự án / data/
 const NUTRITION_DIR = path.resolve(
   __dirname,
   "..",
@@ -105,12 +106,12 @@ function selectPlan(
       p["goal_code"] === goalCode && Number(p["meals_per_day"]) === mealsPerDay,
   );
 
-  // If no exact meal count match, relax the constraint
+  // Không có kế hoạch khớp đúng số bữa thì nới ràng buộc
   if (candidates.length === 0) {
     candidates = plans.filter((p) => p["goal_code"] === goalCode);
   }
 
-  // Filter by preference if specified
+  // Lọc theo sở thích nếu có chỉ định
   if (preference) {
     const prefMap: Record<string, string> = {
       vegan: "ăn chay",
@@ -129,7 +130,7 @@ function selectPlan(
 
   if (candidates.length === 0) return null;
 
-  // Pick plan whose target_kcal is closest to requested
+  // Chọn kế hoạch có target_kcal gần nhất với mức yêu cầu
   const safeKcal = targetKcal > 0 ? targetKcal : 2000;
   return candidates.reduce((best, curr) => {
     const bDiff = Math.abs(Number(best["target_kcal"]) - safeKcal);
@@ -144,7 +145,7 @@ function buildMeals(planId: string): MealItem[] {
   const items = getItems().filter((it) => it["meal_plan_id"] === planId);
   const foods = getFoods();
 
-  // Group by meal_number (keeping order)
+  // Gom theo meal_number (giữ thứ tự)
   const mealMap = new Map<string, { name: string; foods: string[] }>();
   for (const it of items) {
     const mealNum = it["meal_number"];

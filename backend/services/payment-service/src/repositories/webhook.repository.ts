@@ -21,10 +21,8 @@ export const webhookRepository = {
         update: {},
       });
     } catch (err) {
-      // Two deliveries of the SAME event racing (an IPN and its retry arriving together) both see "no row"
-      // and both try to INSERT; the loser hits the unique index. That is not a failure — the row exists, which
-      // is all the caller wanted. Without this the loser answered VNPay 99 and VNPay retried a payment that was
-      // already being settled.
+      // Hai lần gửi của CÙNG một event đua nhau (một IPN và bản retry của nó đến cùng lúc) đều thấy "chưa có dòng" và đều INSERT; bên thua đụng unique index. Đó không phải lỗi: dòng đã tồn tại, đó là tất cả những gì caller cần.
+      // Thiếu bước này, bên thua trả VNPay 99 và VNPay retry một khoản thanh toán vốn đang được settle.
       if ((err as { code?: string }).code === 'P2002') {
         return prisma.paymentWebhookEvent.findUniqueOrThrow({ where });
       }

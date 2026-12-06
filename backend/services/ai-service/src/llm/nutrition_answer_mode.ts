@@ -1,20 +1,19 @@
 /**
- * Nutrition answer mode for questions routed to `meal_plan_request`.
+ * Chế độ trả lời dinh dưỡng cho các câu hỏi được route sang `meal_plan_request`.
  *
- * Found by the nutrition quality evaluation (test/ai-quality-eval, 2026-11-08, REAL HTTP/API, Nova Pro): the router's
- * meal_plan_request catch-all also captures DIRECT questions ("Một ngày tôi cần bao nhiêu calo?", "Tôi nên ăn bao nhiêu
- * protein?", "1 gram chất béo bao nhiêu calo?"). Those were answered with the full meal-plan template (the LLM copied
- * the template's "[...]" instruction lines verbatim) or, when the validator required meal sections that a direct answer
- * legitimately lacks, replaced by the deterministic meal-plan template that does not answer the question at all
- * (52% of baseline answers were such validation fallbacks).
+ * Tìm ra bởi đánh giá chất lượng dinh dưỡng (test/ai-quality-eval, 2026-11-08, REAL HTTP/API, Nova Pro): pattern bắt-hết
+ * meal_plan_request của router cũng bắt cả câu hỏi TRỰC TIẾP ("Một ngày tôi cần bao nhiêu calo?", "Tôi nên ăn bao nhiêu
+ * protein?", "1 gram chất béo bao nhiêu calo?"). Chúng từng được trả lời bằng cả template thực đơn (LLM chép nguyên văn
+ * các dòng chỉ dẫn "[...]" của template) hoặc, khi validator đòi các mục bữa ăn mà một câu trả lời trực tiếp
+ * hợp lệ không có, bị thay bằng template thực đơn tất định hoàn toàn không trả lời câu hỏi
+ * (52% câu trả lời baseline là fallback validation kiểu đó).
  *
- * This module does NOT change routing (the intent stays meal_plan_request so the nutrition targets keep being
- * computed exactly as before); it only decides how that intent is ANSWERED:
- *   - "plan":   the user asked for a menu / meals / what to eat -> existing meal-plan format, unchanged.
- *   - "direct": any other nutrition question -> a short direct answer built on the same deterministic targets.
- * Numbers are never re-derived here: they come from RecommendationResult.nutrition (the ACTIVE NutritionGoal when one
- * exists, else the nutritionCalculator estimate), and are labelled PRESCRIBED vs ESTIMATED per the fitness-science
- * guardrails.
+ * Module này KHÔNG đổi routing (intent vẫn là meal_plan_request để mục tiêu dinh dưỡng vẫn được
+ * tính y như trước); nó chỉ quyết định intent đó được TRẢ LỜI như thế nào:
+ *   - "plan":   người dùng xin thực đơn / bữa ăn / ăn gì -> định dạng kế hoạch bữa ăn sẵn có, không đổi.
+ *   - "direct": mọi câu hỏi dinh dưỡng khác -> câu trả lời trực tiếp, ngắn, dựng trên cùng các mục tiêu tất định.
+ * Số liệu không bao giờ tính lại ở đây: chúng đến từ RecommendationResult.nutrition (NutritionGoal ĐANG HOẠT ĐỘNG khi có,
+ * nếu không thì ước lượng của nutritionCalculator), và được gắn nhãn PRESCRIBED so với ESTIMATED theo các guardrail khoa học thể hình.
  */
 import type { RecommendationResult } from "./types";
 
@@ -23,12 +22,12 @@ export type NutritionAnswerMode = "direct" | "plan" | "meal";
 const fold = (s: string) =>
   s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase();
 
-// Asking for a menu, a meal, a day of eating, or "what to eat" — the only questions that should get a meal plan.
-// Word boundaries matter on the folded text: "ăn gián đoạn" folds to "an gian doan", which contains "an gi".
+// Xin thực đơn, một bữa, một ngày ăn, hoặc "ăn gì" - các câu duy nhất nên nhận kế hoạch bữa ăn.
+// Ranh giới từ quan trọng trên văn bản đã bỏ dấu: "ăn gián đoạn" bỏ dấu thành "an gian doan", chứa "an gi".
 const PLAN_REQUEST =
   /\b(thuc don|meal ?plan|meal prep|bua (sang|trua|toi|phu|an|chinh)|cac bua|goi y (mon|bua|thuc don|mot bua|an gi)|an gi|mon (an|gi)|len (thuc don|ke hoach)|tao (thuc don|ke hoach)|xay dung (thuc don|ke hoach an|che do an)|thiet ke (thuc don|che do an)|che do an (mau|cho toi|cho minh)|ke hoach (an|dinh duong)|lich an|what (should|to) i eat|menu)\b/;
-// ONE meal ("gợi ý một bữa trưa 600 kcal") — its figures are per-meal, never comparable with the DAILY targets.
-// "Tối nay ăn gì?" is one meal too (examiner-style probe 2026-11-08: it got a whole-day plan).
+// MỘT bữa ("gợi ý một bữa trưa 600 kcal") - số liệu theo bữa, không bao giờ so sánh được với mục tiêu HẰNG NGÀY.
+// "Tối nay ăn gì?" cũng là một bữa (probe kiểu giám khảo 2026-11-08: từng nhận kế hoạch cả ngày).
 const SINGLE_MEAL = /\b(mot bua|1 bua|bua (sang|trua|toi|phu|xe|khuya)|(sang|trua|chieu|toi|dem) nay|tonight|for (dinner|lunch|breakfast))\b/;
 const WHOLE_DAY = /\b(thuc don|ca ngay|cac bua|may bua|\d+ bua|ke hoach|tuan|lich an|meal ?plan)\b/;
 
@@ -38,21 +37,21 @@ export function nutritionAnswerMode(question: string): NutritionAnswerMode {
   return SINGLE_MEAL.test(q) && !WHOLE_DAY.test(q) ? "meal" : "plan";
 }
 
-/** The question is about the user themself (tôi/mình/em/của tôi/I/my), not an impersonal fact. */
+/** Câu hỏi nói về chính người dùng (tôi/mình/em/của tôi/I/my), không phải sự kiện chung chung. */
 export function isPersonalQuestion(question: string): boolean {
   return /(^|[^a-z])(toi|minh|em|tui|i|my|me)([^a-z]|$)/.test(fold(question));
 }
 
 /**
- * "Chất béo mỗi ngày của mình nên là bao nhiêu gram?" — the user's OWN daily amount of a macro/energy. The intent router sends
- * fat questions to general_fitness_knowledge (no nutrition target in the prompt → "chưa có dữ liệu cụ thể", Opus judge PT-B3
- * 2026-11-08), while the same question about protein/carb/kcal reaches meal_plan_request; the orchestrator aligns them.
+ * "Chất béo mỗi ngày của mình nên là bao nhiêu gram?" - lượng macro/năng lượng HẰNG NGÀY của CHÍNH người dùng. Router intent đẩy các
+ * câu hỏi về chất béo sang general_fitness_knowledge (prompt không có mục tiêu dinh dưỡng -> "chưa có dữ liệu cụ thể", Opus judge PT-B3
+ * 2026-11-08), trong khi câu hỏi tương tự về protein/carb/kcal tới meal_plan_request; orchestrator căn chỉnh chúng.
  */
 export function isPersonalDailyTargetQuestion(question: string): boolean {
   const q = fold(question);
   const macro = /\b(chat beo|beo|fat|carb|carbs|tinh bot|protein|dam|calo|kcal|calories|calorie)\b/.test(q);
-  // English ("What is my daily protein target?") answered the same as Vietnamese — it used to get a generic 153–187 g range
-  // while the Vietnamese question got the saved 145 g goal (examiner-style probe 2026-11-08).
+  // Tiếng Anh ("What is my daily protein target?") được trả lời giống tiếng Việt - trước đây nó nhận khoảng chung 153-187 g
+  // trong khi câu hỏi tiếng Việt nhận mục tiêu đã lưu 145 g (probe kiểu giám khảo 2026-11-08).
   const englishTarget = /\b(what('?s| is) my|my (daily )?(protein|calorie|calories|carb|carbs|fat|macro)s? (target|goal|intake))\b/.test(q);
   return isPersonalQuestion(question) && macro && (englishTarget
     || (/\bbao nhieu\b|how much/.test(q) && /\b(moi|mot|hang|1) ngay\b|per day|daily|a day/.test(q)));

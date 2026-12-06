@@ -1,11 +1,10 @@
 /**
- * Security review 2026-09-03 (C1/M1) — `new URL(x)` alone is NOT a safe href guard: it
- * happily parses `javascript:alert(1)` as a valid URL (protocol `javascript:`), and a browser
- * executes that script the moment someone clicks the resulting `<a href>`. Every place that
- * renders a user- or AI-supplied string as a link href must go through this instead — PT
- * application LinkedIn/website links (a malicious applicant's own input) and AI-cited source
- * URLs (an LLM can hallucinate or be prompt-injected into emitting one) are exactly the two
- * classes of untrusted-string-becomes-href this guards.
+ * Security review 2026-09-03 (C1/M1) — chỉ dùng `new URL(x)` KHÔNG an toàn để kiểm href: nó vẫn
+ * parse `javascript:alert(1)` thành URL hợp lệ (protocol `javascript:`), và trình duyệt chạy script đó
+ * ngay khi ai bấm vào `<a href>` tạo ra. Mọi chỗ render chuỗi do người dùng hoặc AI cung cấp thành href
+ * của link đều phải đi qua hàm này — link LinkedIn/website trong hồ sơ PT (do chính người nộp đơn độc hại
+ * nhập) và URL nguồn do AI trích dẫn (LLM có thể bịa hoặc bị prompt injection ép phát ra) đúng là hai
+ * loại chuỗi không tin cậy thành href mà hàm này chặn. Chỉ cho phép http: và https:.
  */
 export function isSafeHttpUrl(url: string | null | undefined): url is string {
   if (!url) return false;

@@ -48,7 +48,7 @@ export interface CheckoutResult {
   provider: string;
 }
 
-/** payment-service's answer to the supplementary membership refund (see refundMembershipSupplement). */
+/** Câu trả lời của payment-service cho lần hoàn bù (supplementary) của membership (xem refundMembershipSupplement). */
 export interface MembershipSupplementAnswer {
   refundedToClient: string;
   shortfall: string;
@@ -71,7 +71,7 @@ export interface GymMembershipIncomeDay {
   net: number;
 }
 
-/** payment-service GET /internal/gyms/:gymId/membership-income. `daily` holds only the days with ledger entries. */
+/** payment-service GET /internal/gyms/:gymId/membership-income. `daily` chỉ chứa những ngày có bút toán sổ cái. */
 export interface GymMembershipIncomeAnswer {
   gymId: string;
   from: string;
@@ -83,12 +83,14 @@ export interface GymMembershipIncomeAnswer {
 
 export const paymentClient = {
   /**
-   * Start a gateway checkout for a membership. The client pays the gateway directly; the
-   * membership activates on the signed webhook, never on this response.
+   * Bắt đầu checkout qua cổng thanh toán cho một membership. Client trả tiền thẳng cho cổng; membership được kích hoạt
+   * nhờ webhook đã ký,
+   * không bao giờ dựa vào response này.
    *
-   * A membership has no PT side, so the split is gym versus platform. `ptUserId` still has to
-   * be filled because the ledger keys every contract's pending buckets by party — the gym's
-   * own id stands in, which keeps the rate table's PT share at zero without a special case.
+   * Membership không có phía PT, nên phần chia chỉ giữa gym và nền tảng. `ptUserId` vẫn phải điền vì sổ cái đánh khóa
+   * các bucket pending của mỗi
+   * hợp đồng theo bên — id của chính gym được dùng thế chỗ, giữ phần PT trong bảng tỷ lệ bằng 0 mà không cần nhánh đặc
+   * biệt.
    */
   async checkout(params: {
     membershipId: string;
@@ -181,7 +183,7 @@ export const paymentClient = {
     });
   },
 
-  /** Move a referral commission from the gym's pending bucket into the referring PT's. */
+  /** Chuyển hoa hồng giới thiệu từ bucket pending của gym sang bucket của PT giới thiệu. */
   async settleReferral(body: { transactionId: string; gymId: string; ptUserId: string; amount: string; label: string; idempotencyKey: string; entityOrigin?: EntityOrigin }) {
     return paymentRequest<{ moved: string; shortfall: string }>({
       method: 'POST',
@@ -191,7 +193,7 @@ export const paymentClient = {
     });
   },
 
-  /** Reclaim a proportional share of a referral commission when an admin refunds a membership. */
+  /** Thu hồi phần hoa hồng giới thiệu tương ứng khi admin hoàn tiền một membership. */
   async clawbackReferral(body: { transactionId: string; gymId: string; ptUserId: string; amount: string; label: string; idempotencyKey: string; entityOrigin?: EntityOrigin }) {
     return paymentRequest<{ recovered: string; shortfall: string }>({
       method: 'POST',
@@ -201,7 +203,7 @@ export const paymentClient = {
     });
   },
 
-  /** Release a terminal membership's remaining pending to gym/platform/referral-PT available. */
+  /** Giải phóng phần pending còn lại của membership đã kết thúc sang available của gym / nền tảng / PT giới thiệu. */
   async releaseMembershipPending(body: {
     transactionId: string;
     gymId: string;
@@ -226,12 +228,16 @@ export const paymentClient = {
   },
 
   /**
-   * Q5/Q1: the SUPPLEMENTARY refund of an after-refund appeal won by the member - ONLY the difference, idempotent on `idempotencyKey` (GYM_CASE_APPEAL_SUPPLEMENT:<approvalId>).
-   * payment-service route: POST /internal/contracts/membership-appeal-supplement  { transactionId, gymId, clientId, amount, label, idempotencyKey, entityOrigin? }
+   * Q5/Q1: lần hoàn BÙ cho kháng nghị sau-hoàn-tiền mà hội viên thắng — CHỈ phần chênh lệch, idempotent theo
+   * `idempotencyKey` (GYM_CASE_APPEAL_SUPPLEMENT:<approvalId>).
+   * Route payment-service: POST /internal/contracts/membership-appeal-supplement  { transactionId, gymId, clientId, amount, label, idempotencyKey, entityOrigin? }
    *   -> data { refundedToClient, shortfall, gymShare, gymDebited, gymShortfall, platformShare, platformDebited, obligationId? }.
-   * `shortfall` is what the MEMBER is still short and is always "0.00" (the member is paid in full); `gymShortfall` is the part of the gym's 90 % share its wallet could not fund -
-   * the platform fronted it and payment-service recorded a GYM_DEBT obligation (obligationId). A 4xx (409 EXCEEDS_REFUNDABLE / PLATFORM_FUNDS_INSUFFICIENT / MEMBERSHIP_PENDING_NOT_RELEASED ...)
-   * means nothing moved: the executor records the case as EXEC_BLOCKED (retriable). It never invents a ledger movement of its own.
+   * `shortfall` là phần HỘI VIÊN còn thiếu và luôn là "0.00" (hội viên được trả đủ); `gymShortfall` là phần trong 90 %
+   * của gym mà ví gym không đủ để chi —
+   * nền tảng ứng trước và payment-service ghi một nghĩa vụ GYM_DEBT (obligationId). Lỗi 4xx (409 EXCEEDS_REFUNDABLE /
+   * PLATFORM_FUNDS_INSUFFICIENT / MEMBERSHIP_PENDING_NOT_RELEASED ...)
+   * nghĩa là chưa có tiền nào chuyển: bên thực thi ghi case là EXEC_BLOCKED (thử lại được). Nó không bao giờ tự bịa một
+   * bút toán sổ cái.
    */
   async refundMembershipSupplement(body: {
     transactionId: string;
@@ -250,7 +256,7 @@ export const paymentClient = {
     }
   },
 
-  /** Client self-cancelled — forfeit everything to the parties immediately, no client credit. */
+  /** Client tự hủy — chuyển ngay toàn bộ cho các bên, không hoàn tiền cho client. */
   async forfeitMembershipOnCancel(body: {
     transactionId: string;
     gymId: string;
@@ -272,7 +278,7 @@ export const paymentClient = {
     });
   },
 
-  /** Prorated (partial) refund of a membership's original purchase transaction. */
+  /** Hoàn tiền theo tỷ lệ (một phần) của giao dịch mua gốc của membership. */
   async refund(params: {
     originalTransactionId: string;
     refundAmount: number;
@@ -306,7 +312,7 @@ export const paymentClient = {
     }
   },
 
-  /** E3: stored ledger operations by key (read-only). THROWS on any failure: "could not read" must never be taken as "no operation". */
+  /** E3: các thao tác sổ cái đã lưu theo khóa (chỉ đọc). NÉM lỗi ở mọi thất bại: "không đọc được" không bao giờ được hiểu là "không có thao tác". */
   async lookupLedgerOperations(keys: string[]): Promise<{ operations: Array<{ key: string }>; missing: string[] }> {
     return paymentRequest<{ operations: Array<{ key: string }>; missing: string[] }>({ method: 'POST', path: '/internal/ledger-operations/lookup', body: { keys }, timeout: 10_000 });
   },
@@ -320,8 +326,9 @@ export const paymentClient = {
   },
 
   /**
-   * READ-ONLY: what the gym wallet's ledger says it earned from membership sales per Vietnam day, between two instants ([start, end)).
-   * The ledger owner (payment-service) does the aggregation; gym-service never recomputes a split or a commission.
+   * CHỈ ĐỌC: sổ cái ví gym ghi nhận gym kiếm được bao nhiêu từ bán membership theo từng ngày giờ Việt Nam, giữa hai
+   * thời điểm ([start, end)). Việc tổng hợp do chủ sổ cái (payment-service) làm; gym-service không bao giờ tự tính lại
+   * phần chia hay hoa hồng.
    */
   async getGymMembershipIncome(gymId: string, start: Date, end: Date): Promise<GymMembershipIncomeAnswer> {
     const qs = new URLSearchParams({ from: start.toISOString(), to: end.toISOString() });
@@ -351,12 +358,14 @@ export const paymentClient = {
     });
   },
 
-  // Money-flow plan 5.3 — gym-service verifies gym ownership itself (see
-  // owner.routes.ts's /gyms/:gymId/withdrawals) before ever reaching here; payment-service
-  // trusts the gymId because this call only comes over the service-secret-gated /internal
-  // boundary, never from a browser.
-  // Owner decision 22/11/2026: `payout.payoutInfo` is the partner's REGISTERED payout account as read by gym-service (never the client's text) and
-  // `payout.requestedByUserId` is the authenticated user; payment-service's route refuses a call without `payoutSource: 'REGISTERED_ACCOUNT'`.
+  // Money-flow plan 5.3 — gym-service tự kiểm quyền sở hữu gym (xem /gyms/:gymId/withdrawals trong owner.routes.ts)
+  // trước khi tới đây;
+  // payment-service tin gymId vì lời gọi này chỉ đến qua ranh giới /internal có service-secret, không bao giờ từ trình
+  // duyệt.
+  // Quyết định của chủ dự án 22/11/2026: `payout.payoutInfo` là tài khoản nhận tiền ĐÃ ĐĂNG KÝ của partner do
+  // gym-service đọc (không bao giờ là chữ do client gửi) và
+  // `payout.requestedByUserId` là user đã xác thực; route của payment-service từ chối lời gọi thiếu `payoutSource:
+  // 'REGISTERED_ACCOUNT'`.
   async requestGymWithdrawal(
     gymId: string,
     amount: string,

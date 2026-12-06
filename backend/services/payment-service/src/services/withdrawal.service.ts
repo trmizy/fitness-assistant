@@ -13,16 +13,12 @@ function err(message: string, status: number, code?: string) {
 }
 
 /**
- * The smallest withdrawal anyone can request, in đồng. Below this a bank transfer's own fee and
- * the admin's manual handling cost more than the money moved, and a stream of 1,000đ requests
- * is a way to flood the admin queue.
+ * Số tiền rút tối thiểu mà ai cũng có thể yêu cầu, tính bằng đồng. Dưới mức này phí chuyển khoản ngân hàng và công xử lý thủ công của admin tốn
+ * hơn số tiền chuyển, và một loạt yêu cầu 1.000đ là cách làm ngập hàng đợi của admin.
  *
- * One constant, read once at module load (the same convention as the rates in contract-money.ts,
- * so it cannot change between the check and the request being stored), and enforced in
- * requestWithdrawal — the single function every entry point goes through: a CLIENT or PT's own
- * POST /me/withdrawals (wallet.routes.ts) and the GYM proxy gym-service calls,
- * POST /internal/withdrawals/gym/:gymId (internal.routes.ts). A route that checked on its own
- * would be one forgotten copy away from a hole.
+ * Một hằng số, đọc một lần khi load module (cùng quy ước với các tỷ lệ trong contract-money.ts, nên không đổi được giữa lúc kiểm tra và lúc yêu cầu
+ * được lưu), và được áp ở requestWithdrawal, hàm duy nhất mà mọi cửa vào đều đi qua: POST /me/withdrawals của CLIENT hoặc PT (wallet.routes.ts) và proxy GYM mà
+ * gym-service gọi, POST /internal/withdrawals/gym/:gymId (internal.routes.ts). Route nào tự kiểm riêng thì chỉ cách một bản sao bị quên là thành lỗ hổng.
  */
 const MIN_WITHDRAWAL_ENV = process.env.MIN_WITHDRAWAL_AMOUNT;
 export const MIN_WITHDRAWAL_AMOUNT: Prisma.Decimal = (() => {
@@ -35,15 +31,12 @@ export const MIN_WITHDRAWAL_AMOUNT: Prisma.Decimal = (() => {
 })();
 
 /**
- * BE-2 "four-eyes" on large withdrawals (Ngài's decision 10/11/2026): for a request whose amount is
- * >= this threshold, the admin who CONFIRMS IT WAS PAID (markPaid, the money-out step) must be a
- * DIFFERENT admin from the one who approved it (WithdrawalRequest.reviewedBy). Below it nothing
- * changes. The single ADMIN role is kept — this is a separation of duties between two people, not a
- * new role. Admin refunds are not covered.
+ * "Bốn mắt" cho các lần rút lớn: với yêu cầu có số tiền >= ngưỡng này, admin XÁC NHẬN ĐÃ CHI (markPaid, bước tiền ra) phải KHÁC admin đã duyệt nó
+ * (WithdrawalRequest.reviewedBy). Dưới ngưỡng không có gì đổi. Vẫn chỉ có một vai trò ADMIN; đây là phân tách nhiệm vụ giữa hai người, không phải vai
+ * trò mới. Hoàn tiền của admin không thuộc phạm vi này.
  *
- * Env WITHDRAWAL_FOUR_EYES_MIN_VND, default 5,000,000. Parsed strictly (plain positive integer);
- * anything else falls back to the default with one warning per distinct bad value. Read per call
- * (not at module load) so a test can set it, and compared as Prisma.Decimal — no float math.
+ * Env WITHDRAWAL_FOUR_EYES_MIN_VND, mặc định 5.000.000. Parse nghiêm ngặt (số nguyên dương thuần); giá trị khác rơi về mặc định kèm một cảnh báo cho mỗi
+ * giá trị sai khác nhau. Đọc mỗi lần gọi (không phải lúc load module) để test đặt được, và so sánh bằng Prisma.Decimal, không dùng số thực.
  */
 export const DEFAULT_FOUR_EYES_MIN_VND = 5000000;
 const warnedFourEyesValues = new Set<string>();
@@ -70,7 +63,7 @@ export function getFourEyesMinAmount(): Prisma.Decimal {
   return parseFourEyesMinAmount(process.env.WITHDRAWAL_FOUR_EYES_MIN_VND);
 }
 
-/** "5.000.000" — the threshold as shown in Vietnamese text (whole đồng, dot-grouped). */
+/** "5.000.000": ngưỡng hiển thị trong văn bản tiếng Việt (đồng nguyên, nhóm bằng dấu chấm). */
 function formatThresholdVnd(threshold: Prisma.Decimal): string {
   return threshold.toFixed(0).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 }
@@ -80,10 +73,9 @@ export function isFourEyesRequired(amount: Prisma.Decimal, threshold: Prisma.Dec
 }
 
 /**
- * Throws FOUR_EYES_REQUIRED when `adminId` may not confirm this payout. A request that was never
- * approved (still PENDING, reviewedBy null) is refused too for a large amount: the old "pay straight
- * from PENDING" shortcut would let one admin approve AND pay in a single call, which is exactly what
- * the rule forbids — so a large request must be approved first by one admin and paid by another.
+ * Ném FOUR_EYES_REQUIRED khi `adminId` không được xác nhận khoản chi này. Yêu cầu chưa từng được duyệt (còn PENDING, reviewedBy null) cũng bị từ chối với số
+ * tiền lớn: lối tắt cũ "chi thẳng từ PENDING" sẽ cho một admin vừa duyệt VÀ vừa chi trong một lời gọi, đúng điều quy tắc cấm, nên yêu cầu lớn phải được một
+ * admin duyệt trước và một admin khác chi.
  */
 function assertFourEyes(
   request: { amount: Prisma.Decimal; status: string; reviewedBy: string | null },
@@ -109,17 +101,13 @@ function assertFourEyes(
 }
 
 /**
- * WalletLedgerEntry.transactionId is a hard FK to PaymentTransaction — every other caller of
- * withWallets passes the id of the real gateway transaction the movement traces back to. A
- * withdrawal payout is outbound money with no such origin (unlike a REFUND, which reuses the
- * original purchase's transaction), so it needs a PaymentTransaction row of its own.
+ * WalletLedgerEntry.transactionId là khoá ngoại cứng tới PaymentTransaction: mọi caller khác của withWallets đều truyền id của giao dịch cổng thật mà
+ * khoản di chuyển truy ngược về. Khoản chi rút tiền là tiền đi ra không có nguồn như vậy (khác với REFUND dùng lại giao dịch mua gốc), nên cần một dòng
+ * PaymentTransaction riêng của nó.
  *
- * Created with the SAME business key (`WITHDRAWAL:<id>`) as the idempotency-op below, via the
- * getOrCreateWallet-style catch-P2002-and-refetch pattern already used elsewhere in this file's
- * package — so a concurrent or retried markPaid reuses the one row instead of leaving orphans.
- * Starts PENDING and is flipped to PAID inside the same wallet transaction as the debit, so a
- * failed debit (e.g. InsufficientBalanceError) never leaves a PAID row for money that never
- * moved.
+ * Tạo với CÙNG khoá nghiệp vụ (`WITHDRAWAL:<id>`) như thao tác idempotency bên dưới, theo mẫu bắt-P2002-rồi-đọc-lại kiểu getOrCreateWallet đã dùng ở nơi khác
+ * trong package, để markPaid đồng thời hay được retry dùng lại một dòng thay vì để lại dòng mồ côi. Bắt đầu ở PENDING và chuyển sang PAID trong cùng
+ * transaction ví với lần debit, nên debit lỗi (ví dụ InsufficientBalanceError) không bao giờ để lại dòng PAID cho tiền chưa từng di chuyển.
  */
 async function getOrCreatePayoutTransaction(request: {
   id: string;
@@ -146,21 +134,17 @@ async function getOrCreatePayoutTransaction(request: {
 }
 
 /**
- * Money-flow redesign plan 5.3 — "luồng rút tiền bán thủ công".
+ * Luồng rút tiền bán thủ công.
  *
- * Deliberately minimal, per the plan's explicit scope: no payout-API integration anywhere in
- * this file. `markPaid` is the ONLY place a ledger entry is written, and it runs only after an
- * admin confirms a real bank/e-wallet transfer already happened outside this system — this
- * service tracks that transfer, it never triggers one.
+ * Cố ý tối giản: file này không tích hợp API chi tiền nào. `markPaid` là nơi DUY NHẤT ghi bút toán sổ cái, và chỉ chạy sau khi admin xác nhận một lần chuyển
+ * khoản ngân hàng/ví điện tử thật đã xảy ra ngoài hệ thống; service này theo dõi lần chuyển đó, không bao giờ kích hoạt nó.
  */
 export const withdrawalService = {
   /**
-   * `amount` (and, for PT / CLIENT, `payoutInfo`) come from the requester. For a GYM wallet the caller (gym-service) passes the partner's
-   * REGISTERED payout account as `payoutInfo` with `payoutSource: 'REGISTERED_ACCOUNT'` and the authenticated `requestedByUserId`
-   * (owner decision 22/11/2026) — see the internal route. ownerType/ownerId must come from the
-   * caller's own verified identity (or, for GYM, from a caller that has already verified gym
-   * ownership — see gym-service's /owner/gyms/:gymId/withdrawals) — never from the request
-   * body, for the same reason contract prices never do.
+   * `amount` (và, với PT / CLIENT, `payoutInfo`) do người yêu cầu gửi. Với ví GYM, caller (gym-service) truyền tài khoản nhận tiền ĐÃ ĐĂNG KÝ của đối tác làm
+   * `payoutInfo` với `payoutSource: 'REGISTERED_ACCOUNT'` và `requestedByUserId` đã xác thực (xem route nội bộ). ownerType/ownerId phải đến từ danh tính đã xác
+   * minh của chính caller (hoặc, với GYM, từ caller đã xác minh quyền sở hữu gym, xem /owner/gyms/:gymId/withdrawals của gym-service), không bao giờ từ body request,
+   * cùng lý do mà giá hợp đồng không bao giờ lấy từ đó.
    */
   async requestWithdrawal(
     ownerType: WalletOwnerType,
@@ -188,8 +172,8 @@ export const withdrawalService = {
     if (!wallet) throw err('Ví không tồn tại', 404, 'WALLET_NOT_FOUND');
     if (wallet.status !== 'ACTIVE') throw err('Ví hiện không hoạt động', 409, 'WALLET_NOT_ACTIVE');
 
-    // Gym Owner handoff item 7: the ONE withdrawable formula (withdrawable-balance.ts) — the GYM wallet DTO shows exactly this number.
-    // (P0 cluster F: PENDING requests are subtracted from availableBalance; APPROVED ones already moved to LOCKED. FIX3-PAY: a gym's open platform debt is held back.)
+    // Một công thức rút được duy nhất (withdrawable-balance.ts): DTO ví GYM hiển thị đúng con số này.
+    // (Yêu cầu PENDING bị trừ khỏi availableBalance; yêu cầu APPROVED đã chuyển sang LOCKED. Nợ nền tảng còn mở của gym được giữ lại.)
     const { withdrawable, gymDebt } = await computeWithdrawable(ownerType, ownerId, wallet);
 
     if (amountDecimal.greaterThan(withdrawable)) {
@@ -210,7 +194,7 @@ export const withdrawalService = {
       ownerId,
       amount: amountDecimal,
       payoutInfo: payoutInfo.trim(),
-      // Only set when known, so a PT / CLIENT request writes exactly what it always wrote.
+      // Chỉ đặt khi biết, để yêu cầu PT / CLIENT ghi đúng những gì nó luôn ghi.
       ...(opts.requestedByUserId ? { requestedByUserId: opts.requestedByUserId } : {}),
       ...(opts.payoutSource ? { payoutSource: opts.payoutSource } : {}),
     });
@@ -223,10 +207,8 @@ export const withdrawalService = {
   },
 
   /**
-   * Admin queue. Every row keeps its original fields; BE-2 adds, per item (the response stays a flat
-   * array so the existing frontend keeps working): `fourEyesRequired` (this amount needs two admins),
-   * `approvedBy` (= reviewedBy, the admin who approved; null while PENDING) and `fourEyesMinAmount`
-   * (the configured threshold as an exact string, e.g. "5000000.00").
+   * Hàng đợi của admin. Mỗi dòng giữ các field gốc; thêm cho mỗi mục (response vẫn là mảng phẳng để frontend cũ chạy được): `fourEyesRequired` (số tiền này cần
+   * hai admin), `approvedBy` (= reviewedBy, admin đã duyệt; null khi còn PENDING) và `fourEyesMinAmount` (ngưỡng đang cấu hình dạng chuỗi chính xác, ví dụ "5000000.00").
    */
   async listPending() {
     const rows = await withdrawalRepository.listPending();
@@ -245,15 +227,11 @@ export const withdrawalService = {
   },
 
   /**
-   * P0 cluster F — approval now REALLY moves the money, AVAILABLE -> LOCKED, not just a
-   * status flip. Locked is a hard reservation: every other money-moving path in this service
-   * (a clawback, an admin refund, anything) only ever debits AVAILABLE by default (see
-   * wallet.service.ts's Bucket type and applyDebit's default parameter) — it structurally
-   * cannot reach LOCKED without explicitly naming that bucket, which nothing outside this
-   * file does. That is what makes an approved-for-payout amount actually safe from a later
-   * clawback eating into it, instead of the old purely-computed
-   * withdrawalRepository.sumOpenAmount reservation, which never moved anything and could be
-   * silently outrun by an unrelated debit running in the gap between approval and payout.
+   * Duyệt giờ THỰC SỰ di chuyển tiền, AVAILABLE -> LOCKED, không chỉ đổi trạng thái. LOCKED là chỗ giữ cứng: mọi đường di chuyển tiền khác trong service này
+   * (thu hồi, hoàn tiền admin, ...) mặc định chỉ debit AVAILABLE (xem kiểu Bucket trong wallet.service.ts và tham số mặc định của applyDebit), nên về cấu
+   * trúc không với tới LOCKED nếu không nêu rõ bucket, điều mà không chỗ nào ngoài file này làm. Nhờ vậy số tiền đã duyệt để chi thật sự an toàn khỏi một lần thu hồi
+   * sau đó, thay vì cách giữ chỗ cũ chỉ tính toán withdrawalRepository.sumOpenAmount vốn không di chuyển gì và có thể bị một khoản debit không liên quan chạy
+   * trong khoảng từ lúc duyệt đến lúc chi vượt qua một cách lặng lẽ.
    */
   async approve(id: string, adminId: string) {
     const request = await withdrawalRepository.findById(id);
@@ -263,12 +241,11 @@ export const withdrawalService = {
     }
 
     const payoutTxn = await getOrCreatePayoutTransaction(request, adminId);
-    // Q9: notify only when THIS call really moved PENDING -> APPROVED (a replay of an approved request changes nothing, tells nobody).
+    // Chỉ thông báo khi lần gọi NÀY thực sự chuyển PENDING -> APPROVED (phát lại một yêu cầu đã duyệt không đổi gì và không báo ai).
     let transitioned = false;
     const approved = await walletService.withWallets([request.walletId], payoutTxn.id, async (ops) => {
       transitioned = false;
-      // Every transition holds this wallet lock. Re-read AFTER acquiring it; the
-      // preflight snapshot may predate a rejection or a payout.
+      // Mọi chuyển trạng thái đều giữ khoá ví này. Đọc lại SAU khi lấy được khoá; ảnh chụp kiểm tra trước có thể cũ hơn một lần từ chối hay một lần chi.
       const current = await ops.tx.withdrawalRequest.findUniqueOrThrow({ where: { id } });
       if (current.status === 'APPROVED') return current;
       if (current.status !== 'PENDING') throw err(`Không thể duyệt yêu cầu ở trạng thái ${current.status}`, 409, 'INVALID_STATUS');
@@ -284,17 +261,15 @@ export const withdrawalService = {
       });
     });
     if (transitioned) {
-      // After commit, best-effort, never throws (withdrawal-notification.service.ts).
+      // Sau commit, best-effort, không bao giờ ném lỗi (withdrawal-notification.service.ts).
       await notifyWithdrawalOwner('APPROVED', approved);
       if (isFourEyesRequired(approved.amount)) await notifyAdminsAwaitingSecondApproval(approved, adminId);
     }
     return approved;
   },
 
-  /** P0 cluster F — a request rejected AFTER approval had its money moved to LOCKED; that
-   * must come back to AVAILABLE here, or it stays stranded in LOCKED forever. A request
-   * rejected while still PENDING never had anything moved (see approve, above) — pure status
-   * flip, unchanged from before. */
+  /** Yêu cầu bị từ chối SAU khi đã duyệt thì tiền đã chuyển sang LOCKED; phải trả về AVAILABLE ở đây, nếu không nó kẹt mãi trong LOCKED. Yêu cầu bị từ chối khi còn
+   * PENDING chưa từng có gì di chuyển (xem approve ở trên): chỉ đổi trạng thái, như trước. */
   async reject(id: string, adminId: string, reason: string) {
     if (!reason?.trim()) throw err('Cần nêu lý do từ chối', 400, 'REASON_REQUIRED');
     const request = await withdrawalRepository.findById(id);
@@ -329,15 +304,12 @@ export const withdrawalService = {
   },
 
   /**
-   * The ONLY place money actually LEAVES THE PLATFORM in this whole flow. `bankReference` is
-   * the paper trail for a transfer the admin ALREADY MADE manually, outside this system —
-   * this call records that it happened, it does not cause a payout to be sent.
+   * Nơi DUY NHẤT tiền thật sự RỜI NỀN TẢNG trong cả luồng này. `bankReference` là dấu vết giấy tờ của một lần chuyển khoản mà admin ĐÃ làm thủ công ngoài hệ
+   * thống: lời gọi này ghi lại rằng nó đã xảy ra, không khiến một khoản chi nào được gửi đi.
    *
-   * P0 cluster F: an admin may still go straight from PENDING to markPaid, skipping the
-   * separate approve() click (kept — this was already a supported, tested shortcut) — in that
-   * case the lock-then-pay move happens right here, in the same atomic operation, so the
-   * ledger trail ends up identical either way. If the request WAS approved earlier, that move
-   * already happened and this only needs to debit LOCKED.
+   * Admin vẫn có thể đi thẳng từ PENDING sang markPaid, bỏ qua lần bấm approve() riêng (giữ lại vì đây vốn là lối tắt được hỗ trợ và có test); khi đó bước
+   * khoá-rồi-chi diễn ra ngay tại đây, trong cùng thao tác nguyên tử, nên dấu vết sổ cái giống hệt cách nào cũng vậy. Nếu yêu cầu ĐÃ được duyệt từ trước thì bước đó
+   * đã xảy ra và ở đây chỉ cần debit LOCKED.
    */
   async markPaid(id: string, adminId: string, bankReference: string) {
     if (!bankReference?.trim()) throw err('Cần mã tham chiếu ngân hàng', 400, 'BANK_REFERENCE_REQUIRED');
@@ -346,21 +318,16 @@ export const withdrawalService = {
     if (request.status !== 'PENDING' && request.status !== 'APPROVED') {
       throw err(`Không thể chi trả một yêu cầu ở trạng thái ${request.status}`, 409, 'INVALID_STATUS');
     }
-    // BE-2 fast path: refuse BEFORE the payout PaymentTransaction row is created, so a refused
-    // attempt writes nothing. Only a snapshot read — the authoritative check re-runs below inside
-    // the wallet lock, on the re-read row.
+    // Đường nhanh bốn mắt: từ chối TRƯỚC khi tạo dòng PaymentTransaction của khoản chi, nên lần bị từ chối không ghi gì. Chỉ là đọc ảnh chụp; kiểm tra có thẩm quyền chạy
+    // lại bên dưới trong khoá ví, trên dòng đã đọc lại.
     assertFourEyes(request, adminId);
 
     const payoutTxn = await getOrCreatePayoutTransaction(request, adminId);
     const escrowWallet = await walletService.getEscrowWallet();
 
-    // withWallets' own applyDebit throws InsufficientBalanceError if the wallet's real
-    // available/locked balance has somehow dropped below this amount since the request was
-    // made (e.g. an intervening clawback that outran a still-PENDING request that never got
-    // locked) — that failure surfaces to the admin rather than silently overdrawing the
-    // wallet. withIdempotentLedgerOp guards the debit itself: two concurrent markPaid calls
-    // serialize on the wallet's FOR UPDATE lock, and the loser finds this key already claimed
-    // and replays instead of debiting a second time.
+    // applyDebit của withWallets tự ném InsufficientBalanceError nếu số dư available/locked thật của ví đã tụt dưới số này kể từ lúc yêu cầu (ví dụ một lần thu hồi
+    // chen vào trước một yêu cầu còn PENDING chưa được khoá); lỗi đó hiện ra cho admin thay vì lặng lẽ rút lố ví. withIdempotentLedgerOp bảo vệ chính lần debit: hai lời
+    // gọi markPaid đồng thời xếp hàng theo khoá FOR UPDATE của ví, bên thua thấy khoá nghiệp vụ đã bị chiếm và phát lại thay vì debit lần hai.
     let transitioned = false;
     return walletService.withWallets([request.walletId, escrowWallet.id], payoutTxn.id, async (ops) => {
       transitioned = false;
@@ -369,26 +336,21 @@ export const withdrawalService = {
       if (current.status !== 'PENDING' && current.status !== 'APPROVED') {
         throw err(`Không thể chi trả một yêu cầu ở trạng thái ${current.status}`, 409, 'INVALID_STATUS');
       }
-      // BE-2 authoritative four-eyes check: same wallet lock + same transaction as the status
-      // change, on the freshly re-read row, so a concurrent approve/pay cannot slip past it. A
-      // refusal throws inside withWallets -> the transaction rolls back, nothing is written.
+      // Kiểm tra bốn mắt có thẩm quyền: cùng khoá ví và cùng transaction với việc đổi trạng thái, trên dòng vừa đọc lại, nên một approve/chi đồng thời không lọt qua được.
+      // Bị từ chối thì ném trong withWallets -> transaction rollback, không ghi gì.
       assertFourEyes(current, adminId);
       return withIdempotentLedgerOp(ops, `WITHDRAWAL:${request.id}`, async () => {
         if (current.status === 'PENDING') {
-          // Never explicitly approved — lock it now, in the same operation, so a request paid
-          // this way leaves the exact same ledger trail (a LOCK move followed by a LOCKED
-          // debit) as one that went through approve() first.
+          // Chưa từng được duyệt tường minh: khoá ngay bây giờ, trong cùng thao tác, để yêu cầu chi theo cách này để lại đúng dấu vết sổ cái (một lần chuyển sang LOCKED rồi
+          // một lần debit LOCKED) như yêu cầu đã đi qua approve() trước.
           await ops.debit(request.walletId, request.amount, `Withdrawal ${request.id} approved — locked for payout`, 'AVAILABLE');
           await ops.credit(request.walletId, request.amount, `Withdrawal ${request.id} approved — locked for payout`, 'LOCKED');
         }
         await ops.debit(request.walletId, request.amount, `Withdrawal ${request.id} paid — ref ${bankReference.trim()}`, 'LOCKED');
-        // ESCROW.available is "every đồng taken in and not yet paid out" (reconcile.service.ts's
-        // invariant doc comment) — the partner's own wallet debit above only reallocates a
-        // *claim* on that cash between wallets, it never removes money from the platform. A
-        // withdrawal is the first flow where money genuinely LEAVES the platform, so it must
-        // also debit escrow by the same amount or the invariant permanently drifts by exactly
-        // this payout's size (caught live: reconciliation reported drift === withdrawal amount
-        // before this line existed).
+        // ESCROW.available là "mọi đồng đã nhận vào mà chưa chi ra" (xem comment bất biến trong reconcile.service.ts); lần debit ví của đối tác ở trên chỉ phân bổ lại
+        // một *quyền đòi* trên số tiền mặt đó giữa các ví, không bao giờ lấy tiền ra khỏi nền tảng. Rút tiền là luồng đầu tiên mà tiền thật sự RỜI nền tảng, nên nó cũng phải
+        // debit escrow cùng số tiền, nếu không bất biến lệch vĩnh viễn đúng bằng quy mô khoản chi (đã thấy khi chạy thật: đối soát báo drift bằng số tiền rút
+        // trước khi có dòng này).
         await ops.debit(escrowWallet.id, request.amount, `Withdrawal ${request.id} paid out — ref ${bankReference.trim()}`);
         await ops.tx.paymentTransaction.update({ where: { id: payoutTxn.id }, data: { status: 'PAID', paidAt: new Date() } });
         const row = await ops.tx.withdrawalRequest.update({
@@ -396,9 +358,8 @@ export const withdrawalService = {
           data: {
             status: 'PAID',
             bankReference: bankReference.trim(),
-            // Q7 (14/11): a straight PENDING -> PAID (below the four-eyes threshold) also records the approval - the paying admin is
-            // the approver (reviewedBy / reviewedAt, the same columns approve() writes and the history reads as approvedBy), so a paid
-            // withdrawal never has no approver. An earlier approval is kept as it was.
+            // Đi thẳng PENDING -> PAID (dưới ngưỡng bốn mắt) cũng ghi nhận việc duyệt: admin chi là người duyệt (reviewedBy / reviewedAt, cùng các cột mà approve() ghi và
+            // lịch sử đọc thành approvedBy), nên một khoản rút đã chi không bao giờ thiếu người duyệt. Lần duyệt trước đó được giữ nguyên.
             reviewedBy: current.reviewedBy ?? adminId,
             reviewedAt: current.reviewedAt ?? new Date(),
             paidAt: new Date(),
@@ -408,7 +369,7 @@ export const withdrawalService = {
         return row;
       });
     }).then(async (paid) => {
-      // There is no paidBy column, so who confirmed the payout is recorded here (after commit).
+      // Không có cột paidBy, nên người xác nhận khoản chi được ghi ở đây (sau commit).
       logger.info({
         message: 'Withdrawal paid',
         withdrawalId: id,

@@ -7,9 +7,10 @@ import {
 } from "../../src/components/navigation/WorkspaceTabs";
 
 /**
- * Admin workspace — an operations console. Tabs from the design prototype's `adminTabs`: each one
- * is a QUEUE of work rather than a section of the product, which is why "Duyệt"/"Xử lý"/"Rút tiền"
- * sit at the top level instead of being folded under a single management tab.
+ * Workspace admin, một bảng điều khiển vận hành. Các tab lấy từ `adminTabs` của bản thiết kế mẫu: mỗi tab là
+ * một HÀNG ĐỢI công việc chứ không phải một phần của sản phẩm, nên "Duyệt"/"Xử lý"/"Rút tiền" nằm ở cấp
+ * trên cùng thay vì gộp dưới một tab quản lý duy nhất.
+ * `RequireRole` chỉ ẩn giao diện với tài khoản không phải admin; backend mới là nơi chặn quyền thật.
  */
 const adminTabs: WorkspaceTab[] = [
   { name: "dashboard", label: "Tổng quan", icon: ShieldCheck },

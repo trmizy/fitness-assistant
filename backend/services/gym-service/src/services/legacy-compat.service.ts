@@ -8,30 +8,23 @@ import type { NextFunction, Response } from 'express';
 import { clientHeaderOf } from './client-compat.service';
 
 /**
- * Listing Management B3 - the single implementation of plan section 4 / 12.8 / 12.14 item 4 / 12.15 items 3-4:
- * how a request from a client that predates the amenity step (an "old APK") is recognised, accepted or refused, and
- * how every such request leaves evidence in `legacy_compat_events`.
+ * Listing Management B3 — cài đặt DUY NHẤT của plan mục 4 / 12.8 / 12.14 mục 4 / 12.15 mục 3-4: cách nhận ra, chấp nhận
+ * hay từ chối một request từ client có trước bước tiện ích ("APK cũ"), và cách mỗi request như vậy để lại bằng chứng
+ * trong `legacy_compat_events`.
  *
- *  - ONE flag: LISTING_LEGACY_CLIENT_COMPAT, default TRUE in every environment. It only decides whether an application
- *    / branch that arrives WITHOUT amenities from an old client is accepted (true) or refused 422 AMENITIES_REQUIRED (false).
- *  - ONE header: `X-Gymini-Listing-Flow: <integer >= 2>` = a new client ("2" today, "3" later...). Missing, "1" or anything that is
- *    not a plain integer = an old client. The raw value is stored as flow_header; the numeric value as the entity's flow version.
- *    `X-Gymini-Client` is only measured (client_header), it never decides behaviour.
- *  - ACCEPTED event: written in the SAME transaction as the business write, and the entity's `legacy_client_at` is set to the
- *    same `now()` as the event's `occurred_at` (both statements run in one transaction, so now() is one instant) - that
- *    equality is what the compat report's reconciliation query relies on.
- *  - REJECTED_422 event: written in its OWN transaction (the business transaction rolled back), carries no entity update.
- *  - REJECTED_OTHER event: every OTHER 4xx refusal of an old-client request on a compat route (validation, locked, forbidden, not found...)
- *    - written by legacyCompatRefusalGuard, in its own transaction, BEFORE the response goes out. If the insert fails the failure is
- *    logged as an error and the original error response is still returned.
- *  - A request WITH the new header never writes an event (the log measures old clients only).
+ *  - MỘT cờ: LISTING_LEGACY_CLIENT_COMPAT, mặc định TRUE ở mọi môi trường. Nó chỉ quyết định hồ sơ / chi nhánh đến từ client cũ KHÔNG có tiện ích thì được nhận (true) hay bị từ chối 422 AMENITIES_REQUIRED (false).
+ *  - MỘT header: `X-Gymini-Listing-Flow: <số nguyên >= 2>` = client mới ("2" hiện nay, "3" sau này...). Thiếu, "1" hoặc bất cứ thứ gì không phải số nguyên thuần = client cũ. Giá trị thô được lưu làm flow_header; giá trị số làm flow version của thực thể. `X-Gymini-Client` chỉ được đo (client_header), không bao giờ quyết định hành vi.
+ *  - Sự kiện ACCEPTED: ghi trong CÙNG transaction với lần ghi nghiệp vụ, và `legacy_client_at` của thực thể đặt bằng đúng `now()` của `occurred_at` của sự kiện (hai câu lệnh chạy trong một transaction nên now() là một thời điểm) — sự bằng nhau đó là thứ truy vấn đối soát của báo cáo compat dựa vào.
+ *  - Sự kiện REJECTED_422: ghi trong transaction RIÊNG của nó (transaction nghiệp vụ đã rollback), không cập nhật thực thể.
+ *  - Sự kiện REJECTED_OTHER: mọi lần từ chối 4xx KHÁC với request của client cũ trên route compat (validation, bị khóa, cấm, không tìm thấy...) — do legacyCompatRefusalGuard ghi, trong transaction riêng, TRƯỚC khi response được gửi. Nếu insert lỗi thì lỗi được log ở mức error và response lỗi gốc vẫn được trả.
+ *  - Request CÓ header mới không bao giờ ghi sự kiện (nhật ký chỉ đo client cũ).
  */
 
 export const LISTING_FLOW_HEADER = 'x-gymini-listing-flow';
-/** The first flow version of a "new client" (the amenity step). */
+/** Flow version đầu tiên của "client mới" (bước tiện ích). */
 export const NEW_CLIENT_MIN_FLOW = 2;
 
-/** An integer >= 2 (1-4 digits). "1", "", "abc", "2.5", "-3" and absurdly long numbers are NOT new clients. */
+/** Một số nguyên >= 2 (1-4 chữ số). "1", "", "abc", "2.5", "-3" và số dài vô lý KHÔNG phải client mới. */
 export function flowVersionOf(flowHeader: string | null | undefined): number | null {
   if (typeof flowHeader !== 'string' || !/^\d{1,4}$/.test(flowHeader)) return null;
   const n = Number(flowHeader);
@@ -56,15 +49,15 @@ export type LegacyCompatAction =
 
 export type LegacyCompatEntityType = 'GYM_PARTNER' | 'GYM';
 
-/** What the request says about its client. Built once per request by the controller and handed to the service. */
+/** Request nói gì về client của nó. Controller dựng một lần cho mỗi request rồi đưa cho service. */
 export interface ListingCompat {
-  /** true for `X-Gymini-Listing-Flow` = an integer >= 2 */
+  /** true khi `X-Gymini-Listing-Flow` là số nguyên >= 2 */
   newClient: boolean;
-  /** that integer (what application_flow_version / created_flow_version store), or null for an old client */
+  /** số nguyên đó (thứ application_flow_version / created_flow_version lưu), hoặc null với client cũ */
   flowVersion: number | null;
-  /** the raw header value, or null when absent (recorded as flow_header) */
+  /** giá trị header thô, hoặc null khi vắng (ghi vào flow_header) */
   flowHeader: string | null;
-  /** `X-Gymini-Client`, or null (recorded as client_header) */
+  /** `X-Gymini-Client`, hoặc null (ghi vào client_header) */
   clientHeader: string | null;
 }
 
@@ -76,18 +69,18 @@ export function listingCompatOf(req: Pick<Request, 'headers'>): ListingCompat {
   return { newClient: flowVersion !== null, flowVersion, flowHeader, clientHeader: clientHeaderOf(req) };
 }
 
-/** The compat context of a caller that is not an HTTP request (tests, scripts): a NEW client. */
+/** Ngữ cảnh compat của caller không phải một HTTP request (test, script): một client MỚI. */
 export const NEW_CLIENT_COMPAT: ListingCompat = { newClient: true, flowVersion: 2, flowHeader: '2', clientHeader: null };
 
-/** LISTING_LEGACY_CLIENT_COMPAT: default TRUE everywhere; only an explicit "false" / "0" turns it off. Read on every call. */
+/** LISTING_LEGACY_CLIENT_COMPAT: mặc định TRUE ở mọi nơi; chỉ "false" / "0" tường minh mới tắt. Đọc ở mỗi lần gọi. */
 export function isLegacyCompatEnabled(): boolean {
   const v = (process.env.LISTING_LEGACY_CLIENT_COMPAT ?? '').trim().toLowerCase();
   return !(v === 'false' || v === '0');
 }
 
 /**
- * Whether this request has to carry >= 1 amenity: a new client always; an entity already created by flow 2 always; an old
- * client only once the compat flag is off.
+ * Request này có phải mang >= 1 tiện ích không: client mới luôn phải; thực thể đã tạo bởi flow 2 luôn phải; client cũ
+ * chỉ khi cờ compat đã tắt.
  */
 export function amenitiesRequired(compat: ListingCompat, entityFlowVersion: number | null | undefined): boolean {
   return compat.newClient || (entityFlowVersion ?? 0) >= NEW_CLIENT_MIN_FLOW || !isLegacyCompatEnabled();
@@ -108,18 +101,16 @@ export interface LegacyCompatEventInput {
   flowHeader: string | null;
   clientHeader: string | null;
   outcome: 'ACCEPTED' | 'REJECTED_422' | 'REJECTED_OTHER';
-  /** ACCEPTED only: the entity's current "arrived without amenities" state (left unchanged when undefined). */
+  /** Chỉ ACCEPTED: trạng thái "đến mà không có tiện ích" hiện tại của thực thể (giữ nguyên khi undefined). */
   legacyNoAmenities?: boolean;
 }
 
 /**
- * Writes the legacy-compat evidence for ONE request, inside the caller's transaction.
+ * Ghi bằng chứng legacy-compat cho MỘT request, trong transaction của caller.
  *
- *  - Does nothing (returns false) when the request carried a new-client `X-Gymini-Listing-Flow` (an integer >= 2).
- *  - ACCEPTED: INSERT the event AND `UPDATE <entity> SET legacy_client_at = now()` (+ legacy_no_amenities when given) in the
- *    caller's transaction - same now() for both. The transaction is marked as an event-aware writer first (it UPDATEs gyms /
- *    gym_partners), so the database trigger never records WRITER_ABSENT for it.
- *  - REJECTED_422: only the event row; use recordLegacyRejectedEvent (its own transaction) for that outcome.
+ *  - Không làm gì (trả false) khi request mang `X-Gymini-Listing-Flow` của client mới (số nguyên >= 2).
+ *  - ACCEPTED: INSERT sự kiện VÀ `UPDATE <entity> SET legacy_client_at = now()` (+ legacy_no_amenities khi có) trong transaction của caller — cùng một now(). Transaction được đánh dấu là writer có ghi sự kiện trước (nó UPDATE gyms / gym_partners), nên trigger database không bao giờ ghi WRITER_ABSENT cho nó.
+ *  - REJECTED_422: chỉ dòng sự kiện; dùng recordLegacyRejectedEvent (transaction riêng) cho kết quả đó.
  */
 export async function recordLegacyCompatTx(tx: Tx, e: LegacyCompatEventInput): Promise<boolean> {
   if (isNewClientFlowHeader(e.flowHeader)) return false;
@@ -144,9 +135,9 @@ export async function recordLegacyCompatTx(tx: Tx, e: LegacyCompatEventInput): P
 }
 
 /**
- * REJECTED_422 / REJECTED_OTHER: the business transaction already rolled back (or never started), so the event gets a transaction
- * of its own and the entity is not touched. A failing insert is logged as an ERROR and swallowed: the caller is about to return
- * the ORIGINAL error to the client and must still do so.
+ * REJECTED_422 / REJECTED_OTHER: transaction nghiệp vụ đã rollback (hoặc chưa bắt đầu), nên sự kiện có transaction
+ * riêng và thực thể không bị đụng. Insert lỗi thì được log ở mức ERROR và nuốt: caller sắp trả lỗi GỐC cho client và
+ * vẫn phải làm vậy.
  */
 export async function recordLegacyRejectedEvent(
   e: Omit<LegacyCompatEventInput, 'outcome' | 'legacyNoAmenities'>,
@@ -161,7 +152,7 @@ export async function recordLegacyRejectedEvent(
   }
 }
 
-/** `application_flow_version` = the request's flow version (never downgraded) on the partner, when the request is from a new client. */
+/** `application_flow_version` = flow version của request (không bao giờ hạ xuống) trên partner, khi request đến từ client mới. */
 export async function markApplicationFlowTx(tx: Tx, partnerId: string, compat: ListingCompat): Promise<void> {
   if (compat.flowVersion === null) return;
   await withCompatWriter(tx);
@@ -170,13 +161,13 @@ export async function markApplicationFlowTx(tx: Tx, partnerId: string, compat: L
      WHERE id = ${partnerId} AND (application_flow_version IS NULL OR application_flow_version < ${compat.flowVersion})`);
 }
 
-/** The compat context of a caller that passes none (an internal call, an older test): a request WITHOUT the header = an old client. */
+/** Ngữ cảnh compat của caller không truyền gì (lời gọi nội bộ, test cũ): request KHÔNG có header = client cũ. */
 export const LEGACY_NO_HEADER: ListingCompat = { newClient: false, flowVersion: null, flowHeader: null, clientHeader: null };
 
-/** `{ createdFlowVersion }` for a branch create, or nothing for an old client. */
+/** `{ createdFlowVersion }` khi tạo chi nhánh, hoặc không gì với client cũ. */
 export const createdFlowVersionData = (compat: ListingCompat) => (compat.flowVersion !== null ? { createdFlowVersion: compat.flowVersion } : {});
 
-/** `legacy_no_amenities` describes the CURRENT state: once the entity has an amenity it is no longer "without amenities". */
+/** `legacy_no_amenities` mô tả trạng thái HIỆN TẠI: khi thực thể đã có tiện ích thì không còn là "không có tiện ích". */
 export async function clearLegacyNoAmenitiesTx(tx: Tx, entityType: LegacyCompatEntityType, entityId: string): Promise<void> {
   await withCompatWriter(tx);
   if (entityType === 'GYM_PARTNER') {
@@ -186,17 +177,17 @@ export async function clearLegacyNoAmenitiesTx(tx: Tx, entityType: LegacyCompatE
   }
 }
 
-// ═══ every refusal of an old-client request on a compat route leaves an event ═══════════════════════
+// ═══ mọi lần từ chối request của client cũ trên route compat đều để lại một sự kiện ═══
 
 interface CompatRoute {
   method: string;
   pattern: RegExp;
   action: LegacyCompatAction;
-  /** whose id the event carries: the caller's partner record, or the branch in the URL (capture group 1) */
+  /** id mà sự kiện mang: hồ sơ partner của caller, hoặc chi nhánh trong URL (capture group 1) */
   entity: 'PARTNER' | 'GYM_IN_URL';
 }
 
-/** The routes plan 12.14 item 4 lists. Paths are the ones the gateway forwards unchanged (/owner/...). */
+/** Các route mà plan 12.14 mục 4 liệt kê. Đường dẫn là đường gateway chuyển tiếp nguyên vẹn (/owner/...). */
 const COMPAT_ROUTES: CompatRoute[] = [
   { method: 'POST', pattern: /^\/owner\/application\/bootstrap\/?$/, action: 'APPLICATION_BOOTSTRAP', entity: 'PARTNER' },
   {
@@ -213,7 +204,7 @@ const COMPAT_ROUTES: CompatRoute[] = [
   { method: 'POST', pattern: /^\/owner\/gyms\/([^/]+)\/submit\/?$/, action: 'BRANCH_DRAFT_SUBMIT', entity: 'GYM_IN_URL' },
 ];
 
-/** The compat route a request is, or null. */
+/** Route compat mà request thuộc về, hoặc null. */
 export function compatRouteOf(method: string, url: string): { route: CompatRoute; gymId: string | null } | null {
   const pathname = url.split('?')[0];
   for (const route of COMPAT_ROUTES) {
@@ -225,12 +216,11 @@ export function compatRouteOf(method: string, url: string): { route: CompatRoute
 }
 
 /**
- * Express middleware (mounted at app level, before the body parser and the routers): for a request WITHOUT the new-client header on
- * one of the compat routes, a 4xx response (other than 401, which has no identity to attribute, and other than the 422
- * AMENITIES_REQUIRED the services record themselves as REJECTED_422) first writes a REJECTED_OTHER event - own transaction, awaited
- * before the response is sent - and then sends the ORIGINAL response unchanged. A failing insert is logged as an error only.
- * It hooks res.send (res.json calls it), so refusals from the body parser, the validators, the auth / partner guards and the
- * handlers are all seen.
+ * Express middleware (mount ở cấp app, trước body parser và các router): với request KHÔNG có header client mới trên
+ * một route compat, response 4xx (trừ 401, vì chưa có danh tính để gán, và trừ 422 AMENITIES_REQUIRED mà service tự ghi
+ * là REJECTED_422) trước hết ghi một sự kiện REJECTED_OTHER — transaction riêng, được await trước khi response gửi đi —
+ * rồi gửi response GỐC không đổi. Insert lỗi chỉ được log ở mức error. Nó móc vào res.send (res.json gọi nó), nên các
+ * lần từ chối từ body parser, validator, guard auth / partner và handler đều được thấy.
  */
 export function legacyCompatRefusalGuard(req: Request, res: Response, next: NextFunction): void {
   const hit = compatRouteOf(req.method, req.originalUrl || req.url);

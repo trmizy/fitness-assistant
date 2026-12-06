@@ -4,21 +4,20 @@ import { splitThreeWays, type RateTable } from './contract-money';
 import { UNRESOLVED_HELD_MARKER, UNRESOLVED_RESOLVED_MARKER } from './contract-ledger.service';
 
 /**
- * FH-9 - what a PT sees per contract (GET /me/pt-wallet/contracts). READ ONLY, derived from the ledger, never stored.
+ * Những gì PT thấy theo từng hợp đồng (GET /me/pt-wallet/contracts). CHỈ ĐỌC, suy ra từ sổ cái, không lưu.
  *
- * There is exactly ONE real pot of money per contract: the client's payment sitting in ESCROW. What this view shows are the
- * PT's CLAIMS on it, in the order they become real, so no number here is "phantom money":
+ * Mỗi hợp đồng chỉ có ĐÚNG MỘT hũ tiền thật: khoản client đã trả nằm trong ESCROW. View này cho thấy các QUYỀN ĐÒI của PT trên nó, theo thứ tự chúng thành thật, nên không số nào ở đây là "tiền ảo":
  *
- *   contractValue        what the client paid for the contract (not the PT's money)
- *   expectedIncome       the PT's share of it under the contract's frozen rates, if every session is delivered
- *   pending              the PT's share of sessions not yet delivered (NOT earned yet)
- *   earned               what the PT has earned so far: paid to AVAILABLE + still held   (compensation paid to a client is not earned)
- *   held                 earned but held back until the contract ends and is reconciled (NOT withdrawable)
- *   availableFromContract  what this contract has already paid into the PT's AVAILABLE balance (withdrawable once in AVAILABLE)
- *   compensationPaid     the part of the hold used for the contract's own verified PT-fault compensation
- *   release              when the held money comes back: only when the contract has ended AND is reconciled - never a date
+ *   contractValue        số client đã trả cho hợp đồng (không phải tiền của PT)
+ *   expectedIncome       phần của PT theo tỷ lệ đã đóng băng của hợp đồng, nếu mọi buổi được giao
+ *   pending              phần của PT trong các buổi chưa giao (CHƯA kiếm)
+ *   earned               PT đã kiếm đến giờ: đã trả vào AVAILABLE + còn đang giữ   (khoản bồi thường trả client không tính là đã kiếm)
+ *   held                 đã kiếm nhưng giữ lại cho đến khi hợp đồng kết thúc và đối soát (KHÔNG rút được)
+ *   availableFromContract  hợp đồng này đã trả vào số dư AVAILABLE của PT bao nhiêu (rút được khi đã ở AVAILABLE)
+ *   compensationPaid     phần tiền giữ dùng cho khoản bồi thường lỗi-PT đã xác minh của chính hợp đồng
+ *   release              khi nào tiền giữ về: chỉ khi hợp đồng đã kết thúc VÀ đối soát xong, không bao giờ theo một ngày
  *
- * Wallet-level numbers (AVAILABLE, LOCKED/paid out) come from the wallet itself; this adds the per-contract breakdown.
+ * Số liệu cấp ví (AVAILABLE, LOCKED/đã chi) lấy từ chính ví; file này thêm phần chi tiết theo hợp đồng.
  */
 
 export type HoldbackReleaseState =
@@ -33,7 +32,7 @@ export interface PtWalletContractRow {
   paidAt: string | null;
   contractValue: string;
   expectedIncome: string;
-  /** The hold's target for this contract (0 when the contract carries no holdback). */
+  /** Mục tiêu giữ của hợp đồng này (0 khi hợp đồng không có holdback). */
   holdbackTarget: string;
   pending: string;
   earned: string;
@@ -43,16 +42,16 @@ export interface PtWalletContractRow {
   release: {
     state: HoldbackReleaseState;
     ended: boolean;
-    /** Held because of a dispute / undecided session of THIS contract. */
+    /** Bị giữ vì tranh chấp / buổi chưa quyết của CHÍNH hợp đồng này. */
     heldDueToDispute: boolean;
     undecidedSessions: number;
-    /** Unpaid amount of this contract's OPEN obligations. */
+    /** Số chưa trả của các nghĩa vụ OPEN của hợp đồng này. */
     openObligations: string;
-    /** What is kept in HOLDBACK as a reserve for a related item of THIS contract (each reserve has a review deadline). */
+    /** Số giữ trong HOLDBACK làm dự trữ cho khoản liên quan của CHÍNH hợp đồng này (mỗi khoản dự trữ có hạn xem xét). */
     reserved: string;
-    /** A potential PT-fault amount (or a risk that could not be computed) is waiting for an admin decision. Nothing is paid before it is verified. */
+    /** Một khoản lỗi-PT tiềm năng (hoặc rủi ro không tính được) đang chờ admin quyết. Không trả gì trước khi được xác minh. */
     pendingFaultReview: boolean;
-    /** The earliest review-by deadline of the open reserves, if any. */
+    /** Hạn xem xét sớm nhất của các khoản dự trữ đang mở, nếu có. */
     reviewBy: string | null;
     reviewOverdue: boolean;
   };
@@ -115,7 +114,7 @@ export async function buildPtWalletContractsView(ptUserId: string, opts: { limit
         : [];
       const openOb = new Map(obRows.map((r) => [r.transaction_id, r.unpaid]));
 
-      // Unresolved-session markers live in the platform REVENUE wallet's PENDING bucket (zero-amount rows).
+      // Các marker buổi chưa phân xử nằm trong bucket PENDING của ví REVENUE nền tảng (các dòng số tiền 0).
       const markers = ids.length
         ? await tx.$queryRawUnsafe<{ transaction_id: string; description: string }[]>(
             `SELECT e.transaction_id, e.description FROM wallet_ledger_entries e JOIN wallets w ON w.id = e.wallet_id
@@ -164,10 +163,10 @@ export async function buildPtWalletContractsView(ptUserId: string, opts: { limit
         }
         const held = Prisma.Decimal.max(new Prisma.Decimal(r.held), 0);
         const isEnded = ended.has(r.transaction_id);
-        // N13C-06 (display only, no ledger write): the PT's claim is what the ledger can still pay them, not the price formula.
-        //  - the payment was given back whole and the contract never ran (REFUNDED, or the unactivated-contract auto refund marker): nothing is owed to the PT;
-        //  - the contract has ended (its TERMINATE is recorded): the entitlement is final = what it already paid + still holds (+ pending not yet released),
-        //    so a partial refund shows exactly the PT's real remainder and a full refund shows 0.
+        // Chỉ để hiển thị, không ghi sổ cái: quyền đòi của PT là số mà sổ cái còn trả được cho họ, không phải công thức giá.
+        //  - khoản thanh toán đã được hoàn nguyên và hợp đồng chưa từng chạy (REFUNDED, hoặc dấu hoàn tiền tự động của hợp đồng chưa kích hoạt): PT không được nợ gì;
+        //  - hợp đồng đã kết thúc (TERMINATE của nó đã ghi): quyền lợi là cuối cùng = số nó đã trả + số còn giữ (+ pending chưa release), nên hoàn một phần
+        //    hiện đúng số còn lại thật của PT và hoàn toàn bộ hiện 0.
         const givenBack = r.txn_status === 'REFUNDED' || meta.unactivatedRefund != null;
         const pendingNow = givenBack ? new Prisma.Decimal(0) : Prisma.Decimal.max(new Prisma.Decimal(r.pending), 0);
         if (givenBack) expected = new Prisma.Decimal(0);

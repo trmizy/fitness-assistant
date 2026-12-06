@@ -48,19 +48,18 @@ import { WalletOwnerType, PartnerType, PaymentProviderType, Prisma } from '../ge
 const router = Router();
 router.use(serviceSecretMiddleware);
 
-// Dispute runtime gate: the verdict user-service compares with its own before it lets the executor / D65-B / late-open run (E2E-isolated environment). Read-only.
+// Dispute runtime gate: kết luận mà user-service so với của chính nó trước khi cho executor / D65-B / late-open chạy (môi trường E2E cô lập). Chỉ đọc.
 router.get('/dispute-runtime-verdict', (_req: Request, res: Response) => {
   const v = paymentGateVerdict();
   res.json({ success: true, data: { service: 'payment-service', mode: v.mode, open: v.open, ...(v.refusedBecause ? { refusedBecause: v.refusedBecause } : {}) } });
 });
 
-// FH-2a: read-only lookup of ledger operations by idempotency key (no writes).
+// Tra cứu chỉ đọc các thao tác sổ cái theo khoá idempotency (không ghi).
 router.use('/ledger-operations', ledgerOperationRoutes);
 
 /**
- * FH-2b. The two refusals every contract-money route can raise BEFORE any ledger row is written:
- * the same idempotency key reused for a different request (409) and a request that disagrees with the
- * payment transaction it names (422). Returns true when it answered.
+ * Hai lý do từ chối mà route tiền hợp đồng nào cũng có thể gặp TRƯỚC khi ghi bất kỳ dòng sổ cái nào: cùng khoá idempotency
+ * dùng cho một request khác (409) và request không khớp với giao dịch thanh toán mà nó nêu tên (422). Trả true khi đã trả lời.
  */
 function respondLedgerRefusal(err: unknown, res: Response): boolean {
   if (err instanceof IdempotencyKeyConflictError) {
@@ -84,7 +83,7 @@ function respondLedgerRefusal(err: unknown, res: Response): boolean {
     return true;
   }
   if (err instanceof LateOpenReconciliationError) {
-    // D77 final: the session cannot be settled by the ledger on its own; NOTHING was written. 409 with a stable code and the obligation it is about.
+    // Buổi không thể được sổ cái tự settle; KHÔNG ghi gì. 409 với mã ổn định và nghĩa vụ liên quan.
     logger.warn({ error: 'late-open settlement refused', code: err.code, details: err.details });
     res.status(409).json({ success: false, error: { code: err.code, message: err.message, details: err.details } });
     return true;
@@ -142,11 +141,9 @@ router.post('/payments/wallet-transfer', async (req: Request, res: Response) => 
     relatedEntityId: data.relatedEntityId,
   });
 
-  // Everything up to and including transactionRepository.create() previously ran
-  // outside any try/catch — a DB-level error there (e.g. an enum value the running
-  // process's Prisma client didn't yet know about) became an unhandled rejection
-  // that crashed the whole service instead of returning a 500. Wrapping the full
-  // handler body closes that gap.
+  // Mọi thứ cho tới và gồm transactionRepository.create() trước đây chạy ngoài try/catch: lỗi cấp DB ở đó (ví dụ giá trị enum mà Prisma
+  // client của process đang chạy chưa biết) trở thành unhandled rejection làm sập cả service thay vì trả 500. Bọc toàn bộ thân handler
+  // đóng lỗ hổng này.
   let txn: Awaited<ReturnType<typeof transactionRepository.create>>;
   try {
     const check = await checkIdempotency(data.idempotencyKey, fingerprint);
@@ -208,7 +205,7 @@ router.post('/payments/wallet-transfer', async (req: Request, res: Response) => 
       logger.warn({ error: 'wallet-transfer refused', message: (err as Error).message, transactionId: txn.id });
     }
     await transactionRepository.markFailed(txn.id);
-    // W12: the raw error text stays in the log; the caller gets a fixed Vietnamese reason.
+    // Văn bản lỗi gốc chỉ nằm trong log; caller nhận một lý do tiếng Việt cố định.
     const failureReason =
       err instanceof InsufficientBalanceError ? ADMIN_INSUFFICIENT_BALANCE_MESSAGE
       : err instanceof WalletNotActiveError ? ADMIN_WALLET_NOT_ACTIVE_MESSAGE
@@ -230,12 +227,10 @@ const refundSchema = z.object({
   entityOrigin: entityOriginSchema,
 });
 
-// POST /internal/payments/:id/refund — partial (prorated) refund initiated by a service on the
-// user's behalf (e.g. gym-service when a client cancels a membership early). Same ledger-reversal
-// engine as the admin full-refund, but the caller passes the exact gross amount to return; the
-// commission portion is prorated at the original transaction's commission rate. reverseTransfer
-// runs the whole reversal (credit payer, debit receiver + platform, flip original → REFUNDED) in
-// one DB transaction with the wallets locked FOR UPDATE.
+// POST /internal/payments/:id/refund: hoàn tiền một phần (theo tỷ lệ) do một service khởi tạo thay mặt người dùng (ví dụ gym-service khi client huỷ
+// membership sớm). Dùng cùng bộ máy đảo sổ cái như hoàn tiền toàn bộ của admin, nhưng caller truyền đúng số tiền gộp cần trả; phần hoa hồng
+// được tính theo tỷ lệ hoa hồng của giao dịch gốc. reverseTransfer chạy toàn bộ phép đảo (ghi có người trả, ghi nợ người nhận + nền tảng, chuyển
+// giao dịch gốc sang REFUNDED) trong một DB transaction với các ví bị khoá FOR UPDATE.
 router.post('/payments/:id/refund', async (req: Request, res: Response) => {
   const parsed = refundSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -321,13 +316,12 @@ router.post('/payments/:id/refund', async (req: Request, res: Response) => {
     return res.status(500).json({ success: false, error: { code: 'REFUND_FAILED' }, data: { transactionId: refundTxn.id, status: 'FAILED' } });
   }
 
-  // The initiating service (gym-service) cancels the membership itself, so no cancel-after-refund
-  // callback is needed here.
+  // Service khởi tạo (gym-service) tự huỷ membership nên ở đây không cần callback huỷ-sau-hoàn-tiền.
   await transactionRepository.markActivated(refundTxn.id);
   return res.json({ success: true, data: { transactionId: refundTxn.id, status: 'PAID', refundAmount, commissionAmount, netToReceiver } });
 });
 
-// ── Direct-to-gateway contract money (money-flow redesign) ───────────────────
+// ── Tiền hợp đồng trả thẳng qua cổng ─────────────────────────────────────────
 
 const rateSchema = z.object({
   platformRate: z.string().min(1),
@@ -359,11 +353,9 @@ function ratesFromMetadata(metadata: unknown): RateTable {
 }
 
 const checkoutSchema = z.object({
-  // Cụm C2: Personalized Service purchase used a wallet-to-wallet transfer even though wallet
-  // top-up is disabled — a client with a genuinely empty (post-topup-removal) wallet could
-  // never buy. Added here so it goes through the SAME gateway-checkout pipeline PT_CONTRACT /
-  // GYM_MEMBERSHIP already use — the client pays the gateway directly, nothing needs a
-  // pre-funded wallet balance.
+  // Mua Personalized Service từng dùng chuyển ví-sang-ví dù nạp ví đã tắt: client có ví thực sự rỗng (sau khi bỏ nạp ví) không bao giờ mua được.
+  // Thêm vào đây để nó đi qua CÙNG đường checkout cổng mà PT_CONTRACT / GYM_MEMBERSHIP đã dùng: client trả thẳng cho cổng, không cần số dư
+  // ví nạp sẵn.
   purpose: z.enum(['PT_CONTRACT', 'GYM_MEMBERSHIP', 'TRAINING_PACKAGE_PURCHASE', 'PERSONALIZED_SERVICE_PURCHASE']),
   relatedEntityType: z.enum(['PT_CONTRACT', 'GYM_MEMBERSHIP', 'TRAINING_PACKAGE_PURCHASE', 'PERSONALIZED_SERVICE_PURCHASE']),
   relatedEntityId: z.string().min(1),
@@ -375,31 +367,25 @@ const checkoutSchema = z.object({
   sourceService: z.string().min(1),
   provider: z.enum(['VNPAY', 'MOMO', 'ZALOPAY', 'PAYOS']).optional(),
   orderInfo: z.string().optional(),
-  // Which return-URL the gateway's own return handler should send the payer's browser to
-  // once it has settled the transaction — 'mobile' → the app's `fitnessassistant://` deep
-  // link (already has a listener, see AppContext.tsx's appUrlOpen), 'web' (default) → the
-  // existing FRONTEND_URL web result page. Persisted on the transaction now because by the
-  // time the gateway calls back, the original request (and its Origin header) is long gone.
+  // Return-URL mà handler return của cổng nên đưa trình duyệt người trả tới sau khi đã settle giao dịch: 'mobile' → deep link `fitnessassistant://`
+  // của app, 'web' (mặc định) → trang kết quả web ở FRONTEND_URL. Lưu trên giao dịch vì lúc cổng gọi lại, request gốc (và header Origin) đã mất từ lâu.
   platform: z.enum(['web', 'mobile']).optional(),
-  // The gateway's own x-public-base-url, forwarded all the way down (see app.ts in the
-  // gateway) — whatever host:port the payer's app/browser actually dialed to start this
-  // checkout. Only VNPay reads it (its own return handler lives on THIS service, behind
-  // whatever door the request came through — LAN IP, 10.0.2.2, or a cloudflared tunnel);
-  // ZaloPay/PayOS redirect straight to `platform`'s destination without a hop back here.
+  // x-public-base-url của gateway, chuyển xuống tận đây (xem app.ts của gateway): host:port mà app/trình duyệt của người trả thực sự đã gọi để bắt đầu
+  // checkout. Chỉ VNPay đọc nó (handler return của VNPay nằm ở service NÀY, sau cửa mà request đã đi vào: IP LAN, 10.0.2.2 hay tunnel cloudflared);
+  // ZaloPay redirect thẳng tới đích theo `platform` mà không quay lại đây.
   returnBaseUrl: z.string().url().optional(),
   entityOrigin: entityOriginSchema,
 });
 
 /**
- * POST /internal/payments/checkout — start a purchase at a payment gateway.
+ * POST /internal/payments/checkout: bắt đầu một khoản mua ở cổng thanh toán.
  *
- * Replaces the old wallet-to-wallet transfer. The client pays the gateway directly; nothing
- * moves in the ledger until the signed webhook confirms it (see handleContractSettlement).
+ * Thay cho chuyển ví-sang-ví cũ. Client trả thẳng cho cổng; không có gì di chuyển trong sổ cái cho đến khi webhook có chữ ký xác nhận
+ * (xem handleContractSettlement).
  *
- * The rate table and the parties are frozen into the transaction's metadata here rather than
- * looked up at settlement time. Settlement can arrive minutes later — or be replayed days
- * later during reconciliation — and it must split the money on the terms that were in force
- * when the client agreed to pay, not whatever the collaboration says by then.
+ * Bảng tỷ lệ và các bên được đóng băng vào metadata của giao dịch ngay tại đây thay vì tra lại lúc settle. Settle có thể đến sau vài phút, hoặc
+ * được phát lại vài ngày sau lúc đối soát, và nó phải chia tiền theo điều khoản có hiệu lực khi client đồng ý trả, không phải theo thứ mà
+ * collaboration ghi lúc đó.
  */
 router.post('/payments/checkout', async (req: Request, res: Response) => {
   const parsed = checkoutSchema.safeParse(req.body);
@@ -426,7 +412,7 @@ router.post('/payments/checkout', async (req: Request, res: Response) => {
   const providerName = (d.provider ?? process.env.PAYMENT_PROVIDER ?? DEFAULT_PROVIDER).toUpperCase();
   const providerConfig = providerConfigStatus(providerName);
   if (!providerConfig.configured) {
-    // W12: the missing env-var names (and a removed-provider text) are operator detail - logged, not sent.
+    // Tên các biến env thiếu (và văn bản của provider đã gỡ) là chi tiết vận hành: ghi log, không gửi ra ngoài.
     logger.warn({ error: 'checkout refused: provider not configured', provider: providerName, missing: providerConfig.missing });
     return res.status(400).json({
       success: false,
@@ -488,15 +474,10 @@ router.post('/payments/checkout', async (req: Request, res: Response) => {
         redirectUrl: intent.redirectUrl,
         qrCodeUrl: intent.qrCodeUrl,
         platform: d.platform ?? 'web',
-        // BUG FIX (2026-09-06): only ever read transiently, to build VNPay's FIRST-hop
-        // effectiveReturnUrl (see vnpay.provider.ts), then discarded — VNPay's OWN return
-        // handler (vnpay-return.routes.ts, on this service) does a SECOND redirect once it
-        // has verified the callback, and that one fell back to the static .env FRONTEND_URL
-        // unconditionally, since by then the original request (and this value) was long
-        // gone. Same failure shape as the gateway/api-gateway "api-gateway:3000" redirect
-        // bug this session already fixed, just one hop further down the VNPay-only chain.
-        // Persisted here so the return handler can read the payer's REAL origin back,
-        // exactly like it already does for `platform` above.
+        // Chỉ được đọc tạm thời để dựng effectiveReturnUrl của chặng ĐẦU của VNPay (xem vnpay.provider.ts) rồi bỏ; handler return CỦA VNPay
+        // (vnpay-return.routes.ts, ở service này) redirect lần THỨ HAI sau khi xác minh callback, và lần đó từng luôn dùng FRONTEND_URL tĩnh trong
+        // .env vì lúc đó request gốc (và giá trị này) đã mất. Lưu ở đây để handler return đọc lại được origin THẬT của người trả, giống như đã
+        // làm với `platform` ở trên.
         returnBaseUrl: d.returnBaseUrl ?? null,
       } as Prisma.InputJsonValue,
     });
@@ -518,23 +499,18 @@ const releaseSchema = z.object({
   rates: rateSchema,
   parties: partiesSchema,
   label: z.string().min(1),
-  // Money-flow redesign plan 1.1: SESSION_RELEASE:<sessionId> on /release-session,
-  // PT_NO_SHOW:<sessionId> on /no-show — a retry with the same key replays instead of
-  // moving money twice.
+  // SESSION_RELEASE:<sessionId> cho /release-session, PT_NO_SHOW:<sessionId> cho /no-show: gọi lại cùng khoá thì phát lại thay vì di chuyển tiền hai lần.
   idempotencyKey: z.string().min(1),
-  // D77 final: the caller (user-service) confirms the late arrival of THIS session is verified (settlement SETTLED, no contested case, not D-NEW-12). Without it a session
-  // with an OPEN late-arrival obligation is refused (409 LATE_OPEN_FLAG_REQUIRED) - the ledger cannot know that by itself. Not part of the request fingerprint.
+  // Caller (user-service) xác nhận việc đi trễ của buổi NÀY đã được xác minh (settlement SETTLED, không có vụ tranh chấp). Thiếu nó thì buổi có nghĩa vụ
+  // đi trễ còn MỞ bị từ chối (409 LATE_OPEN_FLAG_REQUIRED) vì sổ cái không tự biết điều đó. Không thuộc fingerprint của request.
   settleLateOpen: z.boolean().optional(),
   entityOrigin: entityOriginSchema,
 });
 
-// The PT holdback rate frozen onto THIS contract when it was created — a decimal string like
-// the rate table, e.g. "0.10". Optional, and absent means "this contract carries no holdback":
-// nothing is held back and the settlement is exactly what it was before this field existed
-// (user-service sends nothing for every contract today). payment-service never substitutes a
-// default of its own, because a platform-wide figure would impose the term on contracts signed
-// without it. A value that is present but malformed or outside 0..1 is a 400, not a silent
-// fall-back to "no holdback" — the caller meant to hold something back.
+// Tỷ lệ PT holdback đóng băng vào hợp đồng NÀY lúc tạo: chuỗi thập phân như bảng tỷ lệ, ví dụ "0.10". Tuỳ chọn, và vắng nghĩa là "hợp đồng này không
+// giữ tiền": không giữ gì và settle y như trước khi có field này (hiện user-service không gửi gì cho mọi hợp đồng). payment-service không bao giờ
+// tự thay một giá trị mặc định, vì con số toàn nền tảng sẽ áp điều khoản lên hợp đồng đã ký không có nó. Giá trị có mặt nhưng sai định dạng hoặc
+// ngoài 0..1 là 400, không lặng lẽ rơi về "không holdback" vì caller đã định giữ tiền.
 const ptHoldbackRateSchema = z
   .string()
   .refine((v) => /^\d+(\.\d+)?$/.test(v) && new Prisma.Decimal(v).lessThanOrEqualTo(1), {
@@ -544,9 +520,8 @@ const ptHoldbackRateSchema = z
 
 const releaseSessionSchema = releaseSchema.extend({ ptHoldbackRate: ptHoldbackRateSchema });
 
-// POST /internal/contracts/release-session — one confirmed session's worth of money moves
-// from every party's pending bucket to their available bucket (less the PT's holdback, if the
-// contract carries one).
+// POST /internal/contracts/release-session: tiền của một buổi đã xác nhận chuyển từ bucket pending sang available của mọi bên (trừ phần giữ
+// của PT nếu hợp đồng có holdback).
 router.post('/contracts/release-session', async (req: Request, res: Response) => {
   const parsed = releaseSessionSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -574,8 +549,7 @@ router.post('/contracts/release-session', async (req: Request, res: Response) =>
   }
 });
 
-// POST /internal/contracts/no-show — the PT missed a session; compensate the client one
-// session's value, charged to the three parties in proportion.
+// POST /internal/contracts/no-show: PT bỏ một buổi; bồi thường client giá trị một buổi, tính cho ba bên theo tỷ lệ.
 router.post('/contracts/no-show', async (req: Request, res: Response) => {
   const parsed = releaseSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -602,8 +576,7 @@ router.post('/contracts/no-show', async (req: Request, res: Response) => {
   }
 });
 
-// POST /internal/contracts/late-arrival — open-room online session, PT joined after the
-// grace window: half a no-show's compensation, client's entitlement untouched.
+// POST /internal/contracts/late-arrival: buổi online ở phòng mở, PT vào sau thời gian ân hạn: bồi thường bằng một nửa no-show, quyền lợi của client không đổi.
 router.post('/contracts/late-arrival', async (req: Request, res: Response) => {
   const parsed = releaseSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -629,15 +602,14 @@ router.post('/contracts/late-arrival', async (req: Request, res: Response) => {
   }
 });
 
-// POST /internal/contracts/late-arrival-obligation - D77, RECORD-ONLY: the late-arrival compensation of a session was never
-// performed by the ledger and the contract is ending; write it down as an OPEN unpaid obligation to the client under the
-// ORIGINAL `PT_LATE_ARRIVAL:<sessionId>` key. No wallet is touched. Idempotent on that key (a retry or a concurrent
-// ending replays the stored result), so there is never a second obligation and never a second payment.
+// POST /internal/contracts/late-arrival-obligation: CHỈ GHI NHẬN. Bồi thường đi trễ của một buổi chưa từng được sổ cái thực hiện và hợp đồng đang kết thúc;
+// ghi thành nghĩa vụ chưa trả OPEN với client dưới khoá GỐC `PT_LATE_ARRIVAL:<sessionId>`. Không đụng ví nào. Idempotent theo khoá đó (retry hay lần kết
+// thúc đồng thời phát lại kết quả đã lưu), nên không bao giờ có nghĩa vụ thứ hai hay khoản trả thứ hai.
 const lateArrivalObligationSchema = releaseSchema.extend({
   reason: z.string().trim().min(5).max(300),
 });
-// POST /internal/contracts/no-show-obligation - the same, for a PT no-show step (`PT_NO_SHOW:<sessionId>`) the ledger never performed
-// before the contract ended. No money moves; one OPEN obligation of kind NO_SHOW, idempotent on the original key.
+// POST /internal/contracts/no-show-obligation: tương tự, cho bước PT no-show (`PT_NO_SHOW:<sessionId>`) mà sổ cái chưa thực hiện trước khi hợp đồng kết thúc.
+// Không có tiền di chuyển; một nghĩa vụ OPEN loại NO_SHOW, idempotent theo khoá gốc.
 router.post('/contracts/no-show-obligation', async (req: Request, res: Response) => {
   const parsed = lateArrivalObligationSchema.safeParse(req.body);
   if (!parsed.success || !parsed.data.idempotencyKey.startsWith('PT_NO_SHOW:')) {
@@ -666,7 +638,7 @@ router.post('/contracts/no-show-obligation', async (req: Request, res: Response)
     return res.status(500).json({ success: false, error: { code: 'OBLIGATION_RECORD_FAILED', message: failureMessage('OBLIGATION_RECORD_FAILED') } });
   }
 });
-// POST /internal/contracts/late-open-state - READ-ONLY (final safety gate): what the ledger holds for ONE late-arrival obligation (`PT_LATE_ARRIVAL:<sessionId>`) of a contract. Writes nothing.
+// POST /internal/contracts/late-open-state: CHỈ ĐỌC (chốt an toàn cuối): sổ cái đang giữ gì cho MỘT nghĩa vụ đi trễ (`PT_LATE_ARRIVAL:<sessionId>`) của hợp đồng. Không ghi gì.
 const lateOpenStateSchema = z.object({
   transactionId: z.string().min(1),
   lateKey: z.string().min(1).startsWith('PT_LATE_ARRIVAL:'),
@@ -713,8 +685,7 @@ router.post('/contracts/late-arrival-obligation', async (req: Request, res: Resp
   }
 });
 
-// Every reason computeTermination knows. One list for the terminate endpoint and the preview, so
-// the two can never accept different reasons.
+// Mọi lý do mà computeTermination biết. Một danh sách cho cả endpoint terminate và bản xem trước, để hai nơi không bao giờ chấp nhận các lý do khác nhau.
 const terminationReasonSchema = z.enum([
   'CLIENT_CANCELLED',
   'PT_BANNED',
@@ -727,11 +698,10 @@ const terminationReasonSchema = z.enum([
   'SERVICE_DISCONTINUED_BY_PLATFORM',
 ]) satisfies z.ZodType<TerminationReason>;
 
-// Sessions that are neither used nor unused when the contract ends (reported delivered but not
-// yet confirmed, or disputed). 0 / absent = none. Bounded by what is actually left to hold:
-// refusing here, with a 400, means a wrong count never reaches the ledger.
+// Số buổi không phải đã dùng cũng không phải chưa dùng khi hợp đồng kết thúc (đã báo giao nhưng chưa xác nhận, hoặc đang tranh chấp). 0 / vắng = không có.
+// Bị chặn bởi số thật sự còn để giữ: từ chối ở đây bằng 400 nghĩa là một con số sai không bao giờ tới được sổ cái.
 const unresolvedSessionsSchema = z.number().int().min(0).optional();
-// D77 final (Q4): the ids of the sessions the ending holds - when sent, a late-arrival compensation is attributed to a held session only if its id is listed.
+// Id các buổi mà lần kết thúc đang giữ: khi có gửi thì khoản bồi thường đi trễ chỉ được quy cho buổi đang giữ nếu id của nó nằm trong danh sách.
 const unresolvedSessionIdsSchema = z.array(z.string().min(1)).max(500).optional();
 function refineUnresolvedBound(
   d: { totalSessions: number; usedSessions: number; compensatedSessions?: number; unresolvedSessions?: number },
@@ -751,20 +721,18 @@ function refineUnresolvedBound(
 const terminateSchema = releaseSchema
   .extend({
     usedSessions: z.number().int().min(0),
-    // Cụm A1 — optional/defaulted so a caller that predates this field (there should be none
-    // left, but defensive) does not 400.
+    // Tuỳ chọn/có mặc định để caller có trước field này (lẽ ra không còn, nhưng phòng thủ) không bị 400.
     compensatedSessions: z.number().int().min(0).optional(),
     unresolvedSessions: unresolvedSessionsSchema,
     unresolvedSessionIds: unresolvedSessionIdsSchema,
     reason: terminationReasonSchema,
     alreadyReleased: z.object({ pt: z.string(), gym: z.string(), platform: z.string() }),
-    // See ptHoldbackRateSchema above: the contract's own snapshot, or absent for none.
+    // Xem ptHoldbackRateSchema ở trên: snapshot của chính hợp đồng, hoặc vắng nếu không có.
     ptHoldbackRate: ptHoldbackRateSchema,
   })
   .superRefine(refineUnresolvedBound);
 
-// POST /internal/contracts/terminate — settle everyone to their final entitlement and refund
-// the client per the reason's formula.
+// POST /internal/contracts/terminate: settle mọi bên về quyền lợi cuối cùng và hoàn tiền cho client theo công thức của lý do.
 router.post('/contracts/terminate', async (req: Request, res: Response) => {
   const parsed = terminateSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -801,8 +769,8 @@ router.post('/contracts/terminate', async (req: Request, res: Response) => {
   }
 });
 
-// E5 (Ngài, 05/11/2026) - POST /internal/contracts/appeal-obligation: the FORMAL obligation after a WON APPEAL whose approved finding established an amount and a responsible party.
-// Called only by user-service (service secret), only when BOTH are established. Money does NOT move (see services/appeal-obligation.service.ts); idempotent per consequence; append-only event.
+// POST /internal/contracts/appeal-obligation: NGHĨA VỤ CHÍNH THỨC sau một kháng cáo THẮNG mà phán quyết đã duyệt xác lập được số tiền và bên chịu trách nhiệm.
+// Chỉ user-service gọi (service secret), chỉ khi CẢ HAI đã xác lập. Tiền KHÔNG di chuyển (xem services/appeal-obligation.service.ts); idempotent theo từng hệ quả; sự kiện chỉ thêm.
 const appealObligationSchema = z
   .object({
     transactionId: z.string().min(1),
@@ -830,7 +798,7 @@ router.post('/contracts/appeal-obligation', async (req: Request, res: Response) 
     return res.status(500).json({ success: false, error: { code: 'APPEAL_OBLIGATION_FAILED', message: failureMessage('APPEAL_OBLIGATION_FAILED') } });
   }
 });
-// READ-ONLY: the live state of the obligation created for a consequence (user-service reads it to know whether the money axis may ever show "done").
+// CHỈ ĐỌC: trạng thái hiện tại của nghĩa vụ tạo cho một hệ quả (user-service đọc để biết trục tiền có bao giờ được hiện "xong" hay chưa).
 router.get('/contracts/appeal-obligation/:consequenceId', async (req: Request, res: Response) => {
   try {
     return res.json({ success: true, data: await readAppealAwardObligation(String(req.params.consequenceId)) });
@@ -841,16 +809,13 @@ router.get('/contracts/appeal-obligation/:consequenceId', async (req: Request, r
 });
 
 const resolveUnresolvedSchema = releaseSchema.extend({
-  // UNRESOLVED_SESSION:<sessionId> (the base schema's idempotencyKey): the same session can only
-  // ever be decided once; a retry — or the other outcome — replays the first result.
+  // UNRESOLVED_SESSION:<sessionId> (idempotencyKey của schema gốc): một buổi chỉ được quyết một lần; retry, hoặc kết quả ngược lại, phát lại kết quả đầu.
   outcome: z.enum(['DELIVERED', 'NOT_DELIVERED']),
   ptHoldbackRate: ptHoldbackRateSchema,
 });
 
-// POST /internal/contracts/resolve-unresolved-session — a session left unresolved when its
-// contract ended has been decided: DELIVERED moves its value to the parties' available balances
-// (as release-session would have), NOT_DELIVERED refunds it to the client. Only the contract's own
-// pending is ever touched; whatever it cannot fund comes back as `shortfall`.
+// POST /internal/contracts/resolve-unresolved-session: một buổi bị để lại chưa phân xử khi hợp đồng kết thúc đã được quyết: DELIVERED chuyển giá trị của nó vào
+// số dư available của các bên (như release-session sẽ làm), NOT_DELIVERED hoàn cho client. Chỉ đụng pending của chính hợp đồng; phần nó không trả nổi trả về ở `shortfall`.
 router.post('/contracts/resolve-unresolved-session', async (req: Request, res: Response) => {
   const parsed = resolveUnresolvedSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -886,14 +851,13 @@ const releaseHoldbackSchema = z.object({
   transactionId: z.string().min(1),
   parties: partiesSchema,
   label: z.string().min(1),
-  // HOLDBACK_RELEASE:<contractId> — a retry replays the first result instead of releasing twice.
+  // HOLDBACK_RELEASE:<contractId>: retry phát lại kết quả đầu thay vì release hai lần.
   idempotencyKey: z.string().min(1),
   entityOrigin: entityOriginSchema,
 });
 
-// POST /internal/contracts/release-holdback - FH-9: what is still held for the PT on an ENDED contract goes to their available
-// balance once the contract is reconciled (no OPEN obligation, no unresolved session of its own). Never before the ending is
-// recorded. The amount is read from the ledger, never from the request.
+// POST /internal/contracts/release-holdback: số còn giữ cho PT trên hợp đồng ĐÃ KẾT THÚC chuyển sang số dư available khi hợp đồng đã đối soát xong (không còn
+// nghĩa vụ MỞ, không còn buổi chưa phân xử của chính nó). Không bao giờ trước khi lần kết thúc được ghi. Số tiền đọc từ sổ cái, không từ request.
 router.post('/contracts/release-holdback', async (req: Request, res: Response) => {
   const parsed = releaseHoldbackSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -916,25 +880,21 @@ router.post('/contracts/release-holdback', async (req: Request, res: Response) =
   }
 });
 
-// POST /internal/contracts/money-breakdown — pure calculation, no side effects. Lets a caller
-// preview what a cancellation would cost before committing to it.
+// POST /internal/contracts/money-breakdown: chỉ tính toán, không tác dụng phụ. Cho caller xem trước việc huỷ tốn bao nhiêu trước khi quyết định.
 router.post('/contracts/money-breakdown', async (req: Request, res: Response) => {
   const schema = z.object({
     price: z.string().min(1),
     totalSessions: z.number().int().positive(),
     usedSessions: z.number().int().min(0),
-    // Cụm A1 — without this, the preview shown before a cancel/refund never reflects sessions
-    // already paid out as no-show compensation, disagreeing with what termination actually pays.
+    // Thiếu field này thì bản xem trước trước khi huỷ/hoàn tiền không phản ánh các buổi đã trả như bồi thường no-show, lệch với số mà chấm dứt thật sự trả.
     compensatedSessions: z.number().int().min(0).optional(),
-    // The preview answers "what would the refund be if the contract ended now for THIS reason",
-    // using the very function terminateContract uses. Absent = CLIENT_CANCELLED, the only figure
-    // it used to give, so a caller that sends neither field sees no change.
+    // Bản xem trước trả lời "hoàn bao nhiêu nếu hợp đồng kết thúc ngay bây giờ vì lý do NÀY", bằng chính hàm mà terminateContract dùng. Vắng = CLIENT_CANCELLED,
+    // con số duy nhất từng được cung cấp, nên caller không gửi cả hai field không thấy gì thay đổi.
     reason: terminationReasonSchema.optional(),
     unresolvedSessions: unresolvedSessionsSchema,
     unresolvedSessionIds: unresolvedSessionIdsSchema,
     rates: rateSchema,
-    // D77: when the contract's payment transaction is named, the preview accounts for the late-arrival compensations
-    // the ledger holds for it - the very facts terminate uses - so the quote equals what is credited.
+    // Khi nêu giao dịch thanh toán của hợp đồng, bản xem trước tính đến các khoản bồi thường đi trễ mà sổ cái giữ cho nó (cùng dữ kiện mà terminate dùng) nên số báo bằng số ghi có.
     transactionId: z.string().min(1).optional(),
     entityOrigin: entityOriginSchema,
   });
@@ -967,7 +927,7 @@ router.post('/contracts/money-breakdown', async (req: Request, res: Response) =>
 
 export { ratesFromMetadata };
 
-// ── Gym membership referral commission (money-flow plan §2.2) ────────────────
+// ── Hoa hồng giới thiệu membership của gym ───────────────────────────────────
 
 const referralSettleSchema = z.object({
   transactionId: z.string().min(1),
@@ -975,14 +935,12 @@ const referralSettleSchema = z.object({
   ptUserId: z.string().min(1),
   amount: z.string().min(1),
   label: z.string().min(1),
-  // Money-flow redesign plan 1.1: MEMBERSHIP_REFERRAL:<membershipId> on /referral,
-  // REFERRAL_CLAWBACK:<membershipId> on /referral/clawback.
+  // MEMBERSHIP_REFERRAL:<membershipId> cho /referral, REFERRAL_CLAWBACK:<membershipId> cho /referral/clawback.
   idempotencyKey: z.string().min(1),
   entityOrigin: entityOriginSchema,
 });
 
-// POST /internal/contracts/referral — ① move a referral commission from the gym's pending
-// bucket to the referring PT's pending bucket. Called once, at membership activation.
+// POST /internal/contracts/referral: (1) chuyển hoa hồng giới thiệu từ bucket pending của gym sang pending của PT giới thiệu. Gọi một lần, lúc kích hoạt membership.
 router.post('/contracts/referral', async (req: Request, res: Response) => {
   const parsed = referralSettleSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -1006,8 +964,7 @@ router.post('/contracts/referral', async (req: Request, res: Response) => {
   }
 });
 
-// POST /internal/contracts/referral/clawback — ② an admin refund is reversing part of a
-// membership; reclaim the matching share of referral commission from the PT.
+// POST /internal/contracts/referral/clawback: (2) admin hoàn tiền đang đảo một phần membership; thu lại phần hoa hồng giới thiệu tương ứng từ PT.
 router.post('/contracts/referral/clawback', async (req: Request, res: Response) => {
   const parsed = referralSettleSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -1037,18 +994,14 @@ const membershipReleaseSchema = z.object({
   clientId: z.string().min(1),
   ptUserId: z.string().nullish(),
   refundToClient: z.string().default('0'),
-  // F4: the caller must explicitly state which terminal state justifies this release. Both
-  // endpoints below fix their own literal value — a gym-service bug that calls this while a
-  // membership is still ACTIVE would have to lie about the state to get past this, which is
-  // the backstop the plan's F4 asked for (payment-service cannot see gym-service's own DB).
-  // P0 cluster E2: PENDING_ISSUE added — a membership whose gym was no longer APPROVED at
-  // activation time never activates at all; this is the third terminal state that justifies
-  // draining its pending straight back to the client.
+  // Caller phải nêu rõ trạng thái cuối nào biện minh cho lần release này. Hai endpoint bên dưới tự cố định giá trị literal của mình: bug ở gym-service gọi
+  // khi membership còn ACTIVE sẽ phải khai man trạng thái mới qua được, là chốt dự phòng (payment-service không nhìn thấy DB riêng của gym-service).
+  // PENDING_ISSUE: membership mà gym không còn APPROVED lúc kích hoạt thì không bao giờ kích hoạt; đó là trạng thái cuối thứ ba biện minh cho việc rút pending
+  // của nó thẳng về client.
   membershipStatus: z.enum(['CANCELLED', 'EXPIRED', 'PENDING_ISSUE']),
   label: z.string().min(1),
-  // Money-flow redesign plan 1.1: MEMBERSHIP_RELEASE:<membershipId> — shared by both
-  // /membership-release and /membership-cancel-forfeit, since a membership only ever
-  // reaches one of those two terminal release paths, never both.
+  // MEMBERSHIP_RELEASE:<membershipId>: dùng chung cho /membership-release và /membership-cancel-forfeit, vì một membership chỉ đi qua đúng một trong hai
+  // đường release cuối, không bao giờ cả hai.
   idempotencyKey: z.string().min(1),
   entityOrigin: entityOriginSchema,
 });
@@ -1077,31 +1030,29 @@ async function handleMembershipRelease(req: Request, res: Response) {
   }
 }
 
-// POST /internal/contracts/membership-release — ③ natural expiry (refundToClient=0) or the
-// tail end of an admin refund (called after ② clawback, refundToClient = the admin's
-// proration). Only CANCELLED/EXPIRED memberships may reach here (F4).
+// POST /internal/contracts/membership-release: (3) hết hạn tự nhiên (refundToClient=0) hoặc phần đuôi của hoàn tiền admin (gọi sau (2) clawback, refundToClient = phần
+// tính theo tỷ lệ của admin). Chỉ membership CANCELLED/EXPIRED mới tới được đây.
 router.post('/contracts/membership-release', handleMembershipRelease);
 
-// POST /internal/contracts/membership-cancel-forfeit — ④ the client cancelled their own
-// membership. Same underlying release, always refundToClient=0 (money-flow plan §2.4: no
-// money moves to the client on a self-cancel), and no referral clawback ever precedes it.
+// POST /internal/contracts/membership-cancel-forfeit: (4) client tự huỷ membership. Cùng một lần release bên dưới, luôn refundToClient=0 (không có tiền nào về client
+// khi tự huỷ) và không có clawback giới thiệu nào đi trước.
 router.post('/contracts/membership-cancel-forfeit', handleMembershipRelease);
 
 const membershipAppealSupplementSchema = z.object({
   transactionId: z.string().min(1),
   gymId: z.string().min(1),
   clientId: z.string().min(1),
-  // whole dong, > 0 (gym-service already rounded the difference DOWN to 1,000)
+  // đồng nguyên, > 0 (gym-service đã làm tròn phần chênh XUỐNG theo bội 1.000)
   amount: z.string().min(1),
   label: z.string().min(1),
-  // GYM_CASE_APPEAL_SUPPLEMENT:<approvalId> - one decision pays at most once.
+  // GYM_CASE_APPEAL_SUPPLEMENT:<approvalId>: một quyết định chỉ trả tối đa một lần.
   idempotencyKey: z.string().min(1),
   entityOrigin: entityOriginSchema,
 });
 
-// POST /internal/contracts/membership-appeal-supplement - Q1: the member won a gym-complaint appeal AFTER a refund was paid; pay the difference.
-// Funded like the original refund (frozen rates): gym share from the gym wallet AVAILABLE, platform share from REVENUE; a short gym is recorded as a
-// GYM_DEBT obligation and the platform fronts it - the member is paid in full. See services/membership-appeal-supplement.service.ts.
+// POST /internal/contracts/membership-appeal-supplement: hội viên thắng kháng cáo khiếu nại gym SAU KHI khoản hoàn đã trả; trả phần chênh lệch.
+// Lấy tiền như khoản hoàn gốc (tỷ lệ đã đóng băng): phần gym từ AVAILABLE của ví gym, phần nền tảng từ REVENUE; gym thiếu thì ghi thành nghĩa vụ GYM_DEBT và nền tảng
+// ứng trước để hội viên được trả đủ. Xem services/membership-appeal-supplement.service.ts.
 router.post('/contracts/membership-appeal-supplement', async (req: Request, res: Response) => {
   const parsed = membershipAppealSupplementSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -1147,16 +1098,15 @@ router.post('/payments/:transactionId/mark-activated', async (req: Request, res:
   return res.json({ success: true });
 });
 
-// GET /internal/payments/:transactionId — lookup used by gym-service/user-service to
-// verify a transaction before activating/cancelling (never trust the caller blindly).
+// GET /internal/payments/:transactionId: tra cứu mà gym-service/user-service dùng để xác minh một giao dịch trước khi kích hoạt/huỷ (không bao giờ tin caller một cách mù quáng).
 router.get('/payments/:transactionId', async (req: Request, res: Response) => {
   const txn = await transactionRepository.findById(req.params.transactionId);
   if (!txn) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND' } });
   return res.json({ success: true, data: txn });
 });
 
-// GET /internal/gyms/:gymId/membership-income?from=<ISO instant>&to=<ISO instant> - READ-ONLY owner analytics (gym-service /owner/gyms/:gymId/analytics).
-// What the gym wallet's ledger says it earned from membership sales per Vietnam day; see gym-membership-income.service.ts. Writes nothing, creates no wallet.
+// GET /internal/gyms/:gymId/membership-income?from=<ISO instant>&to=<ISO instant>: phân tích CHỈ ĐỌC cho chủ gym (gym-service /owner/gyms/:gymId/analytics).
+// Sổ cái ví gym ghi nó kiếm được bao nhiêu từ bán membership mỗi ngày theo giờ Việt Nam; xem gym-membership-income.service.ts. Không ghi gì, không tạo ví.
 router.get('/gyms/:gymId/membership-income', async (req: Request, res: Response) => {
   const parsed = z
     .object({
@@ -1185,8 +1135,8 @@ router.get('/wallets/:ownerType/:ownerId', async (req: Request, res: Response) =
     return res.status(400).json({ success: false, error: { code: 'INVALID_OWNER_TYPE' } });
   }
   const wallet = await walletService.getOrCreateWallet(ownerType, req.params.ownerId);
-  // FIX3-PAY: a gym wallet also says what the platform has recovered from its income and what it still owes (additive field; other owner types unchanged).
-  // Gym Owner handoff item 7: the same withdrawable number requestWithdrawal checks against (withdrawable-balance.ts), so the "Có thể rút" label equals what can really be withdrawn.
+  // Ví gym còn cho biết nền tảng đã thu hồi bao nhiêu từ thu nhập của nó và còn nợ bao nhiêu (field thêm; các loại chủ ví khác không đổi).
+  // Cùng con số có thể rút mà requestWithdrawal kiểm tra (withdrawable-balance.ts), để nhãn "Có thể rút" bằng đúng số rút được.
   if (ownerType === 'GYM') {
     const w = await computeWithdrawable('GYM', req.params.ownerId, wallet);
     return res.json({
@@ -1202,12 +1152,10 @@ router.get('/wallets/:ownerType/:ownerId', async (req: Request, res: Response) =
   return res.json({ success: true, data: wallet });
 });
 
-// Money-flow plan 5.3 — gym-service has no ledger logic of its own; it verifies gym
-// ownership itself (see /owner/gyms/:gymId/withdrawals) and then calls straight through here,
-// mirroring the existing /internal/wallets/GYM/:ownerId pattern above.
-// Owner decision 22/11/2026 (Gym Owner handoff item 1): a GYM withdrawal always pays the partner's REGISTERED payout account. gym-service reads
-// GymPartner.payoutBank*, passes the text as payoutInfo with payoutSource REGISTERED_ACCOUNT, and passes the authenticated user as requestedByUserId.
-// A call without both is refused here too, so no caller can reintroduce a free-text destination by forgetting them.
+// gym-service không có logic sổ cái riêng; nó tự xác minh quyền sở hữu gym (xem /owner/gyms/:gymId/withdrawals) rồi gọi thẳng vào đây, giống mẫu /internal/wallets/GYM/:ownerId ở trên.
+// Quyết định của chủ dự án: rút tiền của GYM luôn trả vào tài khoản nhận tiền ĐÃ ĐĂNG KÝ của đối tác. gym-service đọc GymPartner.payoutBank*, truyền chuỗi đó làm payoutInfo
+// với payoutSource REGISTERED_ACCOUNT, và truyền user đã xác thực làm requestedByUserId. Gọi thiếu một trong hai cũng bị từ chối ở đây, để không caller nào đưa lại được
+// đích nhận tự do bằng cách quên chúng.
 const internalWithdrawalRequestSchema = z.object({
   amount: z.string().min(1),
   payoutInfo: z.string().min(1),
@@ -1240,14 +1188,11 @@ router.get('/withdrawals/gym/:gymId', async (req: Request, res: Response) => {
   return res.json({ success: true, data: list });
 });
 
-// ── Personalized PT Service escrow (P0 cluster C3) ──────────────────────────────────────
+// ── Escrow cho Personalized PT Service ───────────────────────────────────────
 //
-// No /hold endpoint: "hold" is exactly what the generic checkout + webhook pipeline already
-// does for every purpose (settleContractPayment, called from webhook.service.ts's
-// settlePurchase) — see personalized-service-ledger.service.ts's header comment. Only
-// release (buyer accepted) and refund (cancelled before work started, or an admin-approved
-// refund at any point after) need dedicated logic, since neither fits contract-ledger.
-// service.ts's per-session-release / termination-reason-driven formulas.
+// Không có endpoint /hold: "hold" chính là việc đường checkout + webhook chung đã làm cho mọi purpose (settleContractPayment, gọi từ settlePurchase của
+// webhook.service.ts); xem comment đầu personalized-service-ledger.service.ts. Chỉ release (người mua chấp nhận) và refund (huỷ trước khi bắt đầu, hoặc
+// admin duyệt hoàn ở bất kỳ lúc nào sau đó) cần logic riêng, vì không cái nào khớp công thức release-từng-buổi / theo-lý-do-chấm-dứt của contract-ledger.service.ts.
 
 const orderRateSchema = z.object({
   platformRate: z.string().min(1),
@@ -1267,13 +1212,12 @@ const personalizedReleaseSchema = z.object({
   rates: orderRateSchema,
   parties: orderPartiesSchema,
   label: z.string().min(1),
-  // Business key `PERSONALIZED_RELEASE:<orderId>` — an order is only ever accepted once.
+  // Khoá nghiệp vụ `PERSONALIZED_RELEASE:<orderId>`: một đơn chỉ được chấp nhận một lần.
   idempotencyKey: z.string().min(1),
   entityOrigin: entityOriginSchema,
 });
 
-// POST /internal/personalized-service/release — the buyer accepted (or auto-accept did): the
-// PT and platform's full pending share for this order becomes withdrawable.
+// POST /internal/personalized-service/release: người mua chấp nhận (hoặc tự chấp nhận): toàn bộ phần pending của PT và nền tảng cho đơn này thành rút được.
 router.post('/personalized-service/release', async (req: Request, res: Response) => {
   const parsed = personalizedReleaseSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -1303,16 +1247,13 @@ const personalizedRefundSchema = z.object({
   rates: orderRateSchema,
   parties: orderPartiesSchema,
   label: z.string().min(1),
-  // Business key `PERSONALIZED_REFUND:<orderId>:<refundAmount>` — amount-scoped because an
-  // order can be legitimately refunded more than once (partial-refund-ceiling admin flow).
+  // Khoá nghiệp vụ `PERSONALIZED_REFUND:<orderId>:<refundAmount>`: gắn theo số tiền vì một đơn có thể được hoàn nhiều lần hợp lệ (luồng admin có trần hoàn một phần).
   idempotencyKey: z.string().min(1),
   entityOrigin: entityOriginSchema,
 });
 
-// POST /internal/personalized-service/refund — hands the client back refundAmount out of THIS
-// order's own pending money only (D48/DQ-3). The client is credited exactly `paid`; any `unpaid`
-// part is an OPEN REFUND_SHORT obligation. No pooled AVAILABLE draw, no platform fronting, no
-// PartnerReceivable.
+// POST /internal/personalized-service/refund: trả lại client refundAmount, CHỈ từ pending riêng của đơn NÀY. Client được ghi có đúng `paid`; phần `unpaid` là nghĩa vụ
+// REFUND_SHORT OPEN. Không rút AVAILABLE gộp, không nền tảng ứng trước, không PartnerReceivable.
 router.post('/personalized-service/refund', async (req: Request, res: Response) => {
   const parsed = personalizedRefundSchema.safeParse(req.body);
   if (!parsed.success) {
