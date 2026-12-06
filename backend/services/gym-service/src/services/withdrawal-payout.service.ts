@@ -2,11 +2,13 @@ import { prisma } from '../repositories/prisma';
 import { resolvePartnerId } from './gym-listing.helpers';
 
 /**
- * Gym Owner handoff item 1 (owner decision 22/11/2026): a GYM withdrawal ALWAYS pays the partner's REGISTERED payout account.
+ * Gym Owner handoff mục 1 (quyết định của chủ dự án 22/11/2026): một lần rút tiền của GYM LUÔN trả vào tài khoản nhận
+ * tiền ĐÃ ĐĂNG KÝ của partner.
  *
- * The destination is read here from `GymPartner.payoutBank*` (the account the owner declared in onboarding / partner profile, whose changes
- * already write a PartnerAuditLog row and e-mail the owner), never from the request body. The text built here is what payment-service stores
- * as `payoutInfo` (with `payoutSource = REGISTERED_ACCOUNT`) and what the admin reads before transferring.
+ * Nơi nhận được đọc ở đây từ `GymPartner.payoutBank*` (tài khoản chủ gym khai ở onboarding / hồ sơ partner, mỗi thay
+ * đổi đã ghi một dòng PartnerAuditLog và gửi email cho chủ), không bao giờ từ body request. Văn bản dựng ở đây là thứ
+ * payment-service lưu làm `payoutInfo` (kèm `payoutSource = REGISTERED_ACCOUNT`) và là thứ admin đọc trước khi chuyển
+ * tiền.
  */
 
 export const PAYOUT_SOURCE_REGISTERED = 'REGISTERED_ACCOUNT' as const;
@@ -23,7 +25,7 @@ type PartnerPayoutRow = {
   payoutBankAccountHolder: string | null;
 } | null;
 
-/** The payout fields of a partner row as a COMPLETE account, or null when any of the three is missing / blank. Pure. */
+/** Các trường nhận tiền của một dòng partner thành MỘT tài khoản ĐẦY ĐỦ, hoặc null khi thiếu / trống bất kỳ trường nào trong ba trường. Hàm thuần. */
 export function registeredPayoutFrom(partner: PartnerPayoutRow): RegisteredPayoutAccount | null {
   if (!partner) return null;
   const bankName = partner.payoutBankName?.trim();
@@ -33,7 +35,7 @@ export function registeredPayoutFrom(partner: PartnerPayoutRow): RegisteredPayou
   return { bankName, accountNumber, accountHolder };
 }
 
-/** The text the admin sees as "Nhận tiền vào" — same shape the owner UI used for the saved account ("Ngân hàng — số tài khoản — chủ tài khoản"). */
+/** Văn bản admin thấy ở "Nhận tiền vào" — cùng dạng mà giao diện chủ gym dùng cho tài khoản đã lưu ("Ngân hàng — số tài khoản — chủ tài khoản"). */
 export function formatRegisteredPayout(account: RegisteredPayoutAccount): string {
   return `${account.bankName} — ${account.accountNumber} — ${account.accountHolder}`;
 }
@@ -55,8 +57,9 @@ export interface PayoutDb {
 }
 
 /**
- * The registered payout account of the partner that owns this branch, as the text to store. Throws PayoutAccountRequiredError (409
- * PAYOUT_ACCOUNT_REQUIRED) when the branch has no partner record or the partner has not declared a complete account.
+ * Tài khoản nhận tiền đã đăng ký của partner sở hữu chi nhánh này, dưới dạng văn bản để lưu. Ném
+ * PayoutAccountRequiredError (409 PAYOUT_ACCOUNT_REQUIRED) khi chi nhánh không có hồ sơ partner hoặc partner chưa khai
+ * tài khoản đầy đủ.
  */
 export async function resolveRegisteredPayoutInfo(
   gym: { ownerId: string; brandId?: string | null },

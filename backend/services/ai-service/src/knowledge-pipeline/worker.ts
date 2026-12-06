@@ -15,6 +15,7 @@ import type {
   WebPipelineOptions,
 } from "./types";
 
+// Worker xử lý job pipeline kiến thức, concurrency 1 để các lần ingest/embed chạy lần lượt (tránh vượt giới hạn embedding và tranh chấp ghi vào kho vector).
 export function createKnowledgePipelineWorker() {
   const worker = new Worker<
     | LocalEvidencePipelineOptions

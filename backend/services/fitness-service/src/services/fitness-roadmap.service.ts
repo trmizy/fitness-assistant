@@ -1,3 +1,6 @@
+// Service của FitnessRoadmap (hành trình dài hạn) và RoadmapPhase (phase chiến lược): tạo/kích hoạt/chuyển phase/rebuild/hủy.
+// Roadmap không tự tập luyện: mỗi phase sinh TrainingCycle (khối thực thi); program gắn vào cycle qua WorkoutSchedule.trainingCycleId.
+// Quyết định chuyển phase dựa trên CycleAssessment (KEEP/PROGRESS/ADJUST/DELOAD/REBUILD); forecast chỉ là kịch bản không ràng buộc.
 import { logger } from "@gym-coach/shared";
 import { Prisma } from "../generated/prisma";
 import { prisma } from "../repositories/prisma";
@@ -34,6 +37,7 @@ type Db = typeof prisma | Prisma.TransactionClient;
 
 const ROADMAP_ENGINE_VERSION = "fitness-roadmap-v1";
 
+// Parse chuỗi ngày thành Date, báo lỗi theo tên field nếu không hợp lệ.
 function parseDate(value: string, field: string): Date {
   const date = /^\d{4}-\d{2}-\d{2}$/.test(value)
     ? new Date(`${value}T00:00:00.000Z`)
@@ -64,20 +68,19 @@ interface EffectiveDiagnosisContext {
   measuredBmr: number | null;
   bodyFatPct: number | null;
   bodyFatMethod: string | null;
-  /** when the InBody reading that supplied bodyFatPct/measuredBmr was taken (null when none) */
+  /** thời điểm đo của bản ghi InBody cung cấp bodyFatPct/measuredBmr (null nếu không có) */
   inbodyMeasuredAt: string | null;
-  /** health-screening review (flags / follow-up suggested) ONLY — unlike safety.professionalReviewRequired it excludes the minor-age rule,
-   * which depends on the age the caller supplies (a wizard may send an unsaved age) */
+  /** CHỈ là kết quả rà soát sàng lọc sức khỏe (cờ / gợi ý theo dõi) — khác safety.professionalReviewRequired ở chỗ không tính quy tắc tuổi vị thành niên,
+     * vì quy tắc đó phụ thuộc tuổi do caller truyền vào (wizard có thể gửi tuổi chưa lưu) */
   healthReviewRequired: boolean;
   profileGoal: Goal | null;
   safety: ReturnType<typeof nutritionBootstrapScreening>;
 }
 
-// Shared by getDiagnosis and getPhaseForecast (Roadmap Projection
-// Hardening phase) — resolves the caller's real stored profile/InBody,
-// with any wizard-supplied override taking precedence field-by-field.
-// Never duplicated logic between the two callers, so they can never
-// silently drift on which value wins (design doc §13).
+// Dùng chung cho getDiagnosis và getPhaseForecast (phase Roadmap Projection
+// Hardening) — lấy profile/InBody thật đã lưu của người gọi, giá trị do wizard
+// truyền vào thì ưu tiên theo từng field. Logic không bị nhân đôi giữa hai nơi
+// gọi, nên không bao giờ lệch nhau về việc giá trị nào thắng (design doc §13).
 export async function resolveEffectiveDiagnosisContext(
   userId: string,
   input: {
@@ -104,9 +107,9 @@ export async function resolveEffectiveDiagnosisContext(
   const experienceLevel = profile?.experienceLevel ?? null;
   const measuredBmr = inbody?.bmr ?? null;
 
-  // Body-fat %: a real InBody measurement always outranks a manual/visual
-  // wizard estimate — same "real measurement beats estimate" priority
-  // generateAiRoadmapDraft's own bodyComposition context already applies.
+  // Body-fat %: số đo InBody thật luôn ưu tiên hơn ước lượng thủ công/bằng mắt
+  // của wizard — cùng thứ tự "đo thật thắng ước lượng" mà ngữ cảnh bodyComposition
+  // của generateAiRoadmapDraft đã áp dụng.
   let bodyFatPct: number | null = null;
   let bodyFatMethod: string | null = null;
   if (inbody?.bodyFatPct != null) {
@@ -134,10 +137,12 @@ export async function resolveEffectiveDiagnosisContext(
   };
 }
 
+// Khóa advisory theo user trong transaction: mọi thay đổi vòng đời roadmap của cùng một người dùng được xếp tuần tự.
 async function lockRoadmapUser(tx: Prisma.TransactionClient, userId: string) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"fitness-roadmap:" + userId}, 0))`;
 }
 
+// Chặn hai phase của cùng roadmap có khoảng ngày chồng nhau (excludePhaseId để bỏ qua chính phase đang sửa).
 async function assertPhaseDatesDoNotOverlap(
   db: Db,
   roadmapId: string,
@@ -159,6 +164,7 @@ async function assertPhaseDatesDoNotOverlap(
   }
 }
 
+// Số thứ tự của cycle tiếp theo trong phase (cycle lớn nhất hiện có + 1, bắt đầu từ 1).
 async function getNextSequenceInPhase(db: Db, phaseId: string) {
   const latest = await db.trainingCycle.findFirst({
     where: { roadmapPhaseId: phaseId },
@@ -168,6 +174,7 @@ async function getNextSequenceInPhase(db: Db, phaseId: string) {
   return (latest?.sequenceInPhase ?? 0) + 1;
 }
 
+// Kích hoạt một phase: kiểm tra phase thuộc roadmap, rồi tạo/gắn TrainingCycle đầu tiên của phase đó (cùng transaction với caller).
 async function activatePhaseInTransaction(
   tx: Prisma.TransactionClient,
   userId: string,
@@ -180,9 +187,9 @@ async function activatePhaseInTransaction(
   });
   if (!roadmap) throw { status: 404, message: "Fitness roadmap not found" };
 
-  // Containment (does phaseId actually belong to roadmapId) must be checked
-  // before any business-state validation, so a mismatched roadmapId/phaseId
-  // pair always resolves as 404 regardless of the target roadmap's status.
+  // Phải kiểm tra phase có thật sự thuộc roadmap trước mọi kiểm tra trạng thái
+  // nghiệp vụ, để cặp roadmapId/phaseId không khớp luôn ra 404 bất kể trạng thái
+  // của roadmap đích.
   const phase = await tx.roadmapPhase.findFirst({ where: { id: phaseId, roadmapId } });
   if (!phase) throw { status: 404, message: "Roadmap phase not found" };
 
@@ -237,9 +244,9 @@ async function activatePhaseInTransaction(
   const cycle = await trainingCycleService.startCycle(
     userId,
     null,
-    // The phase's planned start is a real instant; its calendar day is the one the user sees
-    // (app timezone), not its UTC day — an activation at 02:02 on 07/10 used to start the cycle
-    // on 06/10 while the roadmap itself read "Bắt đầu 07/10".
+    // Ngày bắt đầu dự kiến của phase là một instant thật; ngày lịch mà người dùng thấy là ngày
+    // theo múi giờ của app, không phải ngày UTC — từng có lần kích hoạt lúc 02:02 ngày 07/10 làm cycle
+    // bắt đầu ngày 06/10 trong khi roadmap lại ghi "Bắt đầu 07/10".
     input.startDate ?? calendarDateLabel(phase.plannedStartAt, APP_SCHEDULE_TIME_ZONE),
     durationDays,
     {
@@ -256,7 +263,7 @@ async function activatePhaseInTransaction(
   );
   const linked = await tx.trainingCycle.update({
     where: { id: cycle.id },
-    // The cycle was snapshotted from the profile goal by startCycle; a roadmap-linked cycle follows its phase.
+    // Cycle được chụp snapshot từ mục tiêu của profile bởi startCycle; cycle gắn roadmap thì theo mục tiêu của phase.
     data: { roadmapPhaseId: phaseId, sequenceInPhase, goal: goalForPhaseType(phase.phaseType) },
   });
 
@@ -279,6 +286,7 @@ async function activatePhaseInTransaction(
   return { phase: activatedPhase, cycle: linked, reusedExistingCycle: false };
 }
 
+// Assessment có cần người dùng/PT review trước khi roadmap được đi tiếp không (thiếu, INSUFFICIENT_DATA, đang PENDING/REJECTED, hoặc dinh dưỡng chưa xác nhận).
 function assessmentRequiresReview(assessment: any) {
   if (!assessment) return true;
   if (assessment.decision === "INSUFFICIENT_DATA") return true;
@@ -288,6 +296,7 @@ function assessmentRequiresReview(assessment: any) {
   return false;
 }
 
+// Phase đã đạt mục tiêu chưa: objective.completed, hoặc đủ maxCycles, hoặc (nếu transitionRules cho phép) đã tới ngày kết thúc dự kiến.
 function objectiveReached(phase: any, cycleCount: number, now: Date) {
   const objective = (phase.objective ?? {}) as RoadmapPhaseObjective;
   const transitionRules = (phase.transitionRules ?? {}) as RoadmapPhaseTransitionRules;
@@ -296,12 +305,12 @@ function objectiveReached(phase: any, cycleCount: number, now: Date) {
   return transitionRules.completeOnPlannedEndDate === true && phase.plannedEndAt.getTime() <= now.getTime();
 }
 
-// Goal-aware deterministic fallback mapping (mirrors ai-service's own
-// mapGoalTypeToFallbackPhaseType — the two are kept independently in sync
-// deliberately, same decoupling reasoning as RoadmapPhaseTypeSchema being
-// redeclared on each side). A user whose goal is MUSCLE_GAIN/MAINTENANCE/
-// ATHLETIC_PERFORMANCE must never silently receive a FAT_LOSS fallback.
-// Unrecognized goal values map to MAINTENANCE (safe/neutral), never FAT_LOSS.
+// Ánh xạ dự phòng tất định theo mục tiêu (phản chiếu mapGoalTypeToFallbackPhaseType
+// của ai-service — hai bên cố ý giữ đồng bộ độc lập, cùng lý do tách rời khiến
+// RoadmapPhaseTypeSchema được khai báo lại ở mỗi bên). Người dùng có mục tiêu
+// MUSCLE_GAIN/MAINTENANCE/ATHLETIC_PERFORMANCE không bao giờ được tự nhiên nhận
+// phase dự phòng FAT_LOSS. Giá trị mục tiêu không nhận ra thì ra MAINTENANCE
+// (an toàn/trung tính), không bao giờ là FAT_LOSS.
 function mapGoalTypeToFallbackPhaseType(goalType: string): string {
   switch (goalType) {
     case "WEIGHT_LOSS":
@@ -329,10 +338,10 @@ type PhaseProposal = {
 
 const REBUILD_RECOVERY_DURATION_DAYS = 14;
 
-// Default deterministic rebuild proposal (no AI, no PT needed): insert one
-// RECOVERY phase starting now, then re-chain every remaining PLANNED phase
-// after it, unchanged, keeping each phase's original duration but shifted
-// onto the new timeline. See docs/FITNESS_ROADMAP_REBUILD_DESIGN.md §3.
+// Đề xuất rebuild mặc định tất định (không AI, không cần PT): chèn một phase
+// RECOVERY bắt đầu ngay bây giờ, rồi nối lại mọi phase PLANNED còn lại phía
+// sau nó, giữ nguyên, giữ độ dài ban đầu của mỗi phase nhưng dời sang mốc
+// thời gian mới. Xem docs/FITNESS_ROADMAP_REBUILD_DESIGN.md §3.
 function buildDefaultRebuildProposal(remainingPlannedPhases: any[], now: Date): PhaseProposal[] {
   const proposals: PhaseProposal[] = [];
   let cursor = now;
@@ -368,10 +377,10 @@ function buildDefaultRebuildProposal(remainingPlannedPhases: any[], now: Date): 
   return proposals;
 }
 
-// Shared read context for both prepareRoadmapRebuild (preview) and
-// applyRoadmapRebuild (apply). Throws the same 409s advanceRoadmap's own
-// REBUILD path implies must already hold (pending/rejected review blocks
-// it) before a rebuild can be considered.
+// Ngữ cảnh đọc dùng chung cho prepareRoadmapRebuild (xem trước) và
+// applyRoadmapRebuild (áp dụng). Ném cùng các lỗi 409 mà đường REBUILD của
+// advanceRoadmap ngụ ý phải đúng trước khi cân nhắc rebuild (review đang chờ
+// hoặc đã bị từ chối thì chặn).
 async function findRebuildContext(db: Db, userId: string, roadmapId: string) {
   const roadmap = await db.fitnessRoadmap.findFirst({ where: { id: roadmapId, userId, archivedAt: null } });
   if (!roadmap) throw { status: 404, message: "Fitness roadmap not found" };
@@ -414,10 +423,10 @@ async function findRebuildContext(db: Db, userId: string, roadmapId: string) {
 }
 
 export const fitnessRoadmapService = {
-  // createdByRole defaults to "CLIENT" (the only value the public
-  // POST /fitness-roadmaps route ever passes) and is never taken from the
-  // HTTP request body/schema — only trusted server code (today:
-  // acceptAiRoadmapDraft) may pass "AI"/"PT"/"SYSTEM" here directly.
+  // createdByRole mặc định "CLIENT" (giá trị duy nhất mà route công khai
+  // POST /fitness-roadmaps truyền) và không bao giờ lấy từ body/schema của
+  // HTTP request — chỉ code tin cậy phía server (hiện là acceptAiRoadmapDraft)
+  // mới được truyền "AI"/"PT"/"SYSTEM" trực tiếp vào đây.
   async createDraftRoadmap(
     userId: string,
     input: CreateFitnessRoadmapInput,
@@ -434,19 +443,18 @@ export const fitnessRoadmapService = {
       if (existing) return this.getRoadmapProjection(existing.id, userId);
     }
 
-    // Single pending-draft policy: a user may have at most one non-archived
-    // DRAFT roadmap at a time — one consistent rule shared by every
-    // creation path (client self-service POST /fitness-roadmaps, AI-accept
-    // POST /fitness-roadmaps/ai-draft/accept, and PT-created
-    // POST /coach/clients/:id/roadmap/draft all call this same method), not
-    // special-cased per caller. Returns the existing draft instead of
-    // creating a duplicate — same idempotent-return shape as the
-    // idempotencyKey branch above, so a PT (or the client, or a retried
-    // AI-accept) always gets useful information back rather than a bare
-    // error. Does not touch ACTIVE/COMPLETED/ARCHIVED/CANCELLED roadmaps —
-    // those are unaffected by this rule (matches the existing architecture:
-    // "one ACTIVE per user" is already enforced separately, at activation
-    // time, not creation time).
+    // Chính sách một bản nháp đang chờ: một người dùng tối đa có MỘT roadmap
+    // DRAFT chưa archive tại một thời điểm — một quy tắc thống nhất cho mọi
+    // đường tạo (client tự tạo POST /fitness-roadmaps, chấp nhận bản nháp AI
+    // POST /fitness-roadmaps/ai-draft/accept, và PT tạo
+    // POST /coach/clients/:id/roadmap/draft đều gọi cùng method này), không xử
+    // lý riêng theo từng caller. Trả bản nháp đang có thay vì tạo trùng — cùng
+    // dạng trả về idempotent với nhánh idempotencyKey ở trên, để PT (hay client,
+    // hay lần accept AI được thử lại) luôn nhận được thông tin hữu ích thay vì
+    // một lỗi trống. Không đụng tới roadmap ACTIVE/COMPLETED/ARCHIVED/CANCELLED
+    // — các trạng thái đó không bị quy tắc này ảnh hưởng (khớp kiến trúc hiện
+    // có: "một ACTIVE cho mỗi user" được chặn riêng, lúc kích hoạt chứ không
+    // phải lúc tạo).
     const existingDraft = await prisma.fitnessRoadmap.findFirst({
       where: { userId, status: "DRAFT", archivedAt: null },
       orderBy: { createdAt: "desc" },
@@ -504,11 +512,10 @@ export const fitnessRoadmapService = {
     return this.getRoadmapProjection(roadmap.id, userId);
   },
 
-  // FitnessRoadmap AI Draft generation (Phase B). Read-only: never persists
-  // anything. Gathers real, already-existing context (user-service profile
-  // + latest real InBody, fitness-service's own cycle/assessment/nutrition
-  // history) — no fabricated profile attributes. See
-  // docs/FITNESS_ROADMAP_AI_DRAFT_DESIGN.md.
+  // Sinh bản nháp roadmap bằng AI (Phase B) cho FitnessRoadmap. Chỉ đọc: không
+  // lưu gì. Gom ngữ cảnh thật đã có (profile user-service + InBody thật mới
+  // nhất, lịch sử cycle/assessment/dinh dưỡng của chính fitness-service) —
+  // không bịa thuộc tính profile. Xem docs/FITNESS_ROADMAP_AI_DRAFT_DESIGN.md.
   async generateAiRoadmapDraft(userId: string, input: GenerateAiRoadmapDraftInput) {
     const now = new Date();
     const [profile, inbody, completedCycleCount, lastAssessment, nutritionGoalVersionCount] = await Promise.all([
@@ -528,25 +535,24 @@ export const fitnessRoadmapService = {
         gender: profile?.gender ?? null,
         heightCm: profile?.heightCm ?? null,
         currentWeightKg: profile?.currentWeight ?? null,
-        // Guided-wizard override (design doc §15) always outranks the
-        // stored profile's targetWeight when supplied — a user actively
-        // setting a target this session is a stronger signal than a
-        // possibly-stale stored value.
+        // Giá trị ghi đè từ Guided wizard (design doc §15) luôn ưu tiên hơn
+        // targetWeight của profile đã lưu khi có — người dùng đang đặt mục tiêu ngay
+        // phiên này là tín hiệu mạnh hơn một giá trị lưu có thể đã cũ.
         targetWeightKg: input.targetWeightKg ?? profile?.targetWeight ?? null,
         targetBodyFatPercent: input.targetBodyFatPercent ?? null,
         experienceLevel: profile?.experienceLevel ?? "UNKNOWN",
         trainingDaysPerWeek: input.trainingDaysPerWeek ?? null,
         injuries: profile?.injuries ?? [],
-        // Real measurements/history always outrank this — see priority
-        // ordering documented in docs/FITNESS_ROADMAP_AI_DRAFT_DESIGN.md §Safety.
+        // Số đo/lịch sử thật luôn ưu tiên hơn giá trị này — xem thứ tự ưu tiên trong
+        // docs/FITNESS_ROADMAP_AI_DRAFT_DESIGN.md §Safety.
         safetyScreeningStatus: profile?.safetyScreeningStatus ?? "UNKNOWN",
       },
       bodyComposition: inbody
         ? { bodyFatPercent: inbody.bodyFatPct ?? null, muscleMassKg: inbody.muscleMass ?? null, measuredAt: inbody.date }
         : null,
-      // Optional visual-style signal only — never a body-composition source
-      // of truth (see fitness-goal-vision.service.ts's own explicit
-      // disclaimer, reused verbatim in the ai-service prompt for this).
+      // Chỉ là tín hiệu phong cách trực quan tùy chọn — không bao giờ là nguồn thành
+      // phần cơ thể (xem tuyên bố miễn trừ rõ ràng trong fitness-goal-vision.service.ts,
+      // được dùng lại nguyên văn trong prompt của ai-service).
       goalVisualAttributes: input.goalVisualAttributes ?? null,
       history: {
         completedCycleCount,
@@ -557,10 +563,10 @@ export const fitnessRoadmapService = {
     };
 
     const aiResult = await generateRoadmapDraftSafe(userId, payload);
-    // fitness-service's OWN fallback for when the HTTP call itself fails
-    // (network/timeout/5xx) — ai-service's internal fallback (never
-    // reached here in that case) covers LLM-level failures instead. Either
-    // way, never half-empty, never throws, never fabricates a specific plan.
+    // Phương án dự phòng CỦA fitness-service khi chính lời gọi HTTP lỗi
+    // (mạng/timeout/5xx) — phương án dự phòng nội bộ của ai-service (lúc này
+    // không tới được) lo lỗi ở mức LLM. Cách nào cũng không trả kết quả rỗng
+    // nửa vời, không throw, và không bịa một kế hoạch cụ thể.
     const draft = aiResult ?? {
       summary: "Gymini chưa cá nhân hoá được lộ trình bằng AI lúc này — dưới đây là giai đoạn khởi đầu an toàn, bạn có thể bắt đầu và điều chỉnh sau.",
       reasoningSummary:
@@ -578,9 +584,9 @@ export const fitnessRoadmapService = {
       assumptions: [] as string[],
     };
 
-    // Independent re-validation — never trust ai-service's own Zod pass
-    // alone, same "never trust the model's own claim" discipline
-    // client-plan-draft.service.ts already applies to exerciseId.
+    // Kiểm tra lại độc lập — không chỉ tin lượt Zod của chính ai-service, cùng
+    // kỷ luật "không tin lời tự khẳng định của model" mà
+    // client-plan-draft.service.ts đã áp cho exerciseId.
     const validPhaseTypes = new Set<string>(RoadmapPhaseTypeSchema.options as readonly string[]);
     const droppedPhaseTypes: string[] = [];
     let sanitizedPhases = draft.phases.filter((phase) => {
@@ -605,9 +611,8 @@ export const fitnessRoadmapService = {
       ];
     }
 
-    // Clamp each phase's duration and the roadmap's total duration — never
-    // trust the model's numbers unclamped even though ai-service's own
-    // schema already bounds them per-field.
+    // Giới hạn độ dài từng phase và tổng độ dài roadmap — không tin số của model
+    // khi chưa kẹp, dù schema của ai-service đã giới hạn từng field.
     const MAX_TOTAL_WEEKS = 104;
     let totalWeeks = 0;
     const clampedPhases: typeof sanitizedPhases = [];
@@ -637,8 +642,8 @@ export const fitnessRoadmapService = {
         plannedStartAt: start.toISOString(),
         plannedEndAt: end.toISOString(),
         objective: phase.objectiveMaxCycles ? { maxCycles: phase.objectiveMaxCycles } : undefined,
-        // Display-only "why this phase" for the confirmation card (2026-11-09: users could not see what a roadmap contained before
-        // confirming). Not persisted — createRoadmapPhaseSchema is not strict, so accept simply drops it.
+        // "Vì sao có phase này" chỉ để hiển thị trên thẻ xác nhận (2026-11-09: người dùng không thấy roadmap gồm gì trước khi xác nhận).
+        // Không lưu — createRoadmapPhaseSchema không strict nên accept chỉ đơn giản bỏ field này.
         ...(typeof phase.reason === "string" && phase.reason.trim() ? { reason: phase.reason.trim() } : {}),
       };
     });
@@ -655,14 +660,13 @@ export const fitnessRoadmapService = {
     };
   },
 
-  // Gymini Guided Roadmap Creation — read-only fitness diagnosis for the
-  // wizard's Step 2 (energy breakdown) and Step 4 (Fitness Diagnosis +
-  // Roadmap Report) screens. See docs/GYMINI_GUIDED_ROADMAP_CREATION_DESIGN.md
-  // §15. Zero database write, zero AI call — mirrors generateAiRoadmapDraft's
-  // own "gather real context, never fabricate" discipline but stays fully
-  // local (no ai-service round-trip), so the diagnosis screen works even if
-  // ai-service is down. Every wizard-supplied field is an OPTIONAL override
-  // of the caller's stored user-service profile/InBody — never required.
+  // Gymini Guided Roadmap Creation — chẩn đoán thể trạng chỉ đọc cho Bước 2 của
+  // wizard (phân rã năng lượng) và Bước 4 (Fitness Diagnosis + Roadmap Report).
+  // Xem docs/GYMINI_GUIDED_ROADMAP_CREATION_DESIGN.md §15. Không ghi database,
+  // không gọi AI — cùng kỷ luật "gom ngữ cảnh thật, không bịa" của
+  // generateAiRoadmapDraft nhưng chạy hoàn toàn cục bộ (không gọi ai-service),
+  // nên màn chẩn đoán dùng được cả khi ai-service sập. Mọi field wizard truyền
+  // vào đều là ghi đè TÙY CHỌN lên profile/InBody đã lưu ở user-service — không bắt buộc.
   async getDiagnosis(userId: string, input: FitnessDiagnosisInput) {
     const {
       weightKg, heightCm, age, gender, activityLevel, experienceLevel,
@@ -671,11 +675,10 @@ export const fitnessRoadmapService = {
 
     const goal = (input.goal ?? profileGoal ?? "MAINTENANCE") as Goal;
 
-    // The energy breakdown needs the same minimum inputs
-    // computeInitialNutritionPrescription itself requires — if any are
-    // missing (neither wizard override nor stored profile has them), this
-    // stays null rather than guessing a value, and the wizard must render
-    // "Không đủ dữ liệu" for that screen (design doc §15/§DoD).
+    // Phân rã năng lượng cần đúng các đầu vào tối thiểu mà
+    // computeInitialNutritionPrescription yêu cầu — nếu thiếu (cả wizard lẫn
+    // profile đã lưu đều không có) thì để null chứ không đoán, và wizard phải
+    // hiển thị "Không đủ dữ liệu" cho màn đó (design doc §15/§DoD).
     const hasEnergyInputs = weightKg != null && heightCm != null && age != null && gender != null && activityLevel != null;
     const energyBreakdown = hasEnergyInputs
       ? computeEnergyBreakdown({
@@ -754,25 +757,24 @@ export const fitnessRoadmapService = {
     };
   },
 
-  // Gymini Roadmap Projection & Strategy Report Hardening — read-only
-  // phase-by-phase forecast for Step 4's Roadmap Report. See
-  // docs/GYMINI_ROADMAP_PROJECTION_HARDENING_DESIGN.md §13. Zero database
-  // write, zero AI call — the AI draft already decided WHICH phaseTypes/
-  // durations to propose; this endpoint only turns that already-decided
-  // sequence into deterministic NUMBERS (deriveStrategyGroups +
-  // forecastPhaseSequence, both pure, both reused from
-  // fitness-roadmap-forecast.engine.ts). Accepts either the AI draft's
-  // pre-Save phases or a persisted RoadmapPhase[] (draft reopen/ACTIVE
-  // view), since both carry the same phaseType/plannedStartAt/plannedEndAt
-  // shape this needs.
+  // Gymini Roadmap Projection & Strategy Report Hardening — dự báo từng phase
+  // chỉ đọc cho Roadmap Report ở Bước 4. Xem
+  // docs/GYMINI_ROADMAP_PROJECTION_HARDENING_DESIGN.md §13. Không ghi database,
+  // không gọi AI — bản nháp AI đã quyết định đề xuất phaseType/độ dài nào;
+  // endpoint này chỉ biến chuỗi đã quyết định đó thành SỐ tất định
+  // (deriveStrategyGroups + forecastPhaseSequence, đều là hàm thuần, dùng lại từ
+  // fitness-roadmap-forecast.engine.ts). Nhận phase của bản nháp AI trước khi
+  // lưu hoặc RoadmapPhase[] đã lưu (mở lại bản nháp/xem ACTIVE), vì cả hai cùng
+  // có dạng phaseType/plannedStartAt/plannedEndAt cần ở đây. Kết quả chỉ là kịch
+  // bản không ràng buộc, không thay thế số đo thực tế.
   async getPhaseForecast(userId: string, input: RoadmapPhaseForecastInput) {
     const { weightKg, heightCm, age, gender, activityLevel, experienceLevel, measuredBmr, bodyFatPct } =
       await resolveEffectiveDiagnosisContext(userId, input);
 
     const strategyGroups = deriveStrategyGroups(input.phases as any);
 
-    // Same minimum-inputs gate getDiagnosis's energyBreakdown uses — a
-    // forecast needs a full current-state baseline to chain from at all.
+    // Cùng cổng đầu vào tối thiểu mà energyBreakdown của getDiagnosis dùng — dự
+    // báo cần có đủ trạng thái hiện tại làm gốc để nối chuỗi.
     const hasMinimumInputs = weightKg != null && heightCm != null && age != null && gender != null && activityLevel != null;
     const phaseForecasts = hasMinimumInputs
       ? forecastPhaseSequence(
@@ -804,18 +806,16 @@ export const fitnessRoadmapService = {
     };
   },
 
-  // Gymini Adaptive Forecast Reconciliation — read-only. See
-  // docs/GYMINI_ADAPTIVE_FORECAST_RECONCILIATION_DESIGN.md §15. Returns
-  // the immutable Original Forecast (the roadmap.configuration snapshot,
-  // untouched, verbatim), a freshly-computed Current Forecast (chained
-  // from TODAY's real actual state through the roadmap's own remaining
-  // (ACTIVE + PLANNED) phases — never persisted, always recomputed, so a
-  // REBUILD's new remainder or a fresh InBody entry is picked up
-  // automatically with zero special-casing), and one Reconciliation
-  // entry per COMPLETED phase that has a matching original forecast
-  // entry (temporal correctness: the actual state used is always the
-  // latest InBody on/before that SPECIFIC phase's own actualEndAt, never
-  // today's current measurement — design doc §16). Zero writes.
+  // Gymini Adaptive Forecast Reconciliation — chỉ đọc. Xem
+  // docs/GYMINI_ADAPTIVE_FORECAST_RECONCILIATION_DESIGN.md §15. Trả về
+  // Original Forecast bất biến (snapshot roadmap.configuration, giữ nguyên
+  // từng chữ), một Current Forecast tính mới (nối từ trạng thái thực tế của
+  // HÔM NAY qua các phase còn lại của roadmap (ACTIVE + PLANNED) — không lưu,
+  // luôn tính lại, nên phần còn lại của REBUILD hay một bản InBody mới tự được
+  // tính vào mà không cần xử lý đặc biệt), và một mục Reconciliation cho mỗi
+  // phase COMPLETED có mục forecast gốc tương ứng (đúng thời điểm: trạng thái
+  // thực tế dùng luôn là InBody mới nhất tại/trước actualEndAt của CHÍNH phase
+  // đó, không phải số đo hiện tại — design doc §16). Không ghi gì.
   async getCurrentForecast(userId: string) {
     const roadmap = await prisma.fitnessRoadmap.findFirst({
       where: { userId, status: "ACTIVE", archivedAt: null },
@@ -901,10 +901,10 @@ export const fitnessRoadmapService = {
           })()
         : null;
 
-    // Reconciliation — one entry per COMPLETED phase with a matching
-    // original forecast entry. Sequential (not Promise.all) since each
-    // fetchLatestInBodyOnOrBefore call is a full history fetch — fine at
-    // the scale a single roadmap's phase count ever reaches.
+    // Reconciliation — một mục cho mỗi phase COMPLETED có mục forecast gốc tương
+    // ứng. Chạy tuần tự (không Promise.all); mỗi lần gọi
+    // fetchLatestInBodyOnOrBefore chỉ là một truy vấn một dòng, và số phase của
+    // một roadmap luôn nhỏ.
     const completedPhases = roadmap.phases.filter((p) => p.status === "COMPLETED");
     const reconciliations = [];
     for (const phase of completedPhases) {
@@ -925,11 +925,10 @@ export const fitnessRoadmapService = {
       );
     }
 
-    // Why the forecast changed (design doc §23 of the master task) —
-    // deterministic reason codes, never raw AI reasoning. Compares the
-    // current baseline (the remaining phases' own start state) against
-    // the matching original forecast entry, plus the reconciliation/
-    // recency signals already computed above.
+    // Vì sao forecast đổi (design doc §23 của master task) — mã lý do tất định,
+    // không bao giờ là lập luận thô của AI. So baseline hiện tại (trạng thái bắt
+    // đầu của các phase còn lại) với mục forecast gốc tương ứng, cộng các tín
+    // hiệu reconciliation/độ mới của dữ liệu đã tính ở trên.
     const changeReasonCodes: ForecastChangeReasonCode[] = [];
     const firstRemainingForecast = currentForecast?.phaseForecasts[0];
     const matchingOriginal = firstRemainingForecast
@@ -966,14 +965,15 @@ export const fitnessRoadmapService = {
     };
   },
 
-  // The only way an AI-originated draft ever becomes a real (DRAFT-status)
-  // FitnessRoadmap row — explicit user/PT acceptance, never automatic.
-  // createdByRole=AI is stamped server-side, never caller-supplied.
+  // Cách DUY NHẤT để một bản nháp do AI sinh thành dòng FitnessRoadmap thật
+  // (trạng thái DRAFT) — do người dùng/PT chấp nhận tường minh, không bao giờ
+  // tự động. createdByRole=AI do server gán, không bao giờ do caller truyền.
   async acceptAiRoadmapDraft(userId: string, input: AcceptAiRoadmapDraftInput) {
     const { sourceAssessmentId, ...roadmapInput } = input;
     return this.createDraftRoadmap(userId, { ...roadmapInput, sourceAssessmentId }, "AI");
   },
 
+  // Thêm một phase PLANNED vào roadmap (kiểm tra không chồng ngày với các phase khác).
   async addPlannedPhase(userId: string, roadmapId: string, input: CreateRoadmapPhaseInput) {
     const roadmap = await prisma.fitnessRoadmap.findFirst({
       where: { id: roadmapId, userId, archivedAt: null },
@@ -1008,6 +1008,8 @@ export const fitnessRoadmapService = {
     }
   },
 
+  // Kích hoạt roadmap thành ACTIVE (mỗi user chỉ một roadmap ACTIVE) rồi kích hoạt phase đang ACTIVE hoặc, nếu chưa có, phase PLANNED đầu tiên
+  // (theo phaseIndex); tất cả trong một transaction có khóa theo user.
   async activateRoadmap(userId: string, roadmapId: string, input: ActivatePhaseInput = {}) {
     const result = await prisma.$transaction(async (tx) => {
       await lockRoadmapUser(tx, userId);
@@ -1054,6 +1056,7 @@ export const fitnessRoadmapService = {
     return this.getRoadmapProjection(roadmapId, userId);
   },
 
+  // Roadmap ACTIVE hiện tại của người dùng (404 nếu không có).
   async getCurrentRoadmap(userId: string) {
     const roadmap = await prisma.fitnessRoadmap.findFirst({
       where: { userId, status: "ACTIVE", archivedAt: null },
@@ -1064,16 +1067,14 @@ export const fitnessRoadmapService = {
     return this.getRoadmapProjection(roadmap.id, userId);
   },
 
-  // Self-service retrieval of the user's own pending DRAFT roadmap.
-  // getCurrentRoadmap (above) is deliberately ACTIVE-only — that contract
-  // is intentional and unchanged (matches every other "current X" endpoint
-  // in this service). Without this sibling, a PT-created DRAFT
-  // (createRoadmapDraftForClient, Phase E) would be genuinely invisible to
-  // the client who owns it: GET /fitness-roadmaps/current 404s (not
-  // ACTIVE yet) and there is no other client-facing way to discover a
-  // roadmap's id. This is the smallest correct fix — a second, explicitly
-  // DRAFT-scoped read endpoint, not an overload of the ACTIVE one. See
-  // docs/FITNESS_ROADMAP_HARDENING_IMPLEMENTATION_REPORT.md §Phase C.
+  // Người dùng tự lấy bản nháp DRAFT đang chờ của chính mình.
+  // getCurrentRoadmap (ở trên) cố ý chỉ trả ACTIVE — hợp đồng đó là có chủ ý và
+  // không đổi (khớp mọi endpoint "current X" khác trong service này). Thiếu hàm
+  // anh em này thì bản DRAFT do PT tạo (createRoadmapDraftForClient, Phase E) sẽ
+  // thật sự vô hình với client sở hữu nó: GET /fitness-roadmaps/current trả 404
+  // (chưa ACTIVE) và không còn cách nào phía client để biết id của roadmap.
+  // Đây là sửa nhỏ nhất đúng — một endpoint đọc thứ hai giới hạn DRAFT, không
+  // overload endpoint ACTIVE. Xem docs/FITNESS_ROADMAP_HARDENING_IMPLEMENTATION_REPORT.md §Phase C.
   async getCurrentDraftRoadmap(userId: string) {
     const roadmap = await prisma.fitnessRoadmap.findFirst({
       where: { userId, status: "DRAFT", archivedAt: null },
@@ -1084,10 +1085,12 @@ export const fitnessRoadmapService = {
     return this.getRoadmapProjection(roadmap.id, userId);
   },
 
+  // Lấy roadmap theo id (chỉ của chính người dùng), kèm projection tính sẵn.
   async getRoadmapById(userId: string, roadmapId: string) {
     return this.getRoadmapProjection(roadmapId, userId);
   },
 
+  // Projection của roadmap: roadmap + phase + cycle + assessment gần nhất, cùng các trường tính (không lưu) như cờ rebuild, tóm tắt hoàn thành, chuyển tiếp cycle.
   async getRoadmapProjection(roadmapId: string, userId: string) {
     const roadmap = await prisma.fitnessRoadmap.findFirst({
       where: { id: roadmapId, userId, archivedAt: null },
@@ -1182,10 +1185,10 @@ export const fitnessRoadmapService = {
     const activePhase = phases.find((phase) => phase.status === "ACTIVE") ?? null;
     const activeCycle = cycles.find((cycle) => cycle.status === "ACTIVE") ?? null;
 
-    // Computed, not stored: true once the active phase's latest completed
-    // cycle has a COMPLETED, non-review-blocked assessment whose decision is
-    // REBUILD, and no cycle is currently ACTIVE in that phase. Reuses data
-    // already fetched above — no extra query.
+    // Giá trị tính, không lưu: true khi cycle đã hoàn thành mới nhất của phase active
+    // có assessment COMPLETED, không bị chặn bởi review, quyết định là REBUILD, và
+    // không có cycle nào đang ACTIVE trong phase đó. Dùng dữ liệu đã fetch ở trên —
+    // không thêm truy vấn.
     let pendingRebuild: { assessmentId: string; cycleId: string; phaseId: string } | null = null;
     if (activePhase && !activePhase.trainingCycles.some((cycle) => cycle.status === "ACTIVE")) {
       const latestCycle = [...activePhase.trainingCycles]
@@ -1204,15 +1207,14 @@ export const fitnessRoadmapService = {
     }
 
     // Gymini Adaptive Roadmap Production Closure (Gap C, design doc §8/§9/
-    // §10) — Completed Roadmap terminal summary. Deliberately computed
-    // here, inside the ALREADY-EXISTING getRoadmapProjection (called by
-    // getById/getCurrentDraft/every lifecycle mutation's own return value)
-    // rather than a new endpoint — GET /fitness-roadmaps/current/forecast
-    // is ACTIVE-only by contract and must stay that way (design doc §11);
-    // this is the "existing roadmap-by-id projection already includes
-    // enough data" option the master task itself names as preferred.
-    // Only computed for COMPLETED roadmaps — zero extra work/calls on the
-    // far more common ACTIVE/DRAFT paths this same method serves.
+    // §10) — tóm tắt cuối cho Completed Roadmap. Cố ý tính ngay trong
+    // getRoadmapProjection ĐÃ CÓ (được getById/getCurrentDraft/giá trị trả về của
+    // mọi thao tác vòng đời gọi) thay vì một endpoint mới — GET
+    // /fitness-roadmaps/current/forecast chỉ dành cho ACTIVE theo hợp đồng và
+    // phải giữ như vậy (design doc §11); đây là phương án "projection theo id đã
+    // có đủ dữ liệu" mà chính master task nêu là ưu tiên. Chỉ tính cho roadmap
+    // COMPLETED — không tốn công/lời gọi nào thêm trên các đường ACTIVE/DRAFT
+    // phổ biến hơn nhiều mà cùng method này phục vụ.
     let finalSummary: {
       startWeightKg: number | null;
       startBodyFatPct: number | null;
@@ -1232,9 +1234,9 @@ export const fitnessRoadmapService = {
       const firstForecast = originalPhaseForecasts[0] ?? null;
       const lastForecast = originalPhaseForecasts[originalPhaseForecasts.length - 1] ?? null;
       const completionCutoff = roadmap.actualEndAt ?? roadmap.plannedEndAt ?? new Date();
-      // Actual final state: the latest real measurement at/before the
-      // roadmap's own actualEndAt — never a later, post-completion
-      // reading (same temporal rule reconciliation already follows).
+      // Trạng thái cuối thực tế: số đo thật mới nhất tại/trước actualEndAt của
+      // chính roadmap — không bao giờ lấy số đo sau khi hoàn thành (cùng quy tắc
+      // thời gian mà reconciliation đã theo).
       const actualFinal = await fetchLatestInBodyOnOrBefore(userId, completionCutoff).catch(() => null);
       const rebuildAudits = await prisma.recommendationAudit.findMany({
         where: { userId, decision: "ROADMAP_REBUILD_APPLIED" },
@@ -1260,14 +1262,12 @@ export const fitnessRoadmapService = {
     }
 
     // Gymini Adaptive Cycle Transition Continuity (design doc §"Chosen
-    // continuity policy") — a Roadmap-driven TrainingCycle never
-    // automatically receives a WorkoutProgram/WorkoutSchedule (confirmed
-    // by design-doc §1/§4/§5: activatePhaseInTransaction/startCycle both
-    // always create planId:null, and the only real program<->cycle link
-    // is the per-row WorkoutSchedule.trainingCycleId). Fully derived from
-    // data already loaded above by this same method — zero extra
-    // queries, zero schema change. Only computed when there's a real
-    // ACTIVE cycle to report on.
+    // continuity policy") — TrainingCycle do Roadmap sinh ra KHÔNG tự động nhận
+    // WorkoutProgram/WorkoutSchedule (xác nhận ở design-doc §1/§4/§5:
+    // activatePhaseInTransaction/startCycle đều luôn tạo planId:null, và liên kết
+    // program<->cycle thật duy nhất là WorkoutSchedule.trainingCycleId của từng
+    // dòng). Suy ra hoàn toàn từ dữ liệu đã tải ở trên bởi chính method này —
+    // không thêm truy vấn, không đổi schema. Chỉ tính khi có cycle ACTIVE thật để báo cáo.
     let trainingReadiness: {
       status: "READY" | "NEEDS_GENERATION";
       lastAssessmentDecision: string | null;
@@ -1278,20 +1278,18 @@ export const fitnessRoadmapService = {
     const activeTrainingCycle = activePhase?.trainingCycles.find((cycle) => cycle.status === "ACTIVE") ?? null;
     if (activeTrainingCycle) {
       const hasSchedule = activeTrainingCycle.schedules.length > 0;
-      // "What decision led here" — the most recently COMPLETED assessment
-      // across the whole roadmap (this brand-new active cycle has no
-      // assessment of its own yet). Same data already fetched above via
-      // `allTrainingCycles`/`.latestAssessment` — no new query.
+      // "Quyết định nào dẫn tới đây" — assessment COMPLETED gần nhất trên toàn
+      // roadmap (cycle active mới tinh này chưa có assessment riêng). Cùng dữ liệu
+      // đã lấy ở trên qua `allTrainingCycles`/`.latestAssessment` — không thêm truy vấn.
       const lastCompletedAssessment = [...allTrainingCycles]
         .filter((c) => c.id !== activeTrainingCycle.id)
         .reverse()
         .map((c) => c.latestAssessment)
         .find((a) => a && a.status === "COMPLETED") ?? null;
       const lastAssessmentDecision = lastCompletedAssessment?.decision ?? null;
-      // A prior real, COMPLETED (validated, reviewed) AI/manual program
-      // exists at all — the "reuse" fast path is only ever surfaced for
-      // KEEP, never for PROGRESS/ADJUST/DELOAD/REBUILD (design doc: never
-      // blindly copy across those decisions).
+      // Đã có một program AI/thủ công đã COMPLETED (đã validate, đã review) trước
+      // đó — đường "dùng lại" nhanh chỉ được đưa ra cho KEEP, không bao giờ cho
+      // PROGRESS/ADJUST/DELOAD/REBUILD (design doc: không sao chép mù qua các quyết định đó).
       const canReuseLastProgram =
         lastAssessmentDecision === "KEEP" &&
         allTrainingCycles.some((c) => c.schedules.some((s) => s.programDay?.program?.status === "ACTIVE"));
@@ -1300,11 +1298,11 @@ export const fitnessRoadmapService = {
         lastAssessmentDecision,
         canReuseLastProgram,
       };
-      // NutritionGoal is a standing, per-user resource (design doc §9) —
-      // never cycle-scoped, so "ready" simply means a real ACTIVE goal
-      // exists for this user at all (onboarding already guarantees this
-      // for any user who completed it; a legacy/edge-case user without
-      // one gets an honest NEEDS_GENERATION rather than a false READY).
+      // NutritionGoal là tài nguyên đứng riêng theo từng user (design doc §9) —
+      // không bao giờ gắn theo cycle, nên "ready" đơn giản là user có một goal
+      // ACTIVE thật (onboarding đã bảo đảm điều này với ai đã hoàn thành nó; user
+      // cũ/trường hợp biên không có goal sẽ nhận NEEDS_GENERATION trung thực thay
+      // vì READY giả).
       const hasActiveNutritionGoal = await prisma.nutritionGoal.findFirst({
         where: { userId, status: "ACTIVE" },
         select: { id: true },
@@ -1324,6 +1322,9 @@ export const fitnessRoadmapService = {
     };
   },
 
+  // Quy tắc chuyển phase tất định, theo thứ tự ưu tiên: thiếu assessment COMPLETED => BLOCKED_PENDING_REVIEW; INSUFFICIENT_DATA;
+  // cần review => BLOCKED_PENDING_REVIEW; REBUILD => REBUILD_REMAINING_ROADMAP; DELOAD => INSERT_RECOVERY_CYCLE; phase đạt mục tiêu =>
+  // COMPLETE_AND_ACTIVATE_NEXT_PHASE; còn lại CONTINUE_CURRENT_PHASE. Hàm thuần, không ghi DB.
   evaluateRoadmapTransition(args: {
     roadmap: any;
     currentPhase: any;
@@ -1345,13 +1346,15 @@ export const fitnessRoadmapService = {
     return { decision: "CONTINUE_CURRENT_PHASE", reasonCodes: [`ASSESSMENT_${assessment.decision}`] };
   },
 
+  // Đưa roadmap tiến lên sau khi một cycle trong phase active kết thúc: lấy assessment mới nhất, ghi RecommendationAudit của quyết định chuyển phase,
+  // rồi (tùy quyết định) hoàn thành phase / kích hoạt phase kế / mở cycle mới. Chạy trong transaction có khóa theo user.
   async advanceRoadmap(userId: string, roadmapId: string) {
     await prisma.$transaction(async (tx) => {
       await lockRoadmapUser(tx, userId);
-      // advance decides "is a cycle still running?" PER PHASE, but trainingCycleService.startCycle (and the DB's partial unique index) allow ONE ACTIVE cycle
-      // PER USER. An ACTIVE cycle outside this phase (legacy/manual, or left over) therefore passed the phase check and then failed deep inside startCycle with a
-      // generic English 409 (reproduced: training-cycle-active-409.integration.test.ts, 409-B). It is detected HERE, right before a new cycle is needed, and
-      // reported as an actionable, structured conflict. The system never closes a user's cycle on its own.
+      // advance quyết định "còn cycle nào đang chạy không?" THEO TỪNG PHASE, nhưng trainingCycleService.startCycle (và unique index một phần của DB) chỉ cho MỘT cycle ACTIVE
+      // CHO MỖI USER. Cycle ACTIVE nằm ngoài phase này (cũ/thủ công hoặc còn sót) vì vậy qua được check phase rồi mới thất bại sâu trong startCycle với một
+      // lỗi 409 tiếng Anh chung chung (tái hiện: training-cycle-active-409.integration.test.ts, 409-B). Giờ nó được phát hiện NGAY TẠI ĐÂY, ngay trước khi cần cycle mới, và
+      // báo thành một xung đột có cấu trúc, hành động được. Hệ thống không bao giờ tự đóng cycle của người dùng.
       const assertNoStrayActiveCycle = async () => {
         const stray = await tx.trainingCycle.findFirst({ where: { userId, status: "ACTIVE", archivedAt: null }, select: { id: true, name: true, startDate: true, endDate: true } });
         if (!stray) return;
@@ -1406,35 +1409,32 @@ export const fitnessRoadmapService = {
           data: { status: "COMPLETED", actualEndAt: phaseCompletedAt },
         });
 
-        // Adaptive Forecast Reconciliation (design doc §13) — persist a
-        // second, distinct RecommendationAudit row (engineVersion=
-        // "forecast-reconciliation-v1", never mixed into the transition-
-        // decision row above) comparing this phase's ORIGINAL forecast to
-        // what actually happened. Uses the exact same real actual-state/
-        // cycle-metrics signals already available in this scope — never a
-        // second decision, never influences transition.decision (already
-        // computed above). Best-effort: originalPhaseForecast may be
-        // absent for a roadmap created before this phase existed, or for
-        // an expert-mode roadmap with no forecast snapshot at all — never
-        // blocks phase completion either way.
+        // Adaptive Forecast Reconciliation (design doc §13) — lưu một dòng
+        // RecommendationAudit thứ hai, riêng biệt (engineVersion=
+        // "forecast-reconciliation-v1", không bao giờ trộn vào dòng quyết định
+        // chuyển phase ở trên) so sánh forecast GỐC của phase này với những gì thực
+        // sự xảy ra. Dùng đúng tín hiệu trạng thái thực tế/metrics cycle thật đã có
+        // trong scope — không phải quyết định thứ hai, không ảnh hưởng
+        // transition.decision (đã tính ở trên). Best-effort: originalPhaseForecast
+        // có thể không có với roadmap tạo trước khi phase này tồn tại, hoặc roadmap
+        // chế độ chuyên gia không có snapshot forecast — dù sao cũng không bao giờ
+        // chặn việc hoàn thành phase.
         const originalPhaseForecast = (
           (roadmap.configuration as any)?.roadmapProjectionSnapshot?.phaseForecasts as any[] | undefined
         )?.find((f) => f.phaseIndex === phase.phaseIndex);
         if (originalPhaseForecast) {
-          // Idempotency guard (Gymini Adaptive Roadmap Production Closure,
-          // design doc §5/§6) — the SAME logical reconciliation event
-          // (this exact completed cycle, this exact engine version) must
-          // never produce two audit rows. In the normal state machine this
-          // is already unreachable twice (advanceRoadmap's own advisory
-          // lock — lockRoadmapUser, acquired before any read this
-          // transaction makes — serializes concurrent calls, and once
-          // this phase becomes COMPLETED there is no code path that
-          // re-enters this branch for the same phase), but this explicit
-          // existence check makes the guarantee robust in-depth rather
-          // than resting solely on that state-machine side effect, at
-          // zero migration cost (reuses the existing table, no new unique
-          // constraint needed since the check + create are both inside
-          // this same serialized transaction).
+          // Chốt idempotency (Gymini Adaptive Roadmap Production Closure, design doc
+          // §5/§6) — CÙNG một sự kiện reconciliation logic (đúng cycle đã hoàn
+          // thành này, đúng phiên bản engine này) không bao giờ được sinh hai dòng
+          // audit. Trong máy trạng thái bình thường điều này vốn không thể xảy ra
+          // hai lần (khóa advisory của advanceRoadmap — lockRoadmapUser, lấy trước
+          // mọi lần đọc của transaction này — xếp tuần tự các lời gọi đồng thời, và
+          // khi phase đã COMPLETED thì không còn đường nào vào lại nhánh này cho
+          // cùng phase), nhưng check tồn tại tường minh này làm cho bảo đảm vững
+          // theo chiều sâu thay vì chỉ dựa vào tác dụng phụ của máy trạng thái, với
+          // chi phí migration bằng không (dùng lại bảng có sẵn, không cần unique
+          // constraint mới vì cả check lẫn create đều nằm trong cùng transaction
+          // đã tuần tự hóa này).
           const existingReconciliation = await tx.recommendationAudit.findFirst({
             where: { cycleId: cycle.id, engineVersion: "forecast-reconciliation-v1" },
             select: { id: true },
@@ -1506,11 +1506,11 @@ export const fitnessRoadmapService = {
     return this.getRoadmapProjection(roadmapId, userId);
   },
 
-  // Read-only preview of the default deterministic rebuild proposal. See
-  // docs/FITNESS_ROADMAP_REBUILD_DESIGN.md §3. Throws a 409 with an
-  // explanatory message when no rebuild is currently pending (no active
-  // phase, still-active cycle, missing/pending assessment, or the latest
-  // decision is not REBUILD) — same style as every other guard in this file.
+  // Xem trước chỉ đọc đề xuất rebuild tất định mặc định. Xem
+  // docs/FITNESS_ROADMAP_REBUILD_DESIGN.md §3. Ném 409 kèm thông điệp giải thích
+  // khi hiện không có rebuild nào đang chờ (không có phase active, cycle còn
+  // active, assessment thiếu/đang chờ, hoặc quyết định mới nhất không phải
+  // REBUILD) — cùng kiểu với mọi guard khác trong file này.
   async prepareRoadmapRebuild(userId: string, roadmapId: string) {
     const ctx = await findRebuildContext(prisma, userId, roadmapId);
     const now = new Date();
@@ -1527,11 +1527,11 @@ export const fitnessRoadmapService = {
     };
   },
 
-  // Applies a rebuild: completes the current phase, skips the remaining
-  // PLANNED phases, creates+activates the proposal (caller-supplied or the
-  // same default preview computes), and records one ROADMAP_REBUILD_APPLIED
-  // audit. Transactional + per-user advisory-locked + idempotent by
-  // assessmentId. See docs/FITNESS_ROADMAP_REBUILD_DESIGN.md §3, §7.
+  // Áp dụng rebuild: hoàn thành phase hiện tại, bỏ qua (SKIPPED) các phase
+  // PLANNED còn lại, tạo+kích hoạt đề xuất (do caller truyền hoặc chính bản mặc
+  // định mà preview tính), và ghi một audit ROADMAP_REBUILD_APPLIED. Có
+  // transaction + khóa advisory theo user + idempotent theo assessmentId. Xem
+  // docs/FITNESS_ROADMAP_REBUILD_DESIGN.md §3, §7.
   async applyRoadmapRebuild(userId: string, roadmapId: string, input: ApplyRoadmapRebuildInput) {
     await prisma.$transaction(async (tx) => {
       await lockRoadmapUser(tx, userId);
@@ -1539,11 +1539,10 @@ export const fitnessRoadmapService = {
       const roadmap = await tx.fitnessRoadmap.findFirst({ where: { id: roadmapId, userId, archivedAt: null } });
       if (!roadmap) throw { status: 404, message: "Fitness roadmap not found" };
 
-      // Idempotency check by assessmentId FIRST, before requiring any phase
-      // to still be ACTIVE: once a rebuild has been applied, the phase that
-      // produced this assessment is already COMPLETED, so re-deriving
-      // "current active phase" would no longer find it. A second call with
-      // the same assessmentId is a no-op, not an error.
+      // Kiểm tra idempotency theo assessmentId TRƯỚC, trước khi yêu cầu có phase
+      // nào còn ACTIVE: một khi rebuild đã áp dụng, phase sinh ra assessment này đã
+      // COMPLETED, nên suy lại "phase active hiện tại" sẽ không còn tìm thấy nó.
+      // Lần gọi thứ hai với cùng assessmentId là no-op, không phải lỗi.
       const alreadyApplied = await tx.recommendationAudit.findFirst({
         where: { assessmentId: input.assessmentId, decision: "ROADMAP_REBUILD_APPLIED" },
       });
@@ -1551,11 +1550,10 @@ export const fitnessRoadmapService = {
 
       const ctx = await findRebuildContext(tx, userId, roadmapId);
 
-      // Containment: the caller's assessmentId must be the one actually
-      // driving this roadmap's pending rebuild right now — checked before
-      // any mutation, so a mismatched assessmentId (their own stale one, or
-      // another user's/roadmap's) always resolves as 404, never partially
-      // applies.
+      // Kiểm tra thuộc về: assessmentId của caller phải đúng là cái đang thực sự
+      // dẫn tới rebuild chờ xử lý của roadmap này — kiểm trước mọi thay đổi, nên
+      // assessmentId không khớp (cái cũ của chính họ, hay của user/roadmap khác)
+      // luôn ra 404, không bao giờ áp dụng nửa chừng.
       if (ctx.assessment.id !== input.assessmentId) {
         throw { status: 404, message: "assessmentId does not match the roadmap's pending rebuild assessment" };
       }
@@ -1567,9 +1565,9 @@ export const fitnessRoadmapService = {
         data: { status: "COMPLETED", actualEndAt: now },
       });
 
-      // "Remaining future roadmap" being replaced: PLANNED -> SKIPPED is
-      // already a legal transition (docs/fitness-roadmap-phase-integration-plan.md
-      // §5) — nothing is deleted, every skipped phase keeps its id/dates.
+      // "Phần tương lai của roadmap" bị thay thế: PLANNED -> SKIPPED vốn đã là
+      // chuyển trạng thái hợp lệ (docs/fitness-roadmap-phase-integration-plan.md
+      // §5) — không xóa gì, mỗi phase bị bỏ qua giữ nguyên id/ngày của nó.
       const skipped = await tx.roadmapPhase.updateMany({
         where: { roadmapId, status: "PLANNED", phaseIndex: { gt: ctx.phase.phaseIndex } },
         data: { status: "SKIPPED" },
@@ -1663,18 +1661,16 @@ export const fitnessRoadmapService = {
       if (roadmap.phases.some((phase) => phase.status === "ACTIVE")) {
         throw { status: 409, message: "Cannot archive a roadmap while a phase is ACTIVE" };
       }
-      // Scoped to THIS roadmap's own phases only — found via real E2E
-      // testing: an unscoped `where: { userId, status: "ACTIVE" }` query
-      // blocked archiving a never-activated DRAFT roadmap (zero phases ever
-      // activated, so zero cycles could possibly be linked to it) just
-      // because the user happened to have an unrelated ACTIVE legacy
-      // TrainingCycle from a completely different flow. A cycle can only
-      // ever become ACTIVE while linked to one of THIS roadmap's phases if
-      // that phase was itself ACTIVE (activatePhaseInTransaction is the only
-      // path that creates a roadmap-linked ACTIVE cycle, and it requires the
-      // phase to be ACTIVE) — so with the phase check above already having
-      // passed, this is a defense-in-depth invariant check, not the primary
-      // guard.
+      // Giới hạn trong các phase của CHÍNH roadmap này — tìm ra qua E2E thật: một
+      // truy vấn không giới hạn `where: { userId, status: "ACTIVE" }` từng chặn
+      // việc archive một roadmap DRAFT chưa từng kích hoạt (chưa phase nào được
+      // kích hoạt, nên không thể có cycle nào liên kết) chỉ vì người dùng tình cờ
+      // có một TrainingCycle ACTIVE cũ không liên quan từ một luồng khác. Một
+      // cycle chỉ có thể ACTIVE khi liên kết với phase của roadmap NÀY nếu phase
+      // đó chính nó ACTIVE (activatePhaseInTransaction là đường duy nhất tạo cycle
+      // ACTIVE gắn roadmap, và nó đòi phase ACTIVE) — nên khi check phase ở trên đã
+      // qua thì đây là kiểm tra bất biến phòng thủ theo chiều sâu, không phải
+      // guard chính.
       const activeCycle = await tx.trainingCycle.findFirst({
         where: { roadmapPhaseId: { in: roadmap.phases.map((phase) => phase.id) }, status: "ACTIVE", archivedAt: null },
         select: { id: true },
@@ -1691,17 +1687,17 @@ export const fitnessRoadmapService = {
   },
 
   /**
-   * Ends an ACTIVE roadmap the user no longer wants ("làm lại từ đầu"). archiveRoadmap
-   * deliberately refuses while a phase is ACTIVE, and an ACTIVE roadmap always has one,
-   * so without this the user is stuck until the whole journey is finished.
-   *
-   * History is preserved: COMPLETED/ANALYZED cycles, CycleAssessment and audits are not
-   * touched. Only what is still running/planned is closed: ACTIVE/PLANNED phases ->
-   * CANCELLED, and this roadmap's own ACTIVE/DRAFT cycles -> CANCELLED (same effect as
-   * trainingCycleService.cancelCycle). Never touches cycles outside this roadmap's phases
-   * and only cancels those cycles' upcoming never-started sessions (no logged workout).
-   * Idempotent for an already-CANCELLED roadmap.
-   */
+     * Kết thúc một roadmap ACTIVE mà người dùng không muốn nữa ("làm lại từ đầu"). archiveRoadmap
+     * cố ý từ chối khi còn phase ACTIVE, mà roadmap ACTIVE luôn có một phase như vậy,
+     * nên thiếu hàm này người dùng bị kẹt cho tới khi cả hành trình kết thúc.
+     *
+     * Lịch sử được giữ: cycle COMPLETED/ANALYZED, CycleAssessment và audit không bị
+     * đụng tới. Chỉ phần còn đang chạy/lên kế hoạch bị đóng: phase ACTIVE/PLANNED ->
+     * CANCELLED, và các cycle ACTIVE/DRAFT của chính roadmap này -> CANCELLED (cùng tác
+     * dụng với trainingCycleService.cancelCycle). Không bao giờ đụng cycle ngoài các
+     * phase của roadmap này, và chỉ hủy các buổi sắp tới chưa bắt đầu của những cycle đó
+     * (chưa có workout được log). Idempotent với roadmap đã CANCELLED.
+     */
   async cancelRoadmap(userId: string, roadmapId: string) {
     await prisma.$transaction(async (tx) => {
       await lockRoadmapUser(tx, userId);
@@ -1716,8 +1712,8 @@ export const fitnessRoadmapService = {
       }
       const now = new Date();
       const phaseIds = roadmap.phases.map((phase) => phase.id);
-      // Upcoming, never-started sessions of the cycles being closed would otherwise linger on the calendar for a journey that no longer exists.
-      // Same guard as workoutService.cancelSchedule (no logged workout); past/missed sessions are history and are left alone.
+      // Các buổi sắp tới, chưa bắt đầu của những cycle bị đóng nếu không hủy sẽ còn nằm trên lịch cho một hành trình không còn tồn tại.
+      // Cùng guard với workoutService.cancelSchedule (chưa có workout được log); buổi đã qua/bỏ lỡ là lịch sử và được giữ nguyên.
       const closingCycles = await tx.trainingCycle.findMany({
         where: { roadmapPhaseId: { in: phaseIds }, status: { in: ["ACTIVE", "DRAFT"] }, archivedAt: null },
         select: { id: true },

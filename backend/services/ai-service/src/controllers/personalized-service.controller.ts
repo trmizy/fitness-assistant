@@ -4,18 +4,15 @@ import { personalizedServiceService, CONSENT_CATEGORIES } from "../services/pers
 import { formatSuccessResponse, ApiError } from "../errors/api-error";
 
 /**
- * The Expo app sets a fixed, port-less `Origin: http://localhost` on checkout requests
- * (frontend/mobile `MOBILE_CHECKOUT`) — a real browser never sends that (web dev always has a
- * port). Used at checkout time to pick the return-URL (the app's `fitnessassistant://` deep
- * link vs. the web result page).
- * Never trusted for anything security-sensitive: worst case of a wrong guess here is landing
- * on the wrong (but still real, still server-verified) result screen.
+ * App Expo gửi cố định `Origin: http://localhost` (không có port) ở request checkout (frontend/mobile `MOBILE_CHECKOUT`); trình duyệt thật không bao giờ gửi giá trị đó (web dev luôn có port).
+ * Dùng lúc checkout để chọn return-URL (deep link `fitnessassistant://` của app hay trang kết quả web). Không bao giờ được tin cho việc nhạy cảm về bảo mật: đoán sai tệ nhất chỉ là rơi
+ * vào màn hình kết quả sai (nhưng vẫn là màn thật, vẫn được server xác minh).
  */
 function detectPlatform(req: Request): "web" | "mobile" {
   return req.headers.origin === "http://localhost" ? "mobile" : "web";
 }
 
-/** See app.ts's x-public-base-url for what this is and why. */
+/** Header `x-public-base-url` (nếu client/proxy gửi) là URL công khai mà client đang dùng, được truyền xuống payment-service làm gốc cho return-URL của cổng thanh toán. Controller chỉ chuyển tiếp nguyên giá trị chuỗi; app.ts không xử lý header này. */
 function publicBaseUrl(req: Request): string | undefined {
   const h = req.headers["x-public-base-url"];
   return typeof h === "string" ? h : undefined;
@@ -41,9 +38,7 @@ const submitIntakeSchema = z.object({
   consentCategories: z.array(z.enum(CONSENT_CATEGORIES)).min(1),
 });
 
-// Matches fitness-service's createManualProgramSchema shape 1:1 — see
-// personalized-service.service.ts's header comment on why the draft is
-// stored/validated in this exact shape (one commit implementation, not two).
+// Khớp 1:1 với dạng createManualProgramSchema của fitness-service: xem comment đầu personalized-service.service.ts vì sao draft được lưu/kiểm theo đúng dạng này (một cách commit duy nhất, không phải hai).
 const draftExerciseSchema = z.object({
   exerciseId: z.string().min(1),
   order: z.number().int().min(1).max(30).optional(),
@@ -113,7 +108,7 @@ function handleZod(error: unknown, next: NextFunction): boolean {
 }
 
 export const personalizedServiceController = {
-  // ── PT: manage listings ──────────────────────────────────────────────────
+  // PT: quản lý listing
   async createService(req: Request, res: Response, next: NextFunction) {
     try {
       const body = createServiceSchema.parse(req.body);
@@ -143,7 +138,7 @@ export const personalizedServiceController = {
     }
   },
 
-  // ── Browse + detail ───────────────────────────────────────────────────────
+  // Duyệt + chi tiết
   async browseServices(req: Request, res: Response, next: NextFunction) {
     try {
       const { serviceType, goal, level, page, limit } = req.query as Record<string, string>;
@@ -169,8 +164,7 @@ export const personalizedServiceController = {
     }
   },
 
-  // ── Purchase (P0 cluster C2) — returns { order, payment }; payment.redirectUrl / qrCodeUrl
-  // is where the client sends the buyer next, the order does not settle on this response. ──
+  // Mua (P0 cụm C2): trả { order, payment }; payment.redirectUrl / qrCodeUrl là nơi client chuyển người mua tới tiếp theo, đơn KHÔNG được chốt ở response này.
   async purchaseService(req: Request, res: Response, next: NextFunction) {
     try {
       const result = await personalizedServiceService.purchaseService(
@@ -182,7 +176,7 @@ export const personalizedServiceController = {
     }
   },
 
-  // ── Orders ────────────────────────────────────────────────────────────────
+  // Đơn hàng
   async listMyOrders(req: Request, res: Response, next: NextFunction) {
     try {
       const orders = await personalizedServiceService.listMyOrders(req.context.userId);
@@ -312,7 +306,7 @@ export const personalizedServiceController = {
     }
   },
 
-  // ── Plan version history (§XVIII) ────────────────────────────────────────
+  // Lịch sử version của plan (§XVIII)
   async listPlanVersions(req: Request, res: Response, next: NextFunction) {
     try {
       const versions = await personalizedServiceService.listPlanVersions(req.params.id, req.context.userId);
@@ -322,7 +316,7 @@ export const personalizedServiceController = {
     }
   },
 
-  // ── Weekly check-in ───────────────────────────────────────────────────────
+  // Check-in hằng tuần
   async submitCheckIn(req: Request, res: Response, next: NextFunction) {
     try {
       const body = checkInSchema.parse(req.body);
@@ -343,7 +337,7 @@ export const personalizedServiceController = {
     }
   },
 
-  // ── Review ────────────────────────────────────────────────────────────────
+  // Review
   async submitReview(req: Request, res: Response, next: NextFunction) {
     try {
       const body = reviewSchema.parse(req.body);
@@ -364,10 +358,8 @@ export const personalizedServiceController = {
     }
   },
 
-  // ── Admin refund resolution — backend-enforced, not just hidden in the UI.
-  // req.context.role is populated by the gateway from the verified JWT (see
-  // auth.middleware.ts) — a non-ADMIN caller is rejected here regardless of
-  // what the frontend shows. ───────────────────────────────────────────────
+  // Giải quyết hoàn tiền của admin: được ép ở backend, không chỉ ẩn trên UI. req.context.role đến từ JWT đã xác minh (đường Bearer) hoặc từ x-user-role khi caller chứng minh INTERNAL_SERVICE_SECRET
+  // (xem auth.middleware.ts): caller không phải ADMIN bị từ chối ở đây bất kể UI hiện gì.
   async listRefundRequests(req: Request, res: Response, next: NextFunction) {
     try {
       if (req.context.role !== "ADMIN") {

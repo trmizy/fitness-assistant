@@ -1,36 +1,35 @@
 /**
  * ingestTrainingMethods.ts
  * ────────────────────────
- * Ingests data/catalog/knowledge/training_methods.json — hand-curated
- * "coach public method" principle summaries (FST-7-inspired, Mountain Dog,
- * PHAT, RP mesocycle/deload) — into the SAME `fitness_evidence` Qdrant
- * collection the research-paper pipelines already write to
- * (ingestEvidence.ts / knowledge-pipeline / knowledge/pipeline), so these
- * records are retrievable from the exact same retriever.retrieveEvidence()
- * path cycle-assessment.service.ts already calls. This is a NEW, distinct
- * ingestion pathway (not a paper-metadata pipeline) since these records are
- * coach-principle summaries with their own shape (method/principle/
- * constraints/contraindications/wording_rule), not paper abstracts.
+ * Nạp data/catalog/knowledge/training_methods.json - các bản tóm tắt nguyên lý
+ * "phương pháp công khai của coach" do con người tuyển chọn (lấy cảm hứng FST-7, Mountain Dog,
+ * PHAT, mesocycle/deload của RP) - vào CHÍNH collection `fitness_evidence`
+ * mà các pipeline bài báo nghiên cứu đã ghi vào
+ * (ingestEvidence.ts / knowledge-pipeline / knowledge/pipeline), để các bản ghi này
+ * truy hồi được qua đúng đường retriever.retrieveEvidence() mà
+ * cycle-assessment.service.ts đã gọi. Đây là một đường ingest MỚI, riêng biệt (không phải pipeline
+ * metadata bài báo) vì các bản ghi này là bản tóm tắt nguyên lý của coach với dạng riêng (method/principle/
+ * constraints/contraindications/wording_rule), không phải abstract bài báo.
  *
- * Every record already carries citation metadata in the source JSON
- * (`citations: string[]`) — the first URL becomes the point's `source_url`,
- * which MUST be an http(s) URL for citations to actually surface downstream
- * (see src/llm/plan_evidence.ts's evidenceUsedFromDocs gate).
+ * Mỗi bản ghi đã mang sẵn metadata trích dẫn trong JSON nguồn
+ * (`citations: string[]`) - URL đầu tiên trở thành `source_url` của điểm,
+ * và PHẢI là URL http(s) thì trích dẫn mới hiện ra phía sau
+ * (xem cổng evidenceUsedFromDocs trong src/llm/plan_evidence.ts).
  *
- * IMPORTANT — this pipeline is evidence/explanation-only: nothing in this
- * file, or in what it feeds (retriever.ts -> cycle-assessment.service.ts),
- * ever computes or influences the Decision Engine's decision. The Decision
- * Engine (fitness-service/cycle-decision.engine.ts) is deterministic and
- * runs BEFORE any RAG call; the LLM only explains an already-final decision
- * and may cite this ingested content as supporting evidence.
+ * QUAN TRỌNG - pipeline này chỉ để làm bằng chứng/giải thích: không có gì trong file này,
+ * hay trong những gì nó nuôi (retriever.ts -> cycle-assessment.service.ts),
+ * từng tính toán hoặc ảnh hưởng tới quyết định của Decision Engine. Decision
+ * Engine (fitness-service/cycle-decision.engine.ts) là tất định và
+ * chạy TRƯỚC mọi lời gọi RAG; LLM chỉ giải thích một quyết định đã chốt
+ * và có thể trích nội dung đã nạp này làm bằng chứng hỗ trợ.
  *
- * Never copies a paid/copyrighted program: each source record's own
- * `wording_rule` (paraphrase-only framing) is embedded directly into the
- * ingested content so the LLM's explanation naturally follows it.
+ * Không bao giờ sao chép một chương trình trả phí/có bản quyền: `wording_rule` của chính từng bản ghi nguồn
+ * (khung chỉ-diễn-giải-lại) được nhúng thẳng vào
+ * nội dung nạp để lời giải thích của LLM tự nhiên tuân theo.
  *
- * Usage:
+ * Cách dùng:
  *   npm run ingest:training-methods
- *   npm run ingest:training-methods -- --force   # re-embed all, ignore existing points
+ *   npm run ingest:training-methods -- --force   # embed lại tất cả, bỏ qua điểm đã có
  */
 
 import { QdrantClient } from "@qdrant/js-client-rest";

@@ -4,18 +4,16 @@ import { executionService } from "./execution.service";
 import { executionEnabled } from "./flags";
 
 /**
- * Backend completion (item 9): the caller `reconcileStale` never had. A case left in EXECUTING (a process died between the start and BUSINESS_DONE) is picked
- * up by a periodic sweep, the same pattern as session-settlement-sweep.service.ts: a module-level `running` guard against overlapping ticks, one failure per
- * case isolated, no new claim once the process is shutting down.
+ * Bên gọi mà `reconcileStale` chưa từng có: một hồ sơ bị bỏ ở EXECUTING (tiến trình chết giữa lúc bắt đầu và BUSINESS_DONE) được một sweep định kỳ nhặt lên, cùng mẫu với session-settlement-sweep.service.ts:
+ * cờ `running` cấp module chống tick chồng, mỗi hồ sơ lỗi được cô lập, không claim mới khi tiến trình đang tắt.
  *
- * Nothing new is decided here. reconcileExecution reads the REAL state first and either re-enters the ruling core (its compare-and-set from DISPUTED blocks a
- * double write), records BUSINESS_DONE, or hands the case to a person (NEEDS_HUMAN); it is never a blind retry. The whole path is behind the fail-closed
- * execution flag (reconcileStale returns [] when it is not effective), so outside the isolated test environment the sweep is a no-op.
+ * Ở đây không quyết gì mới. reconcileExecution đọc trạng thái THẬT trước rồi hoặc vào lại lõi phán quyết (compare-and-set từ DISPUTED chặn ghi đôi), ghi BUSINESS_DONE, hoặc giao hồ sơ cho một người (NEEDS_HUMAN);
+ * không bao giờ là thử lại mù quáng. Toàn bộ đường này nằm sau cờ thực thi fail-closed (reconcileStale trả [] khi cờ không hiệu lực), nên ngoài môi trường test cô lập, sweep không làm gì.
  */
 export const SWEEP_ACTOR = { id: "system:dispute-execution-sweep", role: "ADMIN" } as const;
 
 const INTERVAL_MS = Number(process.env.DISPUTE_EXECUTION_SWEEP_INTERVAL_MS ?? 60 * 1000);
-/** A case counts as stale after being EXECUTING for this long (the default of executionService.reconcileStale). */
+/** Một hồ sơ được coi là cũ sau khi EXECUTING chừng này thời gian (mặc định của executionService.reconcileStale). */
 const STALE_MS = Number(process.env.DISPUTE_EXECUTION_STALE_MS ?? 60 * 1000);
 
 let running = false;

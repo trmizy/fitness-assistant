@@ -13,6 +13,7 @@ interface RequestContext {
 
 const storage = new AsyncLocalStorage<RequestContext>();
 
+// Secret dùng chung giữa gateway và service để chứng minh header do gateway đặt.
 const INTERNAL_SECRET = () => process.env.INTERNAL_SERVICE_SECRET || 'dev_internal_service_secret_change_in_production';
 
 export function requestContextMiddleware(req: Request, _res: Response, next: NextFunction) {
@@ -25,6 +26,8 @@ export function requestContextMiddleware(req: Request, _res: Response, next: Nex
   storage.run({ publicBaseUrl }, next);
 }
 
+// Địa chỉ công khai của request đang xử lý (undefined nếu chạy ngoài request, vd job/test, hoặc request không đi qua
+// gateway).
 export function currentPublicBaseUrl(): string | undefined {
   return storage.getStore()?.publicBaseUrl;
 }

@@ -9,12 +9,9 @@ const DEV_DEFAULTS = [
   'dev_internal_api_secret_change_in_production',
 ];
 
-// Dev defaults are only ever accepted OUTSIDE production. Including them
-// unconditionally (as this file previously did) means anyone who knows this
-// public string — it's right here in source control — could forge internal
-// service requests in production regardless of what INTERNAL_SERVICE_SECRET
-// is actually set to. Payment endpoints are the highest-blast-radius surface
-// this middleware protects, so this must fail closed.
+// Secret mặc định cho dev chỉ được chấp nhận NGOÀI production. Nếu luôn chấp nhận (như file này từng làm) thì ai biết chuỗi công khai này (nó nằm
+// ngay trong source control) cũng giả được request nội bộ ở production bất kể INTERNAL_SERVICE_SECRET thật là gì. Các endpoint thanh toán là bề mặt
+// có tác động lớn nhất mà middleware này bảo vệ, nên nó phải fail closed.
 const ACCEPTED = [
   ...new Set(
     [PRIMARY, SECONDARY, ...(IS_PRODUCTION ? [] : DEV_DEFAULTS)].filter(

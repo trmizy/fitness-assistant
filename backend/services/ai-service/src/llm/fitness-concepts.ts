@@ -1,16 +1,16 @@
 /**
- * Phase 4.7R — concept-level query normalisation for RAG V2.1.
+ * Phase 4.7R - chuẩn hoá câu truy vấn ở mức concept cho RAG V2.1.
  *
- * Why: V2's hand-written regex→English glossary (45 rows) missed natural Vietnamese gym talk ("cơ nở", "hạ tạ chậm",
- * "dây quấn hạn chế máu"), so the English evidence was never asked for; and it expanded by ASSOCIATION ("cà phê" →
- * caffeine), which turned a cold-brew recipe into an ISSN caffeine hit.
+ * Vì sao: bảng từ điển regex->tiếng Anh viết tay của V2 (45 dòng) bỏ sót cách nói gym tự nhiên của người Việt ("cơ nở", "hạ tạ chậm",
+ * "dây quấn hạn chế máu"), nên bằng chứng tiếng Anh không bao giờ được hỏi; và nó mở rộng theo LIÊN TƯỞNG ("cà phê" ->
+ * caffeine), biến một công thức cold-brew thành một kết quả ISSN về caffeine.
  *
- * This table is CONCEPT-level, not sentence-level: each row names one fitness concept, the Vietnamese/English surface
- * forms that mean it (folded: lower-case, no diacritics, đ→d), the English phrase used to ask the English evidence, and
- * the terms a document must contain to count as being ABOUT it (topic guard). Normalisation maps a query to the
- * concepts it MEANS — it never adds associated topics. Ambiguous words carry a `needs` context cue.
+ * Bảng này ở mức CONCEPT, không phải mức câu: mỗi dòng nêu một concept fitness, các dạng bề mặt tiếng Việt/Anh mang nghĩa đó
+ * (đã bỏ dấu: chữ thường, không dấu, đ->d), cụm tiếng Anh dùng để hỏi bằng chứng tiếng Anh, và
+ * các thuật ngữ mà một tài liệu phải chứa để được tính là NÓI VỀ concept đó (topic guard). Chuẩn hoá ánh xạ một truy vấn tới
+ * các concept nó MANG NGHĨA - không bao giờ thêm chủ đề liên tưởng. Từ mơ hồ mang theo một dấu hiệu ngữ cảnh `needs`.
  *
- * Pure & deterministic. No model, no network.
+ * Hàm thuần & tất định. Không model, không mạng.
  */
 
 export type ConceptDomain =

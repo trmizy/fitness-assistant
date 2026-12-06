@@ -36,12 +36,12 @@ async function userCall<T = any>(
   return data as T;
 }
 
-/** Hard ceiling for the PT session lookup, HTTP and Lambda alike (Phase 2 / Q16). */
+/** Trần cứng cho lần tra buổi tập của PT, dùng cho cả HTTP lẫn Lambda (Phase 2 / Q16). */
 export const PT_GYM_SESSIONS_TIMEOUT_MS = 3000;
 
 export type PtBlockedReason = 'PT_NOT_FOUND' | 'NOT_A_PT' | 'PT_ACCOUNT_RESTRICTED' | 'PT_BANNED';
 
-/** user-service's answer to GET /internal/pt/:ptUserId/gym-sessions (Phase 2 / P2.1 contract). */
+/** Câu trả lời của user-service cho GET /internal/pt/:ptUserId/gym-sessions (hợp đồng Phase 2 / P2.1). */
 export interface PtGymSessionsResponse {
   ptUserId: string;
   gymId: string;
@@ -66,11 +66,11 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 
 export const userClient = {
   /**
-   * Phase 2 / P2.2 - the PT's qualifying in-person sessions at one branch in [from, to).
-   * READ-ONLY. Unlike the best-effort helpers below this one THROWS on every failure (timeout,
-   * network, non-2xx): the caller must never read "could not ask" as "no sessions today" (Q16).
-   * user-service already applies the business rules (branch, OFFLINE, Q14 statuses, overlap,
-   * restrictions, contract ending); this client only transports the answer.
+   * Phase 2 / P2.2 — các buổi trực tiếp đủ điều kiện của PT tại một chi nhánh trong [from, to). CHỈ ĐỌC.
+   * Khác các helper cố-gắng-hết-sức bên dưới, hàm này NÉM lỗi ở mọi thất bại (timeout, mạng, non-2xx): caller không bao
+   * giờ được hiểu "không hỏi được" thành
+   * "hôm nay không có buổi" (Q16). user-service đã áp quy tắc nghiệp vụ (chi nhánh, OFFLINE, trạng thái Q14, chồng
+   * ngày, hạn chế, hợp đồng sắp kết thúc); client này chỉ chuyển câu trả lời.
    */
   async getPtGymSessions(params: { ptUserId: string; gymId: string; from: Date; to: Date }): Promise<PtGymSessionsResponse> {
     const path = `/internal/pt/${encodeURIComponent(params.ptUserId)}/gym-sessions`;
@@ -100,10 +100,11 @@ export const userClient = {
   },
 
   /**
-   * D15 (lễ tân) - client ids that have a face-to-face PT session booked at this branch in [from, to). READ-ONLY and
-   * best-effort by design: unlike getPtGymSessions this is a convenience list for the front desk, so any failure is
-   * reported as `available: false` (the caller still shows check-ins) rather than thrown. Ids only - names are resolved
-   * by gym-service from auth-service, never taken from here.
+   * D15 (lễ tân) — id các client có buổi PT trực tiếp được đặt tại chi nhánh này trong [from, to). CHỈ ĐỌC và cố ý
+   * cố-gắng-hết-sức: khác getPtGymSessions,
+   * đây chỉ là danh sách tiện cho quầy lễ tân nên mọi thất bại được báo bằng `available: false` (caller vẫn hiện danh
+   * sách check-in) thay vì ném lỗi. Chỉ trả id — tên do gym-service
+   * lấy từ auth-service, không bao giờ lấy từ đây.
    */
   async getGymBookedClients(params: { gymId: string; from: Date; to: Date }): Promise<{ available: boolean; clients: Array<{ clientUserId: string; startAt: string }> }> {
     const path = `/internal/gyms/${encodeURIComponent(params.gymId)}/booked-clients`;
@@ -148,11 +149,11 @@ export const userClient = {
   },
 
   /**
-   * GYM_MANAGEMENT master spec, Phase 5 (Complaints) — "khách nhận thông báo khi xử lý
-   * xong". Reuses user-service's existing generic `POST /internal/notifications` (built for
-   * fitness-service's WORKOUT_* events) rather than inventing a second notification
-   * pipeline — gym-service never had a write path into that table before this. Best-effort:
-   * a failed notification must never fail the complaint resolution itself.
+   * GYM_MANAGEMENT master spec, Phase 5 (Khiếu nại) — "khách nhận thông báo khi xử lý xong". Dùng lại `POST
+   * /internal/notifications` chung có sẵn của user-service
+   * (làm cho các sự kiện WORKOUT_* của fitness-service) thay vì tạo thêm pipeline thông báo thứ hai — trước đây
+   * gym-service chưa có đường ghi vào bảng đó.
+   * Cố gắng hết sức: thông báo lỗi không bao giờ được làm hỏng việc xử lý khiếu nại.
    */
   async notifyUser(params: { userId: string; text: string; eventType: string; entityType: string; entityId: string; link?: string }) {
     try {
@@ -163,8 +164,8 @@ export const userClient = {
   },
 
   /**
-   * A1: like notifyUser, but the caller learns whether user-service ACCEPTED the notification (its row exists). A response deadline or the appeal window starts only
-   * from a delivered notice. Never throws.
+   * A1: như notifyUser, nhưng caller biết được user-service CÓ NHẬN thông báo hay không (dòng của nó đã tồn tại). Hạn
+   * phản hồi hoặc cửa sổ kháng nghị chỉ bắt đầu từ một thông báo đã giao tới. Không bao giờ ném lỗi.
    */
   async notifyUserChecked(params: { userId: string; text: string; eventType: string; entityType: string; entityId: string; link?: string }): Promise<boolean> {
     try {
@@ -177,8 +178,8 @@ export const userClient = {
   },
 
   /**
-   * Listing Management B22 - realtime tell to the admins' open sessions (user-service `/internal/admin-broadcast`, which
-   * relays to chat-service). Nothing is stored. Best-effort: a failure is logged and never reaches the caller.
+   * Listing Management B22 — báo realtime tới các phiên đang mở của admin (user-service `/internal/admin-broadcast`,
+   * chuyển tiếp sang chat-service). Không lưu gì. Cố gắng hết sức: lỗi chỉ được log và không bao giờ tới caller.
    */
   async notifyAdmins(params: { id: string; text: string; eventType: string; entityType: string; entityId: string; link?: string }) {
     try {
@@ -189,9 +190,9 @@ export const userClient = {
   },
 
   /**
-   * D2.5: Resolve a Vietnam ward's centroid from user-service `GET /locations/wards/:code`.
-   * Fail-soft: returns null if user-service is unreachable, times out, or has no centroid row,
-   * so caller can degrade to province-level search without logging any coordinates.
+   * D2.5: lấy tâm của một phường/xã Việt Nam từ user-service `GET /locations/wards/:code`. Fail-soft: trả null nếu
+   * user-service không liên lạc được, timeout, hoặc không có dòng tâm, để caller hạ xuống tìm theo cấp tỉnh mà không
+   * phải log tọa độ nào.
    */
   async getWardGeoFailSoft(
     wardCode: number,

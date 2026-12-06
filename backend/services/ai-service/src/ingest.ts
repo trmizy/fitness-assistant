@@ -1,13 +1,16 @@
 /**
- * RAG ingest CLI. Logic lives in datasets/seed/rag-ingest-core.ts (pure: sources, selection, stable ids, manifest) and datasets/seed/rag-ingest-runner.ts (arguments + the ingest loop with
- * an injected store / embedder). This file only wires the real vector store and embedder — LAZILY, and only for a non-dry run, so `--dry-run` never loads AWS code or calls anything.
+ * CLI nạp RAG vào vector store. Logic nằm ở datasets/seed/rag-ingest-core.ts (thuần: nguồn, chọn
+ * tài liệu, id ổn định, manifest) và datasets/seed/rag-ingest-runner.ts (tham số + vòng lặp ingest với
+ * store/embedder được truyền vào). File này chỉ nối vector store và embedder thật, nạp TRỄ và chỉ khi
+ * không phải dry-run, nên `--dry-run` không bao giờ nạp code AWS hay gọi dịch vụ ngoài.
  *
- *   npx tsx src/ingest.ts --dry-run --profile=demo --manifest=../../../.dev/m96-t5/manifest.json     # review first: documents, ids, tokens, cost
- *   npx tsx src/ingest.ts --profile=demo --canary --dataset=exercises --yes                           # one document into exercises_canary
- *   npx tsx src/ingest.ts --profile=demo --check-empty --yes                                          # the demo corpus (exercises + knowledge + evidence; FAQ = 0)
- *   npx tsx src/ingest.ts                                                                            # legacy: every valid record of exercises, knowledge, faq (needs --yes on OpenSearch / Bedrock)
- * See rag-ingest-runner.ts for every flag. Document ids are now STABLE (derived from the document's own key), so re-running overwrites instead of duplicating; data ingested earlier
- * with the old numeric row-index ids is not recognised as the same documents.
+ *   npx tsx src/ingest.ts --dry-run --profile=demo --manifest=../../../.dev/m96-t5/manifest.json     # xem trước: tài liệu, id, token, chi phí
+ *   npx tsx src/ingest.ts --profile=demo --canary --dataset=exercises --yes                           # một tài liệu vào exercises_canary
+ *   npx tsx src/ingest.ts --profile=demo --check-empty --yes                                          # corpus demo (exercises + knowledge + evidence; FAQ = 0)
+ *   npx tsx src/ingest.ts                                                                            # kiểu cũ: mọi record hợp lệ của exercises, knowledge, faq (cần --yes với OpenSearch / Bedrock)
+ * Xem rag-ingest-runner.ts để biết đủ các cờ. Id tài liệu nay ỔN ĐỊNH (suy ra từ khoá của chính tài liệu)
+ * nên chạy lại là ghi đè chứ không nhân đôi; dữ liệu đã nạp trước đây với id là chỉ số dòng số thì
+ * không được nhận là cùng tài liệu.
  */
 import { parseIngestArgs, runIngest, type IngestStore } from "./datasets/seed/rag-ingest-runner";
 
@@ -28,6 +31,7 @@ export async function ingestFromArgv(argv: string[]) {
     embed: embedDocuments,
     batchSize: EMBED_BATCH_SIZE,
     dimension: EMBEDDING_VECTOR_SIZE,
+    // ghi vào OpenSearch (AWS) cần --yes rõ ràng; luồng Qdrant local + Bedrock embedding đã dùng trước nay (scripts/dev/local-bedrock.ps1) giữ nguyên
     requireConfirmation: store.provider === "opensearch", // a write into OpenSearch (AWS) needs an explicit --yes; the established local Qdrant + Bedrock-embedding flow (scripts/dev/local-bedrock.ps1) is unchanged
   });
 }

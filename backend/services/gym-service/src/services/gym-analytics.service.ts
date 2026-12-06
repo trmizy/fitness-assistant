@@ -6,19 +6,19 @@ import { logger } from '@gym-coach/shared';
 import { APP_TIME_ZONE, localDateOf, windowOfLocalDate } from '../utils/local-day';
 
 /**
- * Chart data for the owner dashboard: GET /owner/gyms/:gymId/analytics?from=YYYY-MM-DD&to=YYYY-MM-DD.
- * Same range rules as /stats (resolveStatsRange: both bounds inclusive Vietnam days, default last 7, max 92 days).
- * Read-only. Every section is null when the caller's role may not read it (the controller decides `visibility`), exactly like /stats.
+ * Dữ liệu biểu đồ cho dashboard chủ gym: GET /owner/gyms/:gymId/analytics?from=YYYY-MM-DD&to=YYYY-MM-DD. Cùng quy tắc
+ * khoảng thời gian với /stats (resolveStatsRange: hai biên đều tính ngày Việt Nam, mặc định 7 ngày gần nhất, tối đa 92
+ * ngày). Chỉ đọc. Mỗi phần là null khi vai trò người gọi không được đọc (controller quyết định `visibility`), y như
+ * /stats.
  *
- * DEFINITIONS (also returned in the response where a number could be misread):
- *  - heatmap: GymCheckIn rows (all rows, the same ones stats counts), Vietnam weekday x hour; weekday 1 = Monday .. 7 = Sunday.
- *  - sales: paid memberships = status ACTIVE or EXPIRED and data_origin REAL (the Finance page's "doanh số": recognizedSales). Dated by
- *    `created_at` (purchase) in Vietnam days. gross = Σ price_at_purchase (a list price, NOT the gym's income - see netIncome).
- *  - netIncome: the gym wallet's ledger as payment-service reports it (see gym-membership-income.service.ts); gym-service computes nothing.
- *  - renewal: see RENEWAL_WINDOW_DAYS and analyticsRepository.renewalCounts / newVsReturningPerDay.
+ * ĐỊNH NGHĨA (cũng được trả trong response ở chỗ con số có thể bị hiểu sai):
+ *  - heatmap: các dòng GymCheckIn (tất cả, cùng những dòng stats đếm), thứ x giờ Việt Nam; thứ 1 = Thứ Hai .. 7 = Chủ Nhật.
+ *  - sales: membership đã trả = status ACTIVE hoặc EXPIRED và data_origin REAL ("doanh số" của trang Finance: recognizedSales). Tính theo `created_at` (lúc mua) theo ngày Việt Nam. gross = Σ price_at_purchase (giá niêm yết, KHÔNG phải thu nhập của gym — xem netIncome).
+ *  - netIncome: sổ cái ví gym như payment-service báo (xem gym-membership-income.service.ts); gym-service không tính gì.
+ *  - renewal: xem RENEWAL_WINDOW_DAYS và analyticsRepository.renewalCounts / newVsReturningPerDay.
  */
 
-/** A client who buys again within this many days after a membership ended counts as a renewal. 30 = one monthly cycle, the common plan length. */
+/** Client mua lại trong vòng chừng này ngày sau khi một membership kết thúc thì tính là gia hạn. 30 = một chu kỳ tháng, độ dài gói phổ biến. */
 export const RENEWAL_WINDOW_DAYS = 30;
 
 const round = (v: number, digits = 4) => Math.round(v * 10 ** digits) / 10 ** digits;
@@ -27,7 +27,7 @@ const ratio = (num: number, den: number): number | null => (den > 0 ? round(num 
 export interface AnalyticsVisibility {
   /** checkin.list */
   heatmap: boolean;
-  /** membership.full | membership.sales (sales + renewal; none of it carries an identity) */
+  /** membership.full | membership.sales (doanh số + gia hạn; không phần nào mang danh tính) */
   memberships: boolean;
   /** finance.wallet.view */
   netIncome: boolean;
@@ -43,7 +43,7 @@ export interface GymAnalytics {
   today: string;
   heatmap: {
     total: number;
-    /** matrix[weekday - 1][hour]: rows Monday..Sunday, 24 columns 0..23, Vietnam time. */
+    /** matrix[thứ - 1][giờ]: hàng Thứ Hai..Chủ Nhật, 24 cột 0..23, giờ Việt Nam. */
     matrix: number[][];
     byHour: number[];
     byWeekday: number[];
@@ -62,14 +62,14 @@ export interface GymAnalytics {
     ended: number;
     renewed: number;
     renewedSameBranch: number;
-    /** ended cards whose renewal window is over: the cohort in which "not renewed" is final. */
+    /** thẻ đã kết thúc mà cửa sổ gia hạn đã qua: nhóm mà "không gia hạn" là kết luận cuối. */
     settled: number;
     settledRenewed: number;
-    /** ended, not renewed yet, window still open: undecided. */
+    /** đã kết thúc, chưa gia hạn, cửa sổ còn mở: chưa quyết định. */
     open: number;
-    /** renewed / ended so far (null when nothing ended). Leans high for recent cards (a renewal is seen at once, a lapse only after the window). */
+    /** renewed / số đã kết thúc tính tới nay (null khi chưa có gì kết thúc). Thiên cao với thẻ gần đây (gia hạn thấy ngay, còn việc lỡ hạn chỉ thấy sau cửa sổ). */
     rate: number | null;
-    /** settledRenewed / settled (null when no card is settled): the unbiased rate. */
+    /** settledRenewed / settled (null khi chưa có thẻ nào đã chốt): tỷ lệ không thiên lệch. */
     settledRate: number | null;
     newVsReturning: {
       newMembers: number;
@@ -84,7 +84,7 @@ export interface GymAnalytics {
     totals: Record<string, number>;
     daily: { date: string; sales: number; grossPrice: number; gymShare: number; feeAtSale: number; referralCommission: number; adjustments: number; net: number }[];
   } | null;
-  /** Sections the caller may read but that could not be produced right now (payment-service unreachable): shown as an error, never as 0. */
+  /** Các phần người gọi được đọc nhưng chưa tạo được lúc này (payment-service không liên lạc được): hiện là lỗi, không bao giờ là 0. */
   unavailable: AnalyticsSection[];
 }
 
@@ -141,7 +141,7 @@ export const gymAnalyticsService = {
           const n = matrix[w][h];
           byHour[h] += n;
           byWeekday[w] += n;
-          // First maximum in Monday-first, hour-ascending order: deterministic on ties.
+          // Giá trị lớn nhất đầu tiên theo thứ tự Thứ Hai trước, giờ tăng dần: xác định khi hòa.
           if (n > 0 && (!peak || n > peak.count)) peak = { weekday: w + 1, hour: h, count: n };
         }
       }

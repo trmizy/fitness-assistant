@@ -1,6 +1,10 @@
+// Con trỏ phân trang cho danh sách khám phá PT: payload (vị trí trang kế, epoch xếp hạng, hash bộ lọc) được mã hoá AES-256-GCM thành token mờ `v1.<iv>.<tag>.<ciphertext>` (base64url).
+// Client không đọc hay sửa được con trỏ; sai định dạng / sai tag / sai payload đều là INVALID_CURSOR (400). Khoá lấy từ PT_DISCOVERY_CURSOR_SECRET hoặc INTERNAL_SERVICE_SECRET.
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 
+// Phiên bản định dạng token; đổi định dạng thì đổi hằng này để con trỏ cũ bị từ chối.
 const CURSOR_VERSION = "v1";
+// Secret cố định chỉ dùng khi NODE_ENV === "test" (xem resolveDiscoveryCursorKey).
 const TEST_ONLY_CURSOR_SECRET = "gymini-test-only-discovery-cursor-key-v1";
 
 export type DiscoveryDistanceBasis = "GPS" | "WARD_CENTER" | null;
@@ -33,6 +37,7 @@ export interface DiscoveryFilterFingerprintInput {
   viewerGymIds: string[];
 }
 
+// Nội dung con trỏ: epoch + filterHash để biết trang kế còn khớp danh sách và bộ lọc lúc lấy trang đầu không; phần còn lại (tier, isAccepting, bucket, sameGym, giá trị sắp xếp, userId) là khoá để lấy tiếp ngay SAU PT cuối của trang trước (keyset, không dùng offset).
 export interface DiscoveryCursorPayload {
   v: 1;
   epoch: number;
@@ -46,14 +51,14 @@ export interface DiscoveryCursorPayload {
   sortStr: string | null;
   userId: string;
   /**
-   * Default sort only: the interleaved position (established stream 1-4, new stream 5, repeating) inside the
-   * (tier, isAccepting) group, and the frozen "new trainer" cutoff (ISO instant) the first page was ranked with, so
-   * a PT crossing the 30-day line mid-pagination cannot hop streams and cause a duplicate or a gap.
+   * Chỉ cho sắp xếp mặc định: vị trí xen kẽ (luồng PT đã có chỗ đứng 1-4, luồng PT mới 5, lặp lại) trong nhóm (tier, isAccepting), và mốc "PT mới" đã đóng băng (thời điểm ISO) mà trang đầu được xếp hạng theo,
+   * để một PT vượt mốc 30 ngày giữa chừng không nhảy luồng gây lặp hoặc sót.
    */
   rank?: number;
   newCutoff?: string;
 }
 
+// Không có secret nào để dựng khoá (ngoài môi trường test): 503, không bao giờ rơi về secret cứng.
 export class CursorSecretUnavailableError extends Error {
   readonly status = 503;
   readonly code = "CURSOR_SECRET_UNAVAILABLE";
@@ -62,6 +67,7 @@ export class CursorSecretUnavailableError extends Error {
   }
 }
 
+// Con trỏ hỏng, bị sửa, sai phiên bản hoặc sai kiểu: 400.
 export class InvalidCursorError extends Error {
   readonly status = 400;
   readonly code = "INVALID_CURSOR";
@@ -70,6 +76,7 @@ export class InvalidCursorError extends Error {
   }
 }
 
+// Con trỏ hợp lệ nhưng danh sách đã được dựng lại (epoch khác): 409, client phải tải lại từ đầu.
 export class CursorExpiredError extends Error {
   readonly status = 409;
   readonly code = "CURSOR_EXPIRED";
@@ -78,6 +85,7 @@ export class CursorExpiredError extends Error {
   }
 }
 
+// Con trỏ được dùng với bộ lọc / sắp xếp / vị trí khác với lúc tạo (hash không khớp): 409.
 export class CursorFilterMismatchError extends Error {
   readonly status = 409;
   readonly code = "CURSOR_FILTER_MISMATCH";
@@ -87,8 +95,7 @@ export class CursorFilterMismatchError extends Error {
 }
 
 /**
- * Derives the 256-bit AES-GCM key from PT_DISCOVERY_CURSOR_SECRET (preferred) or
- * INTERNAL_SERVICE_SECRET. Never uses a hardcoded secret outside NODE_ENV === "test".
+ * Dựng khoá AES-GCM 256 bit bằng SHA-256 của PT_DISCOVERY_CURSOR_SECRET (ưu tiên) hoặc INTERNAL_SERVICE_SECRET. Ngoài NODE_ENV === "test" thì không bao giờ dùng secret cứng: thiếu secret là ném CursorSecretUnavailableError.
  */
 export function resolveDiscoveryCursorKey(env: NodeJS.ProcessEnv = process.env): Buffer {
   const configured = env.PT_DISCOVERY_CURSOR_SECRET || env.INTERNAL_SERVICE_SECRET;
@@ -102,8 +109,8 @@ export function resolveDiscoveryCursorKey(env: NodeJS.ProcessEnv = process.env):
 }
 
 /**
- * One-way fingerprint of all query inputs affecting page membership and order.
- * Raw viewer coordinates are folded into SHA-256 and never stored in clear inside the cursor.
+ * Dấu vân tay một chiều của mọi đầu vào truy vấn ảnh hưởng tới tập kết quả và thứ tự. Toạ độ thật của người xem được băm SHA-256 và không bao giờ nằm dạng rõ trong con trỏ.
+ * Danh sách chuyên môn / phòng gym được khử trùng và sắp xếp; bán kính chỉ tính khi phạm vi là "near".
  */
 export function computeDiscoveryFilterHash(input: DiscoveryFilterFingerprintInput): string {
   const normalized = {
@@ -126,6 +133,7 @@ export function computeDiscoveryFilterHash(input: DiscoveryFilterFingerprintInpu
   return createHash("sha256").update(JSON.stringify(normalized), "utf8").digest("hex");
 }
 
+// Mã hoá con trỏ: IV ngẫu nhiên 12 byte mỗi lần, AES-256-GCM, đính kèm auth tag 16 byte (chống sửa).
 export function encodeDiscoveryCursor(
   payload: DiscoveryCursorPayload,
   env: NodeJS.ProcessEnv = process.env,
@@ -139,6 +147,7 @@ export function encodeDiscoveryCursor(
   return `${CURSOR_VERSION}.${iv.toString("base64url")}.${tag.toString("base64url")}.${encrypted.toString("base64url")}`;
 }
 
+// Giải mã và kiểm: giới hạn độ dài 4096, đúng 4 phần và đúng phiên bản, IV 12 byte, tag 16 byte; tag sai (bị sửa) hoặc payload sai dạng đều ra InvalidCursorError.
 export function decodeDiscoveryCursor(
   token: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -185,6 +194,7 @@ const VALID_SORT_KEYS = new Set<string>([
   "nameAsc",
 ]);
 
+// Kiểm kỹ từng trường của payload sau khi giải mã (kiểu, khoảng giá trị, bucket 0-7, tier 0/1, hash đúng 64 ký tự hex): dữ liệu đã được xác thực bằng GCM nhưng vẫn không tin dạng của nó.
 function isValidCursorPayload(val: unknown): val is DiscoveryCursorPayload {
   if (!val || typeof val !== "object") return false;
   const p = val as Record<string, unknown>;

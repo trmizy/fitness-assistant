@@ -61,14 +61,14 @@ export interface CatalogExercise {
 type Term = { term: string; exercise: CatalogExercise; kind: "canonical" | "alias" };
 
 /**
- * Builds the term table. Rules (eval 2026-11-11, "Seated Seated Cable Row" / "Overhead Press" → "Seated Smith Machine
+ * Dựng bảng thuật ngữ. Quy tắc (eval 2026-11-11, "Seated Seated Cable Row" / "Overhead Press" -> "Seated Smith Machine
  * Overhead Press"):
- *  - every canonical English name maps to ITSELF, so an already-correct name is matched whole and left untouched;
- *  - an alias shared by several exercises ("overhead press" = 8 variants, "đẩy ngực tạ đòn" = flat/incline/decline) is
- *    AMBIGUOUS and never rewritten — the old map kept whichever row came last;
- *  - an alias that is a proper substring of its own canonical name ("cable row" ⊂ "Seated Cable Row", "lateral raise" ⊂
- *    "Dumbbell Lateral Raise") is a generic movement name: rewriting it would turn a general exercise into one specific
- *    variant, and re-applying it grew the name on every pass — it is kept as written.
+ *  - mọi tên tiếng Anh chuẩn ánh xạ về CHÍNH NÓ, nên tên đã đúng được khớp nguyên và để yên;
+ *  - alias dùng chung cho nhiều bài ("overhead press" = 8 biến thể, "đẩy ngực tạ đòn" = flat/incline/decline) là
+ *    MƠ HỒ và không bao giờ bị viết lại - bản đồ cũ giữ dòng nào đến sau cùng;
+ *  - alias là chuỗi con thực sự của chính tên chuẩn ("cable row" ⊂ "Seated Cable Row", "lateral raise" ⊂
+ *    "Dumbbell Lateral Raise") là tên động tác chung: viết lại sẽ biến bài chung thành một biến thể cụ thể,
+ *    và áp dụng lại làm tên dài ra sau mỗi lượt - nó được giữ nguyên như đã viết.
  */
 export function buildExerciseTerms(rows: CatalogExercise[], aliasesByRow: Map<string, string[]>): Term[] {
   const canonical = new Map<string, CatalogExercise>();
@@ -97,7 +97,7 @@ export function buildExerciseTerms(rows: CatalogExercise[], aliasesByRow: Map<st
 
 const GENERIC_MODIFIER = /^(wide-grip|close-grip|neutral-grip|reverse-grip|narrow-grip|seated|standing|kneeling|lying|incline|decline|flat|barbell|dumbbell|machine|smith|cable|one-arm|single-arm|single-leg|ez-bar|bent-over|half-kneeling|landmine|band|resistance-band|kettlebell|weighted|assisted)$/i;
 
-/** Generic names that are NOT rewritten (ambiguous, or contained in a specific canonical) → every catalog variant they cover. */
+/** Tên chung KHÔNG bị viết lại (mơ hồ, hoặc nằm trong một tên chuẩn cụ thể) -> mọi biến thể danh mục mà chúng bao phủ. */
 export function buildGenericFamilies(rows: CatalogExercise[], aliasesByRow: Map<string, string[]>): Map<string, CatalogExercise[]> {
   const canonical = new Set(rows.map((r) => r.nameEn.toLowerCase()));
   const families = new Map<string, Set<CatalogExercise>>();
@@ -109,9 +109,9 @@ export function buildGenericFamilies(rows: CatalogExercise[], aliasesByRow: Map<
       families.get(alias)!.add(row);
     }
   }
-  // English generic names derived from canonical names by dropping leading variant modifiers:
-  // "Wide-Grip Lat Pulldown" / "Close-Grip Lat Pulldown" → "lat pulldown"; "Flat Barbell Bench Press" → "barbell bench press",
-  // "bench press". Only forms of ≥ 2 words that are not themselves a canonical name.
+  // Tên chung tiếng Anh suy ra từ tên chuẩn bằng cách bỏ các từ bổ nghĩa biến thể đứng đầu:
+  // "Wide-Grip Lat Pulldown" / "Close-Grip Lat Pulldown" -> "lat pulldown"; "Flat Barbell Bench Press" -> "barbell bench press",
+  // "bench press". Chỉ dạng >= 2 từ và không phải chính một tên chuẩn.
   for (const row of rows) {
     const words = row.nameEn.split(/\s+/);
     for (let i = 1; i < words.length - 1 && GENERIC_MODIFIER.test(words[i - 1]); i++) {
@@ -169,9 +169,9 @@ const catalog = loadCatalog();
 const terms = buildExerciseTerms(catalog.rows, catalog.aliases);
 const termByLower = new Map(terms.map((t) => [t.term, t]));
 
-// ONE alternation, longest term first, applied in a SINGLE pass: text produced by a replacement is never scanned again, and
-// a canonical name (which maps to itself) wins over any shorter alias that starts at the same position. Unicode-aware
-// boundaries: a term never matches inside a longer word ("row" in "throw", "đẩy" in a longer Vietnamese token).
+// MỘT phép luân phiên, từ dài nhất trước, áp dụng trong MỘT lượt duy nhất: văn bản do một lần thay thế tạo ra không bao giờ được quét lại, và
+// tên chuẩn (ánh xạ về chính nó) thắng mọi alias ngắn hơn bắt đầu cùng vị trí. Ranh giới nhận Unicode:
+// một thuật ngữ không bao giờ khớp bên trong từ dài hơn ("row" trong "throw", "đẩy" trong một token tiếng Việt dài hơn).
 const BOUNDARY_BEFORE = "(?<![\\p{L}\\p{N}_-])";
 const BOUNDARY_AFTER = "(?![\\p{L}\\p{N}_])";
 const combined = terms.length
@@ -181,7 +181,7 @@ const combined = terms.length
     )
   : null;
 
-/** "Romanian Deadlift (Romanian Deadlift)" — an alias explained by its own canonical name collapses to the name once. */
+/** "Romanian Deadlift (Romanian Deadlift)" - alias đã được chính tên chuẩn giải thích thì gộp thành tên đó một lần. */
 function collapseSelfParentheticals(text: string): string {
   return text.replace(/(\p{L}[\p{L}\p{N} '’-]*?)\s*\(\s*([^()]+?)\s*\)/gu, (whole, before: string, inner: string) => {
     const name = inner.trim();
@@ -192,8 +192,8 @@ function collapseSelfParentheticals(text: string): string {
 }
 
 /**
- * Rewrites Vietnamese / alias exercise names to the catalog's canonical English name. Same behaviour for Vietnamese and
- * English text (the old version only ran when the text had Vietnamese diacritics). Idempotent:
+ * Viết lại tên bài tập tiếng Việt / alias thành tên tiếng Anh chuẩn của danh mục. Cùng hành vi cho văn bản tiếng Việt và
+ * tiếng Anh (bản cũ chỉ chạy khi văn bản có dấu tiếng Việt). Lũy đẳng:
  * normalizeExerciseNames(normalizeExerciseNames(x)) === normalizeExerciseNames(x).
  */
 export function normalizeExerciseNames(text: string): string {
@@ -207,8 +207,8 @@ export function normalizeExerciseNames(text: string): string {
 }
 
 /**
- * Catalog exercises named in a text (canonical names and unambiguous aliases), in order of first appearance. Used by
- * deterministic answer checks (equipment / difficulty vs what the user said) — never as a persistence identity.
+ * Các bài tập danh mục được nêu trong văn bản (tên chuẩn và alias không mơ hồ), theo thứ tự xuất hiện đầu tiên. Dùng cho
+ * các kiểm tra câu trả lời tất định (dụng cụ / độ khó so với điều người dùng nói) - không bao giờ làm định danh lưu trữ.
  */
 export function findExerciseMentions(text: string): CatalogExercise[] {
   if (!combined || !text) return [];

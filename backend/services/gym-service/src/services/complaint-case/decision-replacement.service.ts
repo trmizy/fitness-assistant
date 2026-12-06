@@ -6,18 +6,13 @@ import { replacementEnabled } from './flags';
 import { assertAdmin, assertNotParty, lockCase, mutate, requireUuid, toJson, type Actor, type CaseRow, type Db } from './case.service';
 
 /**
- * E3 (Ngài approved; the same rule as user-service's A4) - REPLACING an approved Gym Case decision that has had NO money and NO business effect. Nothing else can be replaced.
+ * E3 (chủ dự án duyệt; cùng quy tắc A4 của user-service) — THAY THẾ một quyết định đã duyệt của Gym Case mà CHƯA có
+ * tiền và CHƯA có tác động nghiệp vụ. Không gì khác thay được.
  *
- *   what      propose (admin A, a reason) -> approve (admin B != A, neither a party of the case) | reject (admin B). While PENDING the executor answers 409 REPLACEMENT_PENDING.
- *             Approving puts the case back to FINDING_RECORDED (CAS on the case version, under the case row lock, execution axis reset to NOT_STARTED) so the normal path - new
- *             proposal, four-eyes approval, execute - makes the NEW decision. The B1 hold keeps the membership's money pending meanwhile (the case is open again).
- *   never     the old approval / proposal / execution rows are not touched (append-only; the old decision is only EXCLUDED from "the current decision" by the approved replacement),
- *             no money moves, no membership / complaint is written. Anything that shows an effect - the case EXECUTING / BUSINESS_DONE / NEEDS_HUMAN, an execution that finished,
- *             a ledger operation under the membership's release / clawback keys, a released payout, a clawback done, a membership that changed since the proposal, a complaint already
- *             RESOLVED - is refused 409 DECISION_HAS_EFFECT; a ledger that cannot be read is refused 503 (fail closed on any doubt). Refusals write nothing.
- *   race      execute and replace are ordered by the case row lock (+ the version CAS): a replacement proposed first stops the start of the execution; an execution started first
- *             makes the proposal fail (EXECUTING). The loser gets 409.
- *   flag      GYM_COMPLAINT_DECISION_REPLACEMENT_ENABLED on top of GYM_COMPLAINT_CASE_ENABLED, both evaluated by the same runtime gate (fail closed).
+ *   gì         đề xuất (admin A, có lý do) -> duyệt (admin B != A, không ai là bên liên quan của case) | từ chối (admin B). Khi đang PENDING, bên thực thi trả 409 REPLACEMENT_PENDING. Duyệt đưa case về FINDING_RECORDED (CAS trên version của case, dưới khóa dòng case, trục thực thi đặt lại NOT_STARTED) để đường thường — đề xuất mới, duyệt bốn mắt, thực thi — tạo quyết định MỚI. Việc giữ B1 giữ tiền của membership ở pending trong lúc đó (case đã mở lại).
+ *   không bao giờ  các dòng duyệt / đề xuất / thực thi cũ không bị đụng (chỉ-thêm; quyết định cũ chỉ bị LOẠI khỏi "quyết định hiện hành" bởi bản thay thế đã duyệt), không tiền nào chuyển, không ghi membership / khiếu nại. Mọi thứ cho thấy có tác động — case EXECUTING / BUSINESS_DONE / NEEDS_HUMAN, một lần thực thi đã xong, một thao tác sổ cái dưới các khóa release / clawback của membership, chi trả đã giải phóng, clawback đã xong, membership đổi từ sau đề xuất, khiếu nại đã RESOLVED — đều bị từ chối 409 DECISION_HAS_EFFECT; sổ cái không đọc được thì bị từ chối 503 (fail closed khi có bất kỳ nghi ngờ). Từ chối thì không ghi gì.
+ *   race       execute và replace được sắp thứ tự bằng khóa dòng case (+ CAS version): bản thay thế được đề xuất trước chặn việc bắt đầu thực thi; thực thi bắt đầu trước làm đề xuất thất bại (EXECUTING). Bên thua nhận 409.
+ *   cờ         GYM_COMPLAINT_DECISION_REPLACEMENT_ENABLED chồng lên GYM_COMPLAINT_CASE_ENABLED, cả hai do cùng cổng runtime đánh giá (fail closed).
  */
 type Tx = Prisma.TransactionClient;
 
@@ -26,7 +21,7 @@ function assertEnabled() {
 }
 const hasEffect = (reasons: string[]) => caseError(409, 'DECISION_HAS_EFFECT', 'Quyết định này đã có tác động (tiền hoặc nghiệp vụ) nên không thay thế được', { reasons });
 
-/** The decision the executor must use: the newest APPROVED approval of the case that has NOT been replaced by an approved replacement. */
+/** Quyết định bên thực thi phải dùng: lần duyệt APPROVED mới nhất của case mà CHƯA bị bản thay thế đã duyệt thay thế. */
 export async function currentApprovalWhere(db: Db, caseId: string) {
   const replaced = (await db.gymCaseDecisionReplacement.findMany({ where: { caseId, approvedAt: { not: null } }, select: { oldApprovalId: true } })).map((r) => r.oldApprovalId);
   return { result: 'APPROVED' as const, proposal: { caseId }, ...(replaced.length ? { id: { notIn: replaced } } : {}) };
@@ -34,7 +29,7 @@ export async function currentApprovalWhere(db: Db, caseId: string) {
 export async function replacedApprovalIds(db: Db, caseId: string): Promise<string[]> {
   return (await db.gymCaseDecisionReplacement.findMany({ where: { caseId, approvedAt: { not: null } }, select: { oldApprovalId: true } })).map((r) => r.oldApprovalId);
 }
-/** True while an undecided replacement exists (read it under the case row lock to be ordered against an executor start). */
+/** True khi còn một bản thay thế chưa quyết (đọc dưới khóa dòng case để được sắp thứ tự so với lúc bên thực thi bắt đầu). */
 export async function hasPendingReplacement(db: Db, caseId: string): Promise<boolean> {
   return (await db.gymCaseDecisionReplacement.count({ where: { caseId, approvedAt: null, rejectedAt: null } })) > 0;
 }
@@ -50,10 +45,10 @@ interface Facts {
   ledgerChecked: boolean;
 }
 
-/** The keys under which the money step of an executed refund decision exists in payment-service. */
+/** Các khóa mà bước tiền của một quyết định hoàn tiền đã thực thi tồn tại trong payment-service. */
 const ledgerKeysOf = (membershipId: string) => [`MEMBERSHIP_RELEASE:${membershipId}`, `REFERRAL_CLAWBACK:${membershipId}`];
 
-/** Reads payment-service BEFORE the transaction (a network call must not hold the case lock). Unreadable = 503. */
+/** Đọc payment-service TRƯỚC transaction (lời gọi mạng không được giữ khóa case). Không đọc được = 503. */
 async function readLedger(membershipId: string | null): Promise<{ found: string[]; checked: boolean }> {
   if (!membershipId) return { found: [], checked: false };
   try {
@@ -64,7 +59,7 @@ async function readLedger(membershipId: string | null): Promise<{ found: string[
   }
 }
 
-/** DB facts + the "no effect" verdict. Throws DECISION_HAS_EFFECT listing every effect found. */
+/** Dữ kiện DB + phán quyết "không có tác động". Ném DECISION_HAS_EFFECT liệt kê mọi tác động tìm được. */
 async function checkNoEffect(db: Db, c: CaseRow, approvalId: string, ledger: { found: string[]; checked: boolean }): Promise<Facts> {
   const reasons: string[] = [];
   if (c.status !== 'DECISION_APPROVED') throw caseError(409, 'CASE_STATE_NOT_ALLOWED', 'Hồ sơ chưa ở trạng thái đã duyệt quyết định', { status: c.status });
@@ -152,13 +147,14 @@ export const decisionReplacementService = {
         const approval = await currentApproval(ctx.tx, c.id);
         if (!approval || approval.id !== rep.oldApprovalId) throw caseError(409, 'DECISION_CHANGED', 'Quyết định hiện hành đã khác với quyết định được đề xuất thay thế');
         const facts = await checkNoEffect(ctx.tx, c, approval.id, ledger);
-        // "membership unchanged": the facts that matter must equal what was proven at the proposal
+        // "membership không đổi": các dữ kiện quan trọng phải bằng thứ đã chứng minh lúc đề xuất
         const was = (rep.checksAtProposal as unknown as Facts).membership;
         if (was && facts.membership && (was.status !== facts.membership.status || was.payoutReleasedAt !== facts.membership.payoutReleasedAt || was.refundClawbackDone !== facts.membership.refundClawbackDone)) {
           throw hasEffect(['MEMBERSHIP_CHANGED_SINCE_PROPOSAL']);
         }
         await ctx.tx.gymCaseDecisionReplacement.update({ where: { id: rep.id }, data: { approvedBy: actor.id, approvedAt: new Date(), approvalReason: b.reason, checksAtApproval: toJson(facts) } });
-        // back to FINDING_RECORDED and a fresh execution axis - ONE CAS on the case version, ordered against an executor start by the row lock above
+        // về FINDING_RECORDED với trục thực thi mới — MỘT CAS trên version của case, được sắp thứ tự so với lúc bên
+        // thực thi bắt đầu nhờ khóa dòng ở trên
         const moved = await ctx.tx.gymComplaintCase.updateMany({
           where: { id: c.id, version: c.version, status: 'DECISION_APPROVED', execStatus: { in: ['NOT_STARTED', 'EXEC_BLOCKED'] } },
           data: { status: 'FINDING_RECORDED', execStatus: 'NOT_STARTED', execDecisionId: null, version: { increment: 1 } },

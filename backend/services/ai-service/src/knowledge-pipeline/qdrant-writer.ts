@@ -1,3 +1,5 @@
+// Ghi tài liệu đã duyệt vào kho vector (collection fitness_evidence): kiểm tra trùng ngữ nghĩa trước khi nhận, rồi cắt chunk, embed từng chunk
+// (inputType "search_document") và upsert kèm metadata nguồn/độ tin cậy. Tên file giữ lại từ thời chỉ dùng Qdrant; hiện đi qua VectorStore chung.
 import { logger } from "@gym-coach/shared";
 import { assertEmbeddingDimension } from "../services/embedding-config";
 import { llmService } from "../services/llm.service";
@@ -16,11 +18,9 @@ export type SemanticDuplicateMatch = {
 };
 
 /**
- * Creates the knowledge collection at the configured vector size
- * (KNOWLEDGE_VECTOR_SIZE) when missing, and throws
- * VectorDimensionMismatchError when an existing collection has a different
- * size — so a 768-dim collection is never written with 1024-dim vectors (or
- * the reverse). The existing collection is never deleted or recreated here.
+ * Tạo collection kiến thức với đúng số chiều cấu hình (KNOWLEDGE_VECTOR_SIZE) nếu chưa có, và ném
+ * VectorDimensionMismatchError nếu collection đã có nhưng khác số chiều - để collection 768 chiều
+ * không bao giờ bị ghi vector 1024 chiều (hoặc ngược lại). Collection đã tồn tại không bao giờ bị xoá/tạo lại ở đây.
  */
 async function ensureEvidenceCollection(): Promise<number> {
   const store = getVectorStore();
@@ -37,6 +37,8 @@ async function ensureEvidenceCollection(): Promise<number> {
   return size;
 }
 
+// Tìm tài liệu đã có trong kho mà gần như trùng nội dung (cosine >= KNOWLEDGE_SEMANTIC_DUPLICATE_THRESHOLD, mặc định 0.95), bỏ qua chính tài liệu này.
+// Chỉ xét 3 kết quả gần nhất; lỗi khi kiểm tra thì bỏ qua bước này (coi như không trùng) chứ không chặn pipeline.
 export async function findSemanticDuplicateDocument(
   documentId: string,
   doc: ProcessedKnowledgeDocument,
@@ -44,7 +46,7 @@ export async function findSemanticDuplicateDocument(
   const collectionSize = await ensureEvidenceCollection();
 
   try {
-    // Document-to-document similarity: both sides are stored documents.
+    // So tài liệu với tài liệu: cả hai phía đều là document được lưu, nên dùng search_document (không phải search_query).
     const vector = await llmService.generateEmbedding(
       [doc.title, doc.cleanText.slice(0, 1800), doc.tags.join(" ")].join("\n"),
       { inputType: "search_document" },
@@ -79,6 +81,8 @@ export async function findSemanticDuplicateDocument(
   return null;
 }
 
+// Embed và ghi tài liệu theo từng chunk. Xoá chunk cũ của tài liệu trước (ingest lại thì thay hẳn). Id vector = UUID ổn định từ contentHash + số thứ tự chunk
+// nên chạy lại ghi đè đúng điểm cũ. Mỗi chunk được nhúng kèm tiêu đề và tag để vector mang ngữ cảnh của bài. Trả về số chunk đã nhúng.
 export async function embedAndUpsertDocument(
   documentId: string,
   doc: ProcessedKnowledgeDocument,
@@ -97,8 +101,8 @@ export async function embedAndUpsertDocument(
       [doc.title, chunk.text, doc.tags.join(" ")].join("\n"),
       { inputType: "search_document" },
     );
-    // Guards every provider, including Ollama, whose model is not pinned to a
-    // known size the way Bedrock Cohere is.
+    // Bảo vệ mọi provider, kể cả Ollama - model của nó không có số chiều cố định đã biết
+    // như Bedrock Cohere.
     assertEmbeddingDimension(vector, collectionSize);
 
     await getVectorStore().upsert(KNOWLEDGE_PIPELINE.collection, [

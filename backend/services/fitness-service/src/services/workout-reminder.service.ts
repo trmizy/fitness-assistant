@@ -4,37 +4,28 @@ import { todayAsScheduleDate } from "../utils/schedule-lock.util";
 import { createPersistentNotification } from "../clients/notification.client";
 
 /**
- * Roadmap P4.1 "Notifications/reminders" (§27) — "upcoming workout" and
- * "unfinished active workout". Structurally mirrors user-service's own
- * proven sweep-job pattern (session-autoconfirm.service.ts,
- * reschedule-expiry.service.ts): plain `setInterval`, a module-level
- * `running` overlap guard, per-batch error isolation, an injectable
- * `deps` object for testability — the first background job this
- * particular service has needed, but not a new PATTERN in this
- * codebase.
+ * Roadmap P4.1 "Notifications/reminders" (§27) — "buổi tập sắp tới" và "buổi tập đang
+ * dở chưa xong". Về cấu trúc phản chiếu mẫu sweep-job đã được chứng minh của chính user-service
+ * (session-autoconfirm.service.ts, reschedule-expiry.service.ts): `setInterval` thường, cờ chống
+ * chồng `running` ở mức module, cô lập lỗi theo từng lô, một object `deps` có thể tiêm để test —
+ * job nền đầu tiên mà service này cần, nhưng không phải một MẪU mới trong codebase.
  *
- * §27: "Need preference controls. Do not spam." Anti-spam here is
- * idempotency, not a rate limiter: each `WorkoutSchedule` row can only
- * ever trigger ONE upcoming-reminder and ONE unfinished-reminder, ever
- * (tracked by `upcomingReminderSentAt`/`unfinishedReminderSentAt`, set
- * once and never cleared). Preference controls themselves live entirely
- * in user-service's `notificationService.create` (already reused
- * unchanged via `createPersistentNotification`) — this job does not
- * duplicate that check.
+ * §27: "Need preference controls. Do not spam." Chống spam ở đây là idempotency, không phải bộ giới
+ * hạn tần suất: mỗi dòng `WorkoutSchedule` chỉ có thể kích hoạt MỘT lời nhắc sắp tới và MỘT lời nhắc
+ * chưa xong, mãi mãi (theo dõi bằng `upcomingReminderSentAt`/`unfinishedReminderSentAt`, đặt một lần và
+ * không bao giờ xóa). Bản thân kiểm soát tùy chọn nằm hoàn toàn trong `notificationService.create` của
+ * user-service (đã dùng lại nguyên qua `createPersistentNotification`) — job này không nhân đôi kiểm tra đó.
  *
- * Real schema constraint, disclosed rather than worked around:
- * `WorkoutSchedule.date` is a day-granularity label (UTC midnight), with
- * no time-of-day field anywhere in this schema. "Upcoming workout" is
- * therefore necessarily day-granularity too — "you have a workout
- * scheduled today, not yet started" — not a precise "in 2 hours"
- * reminder, which this schema cannot express.
+ * Ràng buộc schema thật, được nêu rõ thay vì lách: `WorkoutSchedule.date` là nhãn mức ngày (UTC midnight),
+ * không có field giờ trong ngày nào trong schema này. "Buổi tập sắp tới" vì vậy tất yếu cũng ở mức ngày —
+ * "bạn có buổi tập hôm nay, chưa bắt đầu" — không phải lời nhắc chính xác "trong 2 giờ nữa", điều mà
+ * schema này không biểu diễn được.
  */
 
 const UPCOMING_INTERVAL_MS = Number(process.env.WORKOUT_UPCOMING_REMINDER_INTERVAL_MS ?? 30 * 60 * 1000);
 const UNFINISHED_INTERVAL_MS = Number(process.env.WORKOUT_UNFINISHED_REMINDER_INTERVAL_MS ?? 30 * 60 * 1000);
-// A session left IN_PROGRESS this long without being completed/abandoned
-// is realistically stale, not just "still training" — 3 hours is well
-// beyond any real single session's duration.
+// Một buổi để IN_PROGRESS chừng này (3 giờ) mà không hoàn thành/bỏ là thực tế đã cũ,
+// không chỉ "vẫn đang tập" — 3 giờ vượt xa thời lượng của bất kỳ buổi đơn thực tế nào.
 const UNFINISHED_THRESHOLD_MS = Number(process.env.WORKOUT_UNFINISHED_THRESHOLD_MS ?? 3 * 60 * 60 * 1000);
 const BATCH_SIZE = 100;
 
@@ -120,7 +111,7 @@ export async function runUpcomingReminderSweep(
         await deps.markUpcomingReminderSent(row.id);
         notified += 1;
       } catch (err) {
-        // Isolated per-row — one failure must never stop the rest of the batch.
+        // Cô lập theo từng dòng — một lỗi không bao giờ dừng phần còn lại của lô.
         logger.warn({ err: (err as Error).message, scheduleId: row.id }, "[WorkoutUpcomingReminder] row failed");
       }
     }

@@ -18,10 +18,7 @@ export type IdempotencyCheckResult =
   | { kind: 'CONFLICT' };
 
 /**
- * Looks up an idempotencyKey. If it already exists, the request payload's
- * fingerprint must match the one stored at first-write time — otherwise the
- * same key was reused with different data, which is rejected instead of
- * silently replaying either payload.
+ * Tra một idempotencyKey. Nếu đã tồn tại, fingerprint của payload request phải khớp với cái lưu lúc ghi lần đầu; nếu không thì cùng khoá đã bị dùng lại với dữ liệu khác, và bị từ chối thay vì lặng lẽ phát lại payload nào.
  */
 export async function checkIdempotency(
   idempotencyKey: string,

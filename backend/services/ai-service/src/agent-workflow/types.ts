@@ -1,54 +1,34 @@
 import type { AgentIdentity } from "../services/fitness-agent-tools";
 
 /**
- * Conversational AI Coach workflow orchestration — the missing product
- * layer between "user knows enough information -> intent router -> domain
- * tool -> response" (today) and "user expresses an outcome in natural
- * language, the system resolves what it already knows, asks only for what
- * it doesn't, confirms any persistent change, and automatically resumes"
- * (target). See docs/conversational-ai-coach-workflow-design.md.
+ * Điều phối workflow cho AI Coach hội thoại: tầng sản phẩm còn thiếu giữa "người dùng biết đủ thông tin -> intent router -> tool miền -> response" (hiện tại) và "người dùng nêu một kết quả bằng ngôn ngữ tự nhiên, hệ thống resolve cái đã biết, chỉ hỏi cái chưa biết, xác nhận mọi thay đổi vĩnh viễn, và tự resume" (đích). Xem docs/conversational-ai-coach-workflow-design.md.
  *
- * Architectural invariant (never violated by this module): the LLM may
- * help understand natural language (see slot-values.ts's bounded
- * extractor), but it never decides which fields are required, which DB
- * field gets updated, whether a value is valid, whether confirmation is
- * required, which tool is authorized, or workflow transition rules. All of
- * that is server code, in this file and the workflow definitions under
- * ./workflows/.
+ * Bất biến kiến trúc (module này không bao giờ vi phạm): LLM có thể giúp hiểu ngôn ngữ tự nhiên (xem bộ trích có giới hạn của slot-values.ts), nhưng không bao giờ quyết định trường nào bắt buộc, trường DB nào được cập nhật, một giá trị có hợp lệ không, có cần xác nhận không, tool nào được phép, hay luật chuyển trạng thái workflow. Tất cả là code server, trong file này và các định nghĩa workflow dưới ./workflows/.
  */
 
-/** Where a slot's value physically lives when it IS known. */
+/** Giá trị của slot thực sự nằm ở đâu khi nó ĐÃ biết. */
 export type SlotSource = "USER_PROFILE" | "WORKFLOW" | "BUSINESS_STATE";
 
-/** How a resolved slot value should be treated once the user confirms it.
- * See docs/conversational-ai-coach-workflow-design.md §Slot classification. */
+/**
+ * Cách xử lý một giá trị slot đã resolve sau khi người dùng xác nhận. Xem docs/conversational-ai-coach-workflow-design.md §Slot classification.
+ */
 export type SlotPersistence =
   | "WORKFLOW_ONLY" // never persisted anywhere outside this workflow's own state
   | "PERSISTABLE_PREFERENCE" // may be offered as "save to profile?" but workflow proceeds either way
   | "PROFILE_FACT"; // a profile field with no legitimate "just this once" mode (goal/targetWeight)
-// BUSINESS_STATE (TrainingCycle phase, Contract status, etc.) is deliberately
-// NOT a slot persistence value — no slot may ever target business state;
-// that would violate "workflow state is not business truth". See §7 of the
-// audit doc.
+// BUSINESS_STATE (phase của TrainingCycle, trạng thái Contract, ...) cố ý KHÔNG là giá trị persistence của slot: không slot nào được nhắm vào trạng thái nghiệp vụ; điều đó vi phạm "trạng thái workflow không phải sự thật nghiệp vụ". Xem §7 của tài liệu audit.
 
-/** Codex Conversational AI Coach Evaluation #1 (RETURN TO CLAUDE) found
- * `PROFILE_FACT` accepted "Chỉ dùng cho lần này" even though this type's
- * own comment above already says PROFILE_FACT has "no legitimate just this
- * once mode" — the bug was in orchestrator.ts not enforcing what this type
- * always documented, not in the type design. This predicate is the single
- * place that enforcement is computed, so no call site ever hardcodes
- * `if (field === "age")`-style logic (docs/conversational-ai-coach-
- * remediation-1.md §6) — a future `PERSISTABLE_PREFERENCE` slot will
- * correctly allow use-once without any orchestrator change. */
+/**
+ * Codex Conversational AI Coach Evaluation #1 (RETURN TO CLAUDE) thấy `PROFILE_FACT` chấp nhận "Chỉ dùng cho lần này" dù comment của chính kiểu này ở trên đã ghi PROFILE_FACT "không có chế độ chỉ-lần-này hợp lệ": lỗi là orchestrator.ts không ép điều mà kiểu này luôn tài liệu hoá, không phải thiết kế kiểu. Hàm này là nơi DUY NHẤT tính việc ép đó, nên không nơi gọi nào cứng
+ * logic kiểu `if (field === "age")` (docs/conversational-ai-coach-remediation-1.md §6): một slot `PERSISTABLE_PREFERENCE` sau này sẽ tự cho phép use-once mà không cần đổi orchestrator.
+ */
 export function allowsUseOnce(persistence: SlotPersistence): boolean {
   return persistence !== "PROFILE_FACT";
 }
 
-/** Where a CANDIDATE value for a slot came from this turn — the provenance
- * check that keeps prompt-injected/RAG/tool-result content from ever being
- * treated as a genuine user fact. Only CURRENT_USER_MESSAGE and
- * ENTERPRISE_CONTEXT (i.e. already-known, already-trusted profile data) are
- * ever accepted as the source of a slot value. */
+/**
+ * Một giá trị ỨNG VIÊN cho slot đến từ đâu trong lượt này: kiểm xuất xứ giữ cho nội dung bị prompt-injection/RAG/kết quả tool không bao giờ bị coi là sự thật người dùng thật. Chỉ CURRENT_USER_MESSAGE và ENTERPRISE_CONTEXT (tức dữ liệu profile đã biết, đã tin) mới được chấp nhận làm nguồn của giá trị slot.
+ */
 export type SlotProvenance = "ENTERPRISE_CONTEXT" | "CURRENT_USER_MESSAGE" | "WORKFLOW_LOCAL_DEFAULT";
 
 export type SlotParseResult<T> =
@@ -57,12 +37,13 @@ export type SlotParseResult<T> =
 
 export interface WorkflowContext {
   identity: AgentIdentity;
-  /** Real, already-fetched fitness-agent-tools.getUserFitnessContext() result
-   * (profile + coach summaries) — the ONLY source of "what Gymini already
-   * knows" a slot may read from. Never mutated in place. */
+  /**
+   * Kết quả fitness-agent-tools.getUserFitnessContext() thật, đã lấy (profile + tóm tắt coach): nguồn DUY NHẤT cho "Gymini đã biết gì" mà một slot được đọc. Không bao giờ sửa tại chỗ.
+   */
   enterpriseContext: { profile: Record<string, unknown>; coach: unknown };
-  /** Slots resolved so far THIS turn (including ones just confirmed this
-   * turn) — workflow-local working memory, never authoritative. */
+  /**
+   * Các slot đã resolve tới nay TRONG lượt này (gồm cái vừa xác nhận lượt này): bộ nhớ làm việc cục bộ của workflow, không bao giờ có thẩm quyền.
+   */
   known: Record<string, unknown>;
 }
 
@@ -72,55 +53,43 @@ export interface SlotDefinition<T = unknown> {
   label: string;
   source: SlotSource;
   persistence: SlotPersistence;
-  /** UserProfile field name this slot maps to — required when persistence
-   * is PERSISTABLE_PREFERENCE or PROFILE_FACT, used by the profile-update
-   * tool's explicit whitelist (never a generic PATCH — see
-   * profile-update.tool.ts). */
+  /**
+   * Tên trường UserProfile mà slot này ánh xạ tới: bắt buộc khi persistence là PERSISTABLE_PREFERENCE hoặc PROFILE_FACT, dùng bởi danh sách trắng tường minh của tool cập nhật profile (không bao giờ PATCH tổng quát: xem profile-update.tool.ts).
+   */
   profileField?: string;
-  /** Whether this slot must be known before the workflow can proceed.
-   * A function form supports goal-conditional requirements (e.g. targetWeight
-   * only required for WEIGHT_LOSS/MUSCLE_GAIN — see roadmap.workflow.ts). */
+  /**
+   * Slot này có phải đã biết trước khi workflow tiếp tục không. Dạng hàm hỗ trợ yêu cầu phụ thuộc mục tiêu (ví dụ targetWeight chỉ bắt buộc với WEIGHT_LOSS/MUSCLE_GAIN: xem roadmap.workflow.ts).
+   */
   required: boolean | ((ctx: WorkflowContext) => boolean);
-  /** Reads the current known value straight from EnterpriseContext — real
-   * server data, never a guess. Returns undefined when genuinely unknown. */
+  /**
+   * Đọc giá trị đã biết hiện tại thẳng từ EnterpriseContext: dữ liệu server thật, không bao giờ đoán. Trả undefined khi thật sự chưa biết.
+   */
   readFromContext: (ctx: WorkflowContext) => T | undefined;
-  /** Deterministic-first parser for a raw user reply. Must return ok:false
-   * (never throw) for anything it can't confidently parse — ambiguous input
-   * must re-ask, never guess (docs/...§Ambiguous value). */
+  /**
+   * Bộ parse xác định-trước cho câu trả lời thô của người dùng. Phải trả ok:false (không bao giờ ném) với mọi thứ không parse chắc chắn: đầu vào mơ hồ phải hỏi lại, không bao giờ đoán (docs/...§Ambiguous value).
+   */
   parse: (raw: string, ctx: WorkflowContext) => SlotParseResult<T>;
-  /** Optional contextual/domain safety check, run AFTER `parse()` already
-   * succeeded — `parse()` only ever validates SYNTAX (a number in a sane
-   * absolute range); this validates the value against other already-known
-   * facts (height, current weight, goal, ...). Codex Evaluation #1's HIGH
-   * finding — a 30kg target for a 180cm/80kg profile passed the absolute
-   * 25-300kg range check with no contextual gate at all. Must return
-   * ok:false (never throw, never silently clamp) with a clarifying
-   * question rather than a raw rejection — a safety failure re-asks, it is
-   * never shown as a confirmable proposal (docs/conversational-ai-coach-
-   * remediation-1.md §16). Called twice by the orchestrator: once when the
-   * slot is first answered, and again immediately before the actual
-   * profile write using freshly reloaded context — context can change
-   * between propose and confirm (§14). */
+  /**
+   * Kiểm tra an toàn theo ngữ cảnh/miền (tuỳ chọn), chạy SAU KHI `parse()` đã thành công: `parse()` chỉ kiểm CÚ PHÁP (một số trong khoảng tuyệt đối hợp lý); hàm này kiểm giá trị với các dữ kiện đã biết khác (chiều cao, cân nặng hiện tại, mục tiêu, ...). Phát hiện HIGH của Codex Evaluation #1: mục tiêu 30kg với profile 180cm/80kg
+   * từng qua kiểm khoảng tuyệt đối 25-300kg mà không có cổng ngữ cảnh nào. Phải trả ok:false (không bao giờ ném, không bao giờ chặn cắt lặng lẽ) kèm câu hỏi làm rõ thay vì từ chối thô: lỗi an toàn thì hỏi lại, không bao giờ hiện như một đề xuất xác nhận được (docs/conversational-ai-coach-remediation-1.md §16).
+   * Orchestrator gọi hai lần: một lần khi slot được trả lời, và lại ngay trước lần ghi profile thật bằng ngữ cảnh vừa nạp lại: ngữ cảnh có thể đổi giữa lúc đề xuất và xác nhận (§14).
+   */
   validateContext?: (value: T, ctx: WorkflowContext) => { ok: true } | { ok: false; clarifyingQuestion: string };
-  /** The exact question to show when this slot is missing. */
+  /**
+   * Câu hỏi chính xác để hiện khi slot này còn thiếu.
+   */
   question: (ctx: WorkflowContext) => string;
-  /** Human-readable rendering of a known/candidate value, for confirmation
-   * cards and "known so far" summaries. */
+  /**
+   * Hiển thị dễ đọc cho giá trị đã biết/ứng viên, cho thẻ xác nhận và bản tóm tắt "đã biết tới nay".
+   */
   format: (value: T) => string;
 }
 
 export type WorkflowStatus =
   | "COLLECTING_SLOTS"
   | "AWAITING_SLOT_CONFIRMATION"
-  // Codex Evaluation #1 §37/§59 — a short-lived transitional status a
-  // confirmed write atomically claims (AWAITING_SLOT_CONFIRMATION ->
-  // WRITING, guarded by a conditional update that only one of two
-  // concurrent "Xác nhận cập nhật" replies can win) before calling
-  // updateProfileFields(). On success it moves to COMPLETED; on a failed
-  // write it reverts to AWAITING_SLOT_CONFIRMATION (preserving the
-  // existing "failed write stays pending, never resumes" contract). Counts
-  // as ACTIVE/non-terminal — a fresh workflow must not start while a write
-  // is in flight either.
+  // Codex Evaluation #1 §37/§59: trạng thái chuyển tiếp ngắn mà một lần ghi đã xác nhận claim nguyên tử (AWAITING_SLOT_CONFIRMATION -> WRITING, được bảo vệ bởi update có điều kiện mà chỉ một trong hai lần "Xác nhận cập nhật" đồng thời thắng được) trước khi gọi updateProfileFields(). Thành công thì sang COMPLETED; ghi lỗi thì quay về AWAITING_SLOT_CONFIRMATION
+  // (giữ hợp đồng có sẵn "ghi lỗi vẫn chờ, không bao giờ resume"). Tính là ACTIVE/chưa kết thúc: workflow mới không được bắt đầu khi một lần ghi còn đang chạy.
   | "WRITING"
   | "READY"
   | "GENERATING_PREVIEW"
@@ -135,24 +104,18 @@ export interface PendingProfileUpdate {
   profileField: string;
   oldValue: unknown;
   newValue: unknown;
-  /** The real profile snapshot value at propose-time — used to detect a
-   * stale update (profile changed between propose and confirm) without a
-   * dedicated version column, per docs/...§Profile stale-state ("design the
-   * smallest safe expected-value check"). */
+  /**
+   * Giá trị snapshot profile thật lúc đề xuất: dùng để phát hiện cập nhật cũ (profile đổi giữa lúc đề xuất và xác nhận) mà không cần cột version riêng, theo docs/...§Profile stale-state ("thiết kế phép kiểm giá trị mong đợi nhỏ nhất mà an toàn").
+   */
   expectedCurrentValue: unknown;
 }
 
 export interface WorkflowDefinition {
   type: string;
-  /** Which fitness-agent-intent.ts intent `kind` this workflow gates —
-   * once every required slot is confirmed, the orchestrator falls through
-   * to the EXISTING, unmodified `tryTurn` dispatch for this same intent
-   * kind (e.g. "CREATE_PLAN_BUNDLE" -> the existing `proposePlanBundle`),
-   * rather than this module reimplementing preview generation itself. This
-   * is a deliberate design choice, not a shortcut: it means 100% of the
-   * already-signed-off preview/confirm/execute logic for each domain
-   * (roadmap+workout+nutrition bundle, PT search, program search) is reused
-   * completely unchanged — the orchestrator's only job is gating entry. */
+  /**
+   * `kind` của intent trong fitness-agent-intent.ts mà workflow này kiểm soát cổng: khi mọi slot bắt buộc đã xác nhận, orchestrator rơi sang dispatch `tryTurn` HIỆN CÓ, không đổi, cho cùng intent kind đó (ví dụ "CREATE_PLAN_BUNDLE" -> `proposePlanBundle` có sẵn), thay vì module này cài lại việc sinh bản xem trước.
+   * Đây là lựa chọn thiết kế có chủ đích, không phải đường tắt: 100% logic xem trước/xác nhận/thực thi đã duyệt của từng miền (bundle roadmap+workout+nutrition, tìm PT, tìm program) được dùng lại hoàn toàn không đổi: việc duy nhất của orchestrator là kiểm soát cổng vào.
+   */
   gatesIntentKind: string;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a
   // heterogeneous array of SlotDefinition<T> for different concrete T
@@ -161,15 +124,9 @@ export interface WorkflowDefinition {
   // `any` here is the standard, contained escape hatch — every individual
   // slot definition is still fully typed at its own declaration site.
   slots: SlotDefinition<any>[];
-  /** Optional deterministic extraction from the message that TRIGGERED this
-   * workflow (or, opportunistically, from any later reply while other
-   * slots are still missing) — Codex Evaluation #1 §12/§19 found a rich
-   * initial prompt ("25 tuổi, cao 175cm, 80kg, mục tiêu 72kg") was fully
-   * ignored, `startWorkflow()` only ever consulted EnterpriseContext. Must
-   * return ONLY values it is confident about (deterministic pattern
-   * matching, never an LLM); the orchestrator re-validates every returned
-   * value through that slot's own `validateContext` before trusting it,
-   * and NEVER overwrites a slot that's already known — this only fills in
-   * slots that would otherwise have to be asked one at a time. */
+  /**
+   * Trích xuất xác định (tuỳ chọn) từ tin nhắn đã KÍCH HOẠT workflow này (hoặc, cơ hội, từ bất kỳ câu trả lời sau khi vẫn còn slot thiếu): Codex Evaluation #1 §12/§19 thấy một prompt đầu giàu thông tin ("25 tuổi, cao 175cm, 80kg, mục tiêu 72kg") bị bỏ qua hoàn toàn, `startWorkflow()` chỉ hỏi EnterpriseContext.
+   * Chỉ được trả các giá trị mà nó chắc chắn (so khớp mẫu xác định, không bao giờ LLM); orchestrator kiểm lại mọi giá trị trả về qua `validateContext` của chính slot đó trước khi tin, và KHÔNG BAO GIỜ ghi đè slot đã biết: nó chỉ điền các slot mà nếu không thì phải hỏi từng cái một.
+   */
   extractFromMessage?: (message: string, ctx: WorkflowContext) => Record<string, unknown>;
 }

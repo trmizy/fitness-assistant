@@ -38,7 +38,7 @@ function appBaseUrl(req: Request): string {
 const PARTNER_STATUS_FILTER = ['PROSPECT', 'INVITED', 'ACTIVE', 'SUSPENDED', 'TERMINATED'] as const;
 const PARTNER_VERIFICATION_FILTER = ['NOT_VERIFIED', 'IN_REVIEW', 'NEEDS_INFO', 'VERIFIED', 'REJECTED'] as const;
 const INVALID = Symbol('invalid-filter');
-/** undefined = no filter (absent / empty); INVALID = present but not one of the values (or sent more than once). */
+/** undefined = không lọc (vắng mặt / rỗng); INVALID = có truyền nhưng không phải giá trị hợp lệ (hoặc truyền nhiều lần). */
 function parseEnumFilter<T extends string>(raw: unknown, allowed: readonly T[]): T | undefined | typeof INVALID {
   if (raw === undefined || raw === '') return undefined;
   return typeof raw === 'string' && (allowed as readonly string[]).includes(raw) ? (raw as T) : INVALID;
@@ -47,7 +47,7 @@ function parseEnumFilter<T extends string>(raw: unknown, allowed: readonly T[]):
 export const partnerController = {
   // ── Danh sách + hồ sơ ─────────────────────────────────────────────────────
   async list(req: Request, res: Response) {
-    // N-A-06: an unknown filter value used to be ignored (200 with every partner); now it is a 400. Absent or empty = no filter.
+    // N-A-06: giá trị lọc không biết từng bị bỏ qua (200 với mọi partner); nay là 400. Vắng mặt hoặc rỗng = không lọc.
     const status = parseEnumFilter(req.query.status, PARTNER_STATUS_FILTER);
     const verificationStatus = parseEnumFilter(req.query.verificationStatus, PARTNER_VERIFICATION_FILTER);
     if (status === INVALID || verificationStatus === INVALID) {
@@ -158,11 +158,12 @@ export const partnerController = {
   },
 
   /**
-   * B41 - GET /admin/partner-accounts/roles?userIds=a,b,c (admin only, at most 200 ids). The admin user list labels every
-   * GYM_OWNER login "Chủ phòng gym", but a manager / receptionist / accountant invited by an owner is a GYM_OWNER at
-   * auth-service too. This tells the list which one each user really is.
-   * Answer: { success, data: [{ userId, partnerRole: OWNER|MANAGER|RECEPTIONIST|ACCOUNTANT|null, accountStatus, partnerId,
-   * partnerName }] } - one entry per requested id; partnerRole null = a GYM_OWNER login with no partner account (legacy owner).
+   * B41 — GET /admin/partner-accounts/roles?userIds=a,b,c (chỉ admin, tối đa 200 id). Danh sách user của admin gắn nhãn
+   * mọi tài khoản GYM_OWNER là "Chủ phòng gym", nhưng quản lý / lễ tân / kế toán do chủ gym mời cũng là GYM_OWNER ở
+   * auth-service. Route này cho danh sách biết mỗi user thật sự là gì.
+   * Trả về: { success, data: [{ userId, partnerRole: OWNER|MANAGER|RECEPTIONIST|ACCOUNTANT|null, accountStatus,
+   * partnerId, partnerName }] } — mỗi id được hỏi một mục; partnerRole null = tài khoản GYM_OWNER không có tài khoản
+   * partner (chủ gym cũ).
    */
   async rolesByUserIds(req: Request, res: Response) {
     const raw = typeof req.query.userIds === 'string' ? req.query.userIds : '';
@@ -192,10 +193,12 @@ export const partnerController = {
   },
 
   /**
-   * GET /admin/partner-accounts/role-index (admin only). The admin user list filtered by a partner role used to ask for the roles of every
-   * GYM_OWNER login 200 ids at a time (5+ sequential calls, ~3.6 s). The staff roles are few, so one call lists them all:
-   * { success, data: { MANAGER: [userId], RECEPTIONIST: [userId], ACCOUNTANT: [userId] } }. A GYM_OWNER login in none of the lists is an
-   * OWNER (a real OWNER account, or a legacy owner with no partner account - both are "OWNER" in the list).
+   * GET /admin/partner-accounts/role-index (chỉ admin). Danh sách user admin lọc theo vai trò partner từng phải hỏi vai
+   * trò của mọi tài khoản GYM_OWNER, 200 id mỗi lần (5+ lời gọi tuần tự, ~3.6 giây). Vai trò nhân viên chỉ ít, nên một
+   * lời gọi liệt kê hết:
+   * { success, data: { MANAGER: [userId], RECEPTIONIST: [userId], ACCOUNTANT: [userId] } }. Tài khoản GYM_OWNER không
+   * nằm trong danh sách nào là OWNER (tài khoản OWNER thật, hoặc chủ gym cũ không có tài khoản partner — đều là "OWNER"
+   * trong danh sách).
    */
   async roleIndex(_req: Request, res: Response) {
     const rows = await partnerRepository.listNonOwnerAccountRoles();

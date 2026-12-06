@@ -18,12 +18,12 @@ import { limitLlmRoute, llmRoute } from "./llm-route";
 import { classifyGlobal, type GlobalRouteResult, type ReadTopic } from "./router";
 
 /**
- * GLOBAL conversation policy: what does Gymini DO for this turn, inside or outside a workflow?
- *   READ_STATE      → Enterprise Data read (authoritative service), rendered naturally
- *   RECOMMEND       → deterministic recommendation from the user's own data (never a write, never auto-creates a plan)
- *   WRITE (goal)    → only a PROPOSAL: the existing PROFILE_UPDATE_CONFIRMATION card, then the existing confirm → write → resume
- *   interruption    → answer the side question, leave the waiting workflow untouched, remind the user how to continue
- * It never executes a business write, never picks a tool from model output, and hands everything else back to the existing pipeline.
+ * Chính sách hội thoại GLOBAL: Gymini LÀM gì cho lượt này, trong hay ngoài một workflow?
+ *   READ_STATE      -> đọc Enterprise Data (service có thẩm quyền), diễn đạt tự nhiên
+ *   RECOMMEND       -> đề xuất xác định từ dữ liệu của chính người dùng (không bao giờ ghi, không bao giờ tự tạo plan)
+ *   WRITE (goal)    -> chỉ là ĐỀ XUẤT: thẻ PROFILE_UPDATE_CONFIRMATION có sẵn, rồi xác nhận -> ghi -> resume có sẵn
+ *   ngắt ngang      -> trả lời câu hỏi phụ, để workflow đang chờ nguyên, nhắc người dùng cách tiếp tục
+ * Nó không bao giờ thực thi một lần ghi nghiệp vụ, không bao giờ chọn tool từ đầu ra model, và trả mọi thứ còn lại về pipeline có sẵn.
  */
 
 export interface GlobalDeps {
@@ -33,11 +33,11 @@ export interface GlobalDeps {
 
 export interface GlobalOutcome {
   route: GlobalRouteResult;
-  /** the turn was fully handled here */
+  /** lượt đã được xử lý hoàn toàn ở đây */
   result?: { answer: string; blocks: unknown[] };
-  /** stop the agent pipeline for this turn (RAG / deterministic chat contexts answer; a waiting workflow is NOT touched) */
+  /** dừng pipeline agent cho lượt này (ngữ cảnh chat RAG / xác định trả lời; workflow đang chờ KHÔNG bị đụng) */
   skipAgent?: boolean;
-  /** treat the message as this legacy intent kind (starts the existing workflow) */
+  /** coi tin nhắn như intent kind cũ này (bắt đầu workflow có sẵn) */
   overrideIntentKind?: string;
 }
 
@@ -48,8 +48,9 @@ const KIND_BY_WORKFLOW: Record<string, string> = {
 
 const NL = String.fromCharCode(10).repeat(2);
 
-/** Exported so the RAG/chat pipeline (orchestrator.service.ts) can append the SAME reminder text after a knowledge
- * question it answered itself — kept as one shared implementation rather than a second copy of the wording. */
+/**
+ * Được export để pipeline RAG/chat (orchestrator.service.ts) thêm CÙNG câu nhắc sau một câu hỏi kiến thức mà nó tự trả lời: giữ làm một cài đặt dùng chung thay vì bản sao thứ hai của câu chữ.
+ */
 export async function reminder(identity: AgentIdentity, sessionId: string, deps: GlobalDeps): Promise<string> {
   const p = await describePendingWorkflow(identity, sessionId, deps);
   if (!p) return "";
@@ -60,11 +61,11 @@ function profileNumber(profile: Record<string, unknown>, k: string): number | un
   return typeof profile[k] === "number" ? (profile[k] as number) : undefined;
 }
 
-/** the topics a standalone recommendation exists for; PT/PROGRAM are workflows and a topic-less "personalised fit question" has nothing to recommend */
+/** các chủ đề có đề xuất độc lập; PT/PROGRAM là workflow, và một "câu hỏi hợp cá nhân" không có chủ đề thì không có gì để đề xuất */
 const STANDALONE_RECOMMEND_TOPICS = new Set<string>(["GOAL", "TARGET_WEIGHT", "SESSIONS", "MEALS", "HIRE_PT"]);
 
 async function recommendStandalone(route: GlobalRouteResult, question: string, identity: AgentIdentity, sessionId: string, deps: GlobalDeps): Promise<{ answer: string; blocks: unknown[] } | null> {
-  // Nothing to recommend for this route → do not read the profile at all (a wasted read whose failure used to be swallowed and now is not).
+  // Không có gì để đề xuất cho route này -> không đọc profile (một lần đọc lãng phí mà lỗi của nó từng bị nuốt và nay thì không).
   if (!route.topic || !STANDALONE_RECOMMEND_TOPICS.has(route.topic)) return null;
   const ctx = await deps.getUserFitnessContext(identity);
   const profile = ctx.profile;
@@ -109,12 +110,11 @@ async function recommendStandalone(route: GlobalRouteResult, question: string, i
   }
 }
 
-/** `legacySpecialistCue`: the legacy pipeline has a deterministic specialist for this message (food substitution / meal log). The typed-LLM fallback must not take such a turn. */
+/** `legacySpecialistCue`: pipeline cũ có một bộ chuyên xác định cho tin nhắn này (thay thế thực phẩm / ghi bữa ăn). Bộ dự phòng LLM có kiểu không được nhận lượt như vậy. */
 export async function runGlobalTurn(question: string, identity: AgentIdentity, sessionId: string, legacyIntentKind: string | null, deps: GlobalDeps, correlationId?: string, legacySpecialistCue = false): Promise<GlobalOutcome | null> {
   const active = await peekActiveWorkflow(identity.userId, sessionId);
   const proposal = Boolean((active?.slotsJson as { __ci?: { proposal?: unknown } } | undefined)?.__ci?.proposal);
-  // A pending DRAFT (workout/nutrition/roadmap preview awaiting confirmation, or a menu still generating) is conversation state the router
-  // must know about BEFORE it classifies: the draft has its own deterministic router (routePendingDraftTurn) for revisions/confirmations.
+  // Một BẢN NHÁP đang chờ (bản xem trước workout/nutrition/roadmap chờ xác nhận, hoặc một thực đơn còn đang sinh) là trạng thái hội thoại mà router phải biết TRƯỚC khi phân loại: bản nháp có router xác định riêng (routePendingDraftTurn) cho các lần sửa/xác nhận.
   const pendingDraft = await hasPendingDraft(identity.userId, sessionId);
   const gctx = { active: active && active.status === "COLLECTING_SLOTS" ? { wf: active.type, slot: active.expectedSlot } : null, proposal, draft: pendingDraft, trainingCoach: unifiedCoachMode() === "on", personalInterpretation: unifiedCoachMode() === "on" && ragRetrievalV2Enabled() };
   let route = classifyGlobal(question, gctx);
@@ -130,13 +130,12 @@ export async function runGlobalTurn(question: string, identity: AgentIdentity, s
   if (route.route === "UNKNOWN" && ciLlmAllowed() && llmEligible && question.trim().length >= 8) {
     llmCalled = true;
     const viaLlm = await llmRoute(question, gctx, identity.userId, correlationId).catch(() => null);
-    // R1: the same context-consistency guard that llmRoute applies, re-applied here with the active context so a substituted model cannot bypass it.
+    // R1: cùng guard nhất quán ngữ cảnh mà llmRoute áp, áp lại ở đây với ngữ cảnh đang hoạt động để một model bị thay không né được nó.
     const limited = limitLlmRoute(question, viaLlm, { pendingDraft: Boolean(pendingDraft) });
     llmAccepted = limited ? `${limited.route}${limited.topic ? `(${limited.topic})` : ""}` : null;
     if (limited) route = limited;
   }
-  // Request-scoped decision trace. Joined to its HTTP request by `correlationId` (the request's traceId, returned to the client) —
-  // never by log order. Ids, types and statuses only: no message text, profile values or tokens.
+  // Vết quyết định theo request. Nối với HTTP request của nó bằng `correlationId` (traceId của request, trả cho client), không bao giờ theo thứ tự log. Chỉ id, kiểu và trạng thái: không văn bản tin nhắn, giá trị profile hay token.
   const trace = (extra: Record<string, unknown>) =>
     logger.info({
       correlationId, userId: identity.userId, sessionId,

@@ -46,12 +46,15 @@ import {
 } from './rules';
 
 /**
- * GYM COMPLAINT CASE (Dispute V2.1 Slice 3) - the investigation / decision workflow on top of GymComplaint (docs/DISPUTE_CASE_DESIGN_V2_1.md).
+ * HỒ SƠ KHIẾU NẠI GYM (Dispute V2.1 Slice 3) — quy trình điều tra / quyết định đặt trên GymComplaint
+ * (docs/DISPUTE_CASE_DESIGN_V2_1.md).
  *
- * This file RECORDS and DECIDES; the only thing that EXECUTES is execution.service.ts (the money exit stays membershipService.refundByAdmin).
- * Concurrency: every mutation takes SELECT ... FOR UPDATE on the case row, still changes status through a compare-and-swap on (id, version, status) and
- * writes its GymCaseEvent in the SAME transaction. Identity is a parameter (`Actor`, the verified token) - nothing here reads a user id from a body.
- * Every WRITE is refused (409 GYM_CASE_DISABLED) unless the fail-closed flag is effective (flags.ts).
+ * File này GHI NHẬN và QUYẾT ĐỊNH; thứ duy nhất THỰC THI là execution.service.ts (cửa ra tiền vẫn là
+ * membershipService.refundByAdmin).
+ * Đồng thời: mọi thay đổi đều SELECT ... FOR UPDATE dòng case, vẫn đổi status qua compare-and-swap trên (id, version,
+ * status) và ghi GymCaseEvent của nó trong CÙNG transaction. Danh tính là một tham số (`Actor`, token đã xác minh) —
+ * không gì ở đây đọc user id từ body. Mọi lần GHI bị từ chối (409 GYM_CASE_DISABLED) trừ khi cờ fail-closed đang có
+ * hiệu lực (flags.ts).
  */
 export interface Actor {
   id: string;
@@ -82,11 +85,12 @@ export const assertInvestigator = (a: Actor, c: CaseRow) => {
 export const stateNotAllowed = (c: { status: string }, allowed: readonly string[]) =>
   caseError(409, 'CASE_STATE_NOT_ALLOWED', 'Trạng thái hiện tại của hồ sơ không cho phép thao tác này', { status: c.status, allowed });
 
-/** Party check that needs the gym's owner: an admin who IS the reporter or the owner of the gym cannot work on / decide the case. */
+/** Kiểm bên liên quan cần chủ của gym: admin CHÍNH LÀ người báo cáo hoặc chủ của gym thì không được xử lý / quyết định case. */
 /**
- * Q31: every user with a REAL staff / owner relation to the gym, read from the actual schema: Gym.ownerId, the gym's brand owner (GymBrand.ownerId),
- * and every GymPartnerAccount (OWNER / MANAGER / RECEPTIONIST / ACCOUNTANT, any status except REVOKED) of the partner that owns the brand or whose
- * owner account is the gym's owner. Brand-level on purpose: a MANAGER scoped to another branch of the same brand is still "linked to the brand".
+ * Q31: mọi user có quan hệ nhân viên / chủ THẬT với gym, đọc từ schema thật: Gym.ownerId, chủ brand của gym
+ * (GymBrand.ownerId), và mọi GymPartnerAccount (OWNER / MANAGER / RECEPTIONIST / ACCOUNTANT, mọi status trừ REVOKED)
+ * của partner sở hữu brand hoặc có tài khoản owner là chủ của gym. Cố ý ở cấp brand: một MANAGER được gán chi nhánh
+ * khác của cùng brand vẫn là "có liên quan tới brand".
  */
 export async function gymLinkedUserIds(db: Db, gymId: string): Promise<string[]> {
   const gym = await db.gym.findUnique({ where: { id: gymId }, select: { ownerId: true, brandId: true } });
@@ -118,7 +122,7 @@ export async function assertNotParty(db: Db, c: { gymId: string; reporterUserId:
   }
 }
 
-/** F7 + investigator rule: the target must be a REAL, ACTIVE admin according to auth-service (fail closed: unreachable = 503, never "assume admin"). */
+/** F7 + quy tắc người điều tra: đích phải là admin THẬT, ACTIVE theo auth-service (fail closed: không liên lạc được = 503, không bao giờ "cứ cho là admin"). */
 export async function assertRealAdmin(userId: string, selfActor?: Actor): Promise<void> {
   if (selfActor && selfActor.id === userId && selfActor.role === 'ADMIN') return; // the verified token already says so
   let user: { role: string; isActive: boolean } | null = null;
@@ -149,7 +153,7 @@ function summary(c: CaseRow) {
   };
 }
 
-// ── Mutation wrapper: lock, CAS, event, idempotency ──────────────────────────────────────────────────────────────────
+// ── Lớp bọc thay đổi: khóa, CAS, sự kiện, idempotency ──
 
 export interface Ctx {
   tx: Tx;
@@ -205,7 +209,7 @@ async function findReplay<T>(key: string | null, requestHash: string): Promise<{
 const isUniqueViolation = (e: unknown, target?: string) =>
   e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002' && (!target || JSON.stringify(e.meta ?? {}).includes(target));
 
-/** Exported for the execution service (same lock + CAS + event discipline). */
+/** Export cho execution service (cùng kỷ luật khóa + CAS + sự kiện). */
 export async function mutate<T>(o: {
   actor: Actor;
   action: string;
@@ -259,7 +263,7 @@ export async function mutate<T>(o: {
   }
 }
 
-// ── Evidence collection (server-observed, hashed) ────────────────────────────────────────────────────────────────
+// ── Thu thập bằng chứng (do server quan sát, có hash) ──
 
 export interface EvidenceDraft {
   source: string;
@@ -272,7 +276,7 @@ export interface EvidenceDraft {
 const draftHash = (d: EvidenceDraft) => contentHashOf(toJson(d.payload));
 const slotKey = (source: string, subject: string) => `${source}\u0000${subject}`;
 
-/** Everything the system can observe about a complaint. Read-only; the writer decides what is new. */
+/** Mọi thứ hệ thống quan sát được về một khiếu nại. Chỉ đọc; bên ghi quyết định cái gì là mới. */
 export async function collectSources(db: Db, c: { complaintId: string; gymId: string; membershipId: string | null }): Promise<EvidenceDraft[]> {
   const out: EvidenceDraft[] = [];
   const complaint = await db.gymComplaint.findUnique({ where: { id: c.complaintId } });
@@ -286,7 +290,7 @@ export async function collectSources(db: Db, c: { complaintId: string; gymId: st
       payload: { complaintId: complaint.id, source: complaint.source, issueType: complaint.issueType, description: complaint.description, reporterUserId: complaint.reporterUserId, createdAt: complaint.createdAt },
     });
     for (const token of complaint.photoTokens) {
-      // The hash covers the stored TOKEN RECORD (metadata). The private file's bytes are not read by this layer.
+      // Hash phủ BẢN GHI token đã lưu (metadata). Byte của tệp riêng tư không được lớp này đọc.
       out.push({ source: 'COMPLAINT_PHOTO', subject: token, provenanceType: 'USER_REPORTED_STORED', eventAt: complaint.createdAt, sensitivity: 'NORMAL', payload: { token, complaintId: complaint.id, hashCovers: 'TOKEN_RECORD_NOT_FILE_BYTES' } });
     }
   }
@@ -352,14 +356,15 @@ async function insertEvidence(
 }
 
 /**
- * N15A-06: the membership fields a refund itself changes. After an executed refund the system evidence of the membership (status / end date / payout release) is expected
- * to differ from what was stored when the case was opened; that difference alone is NOT a reason to throw the earlier assessment away.
+ * N15A-06: các trường membership mà chính khoản hoàn làm đổi. Sau khi hoàn tiền đã thực thi, bằng chứng hệ thống của
+ * membership (status / ngày kết thúc / giải phóng chi trả) dự kiến khác với lúc mở case; chỉ riêng sự khác biệt đó
+ * KHÔNG phải lý do bỏ đánh giá trước đó.
  */
 export const REFUND_EFFECT_MEMBERSHIP_FIELDS = ['status', 'endDate', 'payoutReleasedAt'] as const;
 
 export interface AutoRecollectResult {
   changed: string[];
-  /** true when something changed BEYOND the refund's own effect (other sources, or other membership fields): the reviewer should re-assess */
+  /** true khi có gì đổi NGOÀI tác động của chính khoản hoàn (nguồn khác, hoặc trường membership khác): người xét nên đánh giá lại */
   material: boolean;
   materialSources: string[];
 }
@@ -371,7 +376,7 @@ const stripRefundEffect = (payload: unknown): unknown => {
   return copy;
 };
 
-/** Re-collects the system evidence of a case (same slots/versioning as the manual re-collect) and classifies each change as refund-caused or material. */
+/** Thu thập lại bằng chứng hệ thống của một case (cùng ô/phiên bản với thu thập lại thủ công) và phân loại mỗi thay đổi là do khoản hoàn hay thật sự quan trọng. */
 export async function recollectSystemEvidence(tx: Tx, c: CaseRow): Promise<AutoRecollectResult> {
   const heads = await systemHeads(tx, c.id);
   const changed: string[] = [];
@@ -413,7 +418,7 @@ async function systemHeads(db: Db, caseId: string) {
   return heads;
 }
 
-/** Evidence changed since a snapshot, or live data no longer matching what was stored (§1.6.4). Exported: the executor runs it again. */
+/** Bằng chứng đã đổi kể từ một snapshot, hoặc dữ liệu sống không còn khớp thứ đã lưu (§1.6.4). Export: bên thực thi chạy lại nó. */
 export async function evidenceGuard(tx: Db, c: CaseRow, snapshot: SnapshotEntry[]) {
   const [ev, st] = await Promise.all([
     tx.gymCaseEvidence.findMany({ where: { caseId: c.id }, select: { id: true, contentHash: true, createdAt: true } }),
@@ -443,7 +448,7 @@ async function logAccess(db: Db, rows: Array<{ caseId: string; viewer: Actor; ac
   await db.gymCaseAccessLog.createMany({ data: rows.map((r) => ({ caseId: r.caseId, viewerUserId: r.viewer.id, viewerRole: r.viewer.role, evidenceId: r.evidenceId ?? null, action: r.action })) });
 }
 
-/** Best-effort notice to the member (never fails the action). Plain Vietnamese, no internal enum, never claims money unless the caller built the text from a confirmed view. */
+/** Thông báo tới hội viên theo kiểu cố gắng hết sức (không bao giờ làm hỏng hành động). Tiếng Việt thường, không enum nội bộ, không khẳng định tiền trừ khi caller dựng câu từ một view đã xác nhận. */
 export async function notifyParty(c: { id: string }, recipientUserId: string, role: 'MEMBER' | 'GYM', text: string, eventType: string, kind: string) {
   let delivered = false;
   try {
@@ -452,7 +457,8 @@ export async function notifyParty(c: { id: string }, recipientUserId: string, ro
     delivered = false;
   }
   try {
-    // A1: the notice row is the proof a deadline / the appeal window is counted from: delivered=false never starts a clock.
+    // A1: dòng thông báo là bằng chứng để tính hạn / cửa sổ kháng nghị: delivered=false thì không bao giờ bắt đầu đồng
+    // hồ.
     return await prisma.gymCaseNotice.create({ data: { caseId: c.id, kind, recipientUserId, recipientRole: role, delivered } });
   } catch {
     return null;
@@ -462,7 +468,7 @@ export async function notifyMember(c: { id: string; reporterUserId: string }, te
   return notifyParty(c, c.reporterUserId, 'MEMBER', text, eventType, kind);
 }
 
-// ── N15A-01/07: the admin's "request more" as each party (and the admin screen) must see it ───────────────────────────
+// ── N15A-01/07: "yêu cầu thêm" của admin như mỗi bên (và màn admin) phải thấy ──
 
 export type AskedParty = 'MEMBER' | 'GYM';
 export interface MoreInfoState {
@@ -470,11 +476,11 @@ export interface MoreInfoState {
   note: string | null;
   askedParties: AskedParty[];
   pendingParties: AskedParty[];
-  /** effective due time of each party's OPEN deadline (a party whose notice was never delivered has none) */
+  /** hạn hiệu lực của hạn MỞ của từng bên (bên chưa được giao thông báo thì không có) */
   dueAt: Partial<Record<AskedParty, Date>>;
 }
 
-/** null = the case is not waiting on anybody's supplement (or no request is recorded: legacy transitions keep the old generic wording). */
+/** null = case không chờ phần bổ sung của ai (hoặc không có yêu cầu nào được ghi: các chuyển trạng thái cũ giữ cách nói chung chung). */
 export async function moreInfoOf(db: Db, c: { id: string; status: string }): Promise<MoreInfoState | null> {
   if (c.status !== 'AWAITING_PARTIES') return null;
   const events = await db.gymCaseEvent.findMany({ where: { caseId: c.id, action: 'MORE_INFO_REQUESTED' }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 5 });
@@ -497,7 +503,7 @@ export async function moreInfoOf(db: Db, c: { id: string; status: string }): Pro
   return { askedAt: ev.createdAt, note: ev.note, askedParties, pendingParties, dueAt };
 }
 
-/** What one party reads as the case's progress: "Cần bạn bổ sung" only while IT is the one asked and has not answered yet. */
+/** Điều mà một bên đọc là tiến độ của case: "Cần bạn bổ sung" chỉ khi CHÍNH bên đó đang được hỏi và chưa trả lời. */
 export function partyProgressLabel(status: string, execStatus: string, party: AskedParty, mi: MoreInfoState | null): string {
   if (status !== 'AWAITING_PARTIES' || !mi) return memberProgressLabel(status as CaseStatus, execStatus);
   if (mi.pendingParties.includes(party)) return 'Cần bạn bổ sung thông tin';
@@ -505,19 +511,19 @@ export function partyProgressLabel(status: string, execStatus: string, party: As
   return 'Đang xem xét';
 }
 
-/** The request as the asked party sees it (null when nothing is pending for it). */
+/** Yêu cầu như bên được hỏi thấy (null khi không có gì đang chờ nó). */
 export function moreInfoViewFor(party: AskedParty, mi: MoreInfoState | null) {
   if (!mi || !mi.pendingParties.includes(party)) return null;
   return { note: mi.note, askedAt: mi.askedAt, askedParties: mi.askedParties, dueAt: mi.dueAt[party] ?? null };
 }
 
-// ── The service ──────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── Service ──
 
 export const complaintCaseService = {
   /**
-   * Admin opens the case of a complaint. Idempotent per complaint (one case ever: UNIQUE complaint_id): an existing case is returned. MEM_* classes
-   * need the membership the complaint is about; it must belong to the reporter AND to the complaint's gym. System evidence is collected in the same
-   * transaction. The complaint moves OPEN -> IN_PROGRESS.
+   * Admin mở case của một khiếu nại. Idempotent theo khiếu nại (chỉ một case: UNIQUE complaint_id): case đã có thì trả
+   * về. Các loại MEM_* cần membership mà khiếu nại nói tới; nó phải thuộc người báo cáo VÀ gym của khiếu nại. Bằng
+   * chứng hệ thống được thu thập trong cùng transaction. Khiếu nại chuyển OPEN -> IN_PROGRESS.
    */
   async openCase(actor: Actor, complaintId: string, b: { caseClass: CaseClass; membershipId?: string }, idempotencyKey?: string) {
     assertAdmin(actor);
@@ -552,7 +558,8 @@ export const complaintCaseService = {
       idempotencyKey,
       body: { complaintId, ...b },
       run: async (ctx) => {
-        // B1: the payout sweep decides "hold or release" under the same row lock, so a case cannot appear between its check and its release.
+        // B1: sweep chi trả quyết định "giữ hay giải phóng" dưới cùng khóa dòng, nên case không thể xuất hiện giữa lần
+        // kiểm và lần giải phóng của nó.
         if (b.membershipId) await ctx.tx.$queryRaw`SELECT id FROM gym_membership_contracts WHERE id = ${b.membershipId} FOR UPDATE`;
         let created;
         try {
@@ -571,8 +578,9 @@ export const complaintCaseService = {
           throw e;
         }
         for (const d of await collectSources(ctx.tx, created)) await insertEvidence(ctx.tx, created, d, { snapshotVersion: 1 });
-        // E1: for a class with a money exit, the refund amount is FIXED NOW as of the day the member filed the complaint, from the real membership row and its payment
-        // (never from the request). Nothing is written when the membership was never paid / is not ACTIVE or EXPIRED: a refund outcome is then refused later.
+        // E1: với loại có cửa ra bằng tiền, số tiền hoàn được CỐ ĐỊNH NGAY BÂY GIỜ theo ngày hội viên gửi khiếu nại, từ
+        // dòng membership thật và khoản thanh toán của nó (không bao giờ từ request). Không ghi gì khi membership chưa
+        // từng trả / không ACTIVE hoặc EXPIRED: outcome hoàn tiền sau đó sẽ bị từ chối.
         if (b.membershipId && hasMoneyExit(b.caseClass)) {
           const mem = await ctx.tx.gymMembershipContract.findUnique({ where: { id: b.membershipId } });
           if (mem && mem.paymentTxnId && (mem.status === 'ACTIVE' || mem.status === 'EXPIRED')) {
@@ -602,7 +610,7 @@ export const complaintCaseService = {
     });
   },
 
-  /** Re-reads the live sources and appends a new snapshot version for every slot whose content changed. Never edits a stored row. */
+  /** Đọc lại các nguồn sống và thêm một phiên bản snapshot mới cho mọi ô có nội dung đổi. Không bao giờ sửa dòng đã lưu. */
   async recollect(actor: Actor, caseId: string, idempotencyKey?: string) {
     assertAdmin(actor);
     return mutate({
@@ -628,7 +636,7 @@ export const complaintCaseService = {
     });
   },
 
-  /** Gives the case an investigator (default: the caller) and moves INTAKE -> COLLECTING. The investigator must be a real admin and not a party. */
+  /** Gán người điều tra cho case (mặc định: người gọi) và chuyển INTAKE -> COLLECTING. Người điều tra phải là admin thật và không phải một bên liên quan. */
   async assign(actor: Actor, caseId: string, investigatorId: string | undefined, idempotencyKey?: string) {
     assertAdmin(actor);
     assertEnabled();
@@ -664,7 +672,8 @@ export const complaintCaseService = {
         const c = await lockCase(ctx.tx, caseId);
         if (to === 'REJECTED_INTAKE' && c.status === 'INTAKE') {
           assertAdmin(actor);
-          // C7: the hand-back to the legacy flow must not be a way round the conflict-of-interest rule: a person linked to the gym / brand (or the member) cannot dismiss the case.
+          // C7: việc trả về luồng cũ không được là đường vòng qua quy tắc xung đột lợi ích: người có liên quan tới gym
+          // / brand (hoặc hội viên) không được bác bỏ case.
           await assertNotParty(ctx.tx, c, actor.id);
           if (!o.reason) throw caseError(400, 'REASON_REQUIRED', 'Cần ghi lý do không tiếp nhận');
         } else {
@@ -673,7 +682,7 @@ export const complaintCaseService = {
         if (!canTransitionManually(c.status as CaseStatus, to)) throw stateNotAllowed(c, []);
         await casStatus(ctx, c, to, o.reason);
         if (to === 'REJECTED_INTAKE') {
-          // The complaint goes back to the old flow (OPEN/IN_PROGRESS): a person resolves it there.
+          // Khiếu nại quay về luồng cũ (OPEN/IN_PROGRESS): ở đó một người sẽ xử lý.
         }
         return { caseId: c.id, result: { status: c.status }, note: o.reason };
       },
@@ -693,12 +702,14 @@ export const complaintCaseService = {
         assertInvestigator(actor, c);
         if (!['COLLECTING', 'AWAITING_PARTIES', 'ASSESSING', 'FINDING_RECORDED'].includes(c.status)) throw stateNotAllowed(c, ['investigation']);
         if (c.status !== to) await casStatus(ctx, c, to, note);
-        // N15A-01/07: who was asked is recorded on the event, so each party (and the admin status text) can be derived from it later
+        // N15A-01/07: bên nào được hỏi được ghi trên sự kiện, để mỗi bên (và câu trạng thái của admin) suy ra được sau
+        // này.
         return { caseId: c.id, result: { status: c.status, reporterUserId: c.reporterUserId }, note, detail: { to, parties: to === 'AWAITING_PARTIES' ? [...new Set(parties)] : [] } };
       },
     });
     if (!r.replayed && to === 'AWAITING_PARTIES') {
-      // A1: each asked party gets a notice; the 72h / 48h clock starts only from a DELIVERED one (deadlines.service.ts)
+      // A1: mỗi bên được hỏi nhận một thông báo; đồng hồ 72h / 48h chỉ bắt đầu từ thông báo ĐÃ GIAO
+      // (deadlines.service.ts).
       const { startResponseDeadlines } = await import('./deadlines.service');
       await startResponseDeadlines(actor, caseId, parties);
     }
@@ -782,7 +793,7 @@ export const complaintCaseService = {
     });
   },
 
-  /** Investigation completed = FINDING_RECORDED. Every claim must have an assessment. NOT_ESTABLISHED is a normal finding (it leads to "chưa đủ căn cứ"). */
+  /** Điều tra xong = FINDING_RECORDED. Mỗi claim phải có một đánh giá. NOT_ESTABLISHED là một finding bình thường (dẫn tới "chưa đủ căn cứ"). */
   async recordFinding(actor: Actor, caseId: string, b: { finding: FindingKind; reasoning: string }, idempotencyKey?: string) {
     assertAdmin(actor);
     return mutate({
@@ -814,8 +825,9 @@ export const complaintCaseService = {
   },
 
   /**
-   * Builds the proposal. The outcome is computed here from (case class, latest finding) - never read from the request, and no amount is accepted.
-   * For a refund outcome the membership must still be refundable (ACTIVE, belongs to the reporter and the gym); otherwise no proposal is created.
+   * Dựng đề xuất. Outcome được tính ở đây từ (loại case, finding mới nhất) — không bao giờ đọc từ request, và không
+   * nhận số tiền nào. Với outcome hoàn tiền, membership phải còn hoàn được (ACTIVE, thuộc người báo cáo và gym); nếu
+   * không thì không tạo đề xuất.
    */
   async propose(actor: Actor, caseId: string, note: string | undefined, idempotencyKey?: string, appealResult?: AppealResult) {
     assertAdmin(actor);
@@ -832,7 +844,8 @@ export const complaintCaseService = {
         if (c.status !== 'FINDING_RECORDED') throw stateNotAllowed(c, ['FINDING_RECORDED']);
         const finding = await ctx.tx.gymCaseFinding.findFirst({ where: { caseId: c.id }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
         if (!finding) throw caseError(409, 'FINDING_REQUIRED', 'Chưa có kết luận để đề xuất');
-        // Q5: an appeal reviewed AFTER the refund was executed can never run the normal refund again (the membership is CANCELLED): the reviewer picks one of three results.
+        // Q5: kháng nghị được xét SAU khi khoản hoàn đã thực thi không bao giờ chạy lại hoàn tiền thường được
+        // (membership đã CANCELLED): người xét chọn một trong ba kết quả.
         const prior = await priorRefundFacts(ctx.tx, c.id);
         let outcome: Outcome;
         let supplement: number | undefined;
@@ -899,14 +912,14 @@ export const complaintCaseService = {
           const s = await ctx.tx.gymCaseStatement.findFirst({ where: { id: b.statementId!, caseId: c.id } });
           if (!s) throw caseError(404, 'STATEMENT_NOT_FOUND', 'Không tìm thấy lời khai trong hồ sơ này');
         }
-        // Only the member can receive a share; the Gym party is locked (D-NEW-9 open) and the database refuses it too.
+        // Chỉ hội viên mới nhận được phần chia; bên Gym bị khóa (D-NEW-9 còn mở) và database cũng từ chối.
         const row = await ctx.tx.gymCaseShare.create({ data: { caseId: c.id, evidenceId: b.evidenceId ?? null, statementId: b.statementId ?? null, sharedWithRole: b.sharedWith ?? 'MEMBER', sharedBy: actor.id, reason: b.reason } });
         return { caseId: c.id, result: { id: row.id } };
       },
     });
   },
 
-  /** Four eyes: the proposer can never approve; the approver is not the investigator, the member, or the gym's owner; conflict declaration mandatory. */
+  /** Bốn mắt: người đề xuất không bao giờ duyệt; người duyệt không là người điều tra, hội viên hay chủ của gym; bắt buộc khai báo xung đột lợi ích. */
   async decide(
     actor: Actor,
     caseId: string,
@@ -939,7 +952,7 @@ export const complaintCaseService = {
         if (!verdict.ok) throw caseError(verdict.status, verdict.code, verdict.message);
 
         if (b.result === 'APPROVED') {
-          // Evidence-change guard, inside the SAME transaction as the CAS to DECISION_APPROVED (§1.6.4).
+          // Chốt chặn thay đổi bằng chứng, trong CÙNG transaction với CAS sang DECISION_APPROVED (§1.6.4).
           const guard = await evidenceGuard(ctx.tx, c, proposal.evidenceSnapshot as unknown as SnapshotEntry[]);
           if (guard.changed) {
             const ack = await ackTimesOf(ctx.tx, c);
@@ -952,7 +965,8 @@ export const complaintCaseService = {
             }
           }
           await casStatus(ctx, c, 'DECISION_APPROVED', b.reason);
-          // A1: the appeal's decision is a NEW decision: the execution axis restarts for it (the old BUSINESS_DONE row stays in the append-only history). Still never automatic: execute is explicit.
+          // A1: quyết định của kháng nghị là một quyết định MỚI: trục thực thi bắt đầu lại cho nó (dòng BUSINESS_DONE
+          // cũ vẫn nằm trong lịch sử chỉ-thêm). Vẫn không bao giờ tự động: execute là lời gọi tường minh.
           const ap = await ctx.tx.gymCaseAppeal.findUnique({ where: { caseId: c.id } });
           if (ap && ap.status === 'REVIEWING') {
             await ctx.tx.gymComplaintCase.updateMany({ where: { id: c.id }, data: { execStatus: 'NOT_STARTED', execDecisionId: null } });
@@ -978,7 +992,8 @@ export const complaintCaseService = {
             result: b.result,
             caseStatus: c.status,
             outcome: proposal.outcome,
-            // An approval executes NOTHING: the money (if any) moves only through the explicit execute call, and only when the flag is effective.
+            // Duyệt KHÔNG thực thi gì: tiền (nếu có) chỉ chuyển qua lời gọi execute tường minh, và chỉ khi cờ có hiệu
+            // lực.
             ...(b.result === 'APPROVED' ? { execution: 'NOT_STARTED' } : {}),
           },
           note: b.reason,
@@ -987,7 +1002,7 @@ export const complaintCaseService = {
     });
   },
 
-  // ── The member (reporter) ─────────────────────────────────────────────────────────────────────────────────────
+  // ── Hội viên (người báo cáo) ──
 
   async submitStatement(actor: Actor, caseId: string, b: { text: string; supplementReason?: string }, idempotencyKey?: string) {
     return mutate({
@@ -1025,7 +1040,7 @@ export const complaintCaseService = {
     });
   },
 
-  // ── Admin on behalf of the member (provenance ADMIN_RECEIVED_ON_BEHALF) ─────────────────────────────────────
+  // ── Admin thay mặt hội viên (nguồn gốc ADMIN_RECEIVED_ON_BEHALF) ──
 
   async statementOnBehalf(actor: Actor, caseId: string, b: { text: string; supplementReason?: string }, idempotencyKey?: string) {
     assertAdmin(actor);
@@ -1061,9 +1076,9 @@ export const complaintCaseService = {
     });
   },
 
-  // ── Reads ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+  // ── Đọc ──
 
-  /** INT-15 (read-only, admin): the complaint reporter's memberships AT THE COMPLAINT'S GYM, newest first, so the admin picks one instead of typing an id. */
+  /** INT-15 (chỉ đọc, admin): các membership của người báo cáo TẠI GYM CỦA KHIẾU NẠI, mới nhất trước, để admin chọn một cái thay vì gõ id. */
   async membershipOptions(actor: Actor, complaintId: string) {
     assertAdmin(actor);
     requireUuid(complaintId);
@@ -1189,7 +1204,7 @@ export const complaintCaseService = {
     };
   },
 
-  // ── Member reads ─────────────────────────────────────────────────────────────────────────────────────────────────
+  // ── Hội viên đọc ──
 
   async listForMember(actor: Actor) {
     const rows = await prisma.gymComplaintCase.findMany({ where: { reporterUserId: actor.id }, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], take: 100 });
@@ -1199,7 +1214,7 @@ export const complaintCaseService = {
     return { items: rows.map((r) => ({ id: r.id, complaintId: r.complaintId, progress: partyProgressLabel(r.status, r.execStatus, 'MEMBER', infos.get(r.id) ?? null), createdAt: r.createdAt, canSubmit: gymCaseEnabled() && PARTY_SUBMIT_STATUSES.includes(r.status as CaseStatus) })) };
   },
 
-  /** A case the user did not file does not exist for them (404, not 403). The Gym's own people see nothing (party locked). */
+  /** Case mà user không gửi thì với họ không tồn tại (404, không phải 403). Người của Gym không thấy gì (bên bị khóa). */
   async getForMember(actor: Actor, caseId: string) {
     requireUuid(caseId);
     const c = await prisma.gymComplaintCase.findUnique({ where: { id: caseId }, include: { complaint: true } });
@@ -1226,7 +1241,8 @@ export const complaintCaseService = {
       complaint: { issueType: c.complaint.issueType, description: c.complaint.description },
       evidence: evidence.map((e) => ({ id: e.id, source: e.source, subject: e.subject, capturedAt: e.capturedAt, snapshotVersion: e.snapshotVersion, payload: e.payload, mine: e.submittedBy === actor.id })),
       statements: statements.map((s) => ({ id: s.id, partyRole: s.partyRole, version: s.version, text: s.text, supplementReason: s.supplementReason, createdAt: s.createdAt, mine: s.authorUserId === actor.id })),
-      // Only the member-safe money text: no internal group, no platform-side shortfall, "đã ghi vào ví" only when payment confirmed it.
+      // Chỉ câu chữ về tiền an toàn cho hội viên: không nhóm nội bộ, không thiếu hụt phía nền tảng, "đã ghi vào ví" chỉ
+      // khi payment xác nhận.
       appeal: await memberAppealView(c),
       money: resolved ? memberFinancialView(financial) : null,
       resolution: resolved && approved ? { text: c.complaint.adminResponse } : null,
@@ -1234,7 +1250,7 @@ export const complaintCaseService = {
   },
 };
 
-/** A1: the appeal as the admin screen needs it. */
+/** A1: kháng nghị như màn admin cần. */
 async function adminAppealView(c: { id: string; status: string; execStatus: string }) {
   const appeal = await prisma.gymCaseAppeal.findUnique({ where: { caseId: c.id } });
   if (!appeal) return null;
@@ -1242,7 +1258,7 @@ async function adminAppealView(c: { id: string; status: string; execStatus: stri
   return { id: appeal.id, status: appeal.status, filedBy: appeal.filedBy, reason: appeal.reason, filedAt: appeal.filedAt, noticeAt: appeal.noticeAt, windowClosedAt: win.closesAt, reviewerId: appeal.reviewerId, assignedAt: appeal.assignedAt, reviewedFindingId: appeal.reviewedFindingId };
 }
 
-/** A1: what the MEMBER may do about an appeal (no reviewer identity, no internal status). */
+/** A1: hội viên được làm gì về kháng nghị (không lộ danh tính người xét, không trạng thái nội bộ). */
 async function memberAppealView(c: { id: string; status: string; execStatus: string }) {
   const appeal = await prisma.gymCaseAppeal.findUnique({ where: { caseId: c.id } });
   if (appeal) return { used: true, canFile: false, progress: appeal.status === 'DECIDED' ? 'Đã có kết quả kháng nghị' : 'Đang xem xét kháng nghị', filedAt: appeal.filedAt };
@@ -1268,8 +1284,9 @@ function provenanceLabelVi(p: string): string {
 }
 
 /**
- * The ONE membership-level refund predicate of the case path (E1): ACTIVE or EXPIRED (the term may end while the case runs), with a payment on record.
- * assertRefundable throws from it; INT-15 membership-options reads it. The released-money check mirrors membershipService.refundByAdmin's fixed-amount branch.
+ * MỘT điều kiện hoàn tiền cấp membership của đường case (E1): ACTIVE hoặc EXPIRED (kỳ có thể kết thúc khi case đang
+ * chạy), có khoản thanh toán ghi nhận. assertRefundable ném lỗi từ nó; INT-15 membership-options đọc nó. Phép kiểm
+ * "tiền đã giải phóng" phản chiếu nhánh số-tiền-cố-định của membershipService.refundByAdmin.
  */
 export function membershipRefundBlock(m: { status: string; paymentTxnId: string | null }): 'STATUS' | 'NO_PAYMENT' | null {
   if (m.status !== 'ACTIVE' && m.status !== 'EXPIRED') return 'STATUS';
@@ -1277,7 +1294,7 @@ export function membershipRefundBlock(m: { status: string; paymentTxnId: string 
   return null;
 }
 
-/** Refund outcomes need a membership that can still be refunded NOW (the executor asks refundByAdmin again at execution time). */
+/** Outcome hoàn tiền cần membership còn hoàn được NGAY BÂY GIỜ (bên thực thi hỏi lại refundByAdmin lúc thực thi). */
 export async function assertRefundable(db: Db, c: { id: string; gymId: string; membershipId: string | null; reporterUserId: string }) {
   if (!c.membershipId) throw caseError(409, 'MEMBERSHIP_REQUIRED', 'Hồ sơ chưa gắn gói hội viên nên không đề xuất hoàn tiền được');
   const m = await db.gymMembershipContract.findUnique({ where: { id: c.membershipId } });
@@ -1291,8 +1308,9 @@ export async function assertRefundable(db: Db, c: { id: string; gymId: string; m
 }
 
 /**
- * Q5: what the case's EARLIER decisions already paid out. A case "has a refund behind it" when a refund outcome finished (BUSINESS_DONE) under a decision other than `exceptDecisionId`.
- * refundedSoFar = everything payment-service confirmed to the member across those executions (the original refund and any supplement). Read-only.
+ * Q5: các quyết định TRƯỚC của case đã chi bao nhiêu. Case "có một khoản hoàn phía sau" khi một outcome hoàn tiền đã
+ * xong (BUSINESS_DONE) dưới một quyết định khác `exceptDecisionId`. refundedSoFar = mọi thứ payment-service đã xác nhận
+ * cho hội viên qua các lần thực thi đó (khoản hoàn gốc và mọi khoản hoàn bù). Chỉ đọc.
  */
 export async function priorRefundFacts(db: Db, caseId: string, exceptDecisionId?: string): Promise<{ refundedSoFar: number; shortfall: number; decisionIds: string[] } | null> {
   const rows = await db.gymCaseExecution.findMany({ where: { caseId, state: 'BUSINESS_DONE', ...(exceptDecisionId ? { decisionId: { not: exceptDecisionId } } : {}) }, select: { decisionId: true, outcome: true, response: true } });
@@ -1303,7 +1321,7 @@ export async function priorRefundFacts(db: Db, caseId: string, exceptDecisionId?
   return { refundedSoFar: Math.round(refundedSoFar * 100) / 100, shortfall: Math.round(shortfall * 100) / 100, decisionIds: refunds.map((r) => r.decisionId) };
 }
 
-/** Q5: the supplementary amount that is still refundable NOW: price paid (the case's own quote, never above the membership's price) minus everything refunded, floored to 1,000. */
+/** Q5: số hoàn bù còn hoàn được NGAY BÂY GIỜ: giá đã trả (báo giá của chính case, không bao giờ vượt giá membership) trừ mọi khoản đã hoàn, cắt xuống 1.000. */
 export async function supplementAvailable(db: Db, c: { id: string; membershipId: string | null }, refundedSoFar: number): Promise<number> {
   const quote = await db.gymCaseRefundQuote.findUnique({ where: { caseId: c.id } });
   if (!quote) throw caseError(409, 'REFUND_QUOTE_MISSING', 'Hồ sơ chưa chốt số tiền hoàn tại ngày khiếu nại nên không tính được phần hoàn thêm');
@@ -1313,8 +1331,9 @@ export async function supplementAvailable(db: Db, c: { id: string; membershipId:
 }
 
 /**
- * N15A-05: what the appeal-supplement execution WILL refund (the difference only), so the admin confirms the right figure. Read-only; null for every other outcome, once that
- * decision has been executed, or when the figure cannot be derived (the execution itself re-checks everything).
+ * N15A-05: lần thực thi hoàn bù của kháng nghị SẼ hoàn bao nhiêu (chỉ phần chênh lệch), để admin xác nhận đúng con số.
+ * Chỉ đọc; null với mọi outcome khác, sau khi quyết định đó đã thực thi, hoặc khi không suy ra được (chính lần thực thi
+ * kiểm lại mọi thứ).
  */
 async function supplementPreview(db: Db, c: { id: string; membershipId: string | null; execStatus: string }, outcome: Outcome | null, approvalId: string | null): Promise<{ amount: string; refundedSoFar: string } | null> {
   if (outcome !== 'REFUND_APPEAL_SUPPLEMENT' || c.execStatus === 'BUSINESS_DONE') return null;
@@ -1328,7 +1347,7 @@ async function supplementPreview(db: Db, c: { id: string; membershipId: string |
   }
 }
 
-/** E1: the amount fixed for the case (written when it was opened). */
+/** E1: số tiền đã cố định cho case (ghi khi mở). */
 export async function fixedRefundOf(db: Db, caseId: string) {
   return db.gymCaseRefundQuote.findUnique({ where: { caseId } });
 }
@@ -1360,7 +1379,7 @@ export function financialOf(
   c: { execStatus: string; caseClass?: CaseClass | null },
   outcome: Outcome | null,
   allExecutions: Array<{ state: string; blockedReason: string | null; response: unknown; createdAt: Date; decisionId?: string }>,
-  /** N15A-05: the money view is about the CURRENT decision: after an appeal the old decision's refund must not be shown as this decision's money ("Đọc từ sổ cái" of the first refund). */
+  /** N15A-05: view tiền nói về quyết định HIỆN HÀNH: sau một kháng nghị, khoản hoàn của quyết định cũ không được hiện như tiền của quyết định này ("Đọc từ sổ cái" của khoản hoàn đầu). */
   decisionId?: string | null,
 ) {
   const own = decisionId ? allExecutions.filter((x) => x.decisionId === decisionId) : allExecutions;
@@ -1408,7 +1427,8 @@ function computeAllowedActions(
   const execOk = st === 'DECISION_APPROVED' && ['NOT_STARTED', 'EXEC_BLOCKED'].includes(c.execStatus) && !party;
   push('EXECUTE', execOk ? undefined : st !== 'DECISION_APPROVED' ? 'DECISION_NOT_APPROVED' : party ? 'CONFLICT_OF_INTEREST' : c.execStatus === 'BUSINESS_DONE' ? 'ALREADY_EXECUTED' : 'EXECUTION_' + c.execStatus);
   push('RECONCILE_EXECUTION', c.execStatus === 'EXECUTING' ? undefined : 'NOTHING_TO_RECONCILE');
-  // E3: replacing an approved decision that has had no effect (the service re-proves "no effect" with the ledger when it is called)
+  // E3: thay thế quyết định đã duyệt mà chưa có tác động (service chứng minh lại "chưa có tác động" bằng sổ cái khi
+  // được gọi)
   const repOn = replacementEnabled();
   const pendingRep = x.pendingReplacementProposer;
   const canProposeRep = st === 'DECISION_APPROVED' && ['NOT_STARTED', 'EXEC_BLOCKED'].includes(c.execStatus) && pendingRep === null && !party && actor.role === 'ADMIN';

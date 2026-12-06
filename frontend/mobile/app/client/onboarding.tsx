@@ -50,7 +50,7 @@ import {
 } from "../../src/features/onboarding/onboardingPayload";
 
 /**
- * SH-03 — first-run onboarding wizard (Phase 5, per Ngài's decision 2026-09-15).
+ * SH-03 — first-run onboarding wizard (Phase 5, per product decision 2026-09-15).
  *
  * Two sources, split the way the migration plan orders authority:
  * - **Visual:** `New Frontend/src/screens/SetupWizard.tsx` — segmented progress bar with "Bỏ qua",

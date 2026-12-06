@@ -4,17 +4,17 @@ import { membershipRepository } from '../repositories/membership.repository';
 import { APP_TIME_ZONE, localDateOf, windowOfLocalDate } from '../utils/local-day';
 
 /**
- * KPI endpoint of the owner dashboard: GET /owner/gyms/:gymId/stats?from=YYYY-MM-DD&to=YYYY-MM-DD.
+ * Endpoint KPI của dashboard chủ gym: GET /owner/gyms/:gymId/stats?from=YYYY-MM-DD&to=YYYY-MM-DD.
  *
- * Everything is counted by the database (no row list is loaded), and the check-in days are VIETNAM calendar days
- * (Asia/Ho_Chi_Minh, fixed +07:00) - the same day boundary front-desk and PT check-in use - never the server or browser
- * clock zone. `from`/`to` are local dates and BOTH are inclusive.
+ * Mọi thứ do database đếm (không nạp danh sách dòng nào), và ngày check-in là ngày LỊCH Việt Nam (Asia/Ho_Chi_Minh, cố
+ * định +07:00) — cùng ranh giới ngày mà check-in của lễ tân và PT dùng — không bao giờ theo múi giờ của server hay
+ * trình duyệt. `from`/`to` là ngày địa phương và CẢ HAI đều tính (inclusive).
  */
 
 export const STATS_DEFAULT_DAYS = 7;
-/** Longest range one call may ask for (inclusive days). Keeps the GROUP BY and the zero-filled series bounded. */
+/** Khoảng dài nhất một lần gọi được xin (số ngày, inclusive). Giữ GROUP BY và chuỗi điền số 0 có giới hạn. */
 export const STATS_MAX_DAYS = 92;
-/** A running membership counts as "expiring soon" when it ends within this many days from now. */
+/** Membership đang chạy được tính là "sắp hết hạn" khi nó kết thúc trong chừng này ngày kể từ bây giờ. */
 export const EXPIRING_SOON_DAYS = 7;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -24,7 +24,7 @@ function badRequest(message: string, code: string) {
   return Object.assign(new Error(message), { status: 400, code });
 }
 
-/** Parses 'YYYY-MM-DD' and rejects impossible dates (2026-02-31) by round-tripping through the VN calendar. */
+/** Parse 'YYYY-MM-DD' và từ chối ngày không thể có (2026-02-31) bằng cách đi vòng qua lịch Việt Nam. */
 function parseLocalDate(raw: string, name: string): string {
   if (!DATE_RE.test(raw)) throw badRequest(`${name} phải có dạng YYYY-MM-DD`, 'INVALID_QUERY');
   let start: Date;
@@ -45,7 +45,7 @@ function daysBetweenInclusive(from: string, to: string): number {
   return Math.round((windowOfLocalDate(to).start.getTime() - windowOfLocalDate(from).start.getTime()) / DAY_MS) + 1;
 }
 
-/** Defaults: neither bound = the last 7 local days ending today; only `to` = the 7 days ending there; only `from` = from..today. */
+/** Mặc định: không có biên nào = 7 ngày địa phương gần nhất kết thúc hôm nay; chỉ có `to` = 7 ngày kết thúc ở đó; chỉ có `from` = từ đó tới hôm nay. */
 export function resolveStatsRange(
   query: { from?: unknown; to?: unknown },
   now: Date = new Date(),
@@ -74,9 +74,9 @@ export interface GymStats {
   from: string;
   to: string;
   today: string;
-  /** null when the caller's role may not read check-ins (checkin.list). */
+  /** null khi vai trò người gọi không được đọc check-in (checkin.list). */
   checkins: { today: number; total: number; daily: { date: string; count: number }[] } | null;
-  /** null when the caller's role may not read memberships (membership.full / membership.sales). */
+  /** null khi vai trò người gọi không được đọc membership (membership.full / membership.sales). */
   memberships: {
     active: number;
     expiringSoon: number;
@@ -87,10 +87,10 @@ export interface GymStats {
 
 export const gymStatsService = {
   /**
-   * `ownerId` is the PARTNER principal (principalId(req)); getOwnedGym proves the branch belongs to that partner
-   * (404 unknown / 403 someone else's) - the route's requirePermission(gymParam) has already checked the staff scope.
-   * `visibility` is decided by the controller from the caller's permissions, so a role never receives numbers it could not
-   * read through the neighbouring endpoints.
+   * `ownerId` là PARTNER principal (principalId(req)); getOwnedGym chứng minh chi nhánh thuộc partner đó (404 không
+   * biết / 403 của người khác) — requirePermission(gymParam) của route đã kiểm phạm vi nhân viên. `visibility` do
+   * controller quyết định từ quyền của người gọi, để một vai trò không bao giờ nhận số liệu mà nó không đọc được qua
+   * các endpoint lân cận.
    */
   async getStats(
     gymId: string,
@@ -105,7 +105,7 @@ export const gymStatsService = {
 
     const rangeStart = windowOfLocalDate(range.from).start;
     const rangeEnd = windowOfLocalDate(range.to).end;
-    // "Today" is always answered, even when the requested range does not include it.
+    // "Hôm nay" luôn được trả lời, kể cả khi khoảng được xin không chứa nó.
     const todayWindow = windowOfLocalDate(today);
 
     let checkins: GymStats['checkins'] = null;

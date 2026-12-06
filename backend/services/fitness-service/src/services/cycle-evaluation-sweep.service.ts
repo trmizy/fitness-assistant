@@ -3,27 +3,23 @@ import { prisma } from "../repositories/prisma";
 import { maybeAutoTriggerInBodyReassessment, type ReassessmentTriggerResult } from "./inbody-reassessment.service";
 
 /**
- * Adaptive Cycle Evaluation — scheduled/automatic re-evaluation (2026-09-07,
- * docs/agentic-fitness/01_NUTRITION_AGENT_TOOLS_PLAN.md, phase E). Structurally
- * mirrors workout-reminder.service.ts's own sweep-job pattern (plain
- * `setInterval`, a module-level `running` overlap guard, per-user error
- * isolation, an injectable `deps` object for testability) — not a new
- * pattern in this codebase, the third service to need one.
+ * Adaptive Cycle Evaluation — đánh giá lại theo lịch/tự động (2026-09-07,
+ * docs/agentic-fitness/01_NUTRITION_AGENT_TOOLS_PLAN.md, phase E). Về cấu trúc phản
+ * chiếu mẫu sweep-job của workout-reminder.service.ts (`setInterval` thường, cờ chống
+ * chồng `running` ở mức module, cô lập lỗi theo từng người dùng, một object `deps` có
+ * thể tiêm để test) — không phải mẫu mới trong codebase, đây là service thứ ba cần nó.
  *
- * Deliberately adds NO new decision or gating logic of its own. This is
- * only a new TRIGGER for the existing inbody-reassessment.service.ts
- * pipeline (cooldown gate, notify-only-if-actionable, atomic notify-once
- * claim — all already built and tested for the "new InBody entry" trigger)
- * — called here with trigger="SCHEDULED" so the two paths share every gate
- * and every notification-claim guarantee, and only the notification TEXT
- * differs (never claims "based on your latest InBody" for a periodic run
- * that wasn't actually InBody-driven).
+ * Cố ý KHÔNG thêm logic quyết định hay chặn riêng nào. Đây chỉ là một TRIGGER mới cho
+ * pipeline inbody-reassessment.service.ts sẵn có (cổng cooldown, chỉ thông báo khi có
+ * hành động được, claim thông báo-một-lần nguyên tử — tất cả đã được xây và test cho
+ * trigger "InBody mới") — gọi ở đây với trigger="SCHEDULED" để hai đường dùng chung
+ * mọi cổng và mọi bảo đảm claim thông báo, và chỉ VĂN BẢN thông báo khác (không bao giờ
+ * nói "dựa trên InBody mới nhất" cho một lần chạy định kỳ không thật sự do InBody kích hoạt).
  *
- * Sweep interval is deliberately coarse (default 24h) — the real "don't
- * spam" gate is the cooldown inside maybeAutoTriggerInBodyReassessment
- * (plateauWindowWeeks, weeks-scale), not this interval; checking more often
- * than daily would only mean more near-instant no-op DB reads, not earlier
- * evaluations, since nothing becomes due faster than the cooldown allows.
+ * Khoảng sweep cố ý thô (mặc định 24 giờ) — cổng "đừng spam" thật là cooldown bên trong
+ * maybeAutoTriggerInBodyReassessment (plateauWindowWeeks, theo thang tuần), không phải
+ * khoảng này; kiểm tra thường hơn mỗi ngày chỉ làm thêm các lần đọc DB gần như no-op,
+ * không đánh giá sớm hơn, vì không gì đến hạn nhanh hơn cooldown cho phép.
  */
 
 const SWEEP_INTERVAL_MS = Number(process.env.CYCLE_EVALUATION_SWEEP_INTERVAL_MS ?? 24 * 60 * 60 * 1000);
@@ -72,7 +68,7 @@ export async function runCycleEvaluationSweep(
         const result = await deps.maybeAutoTrigger(userId);
         if (result.triggered) triggered += 1;
       } catch (err) {
-        // Isolated per-user — one failure must never stop the rest of the batch.
+        // Cô lập theo từng người dùng — một lỗi không bao giờ dừng phần còn lại của lô.
         logger.warn({ err: (err as Error).message, userId }, "[CycleEvaluationSweep] user failed");
       }
     }

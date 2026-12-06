@@ -1,7 +1,7 @@
 import { prisma } from "./chat.repository";
 import type { CallSessionEvidenceRow } from "../routes/internal-evidence.routes";
 
-/** Read-only. Selects exactly the evidence fields (never the conversation, never message content). */
+/** Chỉ đọc. Chỉ chọn đúng các trường bằng chứng (không bao giờ lấy cuộc trò chuyện hay nội dung tin nhắn). */
 export const internalEvidenceRepository = {
   findCallSessionsByCoachingSession: (coachingSessionId: string, take: number): Promise<CallSessionEvidenceRow[]> =>
     prisma.callSession.findMany({

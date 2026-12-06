@@ -17,6 +17,7 @@ import { logger } from "@gym-coach/shared";
  * với store không chia sẻ được.
  */
 
+// Mặc định: cửa sổ 15 phút; /start tối đa 10 lần, các endpoint khác của luồng tối đa 60 lần mỗi IP trong cửa sổ.
 const WINDOW_MS = Number(process.env.PARTNER_APPLICATION_RATE_WINDOW_MS || 15 * 60 * 1000);
 const START_MAX = Number(process.env.PARTNER_APPLICATION_START_RATE_MAX || 10);
 const ANY_MAX = Number(process.env.PARTNER_APPLICATION_RATE_MAX || 60);
@@ -28,6 +29,7 @@ function redisUrl(): string {
   return process.env.REDIS_URL?.trim() || "";
 }
 
+// Tạo client Redis một lần dùng chung cho cả hai limiter; mất kết nối thì thử lại sau attempt*200ms, tối đa 5 giây.
 function sharedClient() {
   if (!client) {
     client = createClient({
@@ -42,6 +44,7 @@ function sharedClient() {
   return client;
 }
 
+// Store Redis cho một limiter (mỗi limiter một prefix khóa riêng); chờ kết nối xong rồi mới gửi lệnh. Không có REDIS_URL thì trả undefined để dùng store bộ nhớ.
 function storeFor(prefix: string): Store | undefined {
   if (!redisUrl()) return undefined;
   const c = sharedClient();
@@ -110,6 +113,7 @@ export async function initPartnerApplicationRateLimit(): Promise<void> {
   try {
     await Promise.race([
       connecting,
+      // Chờ kết nối Redis tối đa 5 giây
       new Promise((_, reject) => setTimeout(() => reject(new Error("Redis connect timeout")), 5000)),
     ]);
     logger.info("Partner-application IP rate limit is backed by shared Redis store");

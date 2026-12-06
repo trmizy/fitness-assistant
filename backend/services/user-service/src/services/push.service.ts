@@ -5,20 +5,15 @@ import { logger } from "@gym-coach/shared";
 import { pushDeviceRepository } from "../repositories/push-device.repository";
 
 /**
- * Mobile Phase 14.2 — delivers every persisted notification to the user's phones through
- * Firebase Cloud Messaging (HTTP v1).
+ * Gửi mọi thông báo đã lưu tới điện thoại của user qua Firebase Cloud Messaging (HTTP v1).
  *
- * Deliberately dependency-free: the OAuth token is minted from the service account with
- * node:crypto (an RS256-signed JWT exchanged at Google's token endpoint) instead of pulling
- * firebase-admin into this service. It is best-effort by construction — nothing here throws
- * back into notificationService.create(): the in-app notification row and the socket push
- * are the source of truth, a phone push is only a nudge towards them.
+ * Cố ý không thêm dependency: OAuth token được dựng từ service account bằng node:crypto (một JWT ký RS256 đổi ở endpoint token của Google) thay vì kéo firebase-admin vào service này. Theo thiết kế là best-effort:
+ * không gì ở đây ném lỗi ngược vào notificationService.create(): dòng thông báo trong app và push socket là nguồn sự thật, push điện thoại chỉ là cú nhắc tới chúng.
  *
- * Credentials, first match wins:
- *   FIREBASE_SERVICE_ACCOUNT_JSON — the key file's JSON inline (Lambda / secret managers)
- *   FIREBASE_CREDENTIALS_DIR      — a directory holding the downloaded key file (default
- *                                   /app/secret, mounted read-only by the dev compose file)
- * With neither, push is off and one warning is logged; everything else keeps working.
+ * Thông tin xác thực, cái đầu tiên khớp thắng:
+ *   FIREBASE_SERVICE_ACCOUNT_JSON: JSON của file khoá nhúng trực tiếp (Lambda / secret manager)
+ *   FIREBASE_CREDENTIALS_DIR     : thư mục chứa file khoá đã tải (mặc định /app/secret, được compose dev mount chỉ đọc)
+ * Không có cả hai thì push tắt và log một cảnh báo; mọi thứ khác vẫn chạy.
  */
 
 export type ServiceAccount = { project_id: string; client_email: string; private_key: string };
@@ -35,7 +30,7 @@ type PushableNotification = {
 
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
-/** Must match the channel the app creates (src/features/push in frontend/mobile). */
+/** Phải khớp kênh mà app tạo (src/features/push trong frontend/mobile). */
 export const ANDROID_CHANNEL_ID = "default";
 
 function isServiceAccount(value: unknown): value is ServiceAccount {
@@ -57,7 +52,7 @@ export function loadServiceAccount(env: NodeJS.ProcessEnv = process.env): Servic
       const parsed = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_JSON);
       if (isServiceAccount(parsed)) return parsed;
     } catch {
-      // fall through to the directory
+      // rơi xuống thư mục
     }
     logger.warn("[push] FIREBASE_SERVICE_ACCOUNT_JSON is set but is not a service-account key");
   }
@@ -68,7 +63,7 @@ export function loadServiceAccount(env: NodeJS.ProcessEnv = process.env): Servic
       const parsed = JSON.parse(readFileSync(path.join(dir, name), "utf-8"));
       if (isServiceAccount(parsed)) return parsed;
     } catch {
-      // not a key file — keep looking
+      // không phải file khoá: tìm tiếp
     }
   }
   return null;
@@ -86,7 +81,7 @@ function account(): ServiceAccount | null {
 const base64url = (input: string | Buffer) =>
   Buffer.from(input).toString("base64").replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
 
-/** The self-signed assertion Google exchanges for an access token (RFC 7523). */
+/** Chứng nhận tự ký mà Google đổi lấy access token (RFC 7523). */
 export function signAssertion(sa: ServiceAccount, nowSeconds: number): string {
   const header = base64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
   const claims = base64url(
@@ -105,9 +100,7 @@ export function signAssertion(sa: ServiceAccount, nowSeconds: number): string {
 let cachedToken: { value: string; expiresAt: number } | null = null;
 
 /**
- * One retry on a NETWORK failure (fetch threw), never on an HTTP answer. Seen in dev: a single
- * "fetch failed" from the container to Google dropped an incoming-call push whose whole useful
- * life is the 30 s ring.
+ * Thử lại một lần khi LỖI MẠNG (fetch ném lỗi), không bao giờ khi đã có câu trả lời HTTP. Từng thấy ở dev: một lần "fetch failed" từ container tới Google làm rơi một push cuộc gọi đến mà toàn bộ thời gian hữu ích chỉ là 30 giây đổ chuông.
  */
 async function fetchOnceMore(url: string, init: RequestInit): Promise<Response> {
   try {
@@ -136,8 +129,7 @@ async function accessToken(sa: ServiceAccount): Promise<string> {
 }
 
 /**
- * One FCM message. `data` carries what the app needs to route a tap (and to check the push
- * is really for whoever is signed in now); every value must be a string for FCM.
+ * Một tin FCM. `data` mang điều app cần để định tuyến khi chạm (và để kiểm push đúng là cho người đang đăng nhập lúc này); mọi giá trị phải là chuỗi với FCM.
  */
 export function buildMessage(token: string, n: PushableNotification) {
   return {
@@ -192,9 +184,7 @@ export function buildRawMessage(token: string, p: RawPush) {
 }
 
 /**
- * FCM's way of saying "this token will never work again" — delete it rather than retry.
- * INVALID_ARGUMENT is deliberately NOT here: it also means "your message is malformed", and
- * a payload bug must not silently unsubscribe every phone.
+ * Cách FCM nói "token này sẽ không bao giờ dùng được nữa": xoá nó thay vì thử lại. INVALID_ARGUMENT cố ý KHÔNG nằm ở đây: nó cũng nghĩa là "tin của bạn sai dạng", và một lỗi payload không được lặng lẽ huỷ đăng ký mọi điện thoại.
  */
 export function isDeadToken(status: number, body: unknown): boolean {
   if (status === 404) return true;
@@ -202,7 +192,7 @@ export function isDeadToken(status: number, body: unknown): boolean {
   return details.some((d) => d.errorCode === "UNREGISTERED");
 }
 
-/** Sends one message per registered device; best-effort, never throws. */
+/** Gửi một tin cho mỗi thiết bị đã đăng ký; best-effort, không bao giờ ném lỗi. */
 async function sendToDevices(userId: string, build: (token: string) => unknown): Promise<void> {
   try {
     const sa = account();
@@ -240,7 +230,7 @@ export const pushService = {
     await sendToDevices(n.userId, (token) => buildMessage(token, n));
   },
 
-  /** E2/E3 — a realtime nudge with no notifications-table row (see RawPush). */
+  /** Cú nhắc realtime không có dòng trong bảng notifications (xem RawPush). */
   async sendRaw(p: RawPush): Promise<void> {
     await sendToDevices(p.userId, (token) => buildRawMessage(token, p));
   },

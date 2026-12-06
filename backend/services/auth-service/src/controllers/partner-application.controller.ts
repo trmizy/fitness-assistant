@@ -27,6 +27,7 @@ function linkBaseUrlFor(req: Request): string {
   return trustedOrigin || resolveFrontendUrl();
 }
 
+// Zod -> 400; lỗi nghiệp vụ có status -> trả đúng status (kèm Retry-After nếu có); còn lại -> 500
 function handleError(res: Response, error: any, context: string) {
   if (error instanceof z.ZodError) {
     res.status(400).json({ error: "Validation failed", code: "VALIDATION_FAILED", details: error.errors });

@@ -27,7 +27,7 @@ function err(message: string, status: number, issues?: { field: string; message:
 
 const TOTAL_STEPS = 7;
 
-/** The legacy-compat evidence of one branch-draft request (ACCEPTED event + legacy_client_at), inside the business transaction. */
+/** Bằng chứng legacy-compat của một request bản nháp chi nhánh (sự kiện ACCEPTED + legacy_client_at), trong transaction nghiệp vụ. */
 function acceptedEvent(tx: Parameters<typeof recordLegacyCompatTx>[0], gymId: string, ownerId: string, compat: ListingCompat, action: LegacyCompatAction, legacyNoAmenities?: boolean) {
   return recordLegacyCompatTx(tx, {
     action,
@@ -42,31 +42,28 @@ function acceptedEvent(tx: Parameters<typeof recordLegacyCompatTx>[0], gymId: st
 }
 
 /**
- * GYM_BRANCH_FORM_SPEC.md, Phase 1 — the "Add Branch" wizard shell's draft/auto-save/resume
- * mechanics. Kept separate from gym.service.ts (already large) since this is a genuinely
- * distinct concern: everything here operates on a `GymStatus.DRAFT` row with NO field
- * validation until `submitForReview` — the exact opposite discipline from the rest of
- * gym.service.ts, which validates via `gymCreateSchema`/`gymUpdateSchema` at the HTTP layer
- * before ever reaching a service function. A draft's fields are trusted precisely because
- * they are not yet real — nothing reads a DRAFT gym's data anywhere a real branch's data
- * would be read (public listing, membership purchase, check-in — all already filter to
- * APPROVED, and PENDING_REVIEW/REJECTED/SUSPENDED are already excluded from those same
- * reads, so DRAFT needs no new exclusion logic anywhere).
+ * GYM_BRANCH_FORM_SPEC.md, Phase 1 — cơ chế bản nháp/tự lưu/tiếp tục của khung wizard "Thêm chi nhánh". Tách khỏi
+ * gym.service.ts (đã lớn) vì đây là mối quan tâm thật sự riêng: mọi thứ ở đây thao tác trên một dòng `GymStatus.DRAFT`
+ * KHÔNG kiểm trường nào cho tới `submitForReview` — kỷ luật ngược hẳn với phần còn lại của gym.service.ts, vốn kiểm qua
+ * `gymCreateSchema`/`gymUpdateSchema` ở tầng HTTP trước khi tới hàm service. Trường của bản nháp được tin chính vì
+ * chúng chưa thật — không đâu đọc dữ liệu của gym DRAFT ở nơi dữ liệu chi nhánh thật được đọc (danh sách công khai, mua
+ * membership, check-in — tất cả đã lọc về APPROVED, còn PENDING_REVIEW/REJECTED/SUSPENDED đã bị loại khỏi cùng các lần
+ * đọc đó, nên DRAFT không cần logic loại trừ mới ở đâu cả).
  */
 const DEFAULT_DRAFT_NAME = 'Chi nhánh mới';
 
 export const gymDraftService = {
-  /** "Add Branch" — one click, no required fields, matches §3's precondition check. */
+  /** "Thêm chi nhánh" — một cú nhấp, không trường bắt buộc, khớp phép kiểm điều kiện đầu của §3. */
   async createDraft(ownerId: string, compat: ListingCompat = LEGACY_NO_HEADER) {
     const existingBrands = await brandService.listOwned(ownerId);
     const brand = existingBrands[0];
     if (!brand) {
       throw err('Bạn cần hoàn tất thiết lập thương hiệu trước khi tạo chi nhánh', 400);
     }
-    // C3-11: the web wizard POSTs this on mount of /gym-owner/gyms/wizard (no :id), so merely opening the page minted a new row each
-    // time. For a NEW client (X-Gymini-Listing-Flow >= 2: the web) an UNTOUCHED draft - default name, nothing entered, nothing attached,
-    // created by the same flow version - is reused instead. An OLD client (APK) keeps one draft per explicit "create" exactly as before,
-    // so the per-request compat evidence (plan 12.14) is unchanged for it.
+    // C3-11: wizard web POST route này khi mount /gym-owner/gyms/wizard (không có :id), nên chỉ mở trang cũng sinh một
+    // dòng mới mỗi lần. Với client MỚI (X-Gymini-Listing-Flow >= 2: web), bản nháp CHƯA ĐỤNG TỚI — tên mặc định, chưa
+    // nhập gì, chưa đính kèm gì, tạo bởi cùng flow version — được dùng lại. Client CŨ (APK) giữ một bản nháp cho mỗi
+    // lần "tạo" tường minh như trước, nên bằng chứng compat theo từng request (plan 12.14) không đổi với nó.
     if (compat.flowVersion !== null) {
       const candidates = await prisma.gym.findMany({
         where: {
@@ -111,7 +108,7 @@ export const gymDraftService = {
           address: '',
           status: 'DRAFT',
           wizardStep: 1,
-          // Listing Management B3: a branch started by a new client is a flow-2 branch.
+          // Listing Management B3: chi nhánh do client mới bắt đầu là chi nhánh flow-2.
           ...createdFlowVersionData(compat),
           brand: { connect: { id: brand.id } },
         },
@@ -128,9 +125,10 @@ export const gymDraftService = {
     return gym;
   },
 
-  /** Partial, unvalidated save — every field optional, no min-length/format checks. The
-   * only two things enforced here are ownership and "still actually a draft" (editing a
-   * submitted branch goes through the normal, validated updateOwnedGym instead). */
+  /**
+   * Lưu từng phần, không kiểm — mọi trường đều tùy chọn, không kiểm độ dài tối thiểu/định dạng. Chỉ có hai thứ được ép
+   * ở đây: quyền sở hữu và "vẫn thực sự là bản nháp" (sửa chi nhánh đã nộp đi qua updateOwnedGym thường, có kiểm).
+   */
   async updateDraft(
     gymId: string,
     ownerId: string,
@@ -154,24 +152,23 @@ export const gymDraftService = {
   ) {
     const gym = await this.getOwnedDraft(gymId, ownerId);
     const patch: Record<string, unknown> = {};
-    // `facilities` is deliberately NOT part of this list: it is only a mirror of gym_amenities (Listing Management B4)
-    // and is written solely by syncFacilitiesMirrorTx - the wizard's selection goes to gym_amenities below.
+    // `facilities` cố ý KHÔNG nằm trong danh sách này: nó chỉ là bản phản chiếu của gym_amenities (Listing Management
+    // B4) và chỉ được ghi bởi syncFacilitiesMirrorTx — lựa chọn của wizard đi vào gym_amenities bên dưới.
     for (const key of ['name', 'description', 'address', 'city', 'phone', 'email', 'provinceCode', 'wardCode', 'latitude', 'longitude', 'locationNote'] as const) {
       if (data[key] !== undefined) patch[key] = data[key];
     }
     if (data.wizardStep !== undefined) {
       const requested = Math.max(1, Math.min(TOTAL_STEPS, Math.trunc(data.wizardStep)));
-      // §9/§10 — a monotonic high-water mark, not "wherever the owner currently is": stepping
-      // back to review an earlier step (Back button, or clicking an already-unlocked rail
-      // item) must not re-lock steps already reached, and a refresh should resume at the
-      // furthest point made, not force re-clicking through steps already unlocked.
+      // §9/§10 — một mốc cao nhất đơn điệu, không phải "chỗ chủ gym đang đứng": quay lại xem bước trước (nút Back, hoặc
+      // bấm một mục đã mở khóa trên thanh bên) không được khóa lại các bước đã tới, và làm mới trang phải tiếp tục ở
+      // điểm xa nhất đã đạt, không bắt bấm lại qua các bước đã mở khóa.
       patch.wizardStep = Math.max(gym.wizardStep ?? 1, requested);
     }
     const selection: AmenitySelectionInput = { amenityIds: data.amenityIds, proposals: data.proposals, proposalIds: data.proposalIds };
     return prisma.$transaction(async (tx) => {
       await withCompatWriter(tx);
       await tx.gym.update({ where: { id: gymId }, data: patch });
-      // `amenityIds` (the amenity step) is authoritative; the older `facilities` labels only apply when it is absent.
+      // `amenityIds` (bước tiện ích) là chuẩn; các nhãn `facilities` cũ chỉ áp dụng khi nó vắng.
       if (data.facilities !== undefined && data.amenityIds === undefined) await replaceDraftSystemAmenitiesTx(tx, gymId, data.facilities);
       if (hasSelection(selection)) await applyAmenitySelectionTx(tx, gym, ownerId, selection);
       if (data.facilities !== undefined || hasSelection(selection)) {
@@ -184,13 +181,11 @@ export const gymDraftService = {
   },
 
   /**
-   * §34 — full validation, listing exactly what's still missing rather than a generic
-   * failure ("3 required items remain", each with its own [Go to issue]). Validates the
-   * CURRENT stored state of the draft (not a fresh request body — the owner already saved
-   * everything via updateDraft/gymHoursService.setHours along the way). Accumulates every
-   * failing check into one `issues` list rather than stopping at the first one, so the
-   * owner sees everything that's still missing in a single pass instead of fixing one item
-   * only to be told about the next.
+   * §34 — kiểm đầy đủ, liệt kê chính xác thứ còn thiếu thay vì lỗi chung chung ("còn 3 mục bắt buộc", mỗi mục có [Đi
+   * tới mục đó] riêng). Kiểm trạng thái ĐÃ LƯU HIỆN TẠI của bản nháp (không phải body request mới — chủ gym đã lưu mọi
+   * thứ qua updateDraft/gymHoursService.setHours suốt quá trình). Gom mọi phép kiểm thất bại vào một danh sách `issues`
+   * thay vì dừng ở cái đầu tiên, để chủ gym thấy hết những gì còn thiếu trong một lần, không phải sửa một mục rồi mới
+   * được báo mục kế.
    */
   async submitForReview(gymId: string, ownerId: string, compat: ListingCompat = LEGACY_NO_HEADER) {
     const gym = await this.getOwnedDraft(gymId, ownerId);
@@ -219,10 +214,9 @@ export const gymDraftService = {
       issues.push({ field: 'operatingHours', message: e.message });
     }
 
-    // GYM_BRANCH_FORM_SPEC.md, Phase 4 — extends submit-time validation to Step 6's required
-    // documents (§95.4: LEASE_OR_PROPERTY_DOC + FACILITY_PHOTOS; fire safety stays optional).
-    // A missing row (never touched) counts the same as one with no fileToken — both mean
-    // "not actually uploaded yet".
+    // GYM_BRANCH_FORM_SPEC.md, Phase 4 — mở rộng phép kiểm lúc nộp sang các giấy tờ bắt buộc của Bước 6 (§95.4:
+    // LEASE_OR_PROPERTY_DOC + FACILITY_PHOTOS; PCCC vẫn tùy chọn). Dòng thiếu (chưa từng đụng) được tính như dòng không
+    // có fileToken — cả hai nghĩa là "thật sự chưa tải lên".
     const existingDocs = await gymBranchDocumentRepository.listByGym(gymId);
     const uploadedTypes = new Set(existingDocs.filter((d) => d.fileToken).map((d) => d.docType));
     for (const docType of REQUIRED_DOC_TYPES) {
@@ -232,7 +226,7 @@ export const gymDraftService = {
     }
 
     if (issues.length > 0) {
-      // Every missing item in one answer; the amenities are listed too when this client has to provide them.
+      // Mọi mục thiếu trong một câu trả lời; tiện ích cũng được liệt kê khi client này phải cung cấp chúng.
       if (needAmenities) {
         const counts = await selectionCountsTx(prisma, gym);
         if (counts.amenityCount + counts.pendingProposalCount === 0) {
@@ -270,10 +264,9 @@ export const gymDraftService = {
       }
       throw e;
     }
-    // GYM_BRANCH_FORM_SPEC.md, Phase 4 — a successful resubmission is the one moment
-    // resolution happens: the owner fixed everything across however many steps needed it,
-    // then submitted once. Simpler and more correct than trying to auto-detect "was THIS
-    // specific category's issue actually addressed" per field edit.
+    // GYM_BRANCH_FORM_SPEC.md, Phase 4 — lần nộp lại thành công là thời điểm duy nhất việc giải quyết xảy ra: chủ gym
+    // đã sửa mọi thứ qua bao nhiêu bước cần, rồi nộp một lần. Đơn giản và đúng hơn việc cố tự phát hiện "vấn đề của
+    // danh mục NÀY đã được xử lý chưa" ở từng lần sửa trường.
     await gymBranchReviewRepository.resolveAllOpen(gymId);
     return updated;
   },

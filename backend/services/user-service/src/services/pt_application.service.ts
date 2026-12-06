@@ -24,17 +24,16 @@ function httpError(message: string, status: number, code: string): Error & { sta
 
 const prisma = new PrismaClient();
 
-/** Q1 (owner, 14/11/2026): a rejected applicant may apply again, but an account is rejected at most this many times. */
+/** Ứng viên bị từ chối vẫn được nộp lại, nhưng một tài khoản chỉ được phép bị từ chối tối đa chừng này lần. */
 export const MAX_PT_APPLICATION_REJECTIONS = 3;
 export const PT_APPLICATION_LIMIT_REACHED = "PT_APPLICATION_LIMIT_REACHED";
 export const INVALID_APPLICATION_TRANSITION = "INVALID_APPLICATION_TRANSITION";
-/** Audit verb written (entityType PT_PROFILE, entityId = applicant userId) each time an application is rejected. */
+/** Tên hành động audit ghi mỗi lần một đơn bị từ chối (entityType PT_PROFILE, entityId = userId của ứng viên). */
 export const PT_APPLICATION_REJECTED_AUDIT = "PT_APPLICATION_REJECTED";
 
 /**
- * How many times this account's PT application has been rejected, derived from the audit trail (no schema change):
- * one PT_APPLICATION_REJECTED row per rejection. An application that is REJECTED today but predates the audit row
- * (a legacy rejection) counts as one.
+ * Số lần đơn PT của tài khoản này đã bị từ chối, tính từ audit trail (không thêm cột): mỗi lần từ chối có một dòng
+ * PT_APPLICATION_REJECTED. Đơn đang REJECTED mà có từ trước khi có dòng audit (từ chối kiểu cũ) được tính là một lần.
  */
 export async function countPtApplicationRejections(
   userId: string,
@@ -44,6 +43,7 @@ export async function countPtApplicationRejections(
   return audited === 0 && currentStatus === PTApplicationStatus.REJECTED ? 1 : audited;
 }
 
+// Chặn soạn/nộp đơn mới khi tài khoản đã bị từ chối đủ MAX_PT_APPLICATION_REJECTIONS lần (409).
 async function assertRejectionLimitNotReached(userId: string, currentStatus?: PTApplicationStatus | string | null) {
   const rejections = await countPtApplicationRejections(userId, currentStatus);
   if (rejections >= MAX_PT_APPLICATION_REJECTIONS) {
@@ -56,12 +56,12 @@ async function assertRejectionLimitNotReached(userId: string, currentStatus?: PT
 }
 
 /**
- * Admin review state machine (Q2, owner-approved 14/11/2026). Only the applicant moves DRAFT -> SUBMITTED and
- * NEEDS_MORE_INFO -> SUBMITTED (submit()). An admin acts only on an application that is waiting for review:
+ * Máy trạng thái khi admin duyệt đơn. Chỉ ứng viên mới chuyển DRAFT -> SUBMITTED và NEEDS_MORE_INFO -> SUBMITTED (submit()).
+ * Admin chỉ xử lý được đơn đang chờ duyệt:
  *   SUBMITTED / UNDER_REVIEW -> UNDER_REVIEW | NEEDS_MORE_INFO | APPROVED | REJECTED
- * APPROVED -> APPROVED is an idempotent no-op (handled before this check); every other move out of APPROVED, and
- * every move out of REJECTED (terminal for that application), DRAFT or NEEDS_MORE_INFO is refused. Removing an
- * approved PT goes through the PT suspend / deactivate flows, not through review actions.
+ * APPROVED -> APPROVED là no-op idempotent (xử lý trước khi tới bước kiểm này); mọi bước khác đi ra từ APPROVED, và mọi bước
+ * đi ra từ REJECTED (trạng thái cuối của đơn đó), DRAFT hay NEEDS_MORE_INFO đều bị từ chối. Gỡ một PT đã duyệt đi qua luồng
+ * tạm khoá / ngừng hoạt động PT, không đi qua hành động duyệt đơn.
  */
 export const ADMIN_REVIEWABLE_STATUSES: readonly PTApplicationStatus[] = [
   PTApplicationStatus.SUBMITTED,
@@ -74,11 +74,12 @@ export const ADMIN_REVIEW_TARGETS: readonly PTApplicationStatus[] = [
   PTApplicationStatus.REJECTED,
 ];
 
-/** Statuses from which an admin may take a review action (the web page uses the same rule to hide buttons). */
+/** Các trạng thái mà admin được thực hiện hành động duyệt (trang web dùng cùng quy tắc để ẩn nút). */
 export function adminMayReview(current: PTApplicationStatus | string): boolean {
   return (ADMIN_REVIEWABLE_STATUSES as readonly string[]).includes(current);
 }
 
+// Ném 409 INVALID_APPLICATION_TRANSITION nếu bước chuyển trạng thái không hợp lệ; kèm lý do theo trạng thái hiện tại.
 export function assertAdminTransition(current: PTApplicationStatus, target: PTApplicationStatus) {
   if (adminMayReview(current) && (ADMIN_REVIEW_TARGETS as readonly string[]).includes(target)) return;
   const why: Record<string, string> = {
@@ -94,13 +95,14 @@ export function assertAdminTransition(current: PTApplicationStatus, target: PTAp
   );
 }
 
+// Địa chỉ chat-service và secret nội bộ để đẩy thông báo realtime cho admin khi có đơn mới.
 const CHAT_SERVICE_URL =
   process.env.CHAT_SERVICE_URL || "http://chat-service:3005";
 const INTERNAL_API_SECRET = process.env.INTERNAL_API_SECRET || "";
 
 /**
- * Fetch user basic info (firstName, lastName, email) from auth-service by userId.
- * Returns null on any error (fail-safe: don't break the main response).
+ * Lấy thông tin cơ bản (firstName, lastName, email) của user từ auth-service theo userId (timeout 3 giây).
+ * Lỗi nào cũng trả null (fail-safe: không làm hỏng response chính).
  */
 async function fetchAuthUserInfo(userId: string): Promise<{
   firstName: string | null;
@@ -132,12 +134,11 @@ async function fetchAuthUserInfo(userId: string): Promise<{
  * Priority: auth-service data > cached userProfile fields.
  */
 /**
- * B01: the application embeds the whole `userProfile` row, and that row carries `ptLockSeq`, a Postgres
- * BIGINT (Prisma BigInt). `JSON.stringify` throws "Do not know how to serialize a BigInt" on it, so every
- * admin list / detail response containing a trainer who has ever been locked (the PT lock command sets
- * ptLockSeq and never clears it) died with a 500 - row-specific, which is why only some APPROVED rows broke
- * the whole list. The sequence number is internal ordering state of the lock stream and the admin review
- * screen never needs it, so it is dropped here rather than stringified.
+ * Đơn ứng tuyển nhúng cả dòng `userProfile`, trong đó có `ptLockSeq` là BIGINT của Postgres (BigInt của Prisma).
+ * `JSON.stringify` ném lỗi "Do not know how to serialize a BigInt" với kiểu này, nên mọi response danh sách/chi tiết của admin
+ * chứa một PT từng bị khoá (lệnh khoá PT đặt ptLockSeq và không bao giờ xoá) đều chết với 500; lỗi phụ thuộc từng dòng nên chỉ một
+ * số dòng APPROVED làm hỏng cả danh sách. Số thứ tự này là trạng thái sắp xếp nội bộ của luồng khoá và màn duyệt không cần,
+ * nên bỏ nó khỏi dữ liệu trả về thay vì cố chuyển thành chuỗi.
  */
 export function withoutInternalProfileFields<T extends { userProfile?: any }>(app: T): T {
   const profile = app?.userProfile;
@@ -147,8 +148,8 @@ export function withoutInternalProfileFields<T extends { userProfile?: any }>(ap
 }
 
 /**
- * ADM-01: the admin list searches `user_profiles.email` in SQL, but the profile row often has no email (it is shown from auth-service
- * at display time). When a display fetch finds one, keep it: fills an EMPTY column only, best-effort, never blocks or fails the response.
+ * Danh sách admin tìm theo `user_profiles.email` ngay trong SQL, nhưng dòng profile thường chưa có email (email được lấy từ auth-service
+ * lúc hiển thị). Khi lần lấy hiển thị tìm được email thì lưu lại: chỉ điền vào cột đang RỖNG, best-effort, không chặn hay làm lỗi response.
  */
 export function persistMissingProfileEmail(
   profile: { userId?: string | null; email?: string | null } | null | undefined,
@@ -162,7 +163,7 @@ export function persistMissingProfileEmail(
     .catch((err: any) => logger.warn({ err: err?.message, userId: profile.userId }, "PT application: could not backfill profile email"));
 }
 
-/** The applicant is a user the reader is not (admin review) or the applicant themselves: either way `userProfile.photoUrl` must leave signed. */
+/** Người nộp đơn là user khác với người đọc (admin duyệt) hoặc chính người đó: dù trường hợp nào `userProfile.photoUrl` cũng phải được ký trước khi trả ra. */
 async function enrichWithUserInfo(rawApp: any): Promise<any> {
   const enriched = await enrichWithUserNames(rawApp);
   return withSignedApplicantPhoto(enriched);
@@ -179,7 +180,7 @@ async function enrichWithUserNames(rawApp: any): Promise<any> {
   const userId = app.userProfile?.userId;
   if (!userId) return app;
 
-  // Use cached profile fields if both firstName and email are already present
+  // Profile đã có sẵn firstName và email thì dùng luôn, khỏi gọi auth-service
   if (app.userProfile?.firstName && app.userProfile?.email) {
     return app;
   }
@@ -199,6 +200,7 @@ async function enrichWithUserNames(rawApp: any): Promise<any> {
   };
 }
 
+// Kiểm tra mã tỉnh/phường của nơi cư trú và các nơi tập (phường phải thuộc đúng tỉnh); bỏ qua các dòng nơi tập hoàn toàn trống.
 async function validateLocationData(data: any): Promise<void> {
   const {
     residenceProvinceCode,
@@ -206,7 +208,7 @@ async function validateLocationData(data: any): Promise<void> {
     applicationTrainingLocations,
   } = data;
 
-  // Validate residence location if provided
+  // Nơi cư trú (nếu có)
   if (residenceProvinceCode) {
     const p = await prisma.vietnamProvince.findUnique({
       where: { code: Number(residenceProvinceCode) },
@@ -225,14 +227,14 @@ async function validateLocationData(data: any): Promise<void> {
     }
   }
 
-  // Sanitize training locations: filter out completely empty rows
+  // Bỏ các dòng nơi tập hoàn toàn trống
   const rawLocations: any[] = applicationTrainingLocations ?? [];
   const normalizedLocations = rawLocations.filter(
     (loc: any) =>
       loc?.provinceCode || loc?.gymName?.trim() || loc?.addressLine?.trim(),
   );
 
-  // Validate each non-empty location
+  // Kiểm từng nơi tập còn lại; toạ độ hợp lệ được chuẩn hoá ghi ngược vào loc
   for (const loc of normalizedLocations) {
     if (!loc.provinceCode)
       throw new Error("provinceCode bắt buộc trong training location");
@@ -267,6 +269,7 @@ async function validateLocationData(data: any): Promise<void> {
   }
 }
 
+// Các trường giá nếu có thì phải là số không âm.
 async function validatePriceFields(data: any): Promise<void> {
   const priceFields = [
     "onlinePricePerSession",
@@ -288,7 +291,7 @@ async function validatePriceFields(data: any): Promise<void> {
   }
 }
 
-/** C1-08: a phone number that is present must look like one (empty/absent is fine for a draft; submit requires it). */
+/** Số điện thoại nếu có thì phải đúng dạng (rỗng/không có vẫn được với bản nháp; lúc nộp thì bắt buộc). */
 function validatePhoneField(data: any): void {
   const raw = data?.phoneNumber;
   if (raw === undefined || raw === null || (typeof raw === "string" && raw.trim() === "")) return;
@@ -296,9 +299,9 @@ function validatePhoneField(data: any): void {
 }
 
 /**
- * N13B-05: years of experience is stored as a string. Accepted: a whole number 0-60 ("3", 3), or one of the five band tokens the web select and the
- * mobile chips send ("<1", "1-3", "3-5", "5-10", "10+"). Free text ("abc") and fractions ("3.5") are refused. Empty / absent is fine for a draft
- * (submit requires it).
+ * Số năm kinh nghiệm được lưu dạng chuỗi. Chấp nhận số nguyên 0-60 ("3", 3) hoặc một trong năm nhóm mà ô chọn trên web và chip trên mobile
+ * gửi ("<1", "1-3", "3-5", "5-10", "10+"). Văn bản tự do ("abc") và số lẻ ("3.5") bị từ chối. Rỗng/không có vẫn được với bản nháp
+ * (lúc nộp thì bắt buộc).
  */
 const EXPERIENCE_BANDS = new Set(["<1", "1-3", "3-5", "5-10", "10+"]);
 export function validateYearsOfExperienceField(data: any): void {
@@ -310,6 +313,7 @@ export function validateYearsOfExperienceField(data: any): void {
   throw httpError("Số năm kinh nghiệm phải là số nguyên từ 0 đến 60", 400, "INVALID_YEARS_OF_EXPERIENCE");
 }
 
+// Đổi vai trò của user thành PT bên auth-service (nơi duy nhất giữ role) qua endpoint nội bộ.
 async function syncRoleToPT(userId: string): Promise<void> {
   try {
     await authServiceClient.internalPatch(
@@ -332,12 +336,12 @@ export const ptApplicationService = {
     const app = await ptApplicationRepository.findByUserId(userId);
     if (app) {
       const signed = signPtApplicationDocumentUrls(app);
-      // Q1: show the applicant how many tries are left.
+      // Cho ứng viên biết còn bao nhiêu lượt nộp đơn.
       const rejectionCount = await countPtApplicationRejections(userId, app.status);
       (signed as any).rejectionCount = rejectionCount;
       (signed as any).maxRejections = MAX_PT_APPLICATION_REJECTIONS;
       (signed as any).remainingAttempts = Math.max(0, MAX_PT_APPLICATION_REJECTIONS - rejectionCount);
-      // B7a: Read availability directly from PTAvailability instead of PTApplication
+      // Lịch rảnh đọc trực tiếp từ PTAvailability, không lưu trong PTApplication
       const avail = await availabilityService.getAvailability(userId);
       (signed as any).availabilityBlocks = avail.map((a: any) => ({
         dayOfWeek: a.dayOfWeek,
@@ -350,20 +354,19 @@ export const ptApplicationService = {
   },
 
   async saveDraft(userId: string, data: any) {
-    // C4-03: a freshly registered account has no UserProfile row yet (the profile is only written when the
-    // user fills in onboarding), but applying to be a trainer must not depend on that. Create the minimal
-    // empty profile on demand - upsert, so two simultaneous first requests cannot collide, and the
-    // onboarding flag stays false so the normal onboarding is still offered afterwards.
+    // Tài khoản mới đăng ký chưa có dòng UserProfile (profile chỉ được ghi khi user điền onboarding), nhưng việc ứng tuyển làm PT
+    // không được phụ thuộc vào đó. Tạo profile rỗng tối thiểu khi cần bằng upsert (hai request đầu tiên đồng thời không đụng nhau),
+    // cờ onboarding giữ nguyên false để sau đó vẫn được mời làm onboarding bình thường.
     const profile =
       (await profileRepository.findByUserId(userId)) ?? (await profileRepository.upsert(userId, {}));
 
-    // Check if user is already PT
+    // Đã là PT thì không nộp đơn nữa
     if (profile.isPT) throw new Error("Bạn đã là huấn luyện viên");
 
-    // Check if there is already a non-DRAFT/NEEDS_MORE_INFO application
+    // Đơn đã nộp/đang duyệt/đã duyệt thì không được sửa bản nháp (chỉ DRAFT, NEEDS_MORE_INFO, REJECTED mới sửa được)
     const existing = await ptApplicationRepository.findByUserId(userId);
-    // Q1: a rejected applicant may start over (REJECTED -> DRAFT below), until the account has been rejected
-    // MAX_PT_APPLICATION_REJECTIONS times.
+    // Ứng viên bị từ chối được làm lại từ đầu (REJECTED -> DRAFT ở bên dưới), cho tới khi tài khoản bị từ chối
+    // MAX_PT_APPLICATION_REJECTIONS lần.
     await assertRejectionLimitNotReached(userId, existing?.status);
     if (existing && !["DRAFT", "NEEDS_MORE_INFO", "REJECTED"].includes(existing.status)) {
       throw new Error(
@@ -371,23 +374,23 @@ export const ptApplicationService = {
       );
     }
 
-    // Validate location data if provided
+    // Kiểm dữ liệu địa điểm, giá, số điện thoại, kinh nghiệm trước khi ghi
     await validateLocationData(data);
     await validatePriceFields(data);
     validatePhoneField(data);
     validateYearsOfExperienceField(data);
     if (typeof data?.yearsOfExperience === "number") data.yearsOfExperience = String(data.yearsOfExperience);
 
-    // B7a: Save availability to PTAvailability directly
+    // Lịch rảnh ghi thẳng vào PTAvailability
     if (data.availabilityBlocks) {
       await availabilityService.setAvailability(userId, data.availabilityBlocks);
-      // Remove from data so it doesn't pollute the JSON field in PTApplication
+      // Bỏ khỏi data để không lẫn vào trường JSON của PTApplication
       delete data.availabilityBlocks;
     }
 
     const saved = await ptApplicationRepository.upsertDraft(profile.id, data);
     if (existing?.status === PTApplicationStatus.REJECTED) {
-      // The new attempt: reopen the same row as a fresh DRAFT. The old reason stays in the audit trail.
+      // Lượt nộp mới: mở lại chính dòng đó thành DRAFT sạch. Lý do từ chối cũ vẫn còn trong audit trail.
       await ptApplicationRepository.updateStatus(existing.id, PTApplicationStatus.DRAFT, {
         rejectionReason: null,
         adminNote: null,
@@ -402,10 +405,9 @@ export const ptApplicationService = {
   },
 
   /**
-   * Submit the application. D25: the applicant must have confirmed the CURRENT PT terms - either already (a row for
-   * this version) or by sending `termsVersion` equal to the current version with this call (the ticked box), which is
-   * then recorded as source APPLICATION. Without either the submission is refused (409 PT_TERMS_NOT_ACCEPTED) and the
-   * application stays as it was.
+   * Nộp đơn. Ứng viên phải đã xác nhận điều khoản PT HIỆN HÀNH: hoặc đã có bản ghi cho phiên bản này, hoặc gửi kèm `termsVersion`
+   * bằng phiên bản hiện hành trong chính lần gọi này (ô đã tick), khi đó được ghi với nguồn APPLICATION. Thiếu cả hai thì từ chối
+   * (409 PT_TERMS_NOT_ACCEPTED) và đơn giữ nguyên như cũ.
    */
   async submit(
     userId: string,
@@ -418,7 +420,7 @@ export const ptApplicationService = {
       throw new Error("Đơn ứng tuyển đã được nộp hoặc đã có kết quả");
     }
 
-    // Basic validation before submission
+    // Các trường bắt buộc phải có trước khi nộp
     const requiredFields = [
       "phoneNumber",
       "nationalIdNumber",
@@ -435,14 +437,14 @@ export const ptApplicationService = {
         throw new Error(`Thiếu thông tin bắt buộc để nộp đơn: ${field}`);
       }
     }
-    // A draft saved before the format check existed may still hold a junk number.
+    // Bản nháp lưu từ trước khi có kiểm tra định dạng có thể còn số điện thoại rác.
     validatePhoneField({ phoneNumber: app.phoneNumber });
 
     if (app.mainSpecialties.length === 0) {
       throw new Error("Cần chọn ít nhất một chuyên môn");
     }
 
-    // Pricing validation — mode-based
+    // Kiểm tra giá theo hình thức dịch vụ (ONLINE / OFFLINE / HYBRID)
     const mode = app.serviceMode;
     if (mode === "ONLINE") {
       const p = app.onlinePricePerSession ?? app.desiredSessionPrice ?? 0;
@@ -481,7 +483,7 @@ export const ptApplicationService = {
       throw new Error("sessionsPerPackage phải > 0 khi có package price");
     }
 
-    // OFFLINE/HYBRID: require at least 1 valid training location at submit time
+    // OFFLINE/HYBRID: lúc nộp phải có ít nhất 1 nơi tập hợp lệ
     if (mode === "OFFLINE" || mode === "HYBRID") {
       const rawLocs: any[] = (app as any).applicationTrainingLocations ?? [];
       const validLocs = rawLocs.filter(
@@ -496,8 +498,8 @@ export const ptApplicationService = {
       }
     }
 
-    // D25 - last gate (every other validation has passed): record the confirmation the applicant just gave, or
-    // require one already on file. A wrong/old version is refused with the current one in the body.
+    // Cổng cuối (mọi kiểm tra khác đã qua): ghi lại xác nhận điều khoản ứng viên vừa đưa ra, hoặc yêu cầu đã có sẵn.
+    // Phiên bản sai/cũ bị từ chối, kèm phiên bản hiện hành trong body.
     if (!(await ptTermsService.hasAcceptedCurrent(userId))) {
       if (opts.termsVersion === undefined) {
         throw Object.assign(
@@ -513,15 +515,15 @@ export const ptApplicationService = {
       PTApplicationStatus.SUBMITTED,
       {
         submittedAt: new Date(),
-        // A re-submission after a rejection starts clean (the rejection stays in the audit trail).
+        // Nộp lại sau khi bị từ chối thì xoá sạch dấu vết duyệt cũ trên đơn (lần từ chối vẫn còn trong audit trail).
         ...(app.status === "REJECTED"
           ? { rejectionReason: null, adminNote: null, reviewedAt: null, reviewedByUserId: null, approvedAt: null }
           : {}),
       },
     );
 
-    // Notify admin real-time (fire-and-forget, not persisted to DB)
-    // TODO: persist to DB when user-service can query admin user IDs (role is auth-service only)
+    // Báo admin theo thời gian thực qua chat-service (fire-and-forget, không lưu DB, lỗi chỉ log warning).
+    // TODO: lưu vào DB khi user-service lấy được danh sách id admin (role chỉ có ở auth-service)
     axios
       .post(
         `${CHAT_SERVICE_URL}/internal/push-notification`,
@@ -555,7 +557,7 @@ export const ptApplicationService = {
     const app = await ptApplicationRepository.findById(id);
     if (!app) throw httpError("Không tìm thấy đơn ứng tuyển", 404, "PT_APPLICATION_NOT_FOUND");
 
-    // Normalize action names (frontend may send short forms)
+    // Chuẩn hoá tên hành động (frontend có thể gửi dạng ngắn)
     const actionAliases: Record<string, string> = {
       APPROVE: "APPROVED",
       REJECT: "REJECTED",
@@ -573,20 +575,17 @@ export const ptApplicationService = {
     const status = statusMap[normalizedAction];
     if (!status) throw httpError(`Hành động không hợp lệ: ${action}`, 400, "INVALID_REVIEW_ACTION");
 
-    // B08: approving an application that is already APPROVED is a no-op that answers with the current
-    // state - no second role sync, no location rewrite, no new "approved" notification, no overwritten
-    // reviewer/approval timestamps.
+    // Duyệt một đơn đã APPROVED là no-op, trả về trạng thái hiện tại: không đồng bộ role lần hai, không ghi lại địa điểm,
+    // không gửi thêm thông báo "đã duyệt", không ghi đè người duyệt/thời điểm duyệt.
     if (normalizedAction === "APPROVED" && app.status === PTApplicationStatus.APPROVED) {
       return signPtApplicationDocumentUrls(await enrichWithUserInfo(app));
     }
 
-    // Q2: the state machine - an invalid move is a 409 and nothing is written (no role sync, no notice).
+    // Máy trạng thái: bước chuyển không hợp lệ trả 409 và không ghi gì (không đồng bộ role, không thông báo).
     assertAdminTransition(app.status, status);
 
-    // Money-flow plan 5.5: WHO acted, recorded on every review action — not just approval —
-    // so a rejection or a request-for-more-info carries the same accountability an approval
-    // does. reviewerUserId comes from the caller's own verified identity (req.user.id at the
-    // controller), never from the request body.
+    // Ghi AI đã thao tác trên mọi hành động duyệt (không chỉ khi duyệt xong), để từ chối hay yêu cầu bổ sung cũng có người chịu
+    // trách nhiệm như duyệt. reviewerUserId lấy từ danh tính đã xác minh của người gọi (req.user.id ở controller), không lấy từ body.
     const extra: any = { reviewedAt: new Date(), reviewedByUserId: reviewerUserId };
 
     if (normalizedAction === "REJECTED") {
@@ -603,10 +602,8 @@ export const ptApplicationService = {
 
     if (normalizedAction === "APPROVED") {
       extra.approvedAt = new Date();
-      // C4-02: an application that was rejected and is now approved must not keep showing the old
-      // rejection reason beside "approved". The reason is not lost: it was stored with the applicant's
-      // rejection notification (and the reviewer id is on every action); the log below records what
-      // was cleared.
+      // Đơn từng bị từ chối rồi được duyệt không được giữ lý do từ chối cũ bên cạnh trạng thái "đã duyệt". Lý do không mất:
+      // đã nằm trong thông báo từ chối gửi cho ứng viên; log bên dưới ghi lại nội dung vừa xoá.
       if (app.rejectionReason) {
         extra.rejectionReason = null;
         logger.info(
@@ -615,13 +612,13 @@ export const ptApplicationService = {
         );
       }
 
-      // Perform role sync and profile update
+      // Đổi role sang PT ở auth-service trước, rồi đánh dấu isPT trong profile và cấp mã giới thiệu nếu chưa có
       await syncRoleToPT(app.userProfile.userId);
       await profileRepository.setIsPT(app.userProfile.userId, true);
       await assignReferralCodeIfMissing(app.userProfile.userId);
 
-      // A new trainer must be findable by name: copy it from auth-service into the profile's
-      // own (searchable) columns if they are still empty. Best-effort — approval never fails on it.
+      // PT mới phải tìm được theo tên: chép tên từ auth-service vào các cột riêng (có thể tìm kiếm) của profile nếu còn trống.
+      // Best-effort, duyệt không bao giờ thất bại vì bước này.
       if (!app.userProfile.firstName && !app.userProfile.lastName) {
         const authInfo = await fetchAuthUserInfo(app.userProfile.userId);
         const names = profileNameFields(authInfo?.firstName, authInfo?.lastName);
@@ -632,23 +629,23 @@ export const ptApplicationService = {
         }
       }
 
-      // The admin search finds a trainer by email too (ADM-01): keep the auth email in the profile while it is empty. Best-effort.
+      // Admin cũng tìm PT theo email: giữ email từ auth-service trong profile khi cột còn trống. Best-effort.
       if (!app.userProfile.email) {
         const authInfo = await fetchAuthUserInfo(app.userProfile.userId);
         persistMissingProfileEmail(app.userProfile, authInfo?.email);
       }
 
-      // Create PTTrainingLocation records from application (idempotent)
+      // Tạo PTTrainingLocation từ đơn (idempotent: xoá các bản đã tạo ở lần duyệt thử trước rồi tạo lại trong một transaction)
       const rawLocations: any[] =
         (app as any).applicationTrainingLocations ?? [];
       if (rawLocations.length > 0) {
         await prisma.$transaction(async (tx) => {
-          // MVP: hard delete locations generated from previous approve retries
+          // MVP: xoá cứng các địa điểm sinh ra từ lần duyệt thử trước
           await tx.pTTrainingLocation.deleteMany({
             where: { ptUserId: app.userProfile.userId },
           });
 
-          // Normalize primary: only one isPrimary=true
+          // Chuẩn hoá địa điểm chính: chỉ một dòng isPrimary=true (mặc định dòng đầu nếu không dòng nào được đánh dấu)
           const primaryIdx = rawLocations.findIndex(
             (l: any) => l.isPrimary === true,
           );
@@ -678,8 +675,8 @@ export const ptApplicationService = {
 
     ptApplicationsTotal.inc({ status: normalizedAction });
     if (normalizedAction === "REJECTED") {
-      // Q1: one durable row per rejection - this is what the 3-strikes limit counts. Written BEFORE the status
-      // change and allowed to throw, so a rejection can never be recorded as a status without being counted.
+      // Mỗi lần từ chối một dòng audit bền vững: giới hạn 3 lần đếm trên chính các dòng này. Ghi TRƯỚC khi đổi trạng thái và cho phép
+      // ném lỗi, nên không thể có một lần từ chối đã thành trạng thái mà không được đếm.
       await ptApplicationRepository.recordRejectionAudit({
         action: PT_APPLICATION_REJECTED_AUDIT,
         reviewerUserId,
@@ -690,11 +687,10 @@ export const ptApplicationService = {
     }
     await ptApplicationRepository.updateStatus(id, status, extra);
 
-    // Tell the applicant — the result they were promised a notification for.
+    // Báo kết quả cho ứng viên.
     const notice = ptApplicationReviewNotice(normalizedAction, extra.rejectionReason ?? undefined);
     if (notice) {
-      // Stored as well as pushed, so an applicant who was offline still finds the result in
-      // their notification list. Never allowed to fail the review itself.
+      // Vừa lưu vừa đẩy, để ứng viên đang offline vẫn thấy kết quả trong danh sách thông báo. Lỗi ở bước này không làm hỏng việc duyệt.
       await notificationService
         .create({
           userId: app.userProfile.userId,
@@ -706,7 +702,7 @@ export const ptApplicationService = {
         })
         .catch(() => undefined);
     }
-    // Fetch full application with userProfile and enrich with auth-service data
+    // Đọc lại đơn đầy đủ kèm userProfile và bổ sung tên/email từ auth-service
     const updated = await ptApplicationRepository.findById(id);
     if (!updated) throw httpError("Không tìm thấy đơn ứng tuyển", 404, "PT_APPLICATION_NOT_FOUND");
     return signPtApplicationDocumentUrls(await enrichWithUserInfo(updated));
@@ -716,12 +712,11 @@ export const ptApplicationService = {
     return ptApplicationRepository.countAll(filters);
   },
 
-  /** `paging` omitted: every matching application, as before (C1-10 keeps existing callers working). */
+  /** Không truyền `paging` thì trả mọi đơn khớp (giữ nguyên hành vi cũ cho các caller hiện có). */
   async listApplications(filters: any, paging?: { page: number; limit: number }) {
     const apps = await ptApplicationRepository.findAll(filters, paging);
-    // Enrich all applications with user info from auth-service (in parallel). One row that cannot be
-    // enriched or have its document links signed must never take the whole admin list down (B01): it is
-    // logged and returned without enrichment instead.
+    // Bổ sung thông tin user từ auth-service cho mọi đơn (song song). Một dòng không bổ sung/ký link được không được làm hỏng
+    // cả danh sách admin: dòng đó được log và trả về không bổ sung.
     return Promise.all(
       apps.map(async (app: any) => {
         try {
@@ -742,7 +737,7 @@ export const ptApplicationService = {
     if (!app) return null;
     
     const enriched = signPtApplicationDocumentUrls(await enrichWithUserInfo(app));
-    // B7b: Attach availability blocks from PTAvailability for admin
+    // Đính kèm lịch rảnh từ PTAvailability cho admin
     const avail = await availabilityService.getAvailability(app.userProfile.userId);
     (enriched as any).availabilityBlocks = avail.map((a: any) => ({
       dayOfWeek: a.dayOfWeek,

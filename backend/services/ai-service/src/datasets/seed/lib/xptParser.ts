@@ -1,20 +1,20 @@
 /**
- * Minimal SAS Transport (XPT) file parser — SAS Version 5 Transport Format.
+ * Bộ parse file SAS Transport (XPT) tối thiểu - định dạng SAS Version 5 Transport.
  *
- * Reference: SAS record layout specification
+ * Tham chiếu: đặc tả bố cục bản ghi SAS
  * https://support.sas.com/content/dam/SAS/support/en/technical-papers/
  *            record-layout-of-a-sas-version-5-or-6-data-set-in-sas-transport-xport-format.pdf
  *
- * The format uses 80-byte fixed-width records. Key parts:
- *   • XPORT file header (2 records)
- *   • Member header (2 records)
- *   • Variable descriptors (1 record per variable)
- *   • Observation records (80-byte rows, padded)
+ * Định dạng dùng bản ghi độ rộng cố định 80 byte. Các phần chính:
+ *   • Header file XPORT (2 bản ghi)
+ *   • Header member (2 bản ghi)
+ *   • Mô tả biến (1 bản ghi mỗi biến)
+ *   • Bản ghi quan sát (dòng 80 byte, có đệm)
  *
- * Numeric values use IBM System/360 floating-point (big-endian).
+ * Giá trị số dùng dấu phẩy động IBM System/360 (big-endian).
  */
 
-/** Convert an 8-byte IBM System/360 floating-point to a JavaScript number. */
+/** Chuyển dấu phẩy động IBM System/360 8 byte thành số JavaScript. */
 function ibmFloatToDouble(buf: Buffer, offset: number): number | null {
   const byte0 = buf[offset];
   if (byte0 === 0x2e || byte0 === 0x5f) return null; // missing: '.' or '_'
@@ -26,8 +26,8 @@ function ibmFloatToDouble(buf: Buffer, offset: number): number | null {
     mantissa = mantissa * 256 + buf[offset + i];
   }
   if (mantissa === 0) return 0;
-  // mantissa is in units of 16^(-14) … not 2^(-56)
-  // value = sign * mantissa * 16^(exponent - 14)
+  // mantissa tính theo đơn vị 16^(-14) ... không phải 2^(-56)
+  // giá trị = dấu * mantissa * 16^(mũ - 14)
   const value = sign * mantissa * Math.pow(16, exponent - 14);
   return value;
 }
@@ -55,8 +55,8 @@ export interface XptParseResult {
 }
 
 /**
- * Parse a SAS XPT file buffer and return columns + rows.
- * Only columns listed in `keepCols` are returned (pass empty array to keep all).
+ * Parse buffer file SAS XPT và trả về cột + dòng.
+ * Chỉ các cột trong `keepCols` được trả về (truyền mảng rỗng để giữ tất cả).
  */
 export function parseXpt(
   data: Buffer,
@@ -72,8 +72,8 @@ export function parseXpt(
     return rec;
   }
 
-  // ── Scan for magic strings (more robust than fixed record offsets) ─────────
-  // XPT V5 and V8 have slightly different record layouts; scanning is safer.
+  // ── Quét các chuỗi magic (đáng tin hơn offset bản ghi cố định) ─────────
+  // XPT V5 và V8 có bố cục bản ghi hơi khác nhau; quét an toàn hơn.
 
   function findMagic(magic: string, from = 0): number {
     const mb = Buffer.from(magic, "ascii");
@@ -89,7 +89,7 @@ export function parseXpt(
   const memberPos = findMagic("HEADER RECORD*******MEMBER", libPos + 80);
   if (memberPos < 0) throw new Error("MEMBER header not found");
 
-  // Record immediately after member header contains the dataset name
+  // Bản ghi ngay sau header member chứa tên dataset
   const memberInfoRec = data.subarray(memberPos + 80, memberPos + 160);
   const datasetName = readFixedStr(memberInfoRec, 8, 8);
   const labelRecord = readFixedStr(memberInfoRec, 40, 40);
@@ -98,7 +98,7 @@ export function parseXpt(
   if (nsHdrPos < 0) throw new Error("NAMESTR header not found");
   pos = nsHdrPos;
 
-  // ── Read NAMESTR header; compute nvar from NAMESTR data size ─────────────
+  // ── Đọc header NAMESTR; tính nvar từ kích thước dữ liệu NAMESTR ─────────
   pos = nsHdrPos; // ensure pos is at NAMESTR header
   readRecord(); // consume NAMESTR header (advances pos by 80)
 

@@ -59,7 +59,7 @@ function sqlFoldExpr(expr: Prisma.Sql): Prisma.Sql {
   return Prisma.sql`translate(lower(${expr}), 'àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ', 'aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd')`;
 }
 
-/** Exact SQL equivalent of `gymPublicWhere()` (APPROVED + OPEN + owner not hidden by SUSPENDED/TERMINATED partner). */
+/** Tương đương SQL chính xác của `gymPublicWhere()` (APPROVED + OPEN + chủ không bị ẩn bởi partner SUSPENDED/TERMINATED). */
 function sqlPublicVisibleGymWhere(): Prisma.Sql {
   return Prisma.sql`
     g.status = 'APPROVED'
@@ -95,7 +95,7 @@ function buildKeysetAfterSql(terms: KeysetTerm[]): Prisma.Sql {
         ? Prisma.sql`FALSE`
         : Prisma.sql`(${t.col} IS NULL AND (${acc}))`;
     } else {
-      // NULLS LAST: any non-null comes before NULL; after a non-null row comes more extreme values OR NULL.
+      // NULLS LAST: mọi giá trị khác null đứng trước NULL; sau một dòng khác null là các giá trị cực hơn HOẶC NULL.
       const cmp = t.dir === 'ASC' ? Prisma.sql`${t.col} > ${t.val}` : Prisma.sql`${t.col} < ${t.val}`;
       acc = i === terms.length - 1
         ? Prisma.sql`(${cmp} OR ${t.col} IS NULL)`
@@ -323,7 +323,8 @@ export const gymSearchService = {
 
     let appliedScope: GymSearchCursorScope;
     if (input.scope === 'near') {
-      // If caller asked for 'near' using areaWard (no GPS) and centroid resolution failed, fall back fail-soft to province.
+      // Nếu caller xin 'near' bằng areaWard (không có GPS) mà việc phân giải tâm phường lỗi, rơi về cấp tỉnh theo kiểu
+      // fail-soft.
       appliedScope = originLat !== null ? 'near' : 'province';
     } else if (input.scope) {
       appliedScope = input.scope;
@@ -415,7 +416,8 @@ export const gymSearchService = {
       ? Prisma.sql`CASE WHEN ${nameFoldExpr} LIKE ${escapeLike(qNorm) + '%'} ESCAPE '!' OR ${brandFoldExpr} LIKE ${escapeLike(qNorm) + '%'} ESCAPE '!' THEN 15.0 ELSE 0.0 END`
       : Prisma.sql`0.0`;
 
-    // Pure distance + quality + text relevance (zero same-province bias so closer out-of-province gyms are never penalized).
+    // Chỉ khoảng cách + chất lượng + độ liên quan văn bản (không thiên vị cùng tỉnh, để gym gần hơn ở tỉnh khác không
+    // bị trừ điểm).
     const relevanceExpr = hasCenter
       ? Prisma.sql`ROUND((CASE WHEN gf.distance_km IS NULL THEN 0.0 ELSE 100.0 / (1.0 + gf.distance_km) END + COALESCE(rv.rating_avg, 0.0) * 4.0 + LEAST(COALESCE(rv.review_count, 0), 50) * 0.1 + gf.text_boost)::numeric, 6)::double precision`
       : Prisma.sql`ROUND((COALESCE(rv.rating_avg, 0.0) * 10.0 + LEAST(COALESCE(rv.review_count, 0), 50) * 0.2 + gf.text_boost)::numeric, 6)::double precision`;

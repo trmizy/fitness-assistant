@@ -1,4 +1,6 @@
-/** In-process session identity and serialized native-storage writes. */
+/** Định danh phiên trong tiến trình (generation) và hàng đợi tuần tự cho các lần ghi storage.
+ *  Mỗi lần login/logout/đổi tài khoản tăng generation; request/ghi còn mang generation cũ sẽ
+ *  bị chặn bằng SessionChangedError, tránh ghi token của phiên cũ đè lên phiên mới. */
 export class SessionChangedError extends Error {
   constructor() { super("Session changed while the request was running"); this.name = "SessionChangedError"; }
 }
@@ -14,8 +16,9 @@ export function createSessionGuard() {
     current,
     begin: () => ++generation,
     assertCurrent,
-    // Checking only before Preferences.set is insufficient: native writes themselves
-    // are asynchronous. New-session writes must wait for any old write to finish.
+    // Chỉ kiểm tra trước khi ghi là chưa đủ vì bản thân thao tác ghi storage cũng async.
+    // Ghi của phiên mới phải chờ ghi của phiên cũ xong (xếp hàng qua `tail`), và kiểm
+    // lại generation sau khi operation chạy xong.
     run<T>(expected: number, operation: () => Promise<T>): Promise<T> {
       const result = tail.then(async () => {
         assertCurrent(expected);

@@ -1,12 +1,10 @@
 /**
- * Fixed-window per-key rate limiter, shared contract for every backend
- * (memory, DynamoDB). "Fixed window" means the window boundary is derived
- * from wall-clock time (`floor(now / windowSeconds) * windowSeconds`), not
- * from when the caller's first request happened — so the window a given
- * request falls into is the same no matter which backend answers it.
+ * Bộ giới hạn cửa sổ cố định theo từng key, hợp đồng chung cho mọi backend (memory, DynamoDB). "Cửa sổ cố định" nghĩa là ranh giới
+ * cửa sổ suy từ đồng hồ (`floor(now / windowSeconds) * windowSeconds`), không phải từ lúc request đầu tiên của người gọi, nên một request
+ * rơi vào cùng một cửa sổ bất kể backend nào trả lời.
  */
 export interface RateLimitParams {
-  /** Caller-scoped key, e.g. `ai-ask:<userId>`. Never a raw client header. */
+  /** Key theo người gọi, ví dụ `ai-ask:<userId>`; không bao giờ là header thô từ client. */
   key: string;
   max: number;
   windowSeconds: number;
@@ -14,33 +12,28 @@ export interface RateLimitParams {
 
 export interface RateLimitResult {
   allowed: boolean;
-  /** Count AFTER this request was recorded (i.e. this request's own ordinal
-   * in the window — the 21st request in a max=20 window reports 21). */
+  /**
+   * Số đếm SAU KHI request này được ghi nhận (thứ tự của chính request trong cửa sổ: request thứ 21 trong cửa sổ max=20 báo 21).
+   */
   count: number;
   max: number;
-  /** Seconds until the current fixed window ends and a fresh one begins. */
+  /** Số giây cho tới khi cửa sổ cố định hiện tại kết thúc và cửa sổ mới bắt đầu. */
   retryAfterSeconds: number;
 }
 
 export interface RateLimiter {
   /**
-   * Atomically records one request for `key`'s current window and reports
-   * whether it is within `max`. Must never do read-count → increment →
-   * write-count as three separate steps — that is race-prone across
-   * concurrent callers (concurrent Lambda execution environments, for the
-   * DynamoDB backend). Throws RateLimitInfrastructureError when the count
-   * cannot be determined at all (vs. a normal "over limit" result, which is
-   * a resolved value, not a throw).
+   * Ghi nhận nguyên tử một request cho cửa sổ hiện tại của `key` và báo có nằm trong `max` hay không. Không bao giờ làm đọc-count →
+   * tăng → ghi-count thành ba bước riêng: dễ race giữa các người gọi đồng thời (môi trường Lambda đồng thời, với backend DynamoDB). Ném
+   * RateLimitInfrastructureError khi hoàn toàn không xác định được số đếm (khác kết quả "vượt giới hạn" bình thường, là giá trị trả về, không phải throw).
    */
   consume(params: RateLimitParams): Promise<RateLimitResult>;
 }
 
 /**
- * The limiter's own storage could not be reached or answered unexpectedly —
- * distinct from "over limit" (a successful answer of "no"). Middleware
- * decides what to do with this (see rate-limit.middleware.ts): AI routes
- * fail closed rather than let an unlimited number of billed Bedrock calls
- * through while the limiter is blind.
+ * Kho lưu của chính limiter không tới được hoặc trả lời bất thường; khác "vượt giới hạn" (một câu trả lời "không" thành công). Middleware
+ * quyết định xử lý (xem rate-limit.middleware.ts): các route AI fail closed thay vì để số lượng không giới hạn lời gọi Bedrock tính phí
+ * lọt qua khi limiter bị mù.
  */
 export class RateLimitInfrastructureError extends Error {
   constructor(

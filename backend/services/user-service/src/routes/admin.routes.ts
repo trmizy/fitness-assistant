@@ -14,46 +14,46 @@ import disputeCaseAppealObligationRoutes from "./dispute-case-appeal-obligation.
 
 const router = Router();
 
-// Everything here is admin-only. The gateway also gates /admin/* by role; this is the
-// service-side check so the rule holds even if something reaches the service directly.
+// Mọi route ở đây chỉ dành cho admin. Gateway cũng chặn /admin/* theo vai trò; đây là lớp kiểm ở phía service để quy tắc vẫn đúng
+// kể cả khi request đi thẳng vào service.
 router.use(authMiddleware, roleMiddleware(["ADMIN"]));
 
-// ── Disputed sessions (VĐ2) ──────────────────────────────────────────
+// ── Buổi tập bị tranh chấp ──────────────────────────────────────────
 router.get("/sessions/disputed", bookingController.listDisputed as any);
-// FH-4: read-only money reconciliation report (settlement rows needing a person, unconfirmed endings, disputes by SLA age).
+// Báo cáo đối soát tiền, chỉ đọc: các dòng tất toán cần người xử lý, việc kết thúc chưa xác nhận, tranh chấp theo độ tuổi SLA.
 router.get("/sessions/reconciliation", roleMiddleware(["ADMIN"]), adminReconciliationController.get as any);
-// R-16: an admin reads one session (GET /sessions/:id is for its parties).
+// Admin đọc một buổi tập (GET /sessions/:id dành cho hai bên của buổi).
 router.get("/sessions/:id", disputeCaseController.adminSession as any);
 router.post("/sessions/:id/resolve", bookingController.resolveDispute as any);
 
-// ── Dispute Case (slice 1): investigation file of a disputed session. Records and decides; executes nothing (see dispute-case.service.ts). ──
-// A4: replacement of an approved decision that has had no effect (mounted BEFORE the dispute-cases router, its own flag).
+// ── Dispute Case: hồ sơ điều tra một buổi tập bị tranh chấp. Chỉ ghi nhận và quyết định, không thực thi (xem dispute-case.service.ts). ──
+// Thay thế một quyết định đã duyệt nhưng chưa có hiệu lực (khai báo TRƯỚC router dispute-cases, có cờ riêng).
 router.use("/dispute-cases/:caseId/replacements", disputeCaseReplacementRoutes);
-// E5: the formal obligation after a won appeal (create / retry, sync). Before the dispute-cases router; behind the V2.1 process flag.
+// Nghĩa vụ chính thức sau khi thắng kháng cáo (tạo / thử lại, đồng bộ). Khai báo trước router dispute-cases; nằm sau cờ của quy trình V2.1.
 router.use("/dispute-cases/:caseId/appeal-consequences", disputeCaseAppealObligationRoutes);
 router.use("/dispute-cases", disputeCaseAdminRoutes);
 
-// ── Late-open reconciliation (final safety gate): the four-eyes way out for a D77-OPEN step of an ORDINARY session (no Case, no policy review). Never touches the dispute-case tables. ──
+// ── Đối soát buổi mở muộn (cổng an toàn cuối): lối thoát bốn mắt cho một bước D77-OPEN của buổi THƯỜNG (không có Case, không rà soát chính sách). Không bao giờ đụng tới các bảng dispute-case. ──
 router.use("/late-open-reconciliations", lateOpenReconciliationRoutes);
 
-// ── D65-B: four-eyes admin resolution of the money HELD for one NO_SHOW session (its refund was never paid, the contract ended). Only NOT_DELIVERED, only to the client. ──
+// ── D65-B: admin xử lý bốn mắt số tiền đang GIỮ của một buổi NO_SHOW (chưa hoàn tiền, hợp đồng đã kết thúc). Chỉ NOT_DELIVERED, và chỉ trả về cho client. ──
 router.use("/unconfirmed-session-resolutions", d65bResolutionRoutes);
 
-// ── Temporary PT suspension (contracts are NOT touched; see pt-restriction.service.ts) ──────────
-// The literal /pts/suspended is declared before the parameterised paths, though no parameterised path
-// is a single segment after /pts/ so they cannot shadow it. The acting admin is req.user.id.
+// ── Tạm đình chỉ PT (hợp đồng KHÔNG bị đụng tới; xem pt-restriction.service.ts) ──────────
+// Đường dẫn cố định /pts/suspended được khai báo trước các đường có tham số, dù đường có tham số không có cái nào chỉ một đoạn sau /pts/
+// nên không che nó. Admin thực hiện là req.user.id.
 router.get("/pts/suspended", ptRestrictionController.listSuspended as any);
 router.post("/pts/:ptUserId/suspend", ptRestrictionController.suspend as any);
 router.post("/pts/:ptUserId/lift-suspension", ptRestrictionController.lift as any);
 router.post("/pts/:ptUserId/restrictions/justify", ptRestrictionController.justify as any);
 router.get("/pts/:ptUserId/restrictions", ptRestrictionController.history as any);
-// CONTRACT scope: restrict / lift ONE contract of the PT, and change the scope of a restriction (raise / narrow).
+// Phạm vi CONTRACT: hạn chế / gỡ hạn chế MỘT hợp đồng của PT, và đổi phạm vi của một hạn chế (nâng / thu hẹp).
 router.post("/pts/:ptUserId/contracts/:contractId/restrict", ptRestrictionController.restrictContract as any);
 router.post("/pts/:ptUserId/contracts/:contractId/lift-restriction", ptRestrictionController.liftContract as any);
 router.post("/pts/:ptUserId/restrictions/change-scope", ptRestrictionController.changeScope as any);
 
-// ── Listing management: review queue, decisions, direct edits and photo retire for trainers ──────────────────
-// (the gym side mounts its own /listings/gyms in gym-service).
+// ── Quản lý listing: hàng đợi duyệt, quyết định, sửa trực tiếp và gỡ ảnh của PT ──────────────────
+// (phía gym tự mount /listings/gyms trong gym-service).
 router.use("/listings/pts", adminPtListingRoutes);
 
 export default router;

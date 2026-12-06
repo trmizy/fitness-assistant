@@ -8,16 +8,16 @@ import { clearReturnPath, resolveReturnPath } from "../../config/returnPath";
 import { Button } from "../ui";
 
 /**
- * Workspace-level role guard — wraps a whole role's route subtree, so a mismatch never renders
- * that workspace's tab bar or any screen inside it.
+ * Guard vai trò cấp workspace: bọc toàn bộ cây route của một vai trò, nên khi sai vai trò thì tab bar
+ * của workspace đó và mọi màn bên trong đều không được render.
  *
- * As on web, this is strictly a UX guard, NOT a security boundary: only the backend's RBAC decides
- * what data an account can reach. It stops a client from *seeing* the PT workspace by following a
- * deep link; it protects nothing by itself.
+ * Giống web, đây chỉ là guard cho trải nghiệm (UX), KHÔNG phải ranh giới bảo mật: chỉ RBAC của backend mới
+ * quyết định tài khoản chạm được dữ liệu nào. Nó chỉ ngăn client *nhìn thấy* workspace PT khi mở deep link;
+ * tự nó không bảo vệ gì.
  *
- * Session restore resolves before anything below AppProvider renders (see services/session.ts), so
- * by the time this runs `isAuthenticated: false` is a settled answer rather than a still-loading
- * one — there is no "role loading" state to guard against.
+ * Việc khôi phục phiên xong trước khi bất cứ thứ gì dưới AppProvider render (xem services/session.ts), nên
+ * lúc guard chạy, `isAuthenticated: false` là kết quả đã chốt chứ không phải đang tải; không có trạng thái
+ * "đang tải vai trò" cần xử lý.
  */
 export function RequireRole({
   allow,
@@ -29,17 +29,17 @@ export function RequireRole({
   const { role, isAuthenticated } = useApp();
   const pathname = usePathname();
 
-  // A signed-in guard means any remembered cold-start link has been served (or is not for this
-  // account) — drop it so it can never carry over to another login (N17M-08, see config/returnPath).
+  // Guard ở trạng thái đã đăng nhập nghĩa là link cold start đã nhớ đã được phục vụ (hoặc không dành cho
+  // tài khoản này); xoá nó để không bao giờ chuyển sang lần đăng nhập khác (N17M-08, xem config/returnPath).
   useEffect(() => {
     if (isAuthenticated) clearReturnPath();
   }, [isAuthenticated]);
 
-  // Carry where they were headed, so a session that drops mid-flow (a payment result, say) can
-  // return there after logging back in instead of stranding them on a dashboard.
+  // Mang theo nơi họ định tới, để phiên rớt giữa chừng (vd màn kết quả thanh toán) quay lại đúng đó sau khi
+  // đăng nhập lại thay vì rơi vào dashboard.
   //
-  // On a cold start `pathname` is still expo-router's default "/" when this first renders, so the
-  // link the app was opened with (remembered by +native-intent) stands in for it.
+  // Khi cold start, `pathname` lúc render đầu vẫn là "/" mặc định của expo-router, nên link đã mở app
+  // (do +native-intent nhớ) được dùng thay thế.
   if (!isAuthenticated) {
     const from = resolveReturnPath(pathname);
     return <Redirect href={from ? { pathname: "/login", params: { from } } : "/login"} />;
@@ -57,10 +57,9 @@ export function RequireRole({
           </Text>
 
           {/*
-            Web could leave this a dead end — there is always an address bar or a back button that
-            goes somewhere. Here, the hardware back key pops to whatever sits under this route, and
-            when the blocked route IS the bottom of the stack (arriving by deep link, say) back
-            quits the app instead. So the way out is explicit.
+            Web để mặc đây là ngõ cụt vì luôn có thanh địa chỉ hoặc nút back. Trên app, phím back quay về màn
+            nằm dưới route này, và khi route bị chặn là đáy stack (vd vào bằng deep link) thì back thoát app.
+            Vì vậy lối ra được làm tường minh bằng nút này.
           */}
           <Button className="mt-5" variant="secondary" full onPress={() => router.replace(ROLE_HOME[role])}>
             Về trang chủ của bạn

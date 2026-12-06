@@ -2,12 +2,12 @@ import { logger } from '@gym-coach/shared';
 import { userClient } from '../clients/user.client';
 
 /**
- * Listing Management B2 - owner notifications (plan B22): gym-service -> user-service `/internal/notifications`
- * (best-effort, after commit; the existing complaint flow uses the same path).
+ * Listing Management B2 — thông báo cho chủ gym (plan B22): gym-service -> user-service `/internal/notifications` (cố
+ * gắng hết sức, sau commit; luồng khiếu nại hiện có dùng cùng đường).
  *
- * ON BY DEFAULT since user-service migration 20261020132616_gym_listing_notification_types added the five event
- * types to NotificationEventType. LISTING_GYM_NOTIFICATIONS_ENABLED=false (or 0) turns it off, e.g. for a deploy
- * where gym-service ships before that user-service migration. The flag is read at CALL time.
+ * BẬT MẶC ĐỊNH kể từ khi migration user-service 20261020132616_gym_listing_notification_types thêm năm loại sự kiện vào
+ * NotificationEventType. LISTING_GYM_NOTIFICATIONS_ENABLED=false (hoặc 0) tắt nó, vd cho một lần deploy mà gym-service
+ * ra trước migration đó của user-service. Cờ được đọc ở thời điểm GỌI.
  */
 export type GymListingEventType =
   | 'GYM_LISTING_APPROVED'
@@ -28,7 +28,7 @@ export interface ListingNotice {
   text: string;
 }
 
-/** Sends the notices of one finished action. Never throws; a no-op while the flag is off. Await it only in tests. */
+/** Gửi các thông báo của một hành động đã xong. Không bao giờ ném lỗi; no-op khi cờ tắt. Chỉ await trong test. */
 export async function sendListingNotices(notices: readonly ListingNotice[]): Promise<void> {
   if (!listingNotificationsEnabled() || notices.length === 0) return;
   for (const n of notices) {
@@ -48,8 +48,8 @@ export async function sendListingNotices(notices: readonly ListingNotice[]): Pro
 }
 
 /**
- * Plan B22 - a submitted revision: realtime to the admins only, nothing stored (same as the PT listing submit and a new
- * PT application). Same flag as the owner notices. Never throws; the caller does not await it.
+ * Plan B22 — một revision vừa nộp: realtime CHỈ cho admin, không lưu gì (giống lần nộp tin đăng PT và một hồ sơ PT
+ * mới). Cùng cờ với thông báo cho chủ gym. Không bao giờ ném lỗi; caller không await.
  */
 export async function notifyAdminsListingSubmitted(rev: { id: string; gymId: string }, gymName: string): Promise<void> {
   if (!listingNotificationsEnabled()) return;

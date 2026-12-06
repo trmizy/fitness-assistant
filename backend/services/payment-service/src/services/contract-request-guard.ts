@@ -6,18 +6,14 @@ import { IdempotencyKeyConflictError, ledgerFingerprintEnforced, type LedgerOpMe
 import type { RateTable } from './contract-money';
 
 /**
- * FH-2b. What payment-service checks about a contract-money request BEFORE it trusts it:
+ * Những gì payment-service kiểm tra về một request tiền hợp đồng TRƯỚC KHI tin nó:
  *
- *  1. A fingerprint of the request's IMMUTABLE fields, stored with the idempotency key
- *     (ledger-idempotency.ts) so the same key cannot be replayed for a different request.
- *  2. A binding to the payment transaction itself: price, rates and parties are frozen onto the
- *     transaction at checkout (`amount`, `metadata.rates`, `metadata.parties`), so a request that
- *     disagrees with them is refused (422) instead of moving money in the wrong wallets.
+ *  1. Một fingerprint của các field BẤT BIẾN của request, lưu cùng khoá idempotency (ledger-idempotency.ts) để cùng một khoá không phát lại được cho một request khác.
+ *  2. Gắn với chính giao dịch thanh toán: giá, tỷ lệ và các bên được đóng băng vào giao dịch lúc checkout (`amount`, `metadata.rates`, `metadata.parties`), nên request nào mâu thuẫn với
+ *     chúng bị từ chối (422) thay vì di chuyển tiền vào sai ví.
  *
- * What is deliberately NOT fingerprinted: anything that legitimately changes between a call and its
- * retry — terminate's usedSessions / compensatedSessions / unresolvedSessions / alreadyReleased
- * (a held session being resolved changes them), the label, the holdback rate (the caller sends 0
- * once the holdback was released for inactivity).
+ * Cố ý KHÔNG đưa vào fingerprint: mọi thứ hợp lệ thay đổi giữa một lời gọi và lần retry của nó: usedSessions / compensatedSessions / unresolvedSessions / alreadyReleased của terminate
+ * (một buổi đang giữ được phân xử làm chúng đổi), nhãn, tỷ lệ holdback (caller gửi 0 khi holdback đã được nhả vì không hoạt động).
  */
 
 export class RequestDoesNotMatchTransactionError extends Error {
@@ -28,11 +24,9 @@ export class RequestDoesNotMatchTransactionError extends Error {
 }
 
 /**
- * D48 is a financial INVARIANT, not a feature: every contract / personalized-service / membership
- * ledger operation is funded ONLY from the transaction's own pending money. A shortfall becomes an
- * OPEN obligation; the platform never fronts money, no PartnerReceivable is created, pooled AVAILABLE
- * is never drawn. The old `LEDGER_STRICT_OWN_FUNDS` switch no longer exists: nothing reads it, so
- * setting it (to anything) changes nothing. This only warns, once, when somebody still sets it.
+ * Việc chỉ dùng tiền riêng là bất biến tài chính chứ không phải tính năng: mọi thao tác sổ cái của hợp đồng / personalized-service / membership chỉ được tài trợ từ tiền pending của chính giao dịch.
+ * Phần thiếu thành nghĩa vụ OPEN; nền tảng không bao giờ ứng tiền, không tạo PartnerReceivable, không rút AVAILABLE gộp. Công tắc cũ `LEDGER_STRICT_OWN_FUNDS` không còn: không gì đọc nó, nên đặt nó
+ * (thành gì) cũng không đổi gì. Hàm này chỉ cảnh báo, một lần, khi ai đó còn đặt nó.
  */
 export function warnIfRemovedOwnFundsFlagSet(env: NodeJS.ProcessEnv = process.env): boolean {
   if (env.LEDGER_STRICT_OWN_FUNDS === undefined) return false;
@@ -69,7 +63,7 @@ export function contractOpMeta(
     totalSessions?: number;
     rates?: RateTable;
     parties?: PartiesLike;
-    /** termination reason or resolve outcome */
+    /** lý do chấm dứt hoặc kết quả phân xử */
     reason?: string;
   },
 ): LedgerOpMeta {
@@ -97,13 +91,10 @@ export function contractOpMeta(
 }
 
 /**
- * Refuses a request whose price / rates / parties disagree with the payment transaction it names.
+ * Từ chối request có giá / tỷ lệ / các bên mâu thuẫn với giao dịch thanh toán mà nó nêu tên.
  *
- * Runs only for a key that has NOT been used yet: a replay of an existing key returns the stored result
- * (and the fingerprint decides whether it is the same request), and a legacy key must keep replaying
- * whatever the caller now sends. A transaction that carries no snapshot (created before checkout froze
- * one) is allowed through and logged — there is nothing to compare with. Read-only, outside the wallet
- * locks: the fields compared are never rewritten after checkout.
+ * Chỉ chạy với khoá CHƯA được dùng: phát lại một khoá đã có trả kết quả đã lưu (và fingerprint quyết định đó có phải cùng request không), và khoá cũ phải tiếp tục phát lại bất kể caller giờ gửi gì.
+ * Giao dịch không mang snapshot (tạo trước khi checkout đóng băng) được cho qua và ghi log vì không có gì để so. Chỉ đọc, ngoài các khoá ví: các field được so không bao giờ bị viết lại sau checkout.
  */
 export async function assertRequestMatchesTransaction(p: {
   idempotencyKey: string;
@@ -111,7 +102,7 @@ export async function assertRequestMatchesTransaction(p: {
   price?: Prisma.Decimal;
   rates?: RateTable;
   parties?: PartiesLike;
-  /** The operation's fingerprint: lets a conflicting reuse of a key be refused before any wallet is even resolved. */
+  /** Fingerprint của thao tác: cho phép từ chối việc dùng lại khoá xung đột trước khi kịp xác định ví nào. */
   meta?: LedgerOpMeta;
 }): Promise<void> {
   const used = await prisma.ledgerOperation.findUnique({
@@ -119,8 +110,7 @@ export async function assertRequestMatchesTransaction(p: {
     select: { requestFingerprint: true },
   });
   if (used) {
-    // Same key, different immutable fields: refuse here, before resolveWallets could create a wallet for a party
-    // that should not exist. The authoritative check is the one withIdempotentLedgerOp repeats under the wallet locks.
+    // Cùng khoá, field bất biến khác: từ chối ở đây, trước khi resolveWallets kịp tạo ví cho một bên không nên tồn tại. Kiểm tra có thẩm quyền là cái mà withIdempotentLedgerOp lặp lại dưới các khoá ví.
     if (p.meta && used.requestFingerprint && used.requestFingerprint !== p.meta.fingerprint && ledgerFingerprintEnforced()) {
       throw new IdempotencyKeyConflictError(p.idempotencyKey);
     }

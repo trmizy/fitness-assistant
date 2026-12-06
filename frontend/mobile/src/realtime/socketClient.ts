@@ -6,24 +6,22 @@ import { tokenStore } from "../services/tokenStore";
 import { isAccessTokenExpiringSoon } from "../services/token";
 
 /**
- * The GATEWAY's realtime Socket.IO connection — notifications, contract/session status pushes.
- * Ported from web's `realtime/socketClient.ts`. Not to be confused with `services/socket.ts`,
- * which is chat-service's separate connection (messages, call signaling).
+ * Kết nối Socket.IO realtime của GATEWAY: thông báo, đẩy trạng thái hợp đồng/buổi tập.
+ * Port từ `realtime/socketClient.ts` của web. Đừng nhầm với `services/socket.ts`, là kết nối riêng
+ * của chat-service (tin nhắn, signaling cuộc gọi).
  *
- * Two deliberate differences from web:
+ * Hai điểm cố ý khác web:
  *
- * 1. The server URL is resolved when the socket is created, not once at module load. Web can
- *    freeze it because changing the server there means reloading the page; on mobile the address
- *    is changed in-app ("Cấu hình máy chủ") with the process still running, so a module-load
- *    constant would keep talking to the old server until the app was killed.
- * 2. Changing that address drops the current socket, so the next `connectSocket()` builds one
- *    against the new server.
+ * 1. URL server được chốt lúc tạo socket chứ không phải một lần lúc load module. Web đóng băng được vì đổi
+ *    server bên đó nghĩa là reload trang; trên mobile địa chỉ đổi ngay trong app ("Cấu hình máy chủ") khi
+ *    process vẫn chạy, nên hằng số lúc load module sẽ cứ nói chuyện với server cũ tới khi app bị tắt.
+ * 2. Đổi địa chỉ đó sẽ bỏ socket hiện tại, nên lần `connectSocket()` kế tiếp tạo socket mới tới server mới.
  */
 
 let socket: Socket | null = null;
-// The access token the CURRENT connection was opened with. The gateway keeps that handshake token
-// for the socket's whole life and uses it to call chat-service on every join/send — so once it
-// expires (15 min), those calls are refused even though the socket itself stays connected.
+// Access token mà kết nối HIỆN TẠI đã dùng để mở. Gateway giữ token handshake này suốt đời socket và dùng nó
+// để gọi chat-service ở mỗi lần join/send, nên khi nó hết hạn (15 phút) các lệnh đó bị từ chối dù bản thân
+// socket vẫn đang kết nối.
 let handshakeToken: string | null = null;
 
 function readAccessToken(): string | null {
@@ -34,9 +32,9 @@ function readAccessToken(): string | null {
 export function getSocket(): Socket {
   if (!socket) {
     socket = io(gatewaySocketUrl(), {
-      // Refresh BEFORE handing over the token. socket.io calls this on every connect and every
-      // reconnect, so without it an app resumed after a long background pause hands the server a
-      // dead token, gets rejected, and retries with the same dead token until it gives up.
+      // Refresh TRƯỚC khi đưa token. socket.io gọi hàm này ở mỗi lần connect và reconnect, nên thiếu bước này
+      // thì app resume sau thời gian dài ở nền sẽ đưa server một token chết, bị từ chối, rồi thử lại với
+      // chính token chết đó cho tới khi bỏ cuộc.
       auth: async (cb) => {
         await ensureFreshAccessToken();
         handshakeToken = readAccessToken();
@@ -51,8 +49,8 @@ export function getSocket(): Socket {
       transports: ["websocket", "polling"],
     });
 
-    // An auth rejection mid-session: refresh once, then let socket.io reconnect with the new
-    // token. Guarded so a genuinely dead session cannot spin here.
+    // Bị từ chối auth giữa phiên: refresh một lần rồi nối lại với token mới. Có cờ `recovering`
+    // để phiên đã chết thật không bị lặp vô hạn ở đây.
     let recovering = false;
     socket.on("connect_error", async (err: Error) => {
       if (recovering) return;
@@ -78,10 +76,10 @@ export function connectSocket(): Socket {
 }
 
 /**
- * Makes sure the gateway holds a live token for this connection before a chat join/send.
- * If the handshake token is expired or about to be, reconnect: the `auth` callback refreshes the
- * session and hands the gateway a fresh token. Resolves true once connected with a fresh token.
- * Mobile-side workaround for MOBILE_BACKEND_GAPS GAP-14 — the gateway never re-reads the token.
+ * Bảo đảm gateway đang giữ token còn sống cho kết nối này trước khi join/gửi tin chat.
+ * Nếu token handshake đã hoặc sắp hết hạn thì nối lại: callback `auth` refresh phiên và đưa gateway token mới.
+ * Resolve true khi đã kết nối với token mới. Đây là cách xử lý phía mobile cho MOBILE_BACKEND_GAPS GAP-14,
+ * vì gateway không bao giờ đọc lại token.
  */
 export async function ensureFreshSocket(timeoutMs = 8000): Promise<boolean> {
   const current = getSocket();

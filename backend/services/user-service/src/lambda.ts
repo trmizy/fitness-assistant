@@ -4,13 +4,10 @@ import {
   validateRequiredRuntimeConfig,
 } from "./config/lambda-runtime";
 
-// Structural port of auth-service/src/lambda.ts (already deployed and
-// passing — docs/aws-deployment/04-backend-migration-plan.md). `app` is
-// imported lazily, AFTER the DB secret is resolved into DATABASE_URL, so
-// prisma/repositories/profile.repository.ts's `new PrismaClient()` (which
-// reads DATABASE_URL at construction time) never runs before that env var
-// exists. The cached handler is reused across warm invocations — same
-// PrismaClient, same connection pool, no per-request $connect/$disconnect.
+// Entry point Lambda, cùng cấu trúc với auth-service/src/lambda.ts. `app` được import muộn, SAU khi secret DB đã được
+// đưa vào DATABASE_URL, để `new PrismaClient()` trong repositories/profile.repository.ts (đọc DATABASE_URL ngay lúc khởi tạo)
+// không bao giờ chạy trước khi biến env đó tồn tại. Handler được cache và dùng lại giữa các lần warm invoke: cùng một
+// PrismaClient, cùng connection pool, không $connect/$disconnect cho từng request.
 let cachedHandler: ReturnType<typeof serverless> | null = null;
 
 async function getHandler(): Promise<ReturnType<typeof serverless>> {

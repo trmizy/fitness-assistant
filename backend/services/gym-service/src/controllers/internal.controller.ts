@@ -9,7 +9,8 @@ export const internalController = {
       const membership = await membershipService.activateViaTransaction(req.params.id, transactionId);
       res.json({ success: true, data: membership });
     } catch (e: any) {
-      // 409 NOT_ACTIVATABLE is a definite answer, not a failure (payment-service refunds the client on it).
+      // 409 NOT_ACTIVATABLE là một câu trả lời dứt khoát, không phải lỗi (payment-service hoàn tiền cho client khi nhận
+      // nó).
       if (e.code === NOT_ACTIVATABLE) {
         logger.warn({ membershipId: req.params.id, currentStatus: e.currentStatus }, 'internal activate: membership not activatable by this payment');
         res.status(409).json({ success: false, error: { code: NOT_ACTIVATABLE, message: e.message, currentStatus: e.currentStatus } });

@@ -4,20 +4,17 @@ import os from "node:os";
 import path from "node:path";
 
 /**
- * DISPUTE CASE slice 2 / S2.8 - LOCAL file storage for evidence files, DEV / TEST ONLY, SYNTHETIC DATA ONLY (production storage and the retention policy
- * are blocked by B-7). The caller checks the fail-closed flag DISPUTE_CASE_EVIDENCE_STORAGE_ENABLED; this module only does the bytes.
+ * Lưu file bằng chứng trên đĩa LOCAL, CHỈ DEV / TEST, CHỈ DỮ LIỆU GIẢ (lưu trữ production và chính sách lưu giữ đang bị chặn). Bên gọi kiểm cờ fail-closed DISPUTE_CASE_EVIDENCE_STORAGE_ENABLED; module này chỉ lo các byte.
  *
- *  - Directory: DISPUTE_CASE_EVIDENCE_DIR, default <os tmp>/gymini-dispute-evidence-test. Never user-service/uploads (other data lives there): a
- *    directory inside any `uploads` folder of the service is refused.
- *  - A stored file is addressed by an opaque key `<caseId>/<random uuid>.<ext>` that only the server writes into the database. The key is never taken
- *    from a request, so a request cannot name a path.
- *  - The type is decided from the BYTES (magic numbers), and must agree with the declared MIME; size is capped.
- *  - The server computes sha256 over the bytes it stored; reading re-computes it and refuses a file that no longer matches (integrity).
+ *  - Thư mục: DISPUTE_CASE_EVIDENCE_DIR, mặc định <os tmp>/gymini-dispute-evidence-test. Không bao giờ user-service/uploads (dữ liệu khác nằm ở đó): thư mục nằm trong bất kỳ thư mục `uploads` nào của service bị từ chối.
+ *  - File được định danh bằng khoá mờ `<caseId>/<uuid ngẫu nhiên>.<ext>` chỉ server ghi vào DB. Khoá không bao giờ lấy từ request nên request không đặt tên được đường dẫn.
+ *  - Loại file được quyết từ các BYTE (magic number) và phải khớp MIME khai báo; kích thước bị chặn.
+ *  - Server tính sha256 trên các byte đã lưu; khi đọc thì tính lại và từ chối file không còn khớp (toàn vẹn).
  */
 export const MAX_EVIDENCE_BYTES = 5 * 1024 * 1024;
-/** N13D-02: evidence files ONE party may attach to ONE case (the design docs state no figure; 10 x 5 MB = 50 MB per party per case at most). */
+/** Số file bằng chứng MỘT bên được đính vào MỘT hồ sơ (tài liệu thiết kế không nêu con số; 10 x 5 MB = tối đa 50 MB mỗi bên mỗi hồ sơ). */
 export const MAX_EVIDENCE_FILES_PER_PARTY = 10;
-/** The evidence `source` a party-uploaded file is stored under (the per-party count is taken over it). */
+/** `source` của bằng chứng mà file do bên nộp được lưu dưới (số lượng theo từng bên được đếm trên nó). */
 export const PARTY_FILE_SOURCE = "party.external_document_file";
 export const ALLOWED_MIME: Readonly<Record<string, string>> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf" };
 
@@ -61,7 +58,7 @@ export async function storeFile(caseId: string, bytes: Buffer, mime: string): Pr
 
 const KEY_RE = /^[0-9a-f-]{36}\/[0-9a-f-]{36}\.(jpg|png|webp|pdf)$/;
 
-/** Reads the stored bytes and re-checks the hash recorded at upload. Throws EVIDENCE_FILE_MISSING / EVIDENCE_FILE_INTEGRITY. */
+/** Đọc các byte đã lưu và kiểm lại hash ghi lúc upload. Ném EVIDENCE_FILE_MISSING / EVIDENCE_FILE_INTEGRITY. */
 export async function readVerified(key: string, expectedSha256: string): Promise<Buffer> {
   if (!KEY_RE.test(key)) throw Object.assign(new Error("bad storage key"), { code: "EVIDENCE_FILE_MISSING" });
   const dir = storageDir();

@@ -3,12 +3,13 @@ import { hasPassedEndDate, hasStarted, hasVisitsLeft } from './membership-eligib
 import { assertGymOpenForCheckin } from './checkin-gym-guard';
 
 /**
- * THE rule code for "a member physically walks in", shared by the two ways a `gym_checkins` row can be born:
- *   - the member scans the branch QR with their own session (checkin.service.ts  -> source QR), and
- *   - a front-desk employee checks the member in after verifying identity (assisted-checkin.service.ts -> ASSISTED, D15c).
- * Both lock the membership row FOR UPDATE and then run the SAME validation + visit decrement + expire-on-last-visit +
- * anti-double-scan cooldown, so the two paths cannot drift: an assisted check-in can never extend a plan, add a visit,
- * bypass expiry or beat the cooldown that a QR scan would hit.
+ * QUY TẮC chung cho việc "hội viên bước vào phòng tập", dùng cho hai cách sinh ra một dòng `gym_checkins`:
+ *   - hội viên tự quét QR của chi nhánh bằng phiên của mình (checkin.service.ts -> source QR), và
+ *   - nhân viên lễ tân check-in hộ sau khi xác minh danh tính (assisted-checkin.service.ts -> ASSISTED, D15c).
+ * Cả hai đều khóa dòng membership FOR UPDATE rồi chạy CÙNG một chuỗi kiểm tra + trừ lượt + hết hạn khi dùng lượt cuối +
+ * cooldown chống quét đúp, nên hai đường không thể lệch nhau: check-in hộ không thể kéo dài gói, thêm lượt, qua mặt hạn
+ * dùng
+ * hay né cooldown mà quét QR sẽ bị chặn.
  */
 
 export const COOLDOWN_MS = 60 * 1000; // one membership can't be recorded twice within 60s
@@ -17,11 +18,11 @@ export function checkinErr(message: string, status: number) {
   return Object.assign(new Error(message), { status });
 }
 
-// Raw row shape from the FOR UPDATE lock (snake_case columns).
+// Dòng thô lấy từ câu SELECT … FOR UPDATE (cột snake_case).
 export interface MembershipRow {
   id: string;
   status: string;
-  /** Stacked renewal: a paid membership whose start is still in the future cannot be used yet (NOT_STARTED). Optional for hand-built rows. */
+  /** Gói gia hạn xếp chồng: membership đã trả tiền nhưng ngày bắt đầu còn ở tương lai thì chưa dùng được (NOT_STARTED). Optional cho các dòng dựng tay. */
   start_date?: Date | null;
   end_date: Date | null;
   total_visits: number | null;
@@ -29,27 +30,32 @@ export interface MembershipRow {
   gym_id: string;
   client_id: string;
   plan_id: string;
-  // The SCANNED gym's own status — not the membership's original purchase gym (which may now
-  // be a different branch entirely; see the query below).
+  // Trạng thái của chính chi nhánh ĐƯỢC QUÉT — không phải chi nhánh mua gói ban đầu (có thể nay là chi nhánh khác hẳn;
+  // xem câu truy vấn bên dưới).
   gym_status: string;
   gym_operational_status: string;
-  /** N15C-11: the owner's expected reopen date of a temporarily closed branch (display only). */
+  /** N15C-11: ngày chủ gym dự kiến mở lại chi nhánh đang đóng tạm thời (chỉ để hiển thị). */
   gym_expected_reopen_at: Date | null;
 }
 
 type Tx = Prisma.TransactionClient;
 
 /**
- * Locks the membership that entitles `clientId` to walk into branch `gymId`.
+ * Khóa membership cho phép `clientId` vào chi nhánh `gymId`.
  *
- * Plans are brand-scoped (one owner, one brand — see GymMembershipPlan's schema doc comment): eligibility to check in
- * here is "does this membership's PLAN belong to the SAME BRAND as the gym", not "did they buy it at this exact gym".
- * A gym with no brand at all (legacy standalone) matches nothing. The join to gyms also carries the branch's own
- * status + operational status (Money-flow 2.5 / Vòng 4 C3): a closed or suspended branch blocks check-in.
+ * Gói thuộc cấp thương hiệu (một chủ sở hữu, một brand — xem doc của GymMembershipPlan trong schema): điều kiện
+ * check-in ở đây là
+ * "GÓI của membership này có cùng THƯƠNG HIỆU với gym không", không phải "mua đúng gym này". Gym không có brand (gym
+ * đơn lẻ cũ)
+ * thì không khớp gì. Câu JOIN gyms cũng mang theo status + operational status của chi nhánh (Money-flow 2.5 / Vòng 4
+ * C3):
+ * chi nhánh đóng hoặc bị khóa thì chặn check-in.
  *
- * `membershipId` (assisted path only) pins the exact contract the desk verified; the QR path leaves it out and gets
- * "the member's best membership for this brand" (ACTIVE first, then newest). The assisted path may also lock a
- * PENDING_ISSUE (held) contract — purely so it is refused with the same NOT_ACTIVE code instead of "not found".
+ * `membershipId` (chỉ đường check-in hộ) ghim đúng hợp đồng mà lễ tân đã xác minh; đường QR bỏ trống và nhận
+ * "membership tốt nhất
+ * của hội viên cho brand này" (ACTIVE trước, rồi mới nhất). Đường check-in hộ còn được khóa cả hợp đồng PENDING_ISSUE
+ * (đang giữ)
+ * — chỉ để bị từ chối cùng mã NOT_ACTIVE thay vì "không tìm thấy".
  */
 export async function lockMembershipForCheckIn(
   tx: Tx,
@@ -93,9 +99,9 @@ export interface AppliedCheckIn {
 }
 
 /**
- * Everything after the lock: gym open → lazy-expire → ACTIVE → anti double-scan → visit limit → decrement →
- * expire-on-last-visit → write the `gym_check_ins` row. Throws typed codes the UI maps to messages:
- * GYM_NOT_ACTIVE / NOT_ACTIVE / TOO_SOON / VISIT_LIMIT_REACHED.
+ * Mọi thứ sau khi khóa: chi nhánh đang mở -> lazy-expire -> ACTIVE -> chống quét đúp -> giới hạn lượt -> trừ lượt ->
+ * hết hạn ngay khi dùng lượt cuối -> ghi dòng `gym_check_ins`. Ném mã lỗi có kiểu để UI map ra thông báo:
+ * GYM_NOT_ACTIVE / NOT_ACTIVE / TOO_SOON / VISIT_LIMIT_REACHED (và NOT_STARTED cho gói xếp chồng chưa tới ngày).
  */
 export async function applyMemberCheckIn(
   tx: Tx,
@@ -105,31 +111,32 @@ export async function applyMemberCheckIn(
   try {
     assertGymOpenForCheckin(m.gym_status, m.gym_operational_status);
   } catch (e: any) {
-    // N15C-11: tell the member WHEN a temporarily closed branch is expected to reopen, when the owner gave a date.
+    // N15C-11: báo cho hội viên BIẾT KHI NÀO chi nhánh đóng tạm thời dự kiến mở lại, nếu chủ gym có đặt ngày.
     if (m.gym_operational_status === 'TEMPORARILY_CLOSED' && m.gym_expected_reopen_at) {
       e.expectedReopenAt = new Date(m.gym_expected_reopen_at).toISOString();
     }
     throw e;
   }
 
-  // Lazy-expire a membership past its end date, then require ACTIVE.
+  // Lazy-expire: membership đã quá ngày kết thúc thì chuyển EXPIRED ngay lúc này, rồi mới yêu cầu ACTIVE.
   let status = m.status;
   if (status === 'ACTIVE' && hasPassedEndDate(m.end_date)) {
     await tx.gymMembershipContract.update({ where: { id: m.id }, data: { status: 'EXPIRED' } });
     status = 'EXPIRED';
   }
   if (status !== 'ACTIVE') throw checkinErr('NOT_ACTIVE', 409);
-  // Stacked renewal queued behind the current membership: paid, but its period has not begun - nobody walks in on it early.
+  // Gói gia hạn xếp chồng đang chờ sau gói hiện tại: đã trả tiền nhưng kỳ chưa bắt đầu — không ai vào cửa bằng nó sớm
+  // được.
   if (!hasStarted(m.start_date)) throw checkinErr('NOT_STARTED', 409);
 
-  // Anti double-scan.
+  // Chống quét đúp: một membership không được ghi hai lần trong COOLDOWN_MS (60 giây) -> TOO_SOON (429).
   const recent = await tx.gymCheckIn.findFirst({
     where: { membershipId: m.id, createdAt: { gte: new Date(Date.now() - COOLDOWN_MS) } },
     orderBy: { createdAt: 'desc' },
   });
   if (recent) throw checkinErr('TOO_SOON', 429);
 
-  // Visit limit (null total = unlimited).
+  // Giới hạn lượt (total_visits null = không giới hạn).
   if (!hasVisitsLeft(m.total_visits, m.used_visits)) {
     throw checkinErr('VISIT_LIMIT_REACHED', 409);
   }
@@ -139,13 +146,13 @@ export async function applyMemberCheckIn(
     data: { usedVisits: { increment: 1 } },
   });
 
-  // Money-flow plan 3.7: a membership that just used its last visit is done — flip it to
-  // EXPIRED right now instead of waiting for it to ALSO pass endDate (which the sweep's
-  // date check requires today, and which could be weeks away for a long membership). The
-  // existing membershipPayout.sweep.ts already releases the payout for any EXPIRED
-  // membership on its next tick via findExpiredNotReleased — it does not care WHY the
-  // membership expired, only that it did, so this flip alone is what "kích hoạt giải
-  // phóng tiền" needs; no separate release call to duplicate here.
+  // Money-flow plan 3.7: membership vừa dùng lượt cuối là xong — chuyển EXPIRED ngay bây giờ thay vì chờ nó CŨNG qua
+  // endDate
+  // (sweep chỉ xét ngày hết hạn, mà ngày đó có thể còn nhiều tuần với gói dài). membershipPayout.sweep.ts có sẵn sẽ
+  // giải phóng tiền
+  // cho mọi membership EXPIRED ở nhịp kế tiếp qua findExpiredNotReleased — nó không quan tâm VÌ SAO hết hạn, chỉ cần đã
+  // hết hạn,
+  // nên chỉ cần lật trạng thái này là "kích hoạt giải phóng tiền"; không cần gọi giải phóng riêng.
   if (updated.totalVisits != null && updated.usedVisits >= updated.totalVisits) {
     await tx.gymMembershipContract.update({ where: { id: m.id }, data: { status: 'EXPIRED' } });
   }

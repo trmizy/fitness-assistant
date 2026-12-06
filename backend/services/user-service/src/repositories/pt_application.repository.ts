@@ -4,7 +4,7 @@ import { normalizeCertDate } from "../utils/ptCertDate.util";
 
 const prisma = new PrismaClient();
 
-// Whitelist of fields the applicant can write via saveDraft
+// Whitelist các trường ứng viên được ghi qua saveDraft (trường lạ như status, userProfileId bị bỏ qua)
 const WRITABLE_FIELDS = new Set([
   "phoneNumber",
   "nationalIdNumber",
@@ -79,7 +79,7 @@ function pickFields(
 
 function sanitizeCert(c: any): Record<string, any> {
   const clean = pickFields(c, CERT_WRITABLE_FIELDS);
-  // Prisma DateTime fields: "" → null, bare "YYYY-MM-DD" → Date (raw strings were rejected)
+  // Trường DateTime của Prisma: "" -> null, "YYYY-MM-DD" trần -> Date (chuỗi thô bị Prisma từ chối)
   if ("issueDate" in clean) clean.issueDate = normalizeCertDate(clean.issueDate, "Ngày cấp chứng chỉ");
   if ("expirationDate" in clean) clean.expirationDate = normalizeCertDate(clean.expirationDate, "Ngày hết hạn chứng chỉ");
   if (clean.certificateFileUrl) clean.certificateFileUrl = canonicalizePtDocumentUrl(clean.certificateFileUrl);
@@ -90,15 +90,15 @@ export type AdminListFilters = {
   status?: PTApplicationStatus;
   search?: string;
   /**
-   * FIX5-ADMIN-PERF: applicant name / email search — what the admin list search box means. Every word typed must
-   * match the first name, last name or email, case- and accent-insensitive ("nguyen minh" finds "Nguyễn Minh Khoa").
+   * Ô tìm theo tên / email ứng viên của danh sách admin. Mỗi từ gõ vào phải khớp họ, tên hoặc email, không phân biệt hoa thường
+   * và dấu ("nguyen minh" tìm ra "Nguyễn Minh Khoa").
    */
   q?: string;
-  /** "oldest": the review queue order (earliest submitted first); default newest first. */
+  /** "oldest": thứ tự hàng đợi duyệt (nộp sớm nhất trước); mặc định mới nhất trước. */
   order?: "oldest";
 };
 
-/** Lower-case + strip Vietnamese diacritics (the form user_profiles.first_name_normalized / last_name_normalized store). */
+/** Viết thường + bỏ dấu tiếng Việt (đúng dạng cột first_name_normalized / last_name_normalized của user_profiles lưu). */
 function foldWord(value: string): string {
   return value.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[đĐ]/g, "d").toLowerCase();
 }
@@ -139,11 +139,11 @@ function adminListWhere(filters: AdminListFilters) {
 }
 
 export const ptApplicationRepository = {
-  /** Q1: how many PT_APPLICATION_REJECTED audit rows this applicant has (entityType PT_PROFILE, entityId = userId). */
+  /** Đếm số dòng audit PT_APPLICATION_REJECTED của ứng viên này (entityType PT_PROFILE, entityId = userId). */
   countRejectionAudits: (userId: string, action: string) =>
     prisma.auditLog.count({ where: { entityType: "PT_PROFILE", entityId: userId, action } }),
 
-  /** Q1: one durable row per rejection; throws on failure (the caller must not change the status then). */
+  /** Ghi một dòng audit cho mỗi lần từ chối; lỗi thì ném ra (caller không được đổi trạng thái đơn trong trường hợp đó). */
   recordRejectionAudit: (a: {
     action: string;
     reviewerUserId: string;
@@ -183,12 +183,9 @@ export const ptApplicationRepository = {
   },
 
   /**
-   * Reverse lookup for the authenticated document-serving endpoint: given a
-   * stored document filename, find the application (and its owning auth
-   * userId) that actually owns it — across every URL-holding field (id card
-   * front/back, portrait, certificate files, other media). Returns null if
-   * no application references this filename, which the caller must treat as
-   * "not found" (never leak whether a filename exists to a non-owner).
+   * Tra ngược từ tên file giấy tờ ra đơn (và chủ sở hữu) đang giữ file đó, trên mọi trường chứa URL (CCCD mặt trước/sau, chân dung,
+   * file chứng chỉ, media khác). Trả null nếu không đơn nào tham chiếu tên file này; caller phải coi là "không tìm thấy"
+   * (không để lộ cho người không phải chủ biết tên file có tồn tại hay không).
    */
   findOwnerByDocumentFilename: async (filename: string) => {
     const url = `/uploads/pt-applications/${filename}`;
@@ -209,13 +206,13 @@ export const ptApplicationRepository = {
   upsertDraft: async (userProfileId: string, data: any) => {
     const { certificates, media, ...raw } = data;
     const baseData = pickFields(raw, WRITABLE_FIELDS);
-    // Canonicalize before persisting — see canonicalizePtDocumentUrl's doc
-    // comment: the client may echo back a signed (time-limited) document
-    // link it received from a previous read; this must never be stored as-is.
+    // Chuẩn hoá URL trước khi lưu (xem canonicalizePtDocumentUrl): client có thể gửi lại link ký có hạn nhận từ lần đọc trước,
+    // link đó không bao giờ được lưu nguyên.
     for (const field of ["idCardFrontUrl", "idCardBackUrl", "portraitPhotoUrl"] as const) {
       if (field in baseData) baseData[field] = canonicalizePtDocumentUrl(baseData[field]);
     }
 
+    // Một transaction cho cả đơn, đồng bộ trường tìm kiếm sang profile, chứng chỉ và media: lỗi giữa chừng thì không ghi gì.
     return prisma.$transaction(async (tx) => {
       const application = await tx.pTApplication.upsert({
         where: { userProfileId },
@@ -230,7 +227,7 @@ export const ptApplicationRepository = {
         },
       });
 
-      // Sync search fields to UserProfile
+      // Đồng bộ các trường phục vụ tìm kiếm sang UserProfile (chuyên môn, tỉnh/phường/quận của nơi tập chính, phòng gym)
       const profileUpdate: any = {};
       if (baseData.mainSpecialties) {
         profileUpdate.specialties = baseData.mainSpecialties;
@@ -254,7 +251,7 @@ export const ptApplicationRepository = {
         });
       }
 
-      // Handle certificates if provided
+      // Có gửi certificates thì thay toàn bộ: xoá hết rồi tạo lại, bỏ các dòng không có tên chứng chỉ
       if (certificates) {
         await tx.pTApplicationCertificate.deleteMany({
           where: { applicationId: application.id },
@@ -272,7 +269,7 @@ export const ptApplicationRepository = {
         }
       }
 
-      // Handle media if provided
+      // Có gửi media thì thay toàn bộ như certificates: xoá hết rồi tạo lại, bỏ các dòng không có fileUrl
       if (media) {
         await tx.pTApplicationMedia.deleteMany({
           where: { applicationId: application.id },
@@ -314,9 +311,8 @@ export const ptApplicationRepository = {
   },
 
   /**
-   * `paging` is optional: without it every row comes back exactly as before. With it the same ordering is
-   * sliced (skip/take), plus `id` as a tie-breaker so two rows with the same submittedAt (or none) cannot
-   * swap between pages.
+   * `paging` là tuỳ chọn: không có thì trả mọi dòng. Có thì cùng thứ tự đó được cắt trang (skip/take), thêm `id` làm khoá phụ để
+   * hai dòng có cùng submittedAt (hoặc chưa có) không bị đổi chỗ giữa các trang.
    */
   findAll: async (
     filters: AdminListFilters,
@@ -339,7 +335,7 @@ export const ptApplicationRepository = {
     });
   },
 
-  /** Total rows matching the same filters as findAll (for the X-Total-Count header of a paged list). */
+  /** Tổng số dòng khớp cùng bộ lọc với findAll (cho header X-Total-Count của danh sách phân trang). */
   countAll: async (filters: AdminListFilters) =>
     prisma.pTApplication.count({ where: adminListWhere(filters) }),
 };

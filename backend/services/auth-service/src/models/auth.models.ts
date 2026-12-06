@@ -1,17 +1,16 @@
 import { z } from "zod";
 
-// Security review 2026-09-03 (L3) — min(8) alone accepted "password"/"12345678". This is the
-// schema actually enforced on registration (registerStartSchema below is an alias of it) —
-// @gym-coach/shared also exports a same-named registerSchema, now carrying the identical rule,
-// but nothing currently imports that one for the real registration route; this file is the one
-// that matters. loginSchema below stays a bare non-empty string on purpose — tightening login
-// would reject existing users' real passwords that predate this rule.
+// Chỉ min(8) thì vẫn nhận "password"/"12345678". Schema dưới đây là cái thực sự áp dụng khi đăng ký
+// (registerStartSchema bên dưới là alias của nó). @gym-coach/shared cũng export một registerSchema trùng
+// tên với cùng quy tắc, nhưng hiện không route đăng ký thật nào import nó; file này mới là cái có hiệu lực.
+// loginSchema bên dưới cố ý chỉ là chuỗi không ràng buộc: siết lúc đăng nhập sẽ từ chối mật khẩu thật của
+// người dùng cũ tạo trước khi có quy tắc này.
 const PASSWORD_COMPLEXITY = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/;
 
 /**
- * N-A-07 — THE password policy: >= 8 chars with an uppercase letter, a lowercase letter and a digit.
- * Registration, self-service change, reset-by-token and invite-accept all use this one definition
- * (reset/change/invite used to check only `length >= 8`, so "alllowercase1" got in through them).
+ * Chính sách mật khẩu duy nhất: >= 8 ký tự, có chữ hoa, chữ thường và chữ số.
+ * Đăng ký, tự đổi mật khẩu, đặt lại bằng token và nhận thư mời đều dùng đúng định nghĩa này
+ * (trước đây đặt lại/đổi/mời chỉ kiểm `length >= 8` nên "alllowercase1" lọt qua).
  */
 export const PASSWORD_MIN_LENGTH = 8;
 export const PASSWORD_POLICY_MESSAGE_VI =
@@ -21,20 +20,19 @@ export const passwordPolicySchema = z
   .min(PASSWORD_MIN_LENGTH)
   .regex(PASSWORD_COMPLEXITY, "Password must contain an uppercase letter, a lowercase letter, and a number");
 
-/** Vietnamese message when `password` breaks the policy, otherwise null. */
+/** Trả câu thông báo tiếng Việt nếu `password` vi phạm chính sách, ngược lại trả null. */
 export function passwordPolicyViolation(password: unknown): string | null {
   return passwordPolicySchema.safeParse(password).success ? null : PASSWORD_POLICY_MESSAGE_VI;
 }
 
-// C4-01 / C1-01 — emails are case-insensitive in practice (phone keyboards capitalise the first
-// letter), so every new write/lookup path normalises trim + lowercase, the same way
-// partnerApplicationStartSchema does. Registration used to keep the typed case, which let
-// "Foo@x.com" create a second account next to "foo@x.com".
+// Email thực tế không phân biệt hoa/thường (bàn phím điện thoại tự viết hoa chữ đầu), nên mọi đường ghi/tra
+// cứu mới đều trim + lowercase, giống partnerApplicationStartSchema. Trước đây đăng ký giữ nguyên chữ đã
+// gõ, nên "Foo@x.com" tạo được tài khoản thứ hai bên cạnh "foo@x.com".
 const normalizedEmail = z.string().trim().toLowerCase().email().max(254);
 
-// N13A-06: names are capped (the profile update already caps them at 100).
-// N13A-14: older web builds send "." as the last name of a one-word full name. A last name that is empty or only dots is "no last name": it is dropped
-// here, so it is never stored (it would be shown as "Nguyễn ." everywhere).
+// Tên giới hạn 100 ký tự (cập nhật hồ sơ cũng giới hạn như vậy).
+// Bản web cũ gửi "." làm họ cho tên một từ. Họ rỗng hoặc chỉ toàn dấu chấm coi như "không có họ" và bị bỏ ở đây,
+// không lưu (nếu lưu sẽ hiện thành "Nguyễn ." khắp nơi).
 const optionalLastName = z
   .string()
   .trim()
@@ -56,22 +54,20 @@ export const registerVerifySchema = z.object({
   otp: z.string().min(6).max(6),
 });
 
-// GAP-5 (MOBILE_BACKEND_GAPS.md) — re-issue the code for a sign-up still waiting on email
-// verification. Only the email: the pending row already holds the hashed password and name from
-// the original POST /auth/register, so a resend can never change what account gets created.
+// Gửi lại mã cho đăng ký đang chờ xác minh email. Chỉ nhận email: bản ghi chờ đã giữ mật khẩu băm và tên từ
+// POST /auth/register ban đầu, nên gửi lại không thể đổi tài khoản sắp được tạo.
 export const registerResendSchema = z.object({
   email: normalizedEmail,
 });
 
-// GAP-4 — self-service "forgot password". Deliberately email-only: nothing the caller sends may
-// influence where the emailed link points (see authController.requestPasswordReset).
+// Quên mật khẩu. Cố ý chỉ nhận email: không thứ gì người gọi gửi lên được ảnh hưởng tới nơi link trong email
+// trỏ tới (xem authController.requestPasswordReset).
 export const passwordResetRequestSchema = z.object({
   email: normalizedEmail,
 });
 
-// Login keeps the typed case (trim only): authRepository.findUserByEmail tries the exact spelling
-// first so a legacy pair of accounts that differ only by case can still be told apart; otherwise
-// it matches case-insensitively.
+// Đăng nhập giữ nguyên chữ hoa/thường đã gõ (chỉ trim): authRepository.findUserByEmail thử đúng cách viết đó
+// trước để phân biệt được hai tài khoản cũ chỉ khác nhau ở hoa/thường; nếu không thì so không phân biệt hoa/thường.
 export const loginSchema = z.object({
   email: z.string().trim().email().max(254),
   password: z.string(),
@@ -91,7 +87,7 @@ export const changePasswordSchema = z.object({
   newPassword: passwordPolicySchema,
 });
 
-// Money-flow plan 5.1: GYM_STAFF removed — see schema.prisma's Role enum comment.
+// Đã bỏ role GYM_STAFF, xem comment ở enum Role trong schema.prisma.
 export const roleSchema = z.enum(["ADMIN", "CUSTOMER", "PT", "GYM_OWNER"]);
 
 export const updateUserRoleSchema = z.object({
@@ -108,8 +104,8 @@ export type ChangePasswordDto = z.infer<typeof changePasswordSchema>;
 export type UpdateUserRoleDto = z.infer<typeof updateUserRoleSchema>;
 
 /**
- * N13A-01: registration / OTP validation failures used to answer a bare English "Validation failed" that the web showed verbatim.
- * Turn the first Zod issue into a Vietnamese sentence + a stable code (the raw `details` stay for clients that want them).
+ * Lỗi kiểm tra dữ liệu khi đăng ký / OTP trước đây trả "Validation failed" tiếng Anh trần mà web hiển thị nguyên văn.
+ * Đổi lỗi Zod thành một câu tiếng Việt + mã ổn định (`details` gốc vẫn được giữ cho client nào cần).
  */
 export function describeValidationError(error: z.ZodError): { error: string; code: string } {
   const paths = error.errors.map((e) => String(e.path[0] ?? ""));

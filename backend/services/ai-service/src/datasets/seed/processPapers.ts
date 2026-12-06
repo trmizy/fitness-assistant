@@ -1,14 +1,14 @@
 /**
  * processPapers.ts
  * ────────────────
- * Converts downloaded research PDFs (and uses pre-defined knowledge chunks
- * for papers where pdf-parse is unavailable / OOM) into structured JSONL
- * suitable for RAG / LLM ingestion.
+ * Chuyển các PDF nghiên cứu đã tải (và dùng các knowledge chunk soạn sẵn cho
+ * bài báo mà pdf-parse không dùng được / hết bộ nhớ) thành JSONL có cấu trúc
+ * phù hợp để nạp vào RAG / LLM.
  *
- * Strategy:
- *  1. Try pdf-parse for small PDFs (< 2MB).
- *  2. Fall back to curated knowledge chunks for large or problematic PDFs.
- *  3. Output: data/processed/evidence/<id>.jsonl
+ * Chiến lược:
+ *  1. Thử pdf-parse cho PDF nhỏ (< 2MB) - HIỆN tryPdfParse bị vô hiệu hoá nên bước này luôn trả null.
+ *  2. Dùng knowledge chunk đã tuyển chọn (KNOWLEDGE_CHUNKS) - thực tế là nguồn nội dung duy nhất lúc này.
+ *  3. Đầu ra: data/processed/evidence/<id>.jsonl
  *
  * Usage:
  *   npm run data:process:papers
@@ -23,6 +23,7 @@ const RAW_PAPERS = path.join(ROOT, "raw", "papers");
 const OUT_EVIDENCE = path.join(ROOT, "processed", "evidence");
 const SOURCES_FILE = path.join(ROOT, "sources.json");
 const FORCE = process.argv.includes("--force");
+// Chunk 1200 ký tự, chồng lấn 150 ký tự (chỉ áp dụng nếu có văn bản PDF; knowledge chunk soạn sẵn dùng nguyên văn).
 const CHUNK_CHARS = 1200;
 const CHUNK_OVERLAP = 150;
 
@@ -30,7 +31,8 @@ function ensureDir(d: string) {
   if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true });
 }
 
-// ── Pre-defined knowledge chunks for papers where PDF parsing is unavailable ─
+// ── Knowledge chunk soạn sẵn cho các bài báo mà việc parse PDF không dùng được ─
+// Đây là các bản tóm tắt do dự án soạn (xem ghi chú trung thực trong rag-ingest-core.ts), mỗi chunk mở đầu bằng tên bài/hướng dẫn nguồn.
 
 const KNOWLEDGE_CHUNKS: Record<string, string[]> = {
   "espen-bia-1": [
@@ -247,6 +249,8 @@ const PAPERS: PaperMeta[] = [
 
 // ── Text splitting ────────────────────────────────────────────────────────────
 
+// Cắt văn bản dài thành chunk: cửa sổ chunkSize ký tự, cắt tại ". " cuối cùng nếu nó nằm sau 60% cửa sổ, chồng lấn `overlap` ký tự, bỏ chunk <= 80 ký tự.
+// Khác chunkText() của knowledge-pipeline/chunking.ts (ở đó cắt thêm tại "; " và ": ", ngưỡng 55%, và căn đầu chunk kế tiếp vào ranh giới từ).
 function splitIntoChunks(
   text: string,
   chunkSize: number,
@@ -270,9 +274,9 @@ function splitIntoChunks(
 
 // ── Try pdf-parse for small PDFs ──────────────────────────────────────────────
 
-// PDF parsing disabled — pdfjs-dist consumes 4GB+ heap even for small files.
-// Knowledge chunks provide accurate, curated content without the memory overhead.
-// To enable PDF parsing: install a lighter library (e.g., pdfreader, pdftotext CLI)
+// Parse PDF đang bị vô hiệu hoá - pdfjs-dist ngốn 4GB+ heap kể cả với file nhỏ.
+// Knowledge chunk cho nội dung đã tuyển chọn mà không tốn bộ nhớ như vậy.
+// Muốn bật parse PDF: cài thư viện nhẹ hơn (vd pdfreader, CLI pdftotext)
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 async function tryPdfParse(_filePath: string): Promise<string | null> {
   return null; // always use knowledge chunks
@@ -308,7 +312,7 @@ async function main() {
 
     process.stdout.write(`  📝  ${paper.id}…`);
     try {
-      // Try PDF parsing first for small files; fall back to pre-defined knowledge chunks
+      // Thử parse PDF trước với file nhỏ; không được thì dùng knowledge chunk soạn sẵn
       let rawText: string | null = null;
       if (fs.existsSync(pdfPath)) {
         rawText = await tryPdfParse(pdfPath);

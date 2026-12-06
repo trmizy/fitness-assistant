@@ -13,16 +13,21 @@ import {
  * Tệp bằng chứng RIÊNG TƯ do người dùng tải lên: ảnh khiếu nại của hội viên và giấy tờ chi nhánh của chủ gym.
  *
  * Trước đây hai luồng này dùng multer ghi ra đĩa cục bộ → trên AWS Lambda (đĩa chỉ đọc) bị tắt hẳn (503). Nay dùng cùng
- * luồng với hồ sơ đối tác (partner-upload.service.ts): `presign` → trình duyệt/app POST THẲNG lên S3 → `confirm`. Dùng lại
- * partnerS3 (cùng bucket riêng tư, không quyền công khai) và partner-upload.rules (loại tệp, kích thước, đọc chữ ký đầu tệp).
+ * luồng với hồ sơ đối tác (partner-upload.service.ts): `presign` → trình duyệt/app POST THẲNG lên S3 → `confirm`. Dùng
+ * lại
+ * partnerS3 (cùng bucket riêng tư, không quyền công khai) và partner-upload.rules (loại tệp, kích thước, đọc chữ ký đầu
+ * tệp).
  * Server HEAD + đọc 16 byte đầu để chắc tệp thật sự đúng loại/cỡ đã khai; sai thì XOÁ tệp.
  *
  * Khác partner-upload ở MỘT điểm có chủ ý: "intent" ở đây là chuỗi KÝ HMAC không trạng thái, không phải một dòng
- * partner_upload_intents. Lý do: bảng đó bắt buộc có partnerId (FK tới hồ sơ đối tác) mà người khiếu nại là hội viên, không có
- * hồ sơ đối tác; thêm bảng mới nghĩa là đổi schema DB DEV trong lúc đối tác đang kiểm thử. Chuỗi ký gắn chặt người tải, loại tệp,
+ * partner_upload_intents. Lý do: bảng đó bắt buộc có partnerId (FK tới hồ sơ đối tác) mà người khiếu nại là hội viên,
+ * không có
+ * hồ sơ đối tác; thêm bảng mới nghĩa là đổi schema DB DEV trong lúc đối tác đang kiểm thử. Chuỗi ký gắn chặt người tải,
+ * loại tệp,
  * kích thước tối đa, phạm vi (gym/loại giấy tờ) và hạn dùng — client không thể đổi hay tái dùng cho người/phạm vi khác.
  *
- * Tên tệp (`token`) giữ đúng dạng cũ `<userId>-<thời điểm>-<ngẫu nhiên>.<đuôi>` để cột DB (photoTokens / fileToken) và luật
+ * Tên tệp (`token`) giữ đúng dạng cũ `<userId>-<thời điểm>-<ngẫu nhiên>.<đuôi>` để cột DB (photoTokens / fileToken) và
+ * luật
  * "chỉ người gửi hoặc ADMIN (khi tệp đã đính kèm) được xem" không đổi. Khoá S3 = `<tiền tố>/<token>`.
  */
 
@@ -65,6 +70,7 @@ export class EvidenceUploadError extends Error {
   }
 }
 
+// Khoá HMAC lấy từ secret nội bộ; production thiếu secret thì từ chối (503) thay vì dùng khoá mặc định của dev.
 function secret(): string {
   const s = process.env.INTERNAL_SERVICE_SECRET || process.env.INTERNAL_API_SECRET;
   if (s) return s;
@@ -103,6 +109,8 @@ function encodeIntent(p: IntentPayload): string {
   return `${body}.${sign(body)}`;
 }
 
+// Kiểm chuỗi intent: độ dài, đúng 2 phần body.mac, MAC khớp (so sánh hằng thời gian), rồi mới parse JSON.
+// Mọi lỗi đều trả cùng 404 để không lộ gì cho người dò.
 function decodeIntent(raw: unknown): IntentPayload {
   const invalid = () => new EvidenceUploadError(404, 'NOT_FOUND', 'Không tìm thấy lượt tải lên');
   if (typeof raw !== 'string' || raw.length > 2048) throw invalid();
@@ -123,6 +131,7 @@ function decodeIntent(raw: unknown): IntentPayload {
 /** Tên tệp hợp lệ do SERVER sinh: `<userId>-<ms>-<hex>.<ext>` (cùng ký tự cho phép với luật xem tệp). */
 export const EVIDENCE_TOKEN_RE = /^[a-zA-Z0-9_.-]+$/;
 
+// Tên tệp do server sinh nên client không chọn được khoá S3.
 function newToken(userId: string, contentType: string): string {
   return `${userId}-${Date.now()}-${randomBytes(6).toString('hex')}.${extensionFor(contentType)}`;
 }
@@ -172,12 +181,14 @@ export const privateEvidenceUpload = {
   },
 
   /**
-   * Xác nhận sau khi tệp đã lên S3. Không tin client: HEAD lấy kích thước/loại thật, đọc 16 byte đầu nhận chữ ký, chỉ khi tất cả
+   * Xác nhận sau khi tệp đã lên S3. Không tin client: HEAD lấy kích thước/loại thật, đọc 16 byte đầu nhận chữ ký, chỉ
+   * khi tất cả
    * khớp mới trả token. Sai thì XOÁ tệp. Lỗi "của người khác / sai phạm vi" cố ý cùng một thông báo 404 với "không có".
    */
   async confirm(params: { kind: EvidenceKind; userId: string; uploadId: unknown; scope?: string }): Promise<{ token: string }> {
     const cfg = KINDS[params.kind];
     const intent = decodeIntent(params.uploadId);
+    // Intent phải đúng loại, đúng người tải và đúng phạm vi (gym/loại giấy tờ) đã ký lúc presign.
     if (intent.k !== params.kind || intent.u !== params.userId || intent.s !== (params.scope ?? '')) {
       throw new EvidenceUploadError(404, 'NOT_FOUND', 'Không tìm thấy lượt tải lên');
     }
@@ -222,9 +233,11 @@ export const privateEvidenceUpload = {
   },
 };
 
+// Trả BAD_TOKEN (token sai ký tự), FORBIDDEN, hoặc OK; caller tự quyết định mã HTTP.
 /**
  * Luật xem tệp bằng chứng — KHÔNG đổi so với bản cũ (xem serve của complaint-photo / branch-document-photo controller):
- * (1) tệp do CHÍNH bạn tải (tiền tố userId của token trùng), hoặc (2) bạn là ADMIN và token đã được đính kèm vào một dòng
+ * (1) tệp do CHÍNH bạn tải (tiền tố userId của token trùng), hoặc (2) bạn là ADMIN và token đã được đính kèm vào một
+ * dòng
  * khiếu nại / giấy tờ thật (chặn admin dò tệp chưa nộp bằng cách đoán token).
  */
 export async function mayViewEvidence(params: {

@@ -13,19 +13,15 @@ import ptListingRoutes from "./pt-listing.routes";
 
 const router = Router();
 router.use("/agentic", agenticFitnessRoutes);
-// The trainer's own listing workflow (drafts, submit, physique photos). Declared before the /me routes below.
+// Luồng listing riêng của trainer (bản nháp, gửi duyệt, ảnh thể hình). Khai báo trước các route /me bên dưới.
 router.use("/me/listing", ptListingRoutes);
 
-// multer({dest: <string>}) constructs a DiskStorage engine that synchronously calls
-// `fs.mkdirSync(dest, { recursive: true })` INSIDE ITS OWN CONSTRUCTOR (see
-// node_modules/multer/storage/disk.js — only when `destination` is a string, which the `dest`
-// shorthand always produces). Since `photoUpload` used to be built at module scope, that mkdir
-// ran the instant this file was required — i.e. at Lambda cold start, before any request
-// existed — and crashed with ENOENT on Lambda's read-only deployment root (`uploads/` never
-// exists there and can't be created). Guard the construction itself, not just the crash: on
-// Lambda, never call multer({dest}) at all. `/me/photo` becomes unavailable there (legacy
-// local-disk path), with a controlled response pointing at the S3 presign flow below — which
-// is the deployment's actual upload path on AWS anyway (see s3-upload.service.ts).
+// multer({dest: <string>}) dựng một DiskStorage gọi đồng bộ `fs.mkdirSync(dest, { recursive: true })` NGAY TRONG CONSTRUCTOR của nó
+// (xem node_modules/multer/storage/disk.js; chỉ khi `destination` là chuỗi, mà tuỳ chọn viết tắt `dest` luôn tạo ra chuỗi). Vì `photoUpload` từng
+// được dựng ở cấp module, mkdir đó chạy ngay lúc file này được require, tức lúc cold start của Lambda, trước khi có request nào, và chết với ENOENT
+// trên thư mục deploy chỉ đọc của Lambda (`uploads/` không bao giờ tồn tại ở đó và không tạo được). Nên chặn ngay việc khởi tạo chứ không chỉ chặn lỗi:
+// trên Lambda không bao giờ gọi multer({dest}). `/me/photo` khi đó không khả dụng (đường local-disk cũ), có phản hồi có kiểm soát chỉ sang
+// luồng presign S3 bên dưới, vốn là đường upload thật của deploy AWS (xem s3-upload.service.ts).
 const photoUpload = isLambdaRuntime()
   ? null
   : multer({
@@ -37,8 +33,7 @@ const photoUpload = isLambdaRuntime()
       },
     });
 
-// Wrapper around multer.single so the upload-error paths produce 413/400 instead of
-// bubbling up to the global error handler and becoming 500 (BUG-022 / BUG-023).
+// Bọc multer.single để lỗi upload trả 413/400 thay vì rơi xuống error handler chung và thành 500.
 function handlePhotoUpload(
   req: Request,
   res: Response,
@@ -75,8 +70,7 @@ router.post(
   requireRealAvatarImage,
   profileController.uploadPhoto as any,
 );
-// AWS Lambda deployment prep — additive S3 presigned-upload alternative,
-// see profileController.presignPhotoUpload's own doc comment.
+// Cách upload S3 presigned bổ sung cho Lambda, xem doc comment của profileController.presignPhotoUpload.
 router.post(
   "/me/photo/presign",
   authMiddleware,
@@ -99,15 +93,14 @@ router.patch(
   profileController.toggleAcceptingClients as any,
 );
 router.delete("/me", authMiddleware, profileController.deleteProfile as any);
-// A PT's OWN restriction status (restricted mode still lets them read it). No id in the path: the
-// identity is the verified token, so one PT can never read another PT's restriction through this.
+// Trạng thái hạn chế của CHÍNH PT (chế độ hạn chế vẫn cho đọc). Không có id trên đường dẫn: danh tính là token đã xác minh, nên PT này không bao giờ đọc được hạn chế của PT khác qua route này.
 router.get("/me/restriction", authMiddleware, ptRestrictionController.ownStatus as any);
 
-// Listing PT users — used by the chat-service to validate PT-client conversations
+// Danh sách user PT, chat-service dùng để kiểm hội thoại PT-client.
 router.get("/pts", authMiddleware, publicNoCache, profileController.listPTs as any);
-// Geo / epoch-cursor PT search via POST body so viewer GPS never enters URL logs (registered before /pts/:userId).
+// Tìm PT theo vị trí / con trỏ epoch qua POST body để GPS người xem không lọt vào log URL (đăng ký trước /pts/:userId).
 router.post("/pts/search", authMiddleware, publicNoCache, profileController.searchPTs as any);
-// Declared after /pts and /pts/search so literal paths are never shadowed by this parameterised one.
+// Khai báo sau /pts và /pts/search để đường dẫn cố định không bị route có tham số này che.
 router.get(
   "/pts/:userId",
   authMiddleware,
@@ -120,7 +113,7 @@ router.patch(
   profileController.adminSetPTStatus as any,
 );
 
-// PT's active service packages visible to clients (active, non-archived, isPT=true)
+// Các gói dịch vụ đang bán của PT mà client thấy được (active, chưa lưu trữ, isPT=true)
 router.get(
   "/pts/:ptUserId/service-packages",
   authMiddleware,
@@ -128,15 +121,13 @@ router.get(
   ptServicePackageController.getPackagesForPT as any,
 );
 
-// A trainer managing their own packages.
+// Trainer quản lý gói của chính mình.
 //
-// The controller and service for all four of these already existed; only the route
-// declarations were missing, so every one of them answered 404 and a trainer had no way to
-// create or edit a package at all. The client-facing read above was the only wired path,
-// which is why the gap was invisible from the buyer's side of the app.
+// Controller và service cho cả bốn route này đã có từ trước; chỉ thiếu khai báo route nên tất cả trả 404 và trainer không có cách nào tạo hay sửa gói.
+// Route đọc cho client ở trên là đường duy nhất được nối, nên khoảng hở đó không thấy được từ phía người mua.
 //
-// Ownership is enforced in the service by scoping every query to the caller's ptUserId — the
-// id never comes from the URL here, so one trainer cannot reach another's packages.
+// Quyền sở hữu được ép trong service bằng cách giới hạn mọi truy vấn theo ptUserId của người gọi: id không bao giờ lấy từ URL ở đây,
+// nên trainer này không với tới gói của trainer khác.
 router.get(
   "/me/service-packages",
   authMiddleware,
@@ -152,7 +143,7 @@ router.patch(
   authMiddleware,
   ptServicePackageController.updatePackage as any,
 );
-// Soft-delete: archived, never removed, because signed contracts still reference the row.
+// Xoá mềm: chỉ lưu trữ, không xoá hẳn, vì các hợp đồng đã ký vẫn tham chiếu dòng này.
 router.delete(
   "/me/service-packages/:id",
   authMiddleware,
@@ -160,7 +151,7 @@ router.delete(
 );
 
 
-// Admin: contract count summary — used by API Gateway to enrich user list
+// Admin: tóm tắt số hợp đồng, API Gateway dùng để làm giàu danh sách user
 router.get(
   "/admin/contracts/summary",
   authMiddleware,

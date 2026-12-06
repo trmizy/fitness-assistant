@@ -5,16 +5,16 @@ import { prisma } from '../repositories/prisma';
 import { COMPAT_WRITER_VERSION } from '../repositories/compat-writer';
 
 /**
- * Listing Management B1 (plan 12.15 item 3) - `compat_writer_heartbeats`: every running gym-service instance records that
- * it is alive AND speaks the current compat-writer protocol ('v1'), once at startup and then every 10 minutes. The
- * decision report derives `firstWriterAt = min(seen_at) WHERE writer_version = 'v1'` and detects gaps from it.
+ * Listing Management B1 (plan 12.15 mục 3) — `compat_writer_heartbeats`: mỗi instance gym-service đang chạy ghi rằng nó
+ * còn sống VÀ nói đúng giao thức compat-writer hiện tại ('v1'), một lần lúc khởi động rồi mỗi 10 phút. Báo cáo quyết
+ * định suy ra `firstWriterAt = min(seen_at) WHERE writer_version = 'v1'` và phát hiện các khoảng trống từ đó.
  *
- * Strictly best-effort: a failed insert is logged and swallowed - it must never crash the service or a request.
+ * Chặt chẽ là cố-gắng-hết-sức: insert lỗi thì được log và nuốt — không bao giờ làm sập service hay một request.
  */
 
 const DEFAULT_INTERVAL_MS = 10 * 60 * 1000;
 
-/** Stable for the life of this process: host + pid + a uuid minted at module load (a restart is a NEW instance). */
+/** Ổn định trong vòng đời của process này: host + pid + một uuid sinh lúc nạp module (khởi động lại là instance MỚI). */
 export const COMPAT_INSTANCE_ID = `${os.hostname()}:${process.pid}:${randomUUID()}`;
 
 export function heartbeatIntervalMs(): number {
@@ -22,7 +22,7 @@ export function heartbeatIntervalMs(): number {
   return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_INTERVAL_MS;
 }
 
-/** Inserts one heartbeat row (seen_at = the database's now()). Resolves true when written, false when swallowed. */
+/** Chèn một dòng heartbeat (seen_at = now() của database). Resolve true khi đã ghi, false khi bị nuốt. */
 export async function recordCompatWriterHeartbeat(): Promise<boolean> {
   try {
     await prisma.compatWriterHeartbeat.create({
@@ -41,7 +41,7 @@ export async function recordCompatWriterHeartbeat(): Promise<boolean> {
 
 let timer: NodeJS.Timeout | null = null;
 
-/** Writes the startup heartbeat now, then one per interval. Returns a stop function (also `stopCompatWriterHeartbeat`). */
+/** Ghi heartbeat khởi động ngay, rồi mỗi chu kỳ một lần. Trả hàm dừng (cũng là `stopCompatWriterHeartbeat`). */
 export function startCompatWriterHeartbeat(): () => void {
   stopCompatWriterHeartbeat();
   const interval = heartbeatIntervalMs();

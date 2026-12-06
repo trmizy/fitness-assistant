@@ -9,26 +9,22 @@ import { ONBOARDING_PATH } from "../../config/landing";
 import { useWorkspaceAccent } from "../../theme/workspace";
 
 /**
- * Sends a client who has not finished the onboarding wizard into it. Ported from web's
- * RequireOnboarding, including both of its deliberate escape hatches:
+ * Đưa client chưa hoàn tất wizard onboarding vào wizard đó. Port từ RequireOnboarding của web, gồm cả hai
+ * lối thoát cố ý của nó:
  *
- *  - **Only the client role is gated.** PT/gym-owner/admin workspaces have their own separate
- *    profile concerns and are not touched here.
- *  - **A FAILED profile fetch is not evidence that onboarding is incomplete.** Web hit this under
- *    gateway rate limiting: the backend profile was already complete, but one transient failure
- *    threw the user back into the wizard. Onboarding is a UX gate, not an authorization boundary,
- *    so it fails OPEN and lets the screen's own API calls surface any real error.
+ *  - **Chỉ chặn vai trò client.** Workspace PT/chủ gym/admin có chuyện hồ sơ riêng và không bị đụng tới ở đây.
+ *  - **Lấy profile LỖI không phải bằng chứng onboarding chưa xong.** Web gặp chuyện này khi gateway rate limit:
+ *    profile trên backend đã hoàn tất nhưng một lỗi thoáng qua đẩy người dùng ngược về wizard. Onboarding chỉ là
+ *    cổng UX chứ không phải ranh giới phân quyền, nên fail OPEN và để lệnh gọi API của từng màn tự hiện lỗi thật.
  *
- * The onboarding route itself is exempt, or the redirect would loop.
+ * Chính route onboarding được miễn, nếu không redirect sẽ lặp.
  *
- * Failing open has to STICK. React Query puts a data-less query back to "pending" every time it
- * refetches, so gating on `isLoading` alone took the whole workspace down again on each retry
- * cycle: with the saved server unreachable the app showed a blank screen for ~45 s, the dashboard
- * for an instant (whose own mount refetched the profile), then blank again — forever, with no way
- * to reach Settings or log out (real phone, 6/10). Once the fetch has failed even once
- * (`errorUpdateCount`), the screens stay up while later attempts run behind them. The gate itself
- * tries once (no retries): it only delays a first paint, and a transient miss is exactly the case
- * that is meant to fail open.
+ * Fail open phải GIỮ ĐƯỢC. React Query đưa query chưa có dữ liệu về "pending" mỗi lần refetch, nên chỉ chặn theo
+ * `isLoading` thì cả workspace lại bị gỡ xuống ở mỗi vòng retry: khi server đã lưu không với tới, app hiện màn
+ * trống ~45 giây, dashboard một thoáng (mount của nó refetch profile), rồi lại trống, mãi mãi, không vào được
+ * Cài đặt hay đăng xuất (máy thật, 6/10). Chỉ cần fetch lỗi một lần (`errorUpdateCount`), các màn giữ nguyên
+ * trong khi các lần thử sau chạy ngầm. Bản thân cổng chỉ thử một lần (không retry): nó chỉ làm chậm lần vẽ đầu,
+ * và một lần hụt thoáng qua chính là trường hợp cần fail open.
  */
 export function RequireOnboarding({ children }: { children: ReactNode }) {
   const { role, isAuthenticated, user } = useApp();
@@ -46,13 +42,12 @@ export function RequireOnboarding({ children }: { children: ReactNode }) {
   if (!isAuthenticated || role !== "client") return <>{children}</>;
   if (pathname.startsWith(ONBOARDING_PATH)) return <>{children}</>;
 
-  // "Failed before and still has nothing" — once a profile does arrive, the normal check below
-  // takes over again.
+  // "Đã từng lỗi và vẫn chưa có dữ liệu"; khi profile về được thì phép kiểm tra thường bên dưới lại tiếp quản.
   const failedWithNothing = profileQuery.errorUpdateCount > 0 && profileQuery.data === undefined;
   if (profileQuery.isError || failedWithNothing) return <>{children}</>;
-  // Hold the screens back while the very first profile fetch is in flight — otherwise the user
-  // sees a flash of dashboard content or of the redirect itself. A spinner, not a blank: on a slow
-  // link this can last several seconds, and a blank screen reads as a hung app.
+  // Giữ các màn lại trong lúc lần lấy profile đầu tiên đang chạy, nếu không người dùng thấy chớp nội dung
+  // dashboard hoặc chớp chính cú redirect. Dùng spinner thay vì màn trống: mạng chậm có thể kéo dài vài giây,
+  // và màn trống trông như app bị treo.
   if (profileQuery.isLoading) {
     return (
       <View className="flex-1 items-center justify-center bg-background">

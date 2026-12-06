@@ -25,36 +25,24 @@ import { classifySettlementContract, orphanMarker, parkOrphansEnabled, withPrevi
 import { isShuttingDown, trackJob } from "../lifecycle";
 
 /**
- * Money-flow redesign plan 1.6 - retries whatever `settleTracked` (session-settlement.service.ts)
- * left PENDING, FAILED, or stuck PROCESSING. Mirrors payment-service's reconciliation.service.ts: a module-level `running`
- * guard against overlapping ticks, one failure per row isolated so it cannot stop the rest of the batch, plain interval
- * polling - no message queue needed for this volume.
+ * Thử lại những gì `settleTracked` (session-settlement.service.ts) để lại PENDING, FAILED hoặc kẹt PROCESSING. Giống reconciliation.service.ts của payment-service: cờ `running` ở cấp module
+ * chống các tick chồng nhau, mỗi dòng lỗi được cô lập để không chặn phần còn lại của lô, polling theo interval thường, không cần hàng đợi tin nhắn cho khối lượng này.
  *
- * Retrying calls the SAME public functions the original call sites use (compensateNoShowMoney / releaseSessionMoney /
- * settleContractTermination), not some separate "raw" version - each of those re-enters the row by its own idempotency key,
- * and either skips (if something else just settled it) or tries again. There is exactly one implementation of what each
- * kind of settlement does; the sweep is just another caller of it.
+ * Thử lại gọi CHÍNH các hàm công khai mà nơi gọi gốc dùng (compensateNoShowMoney / releaseSessionMoney / settleContractTermination), không phải một bản "thô" riêng: mỗi hàm vào lại dòng bằng khoá idempotency
+ * của nó, và hoặc bỏ qua (nếu thứ khác vừa tất toán) hoặc thử lại. Mỗi loại tất toán chỉ có một cách cài; sweep chỉ là một bên gọi nữa.
  *
- * Phase 0 / D58 (units 1, 3, 5):
- *  - Before a session-level row is run again its PREMISE is checked under the contract lock (assessSettlementRow): a row
- *    whose session the system does not consider delivered / no-show / called off is never paid (the a5 defect of the D57
- *    audit). The lock is held for that check only; the payment-service call is made after it, and the row is claimed with a
- *    compare-and-set (a sweep never starts a row another runner holds).
- *  - Rows are scanned LEAST RECENTLY TRIED FIRST, page by page, with a back-off that grows with the attempt count: a pile of
- *    rows that cannot be processed (orphans of deleted contracts, rows past the attempt cap) can no longer hide the ones that can
- *    (D57-5-1, D62-E). Such rows are PARKED with a reason (never deleted - the history stays) and excluded from the queue;
- *    parked rows still keep an ending refused, because their effect on the ledger is unknown.
+ * Giao dịch bền:
+ *  - Trước khi chạy lại một dòng cấp buổi, TIỀN ĐỀ của nó được kiểm dưới khoá hợp đồng (assessSettlementRow): dòng mà hệ thống không coi buổi là đã giao / no-show / bị gọi tắt thì không bao giờ được trả
+ *    (lỗi từng khiến "PT được trả cho buổi hệ thống coi là đang chờ"). Khoá chỉ giữ cho bước kiểm đó; lời gọi payment-service được thực hiện sau, và dòng được claim bằng compare-and-set
+ *    (sweep không bao giờ khởi động dòng mà bên khác đang giữ).
+ *  - Các dòng được quét THEO THỨ TỰ LẦN THỬ GẦN ĐÂY NHẤT SAU CÙNG, từng trang, với back-off tăng theo số lần thử: một đống dòng không xử lý được (mồ côi của hợp đồng đã xoá, dòng quá mức trần số lần thử) không còn che mất
+ *    các dòng xử lý được. Các dòng đó bị ĐẶT CHỜ kèm lý do (không bao giờ xoá, lịch sử vẫn còn) và bị loại khỏi hàng đợi; dòng đặt chờ vẫn làm một lần kết thúc bị từ chối vì tác động của chúng lên sổ cái chưa biết.
  *
- * Phase 0 / D64:
- *  - A: ORPHAN rows are only SKIPPED by default (left exactly as they are, no write); SETTLEMENT_SWEEP_PARK_ORPHANS=true (explicit,
- *    owner-approved per environment) makes the sweep PARK them. What an orphan is is decided in ONE
- *    place, settlement-orphan.ts (shared with scripts/orphan-settlement-rows.ts): the contract no longer exists
- *    (ENDED_UNSETTLED:CONTRACT_MISSING) or was provably never paid (ENDED_UNSETTLED:NO_PAYMENT). The row is kept, never deleted,
- *    never SETTLED, no payment-service call is made for it. A row whose contract EXISTS and has a payment transaction is never an
- *    orphan: one that cannot be priced is NEEDS_RECONCILIATION (visible, an ending stays refused).
- *  - C: thresholds (all env-configurable, see session-settlement.service.ts): an early "[MoneyAttention]" warning from
- *    SETTLEMENT_WARN_ATTEMPTS (8), the cap SETTLEMENT_MAX_ATTEMPTS (12) parks the step NEEDS_RECONCILIATION with an immediate alert.
- *  - Once the process is shutting down no new row is claimed (the one in flight finishes within the grace period).
+ *  - Dòng ORPHAN mặc định chỉ bị BỎ QUA (giữ nguyên, không ghi); SETTLEMENT_SWEEP_PARK_ORPHANS=true (rõ ràng, chủ sản phẩm duyệt theo từng môi trường) làm sweep ĐẶT CHỜ chúng. Thế nào là orphan được quyết ở MỘT nơi,
+ *    settlement-orphan.ts (dùng chung với scripts/orphan-settlement-rows.ts): hợp đồng không còn tồn tại (ENDED_UNSETTLED:CONTRACT_MISSING) hoặc chắc chắn chưa từng được trả (ENDED_UNSETTLED:NO_PAYMENT). Dòng được giữ, không bao giờ xoá,
+ *    không bao giờ SETTLED, không gọi payment-service cho nó. Dòng có hợp đồng TỒN TẠI và có giao dịch thanh toán không bao giờ là orphan: dòng không định giá được là NEEDS_RECONCILIATION (hiển thị, một lần kết thúc vẫn bị từ chối).
+ *  - Ngưỡng (đều cấu hình bằng env, xem session-settlement.service.ts): cảnh báo sớm "[MoneyAttention]" từ SETTLEMENT_WARN_ATTEMPTS (8), mức trần SETTLEMENT_MAX_ATTEMPTS (12) đặt bước NEEDS_RECONCILIATION kèm cảnh báo ngay.
+ *  - Khi tiến trình đang tắt thì không claim dòng mới (dòng đang chạy xong trong thời gian ân hạn).
  */
 
 const INTERVAL_MS = Number(process.env.SESSION_SETTLEMENT_SWEEP_INTERVAL_MS ?? 60 * 1000);
@@ -62,7 +50,7 @@ const BATCH_SIZE = 50;
 const PAGE_SIZE = 50;
 const MAX_PAGES = 20;
 
-/** The first attempts are retried on every tick; after that the wait doubles (from BACKOFF_BASE_MS) up to BACKOFF_MAX_MS. */
+/** Vài lần thử đầu được thử lại ở mỗi tick; sau đó thời gian chờ nhân đôi (từ BACKOFF_BASE_MS) tới BACKOFF_MAX_MS. */
 const BACKOFF_FREE_ATTEMPTS = 3;
 const backoffBaseMs = () => Number(process.env.SETTLEMENT_BACKOFF_BASE_MS ?? 60_000);
 const backoffMaxMs = () => Number(process.env.SETTLEMENT_BACKOFF_MAX_MS ?? 60 * 60_000);
@@ -95,9 +83,8 @@ interface SweepRow {
 }
 
 /**
- * Rows the sweep may run now: scanned least-recently-tried first, page by page, skipping rows still in their back-off. The
- * scan is bounded (MAX_PAGES x PAGE_SIZE rows), but the BATCH limit applies to the rows actually ATTEMPTED, not to the ones
- * scanned - a pile of rows that turn out to be unprocessable at the front of the queue must not use up the batch.
+ * Các dòng sweep được chạy lúc này: quét theo thứ tự lần thử gần đây nhất sau cùng, từng trang, bỏ qua dòng còn trong back-off. Việc quét có giới hạn (MAX_PAGES x PAGE_SIZE dòng), nhưng giới hạn LÔ áp dụng
+ * cho các dòng thực sự ĐƯỢC THỬ, không phải số dòng được quét: một đống dòng xử lý không được ở đầu hàng đợi không được dùng hết lô.
  */
 async function collectDueRows(now: number, deadlineAt?: number): Promise<SweepRow[]> {
   const stale = staleProcessingMs();
@@ -128,8 +115,7 @@ export async function runSettlementSweep(opts: { deadlineAt?: number } = {}): Pr
   let skipped = 0;
   let parked = 0;
   try {
-    // D77: a late-arrival compensation an earlier ending left UNCONFIRMED holds nothing - it becomes an OPEN obligation (or its stored
-    // result is applied). Best-effort and bounded: it must never stop the retry pass below.
+    // D77: khoản đền đến muộn mà một lần kết thúc trước để UNCONFIRMED không giữ gì: nó thành nghĩa vụ MỞ (hoặc kết quả đã lưu được áp dụng). Best-effort và có giới hạn: không bao giờ chặn lượt thử lại bên dưới.
     await healHeldLateArrivalRows().catch((e) => logger.warn(`[SettlementSweep] healing held late-arrival rows failed: ${(e as Error).message}`));
     const rows = await collectDueRows(Date.now(), opts.deadlineAt);
     scanned = rows.length;
@@ -156,8 +142,7 @@ export async function runSettlementSweep(opts: { deadlineAt?: number } = {}): Pr
         } else if (verdict === "PARKED") parked++;
         else skipped++;
       } catch (err) {
-        // Each of the underlying functions is itself best-effort (settleTracked swallows), so reaching here means
-        // something OUTSIDE the tracked operation broke - still must not stop the rest of the batch.
+        // Mỗi hàm bên dưới tự là best-effort (settleTracked nuốt lỗi) nên tới đây nghĩa là có gì NGOÀI thao tác được theo dõi hỏng: vẫn không được chặn phần còn lại của lô.
         logger.error({
           error: "Settlement retry threw unexpectedly",
           settlementId: row.id,
@@ -184,7 +169,7 @@ async function dispatch(row: SweepRow): Promise<Verdict> {
   return dispatchSessionRow(row);
 }
 
-/** A contract's ending that is recorded but not confirmed: carry it through with the SAME recorded reason, never a recomputed one. */
+/** Lần kết thúc hợp đồng đã ghi nhưng chưa xác nhận: hoàn tất với CHÍNH lý do đã ghi, không bao giờ lý do tính lại. */
 async function dispatchTermination(row: SweepRow): Promise<Verdict> {
   const contract = await contractRepository.findById(row.contractId);
   const premise = classifySettlementContract(row.contractId, contract);
@@ -195,44 +180,41 @@ async function dispatchTermination(row: SweepRow): Promise<Verdict> {
     return "RETRIED";
   } catch (e) {
     if (e instanceof SettlementInFlightError) return "SKIPPED"; // another runner has it
-    // CONTRACT_ENDING (payment-service still unreachable) is already logged and recorded on the row by the ending itself.
+    // CONTRACT_ENDING (payment-service vẫn không tới được) đã được log và ghi trên dòng bởi chính việc kết thúc.
     if ((e as { code?: string }).code === "CONTRACT_ENDING") return "RETRIED";
     throw e;
   }
 }
 
-/** The session-level kinds. The premise is re-checked under the contract lock; the payment-service call is made after it. */
+/** Các loại cấp buổi. Tiền đề được kiểm lại dưới khoá hợp đồng; lời gọi payment-service được thực hiện sau đó. */
 async function dispatchSessionRow(row: SweepRow): Promise<Verdict> {
   const decision = await withContractLock(row.contractId, async (tx) => {
     const fresh = await sessionSettlementRepository.findById(row.id, tx);
     if (!fresh || fresh.status === "SETTLED" || isParkedRow(fresh)) return { kind: "SKIP" as const };
 
     const contract = await contractRepository.findById(row.contractId, tx);
-    // D64-A: orphan / unpriceable / waiting is decided from the contract's facts, under the lock, before anything else.
+    // Orphan / không định giá được / phải chờ được quyết từ dữ kiện của hợp đồng, dưới khoá, trước mọi thứ khác.
     const premise = classifySettlementContract(row.contractId, contract);
     if (premise.kind !== "LIVE") return { kind: "PREMISE" as const, verdict: await handlePremise(row, premise, fresh.lastError, tx) };
 
     if (contract && isContractEnded(contract)) {
-      // The row was read BEFORE the lock was won: the ending may have settled it meanwhile (it settles outstanding steps first).
+      // Dòng được đọc TRƯỚC khi giành được khoá: việc kết thúc có thể đã tất toán nó trong lúc đó (nó tất toán các bước còn dở trước).
       const isCompensation =
         row.kind === SessionSettlementKind.PT_NO_SHOW_COMPENSATION || row.kind === SessionSettlementKind.PT_LATE_ARRIVAL_COMPENSATION;
       if (isCompensation && settlingD65bEnabled() && (await assessSettlementRow(row, tx)).ok) {
-        // D77: its contract ended before the compensation was settled (natural completion does not drain rows first). It is NOT paid
-        // (that would be drawn from the PT's pooled available) and NOT dropped: the ledger is asked and the compensation is recorded as
-        // an OPEN obligation to the client under the original key (after the lock; no money moves).
+        // D77: hợp đồng của nó kết thúc trước khi khoản đền được tất toán (hoàn thành tự nhiên không dọn các dòng trước). Nó KHÔNG được trả (sẽ rút từ available chung của PT) và KHÔNG bị bỏ: sổ cái được hỏi và khoản đền
+        // được ghi thành nghĩa vụ MỞ với client dưới khoá gốc (sau khoá; không tiền nào di chuyển).
         return { kind: "ENDED_LATE" as const };
       }
       if (isCompensation) {
-        // F4: a compensation still unsettled when its contract ended is NOT paid (the ending priced the session as unused; a
-        // late cash compensation would be drawn from the PT's pooled available balance = other contracts' money). It is marked
-        // ENDED_UNSETTLED (excluded from retries, visible to a human / the reconciliation report).
+        // Khoản đền còn chưa tất toán khi hợp đồng kết thúc KHÔNG được trả (việc kết thúc đã tính buổi là chưa dùng; một khoản đền tiền mặt muộn sẽ rút từ available chung của PT = tiền của hợp đồng khác).
+        // Nó bị đánh dấu ENDED_UNSETTLED (loại khỏi các lần thử lại, hiển thị cho người xử lý / báo cáo đối soát).
         logger.error(`${ENDED_UNSETTLED_PREFIX} contract ${row.contractId} is ${contract.status}; ${row.kind} for session ${row.sessionId} not paid - needs a human`);
         await sessionSettlementRepository.park(row.id, ENDED_UNSETTLED_PREFIX, `contract ${row.contractId} is ${contract.status}; ${row.kind} for session ${row.sessionId} not paid - needs a human`, tx);
         return { kind: "PARKED" as const };
       }
       if (row.kind === SessionSettlementKind.SESSION_RELEASE) {
-        // The ending's top-up entitles the PT to every counted session regardless of what was released one by one, and a
-        // release called AFTER the ending would move nothing: the step is superseded by the confirmed ending.
+        // Phần bù của việc kết thúc cho PT mọi buổi đã đếm bất kể đã giải ngân từng cái ra sao, và một lần giải ngân gọi SAU việc kết thúc sẽ không di chuyển gì: bước bị thay thế bởi việc kết thúc đã xác nhận.
         if (!(await sessionSettlementRepository.hasUnconfirmedTermination(row.contractId, tx))) {
           await sessionSettlementRepository.settleOnce(row.id, tx);
           logger.info(`[SettlementSweep] release ${row.id} of ended contract ${row.contractId} closed: superseded by the confirmed ending`);
@@ -244,10 +226,9 @@ async function dispatchSessionRow(row: SweepRow): Promise<Verdict> {
     const verdict = await assessSettlementRow({ ...row, contractId: row.contractId }, tx);
     if (verdict.ok) return { kind: "RUN" as const };
     if ("wait" in verdict) return { kind: "SKIP" as const };
-    // FH-3c: a "never due" verdict (the session was not delivered / charged ...) may be VOID - decided below, after the lock, with the
-    // ledger lookup (a step the ledger DID perform is never voided).
+    // Kết luận "không bao giờ đến hạn" (buổi không giao / không bị tính ...) có thể bị VÔ HIỆU, quyết bên dưới sau khoá cùng lần tra sổ cái (bước mà sổ cái ĐÃ thực hiện không bao giờ bị vô hiệu).
     if (settlingD65bEnabled() && verdict.code === "STATE") return { kind: "VOID_CANDIDATE" as const, detail: verdict.park };
-    // (a contract-level orphan is already handled above; any other "never runnable" verdict is parked for a human, not terminal)
+    // (orphan cấp hợp đồng đã xử lý ở trên; mọi kết luận "không bao giờ chạy được" khác được đặt chờ người xử lý, không kết thúc)
     await sessionSettlementRepository.park(row.id, NEEDS_RECONCILIATION_PREFIX, verdict.park, tx);
     logger.error(`[SettlementSweep] ${row.kind} row ${row.id} parked: ${verdict.park}`);
     return { kind: "PARKED" as const };
@@ -272,10 +253,10 @@ async function dispatchSessionRow(row: SweepRow): Promise<Verdict> {
       break;
   }
 
-  // The payment-service call: no lock, no transaction around it; the row is claimed by compare-and-set inside.
+  // Lời gọi payment-service: không khoá, không transaction quanh nó; dòng được claim bằng compare-and-set bên trong.
   await runSessionMoneyRow(row, { takeover: false });
 
-  // Attempt cap: a step that keeps failing is parked for a human instead of being retried for ever.
+  // Mức trần số lần thử: bước cứ thất bại thì được đặt chờ người xử lý thay vì thử lại mãi.
   const after = await sessionSettlementRepository.findById(row.id);
   if (after && after.status === "FAILED" && !isParkedRow(after)) {
     const level = settlementAttemptLevel(after.attempts);
@@ -285,7 +266,7 @@ async function dispatchSessionRow(row: SweepRow): Promise<Verdict> {
         NEEDS_RECONCILIATION_PREFIX,
         `${after.attempts} failed attempts (cap ${settlementMaxAttempts()}); last error: ${after.lastError ?? "none"}`,
       );
-      // The alert is immediate: the step needs a human now (findNeedingAttention lists it, largest amount first).
+      // Cảnh báo ngay: bước cần người xử lý lúc này (findNeedingAttention liệt kê, số tiền lớn trước).
       logger.error(
         `[MoneyAttention] settlement ${row.id} (${row.kind}, contract ${row.contractId}) needs a human: parked NEEDS_RECONCILIATION after ${after.attempts} failed attempts (cap ${settlementMaxAttempts()}); last error: ${after.lastError ?? "none"}`,
       );
@@ -301,8 +282,7 @@ async function dispatchSessionRow(row: SweepRow): Promise<Verdict> {
 }
 
 /**
- * FH-3c - a row whose premise looks void. Void it (terminal, idempotency key released) only when payment-service never performed
- * the step; if it DID perform it, or cannot be asked, park it for a human exactly as before.
+ * Một dòng mà tiền đề có vẻ vô hiệu. Chỉ vô hiệu nó (kết thúc, nhả khoá idempotency) khi payment-service chưa từng thực hiện bước; nếu ĐÃ thực hiện, hoặc không hỏi được, thì đặt chờ người xử lý như trước.
  */
 async function voidOrParkStateRow(row: SweepRow, detail: string): Promise<Verdict> {
   let performed: boolean | null = null;
@@ -322,13 +302,12 @@ async function voidOrParkStateRow(row: SweepRow, detail: string): Promise<Verdic
 }
 
 /**
- * D64-A - acts on a contract-level verdict of settlement-orphan.ts for one row. Never deletes, never marks SETTLED, never calls
- * payment-service:
- *   ORPHAN (contract missing / never paid)   -> terminal ENDED_UNSETTLED:<CODE>, the reason and the previous error kept in last_error
- *                                               (only when SETTLEMENT_SWEEP_PARK_ORPHANS=true; by default the row is only skipped, untouched)
- *   NEEDS_RECONCILIATION (paid, unpriceable) -> NEEDS_RECONCILIATION: with the reason; stays visible and keeps an ending refused
- *   WAIT                                     -> left exactly as it is
- * `db` = the contract-locked transaction when the caller has one, so the verdict and the marking are one fact.
+ * Xử lý kết luận cấp hợp đồng của settlement-orphan.ts cho một dòng. Không bao giờ xoá, không bao giờ đánh dấu SETTLED, không bao giờ gọi payment-service:
+ *   ORPHAN (hợp đồng mất / chưa từng được trả)    -> kết thúc ENDED_UNSETTLED:<CODE>, lý do và lỗi trước giữ trong last_error
+ *                                                  (chỉ khi SETTLEMENT_SWEEP_PARK_ORPHANS=true; mặc định dòng chỉ bị bỏ qua, không đụng)
+ *   NEEDS_RECONCILIATION (đã trả, không định giá)   -> NEEDS_RECONCILIATION kèm lý do; vẫn hiển thị và vẫn làm một lần kết thúc bị từ chối
+ *   WAIT                                            -> để nguyên
+ * `db` = transaction có khoá hợp đồng khi bên gọi có, để kết luận và việc đánh dấu là một sự thật.
  */
 async function handlePremise(
   row: SweepRow,

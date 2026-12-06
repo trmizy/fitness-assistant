@@ -84,41 +84,43 @@ router.delete('/partner-invitations/:id', requirePartnerOwner, asyncHandler(owne
 //                          kèm phạm vi chi nhánh (gymParam). MỌI route đọc/ghi dưới đây đều phải có một trong
 //                          hai cổng này — kiểm thử partner-staff-roles.matrix duyệt cây route để chứng minh.
 
-// A chain: one owner, many branches (Gym rows below with brandId set). Optional — an owner
-// who never creates a brand just keeps creating standalone gyms exactly as before.
+// Chuỗi: một chủ sở hữu, nhiều chi nhánh (các Gym bên dưới có brandId). Tùy chọn — chủ gym không tạo brand
+// vẫn tạo gym đơn lẻ như trước.
 router.post('/brands', requirePartnerOwner, validateBody(brandCreateSchema), asyncHandler(brandController.create));
 router.get('/brands', requirePermission('brand.view'), asyncHandler(brandController.listOwned));
 router.get('/brands/:id', requirePermission('brand.view'), asyncHandler(brandController.getOwnedById));
 router.patch('/brands/:id', requirePartnerOwner, validateBody(brandUpdateSchema), asyncHandler(brandController.update));
 
-// Ownership is verified per-row inside each service method (gymService.getOwnedGym) —
-// requireRoles('GYM_OWNER') alone only proves the caller is *a* gym owner, not that
-// they own *this* gym.
+// Quyền sở hữu được kiểm theo từng dòng bên trong mỗi hàm service (gymService.getOwnedGym) —
+// requireRoles('GYM_OWNER') chỉ chứng minh người gọi là MỘT chủ gym, chưa chứng minh họ sở hữu gym NÀY.
 router.post('/gyms', requirePartnerOwner, validateBody(gymQuickCreateSchema), asyncHandler(gymController.createOwned));
-// GYM_BRANCH_FORM_SPEC.md, Phase 1 — "Add Branch" wizard shell. requirePartnerOwner is the
-// same §95.2 gate as the route above: a MANAGER cannot create/edit a branch, draft or not.
-// A draft's whole point is accepting partial, unvalidated VALUES (see gym-draft.service.ts's own doc comment; full
-// validation happens once, at submit) - but the KEYS are strict (gymDraftUpdateSchema): the wizard cannot write a
-// column it does not own.
+// GYM_BRANCH_FORM_SPEC.md, Phase 1 — khung wizard "Thêm chi nhánh". requirePartnerOwner là cùng cổng §95.2 như route ở
+// trên:
+// QUẢN LÝ không tạo/sửa được chi nhánh, dù là bản nháp. Bản nháp cố ý nhận GIÁ TRỊ dở dang, chưa kiểm hợp lệ (xem doc
+// của
+// gym-draft.service.ts; kiểm đầy đủ một lần khi nộp) — nhưng KHOÁ thì chặt (gymDraftUpdateSchema): wizard không ghi
+// được cột không thuộc nó.
 router.post('/gyms/draft', requirePartnerOwner, asyncHandler(gymDraftController.create));
 router.patch('/gyms/:id/draft', requirePartnerOwner, validateBody(gymDraftUpdateSchema), asyncHandler(gymDraftController.update));
 router.post('/gyms/:id/submit', requirePartnerOwner, asyncHandler(gymDraftController.submit));
-// GYM_BRANCH_FORM_SPEC.md, Phase 2 — Step 3 "Opening Hours". §74: free edit whether DRAFT
-// or already APPROVED, so this isn't scoped under /draft the way the other new routes are.
-// N15C-05: reading the hours is a branch VIEW (same gate as GET /gyms/:id) - a manager/receptionist/accountant scoped to the
-// branch needs it for the "đang mở/đã đóng" state; WRITING them stays owner-only below.
+// GYM_BRANCH_FORM_SPEC.md, Phase 2 — bước 3 "Giờ mở cửa". §74: sửa tự do dù chi nhánh đang DRAFT hay đã APPROVED, nên
+// không
+// nằm dưới /draft như các route mới khác. N15C-05: ĐỌC giờ là xem chi nhánh (cùng cổng với GET /gyms/:id) — quản lý/lễ
+// tân/kế toán
+// được gán chi nhánh cần nó để hiện trạng thái "đang mở/đã đóng"; GHI giờ vẫn chỉ chủ sở hữu (bên dưới).
 router.get('/gyms/:id/hours', requirePermission('branch.view', { gymParam: 'id' }), asyncHandler(gymHoursController.get));
 router.put('/gyms/:id/hours', requirePartnerOwner, asyncHandler(gymHoursController.set));
-// GYM_BRANCH_FORM_SPEC.md, Phase 3 — Step 5 "Photos". Listing Management B1: the disk-photo WRITE routes are retired
-// for EVERY gym status - 410 UPLOAD_ROUTE_RETIRED, answered before any upload middleware runs, so nothing is ever
-// written to the public disk (a STAGED photo must never sit there). Reading the owner's own list stays.
+// GYM_BRANCH_FORM_SPEC.md, Phase 3 — bước 5 "Ảnh". Listing Management B1: các route GHI ảnh lên đĩa đã bị gỡ với MỌI
+// trạng thái gym —
+// trả 410 UPLOAD_ROUTE_RETIRED, trả lời trước khi middleware upload nào chạy, nên không có gì được ghi ra đĩa công khai
+// (ảnh STAGED không bao giờ được nằm ở đó). Đọc danh sách ảnh của chính chủ gym vẫn giữ.
 const retiredPhotoWrite = asyncHandler(async (req, res) => sendUploadRouteRetired(req, res));
 router.get('/gyms/:id/photos', requirePartnerOwner, asyncHandler(gymPhotoController.list));
 router.post('/gyms/:id/photos', requirePartnerOwner, retiredPhotoWrite);
 router.put('/gyms/:id/photos/reorder', requirePartnerOwner, retiredPhotoWrite);
 router.patch('/gyms/:id/photos/:photoId/cover', requirePartnerOwner, retiredPhotoWrite);
 router.delete('/gyms/:id/photos/:photoId', requirePartnerOwner, retiredPhotoWrite);
-// GYM_BRANCH_FORM_SPEC.md, Phase 3 — Step 6 "Verification" (branch-level only, §95.4).
+// GYM_BRANCH_FORM_SPEC.md, Phase 3 — bước 6 "Xác minh" (chỉ cấp chi nhánh, §95.4).
 router.get('/gyms/:id/branch-documents', requirePartnerOwner, asyncHandler(gymBranchDocumentController.list));
 router.post(
   '/gyms/:id/branch-documents/:docType',
@@ -127,15 +129,16 @@ router.post(
   asyncHandler(gymBranchDocumentController.attach),
 );
 router.get('/branch-documents/:token', requirePartnerOwner, asyncHandler(branchDocumentPhotoController.serve));
-// Luồng chạy được trên Lambda (không ghi đĩa): presign -> POST thẳng S3 -> confirm (đính kèm luôn); xem qua link ngắn hạn.
+// Luồng chạy được trên Lambda (không ghi đĩa): presign -> POST thẳng S3 -> confirm (đính kèm luôn); xem qua link ngắn
+// hạn.
 router.post('/gyms/:id/branch-documents/:docType/presign', requirePartnerOwner, asyncHandler(evidenceUploadController.branchDocumentPresign));
 router.post('/gyms/:id/branch-documents/:docType/confirm', requirePartnerOwner, asyncHandler(evidenceUploadController.branchDocumentConfirm));
 router.get('/branch-documents/:token/url', requirePartnerOwner, asyncHandler(evidenceUploadController.branchDocumentUrl));
-// GYM_BRANCH_FORM_SPEC.md, Phase 4 — the wizard's "fix loop" banner reads this to show which
-// categories admin flagged, so the owner knows exactly what to revisit before resubmitting.
+// GYM_BRANCH_FORM_SPEC.md, Phase 4 — banner "vòng sửa lỗi" của wizard đọc route này để hiện các nhóm admin đã đánh dấu,
+// chủ gym biết chính xác cần xem lại gì trước khi nộp lại.
 router.get('/gyms/:id/review-issues', requirePartnerOwner, asyncHandler(gymBranchReviewController.listOpenForOwner));
-// Listing Management B2 - the branch listing workflow (revisions, preview, photo upload) and the amenity catalogue /
-// proposals. OWNER only (a MANAGER gets 403 from requirePartnerOwner); the branch's ownership is checked per request.
+// Listing Management B2: quy trình tin đăng chi nhánh (bản sửa, xem trước, tải ảnh) và danh mục tiện ích / đề xuất.
+// Chỉ OWNER (QUẢN LÝ nhận 403 từ requirePartnerOwner); quyền sở hữu chi nhánh được kiểm theo từng request.
 router.use('/gyms/:id/listing', requirePartnerOwner, ownerListingRouter);
 router.use('/amenities', requirePartnerOwner, ownerAmenityRouter);
 router.get('/gyms', requirePermission('branch.view'), asyncHandler(gymController.listOwned));
@@ -148,10 +151,11 @@ router.patch('/gyms/:id', requirePartnerOwner, validateBody(gymUpdateSchema), as
 // requirePartnerOwner được — luật theo trạng thái đích nằm trong gymService.setOperationalStatus
 // (403 OWNER_ROLE_REQUIRED), kèm việc ghi lại ai đã đóng (`closedBy`).
 router.patch('/gyms/:id/operational-status', requirePermission('branch.status.temporary', { gymParam: 'id' }), validateBody(gymOperationalStatusSchema), asyncHandler(gymController.setOperationalStatus));
-// GYM_BRANCH_FORM_SPEC.md, Phase 5 — shown before confirming permanent closure (§9 of
-// GYM_BRANCH_FORM_API_GAPS.md). requirePartnerOwner: permanent closure is OWNER-only now, so
-// nobody else has a reason to open this screen — and it returns the branch's wallet balance and
-// its PT-collaboration count, both on the owner-only side of the matrix above.
+// GYM_BRANCH_FORM_SPEC.md, Phase 5 — hiện trước khi xác nhận đóng vĩnh viễn (§9 của GYM_BRANCH_FORM_API_GAPS.md).
+// requirePartnerOwner:
+// đóng vĩnh viễn nay chỉ dành cho OWNER nên không ai khác cần mở màn này — và nó trả số dư ví của chi nhánh cùng số
+// cộng tác PT,
+// cả hai đều thuộc phía chỉ-chủ-sở-hữu trong ma trận ở trên.
 router.get('/gyms/:id/closure-impact', requirePartnerOwner, asyncHandler(gymController.closureImpact));
 
 // D15: kế toán ĐỌC được ví của chi nhánh trong phạm vi (không có route ghi nào cho vai trò này).
@@ -170,9 +174,9 @@ router.get('/gyms/:gymId/wallet', requirePermission('finance.wallet.view', { gym
 // prefix /owner/* khai báo tường minh. Thương hiệu phải thuộc đối tác; phạm vi chi nhánh lọc trong controller.
 router.get('/brands/:brandId/pt-commission', requirePermission('finance.ptCommission.view'), asyncHandler(financeController.ptCommission));
 
-// Plans are brand-scoped now (one owner, one brand — see GymMembershipPlan's schema doc
-// comment): a plan is sold by the brand, works at every branch, so these hang off /brands/:id
-// rather than any one gym.
+// Gói nay thuộc cấp thương hiệu (một chủ sở hữu, một brand — xem doc của GymMembershipPlan trong schema): gói do brand
+// bán,
+// dùng được ở mọi chi nhánh, nên các route này nằm dưới /brands/:id chứ không dưới một gym cụ thể.
 // Ghi gói = đặt giá bán của cả chuỗi → chỉ chủ sở hữu. Quản lý vẫn ĐỌC được để tư vấn
 // khách. (Bảng quyền gốc ghi "quản lý gói: ✅ theo chi nhánh được gán", nhưng gói đã là
 // tài sản cấp thương hiệu — không giới hạn theo chi nhánh được; đã chốt hướng này.)
@@ -183,19 +187,25 @@ router.patch('/brands/:brandId/plans/:planId', requirePartnerOwner, validateBody
 // Một route, hai cách nhìn theo vai trò (staff-views.ts): đủ (chủ/quản lý), doanh số không clientId (kế toán).
 // Lễ tân KHÔNG có danh sách hội viên (D15b) - chỉ có /front-desk/today bên dưới.
 router.get('/gyms/:gymId/memberships', requirePermission(['membership.full', 'membership.sales'], { gymParam: 'gymId' }), asyncHandler(membershipController.listForOwner));
-// Item 4 — KPI cho dashboard: đếm check-in theo NGÀY VN + số hội viên đang chạy / sắp hết hạn ngay trong DB (không tải danh sách).
-// Cổng any-of cùng quyền với hai route láng giềng (checkins, memberships); từng khối trả về chỉ khi vai trò có quyền tương ứng (xem controller).
+// Item 4 — KPI cho dashboard: đếm check-in theo NGÀY VN + số hội viên đang chạy / sắp hết hạn ngay trong DB (không tải
+// danh sách).
+// Cổng any-of cùng quyền với hai route láng giềng (checkins, memberships); từng khối trả về chỉ khi vai trò có quyền
+// tương ứng (xem controller).
 router.get('/gyms/:gymId/stats', requirePermission(['checkin.list', 'membership.full', 'membership.sales'], { gymParam: 'gymId' }), asyncHandler(gymStatsController.get));
-// Biểu đồ cho chủ: giờ cao điểm check-in (thứ x giờ, giờ VN), doanh số theo ngày/gói, thu nhập ròng (từ SỔ CÁI payment-service), tỷ lệ gia hạn. Cổng any-of; từng phần chỉ trả khi vai trò có quyền tương ứng, ngược lại null (xem controller).
+// Biểu đồ cho chủ: giờ cao điểm check-in (thứ x giờ, giờ VN), doanh số theo ngày/gói, thu nhập ròng (từ SỔ CÁI
+// payment-service), tỷ lệ gia hạn. Cổng any-of; từng phần chỉ trả khi vai trò có quyền tương ứng, ngược lại null (xem
+// controller).
 router.get('/gyms/:gymId/analytics', requirePermission(['checkin.list', 'membership.full', 'membership.sales', 'finance.wallet.view'], { gymParam: 'gymId' }), asyncHandler(gymAnalyticsController.get));
 
-// Phase 4 — the gym displays this QR at the desk; members scan it to check themselves in.
+// Phase 4: gym hiển thị mã QR này ở quầy; hội viên quét để tự check-in.
 router.get('/gyms/:gymId/checkin-qr', requirePermission('checkin.qr', { gymParam: 'gymId' }), asyncHandler(checkinController.getGymQr));
 router.get('/gyms/:gymId/checkins', requirePermission('checkin.list', { gymParam: 'gymId' }), asyncHandler(checkinController.listForGym));
-// Phase 2 / P2.2 — PT entries at this branch (separate from member visits; never shows clients).
+// Phase 2 / P2.2: lượt vào chi nhánh của PT (tách khỏi lượt của hội viên; không bao giờ lộ khách hàng).
 router.get('/gyms/:gymId/pt-checkins', requirePermission('ptCheckin.list', { gymParam: 'gymId' }), asyncHandler(checkinController.listPtForGym));
-// D15b - lễ tân: PT đã check-in hôm nay; khách có lịch/check-in hôm nay (chỉ tên hiển thị), chỉ chi nhánh được gán (gymParam).
-// Lễ tân KHÔNG có đường ghi nào cho PT: lượt PT chỉ do chính PT quét QR (gym_pt_check_ins). Đường GHI duy nhất của lễ tân là
+// D15b - lễ tân: PT đã check-in hôm nay; khách có lịch/check-in hôm nay (chỉ tên hiển thị), chỉ chi nhánh được gán
+// (gymParam).
+// Lễ tân KHÔNG có đường ghi nào cho PT: lượt PT chỉ do chính PT quét QR (gym_pt_check_ins). Đường GHI duy nhất của lễ
+// tân là
 // check-in hộ HỘI VIÊN sau khi xác minh danh tính (D15c, bên dưới).
 router.get('/gyms/:gymId/pt-checkins/today', requirePermission('ptCheckin.today', { gymParam: 'gymId' }), asyncHandler(checkinController.ptCheckinsToday));
 router.get('/gyms/:gymId/front-desk/today', requirePermission('frontDesk.clients', { gymParam: 'gymId' }), asyncHandler(checkinController.frontDeskToday));
@@ -216,24 +226,25 @@ router.post('/gyms/:gymId/front-desk/exceptions/:exceptionId/reject', frontDeskN
 // phán cộng tác PT bên dưới.
 router.post('/gyms/:gymId/trainers', requirePartnerOwner, validateBody(affiliationInviteSchema), asyncHandler(affiliationController.invite));
 
-// Gym-owner-initiated side of a revenue-share negotiation (plan §1.2/F3). Note this router
-// is mounted at /owner, so `POST /owner/gyms/:gymId/collaborations` and
-// `PATCH|DELETE /owner/collaborations/:id` are the real paths — kept distinct from the PT
-// side's identical-looking `/gyms/:gymId/collaborations` in pt.routes.ts (mounted at '/').
+// Phía do chủ gym khởi xướng của đàm phán chia doanh thu (plan §1.2/F3). Router này mount ở /owner, nên đường thật là
+// `POST /owner/gyms/:gymId/collaborations` và `PATCH|DELETE /owner/collaborations/:id` — khác với route giống hệt phía
+// PT
+// `/gyms/:gymId/collaborations` trong pt.routes.ts (mount ở '/').
 router.post('/gyms/:gymId/collaborations', requirePartnerOwner, asyncHandler(collaborationController.proposeAsGym));
 router.patch('/collaborations/:id', requirePartnerOwner, asyncHandler(collaborationController.respondAsGym));
 router.delete('/collaborations/:id', requirePartnerOwner, asyncHandler(collaborationController.terminateAsGym));
-// Missing until now — the PT side had its GET (/me/collaborations, pt.routes.ts) but the owner
-// side never got the mirror route, even though collaborationController.listMine already
-// branches on req.user.role and handles GYM_OWNER correctly. Without this a gym owner had no
-// way to see collaboration proposals at all (confirmed live: GymManagePage.tsx's
-// CollaborationPanel calls exactly this path and 404s). Frontend already expects
-// GET /owner/collaborations (collaborationService.listForOwner in api.ts).
+// Route bù cho phía chủ gym: phía PT đã có GET (/me/collaborations, pt.routes.ts) nhưng phía owner chưa có route tương
+// ứng, dù
+// collaborationController.listMine đã rẽ nhánh theo req.user.role và xử lý GYM_OWNER đúng. Thiếu route này chủ gym
+// không xem được
+// đề xuất cộng tác (đã xác nhận trên bản chạy: CollaborationPanel của GymManagePage.tsx gọi đúng đường này và nhận
+// 404).
+// Frontend đã chờ GET /owner/collaborations (collaborationService.listForOwner trong api.ts).
 router.get('/collaborations', requirePartnerOwner, asyncHandler(collaborationController.listMine));
 
-// Money-flow plan 5.3 — same ownership-verify-then-proxy shape as /gyms/:gymId/wallet above.
-// gym-service has no ledger logic; it only confirms this caller actually owns the gym before
-// forwarding to payment-service's internal withdrawal endpoint.
+// Money-flow plan 5.3: cùng kiểu kiểm-quyền-sở-hữu-rồi-proxy như /gyms/:gymId/wallet ở trên. gym-service không có logic
+// sổ cái;
+// chỉ xác nhận người gọi đúng là chủ gym rồi chuyển tiếp tới endpoint rút tiền nội bộ của payment-service.
 router.post('/gyms/:gymId/withdrawals', requirePartnerOwner, asyncHandler(async (req, res) => {
   try {
     const ownerId = principalId(req);
@@ -248,8 +259,10 @@ router.post('/gyms/:gymId/withdrawals', requirePartnerOwner, asyncHandler(async 
     // Phase 5 mục 5.1 — "Yêu cầu rút tiền ❌ đóng băng", điểm quan trọng nhất của tạm khoá:
     // tiền vẫn được ghi nhận vào ví bình thường, chỉ không rút ra được trong lúc điều tra.
     await partnerGuard.assertWithdrawalsAllowed(ownerId);
-    // Owner decision 22/11/2026 (handoff item 1): the destination is ALWAYS the partner's registered payout account, read here from
-    // GymPartner.payoutBank*. A `payoutInfo` in the body is ignored (it can no longer decide where money goes). No registered account -> 409.
+    // Quyết định của chủ dự án 22/11/2026 (handoff mục 1): nơi nhận tiền LUÔN là tài khoản nhận tiền đã đăng ký của
+    // partner, đọc ở đây từ
+    // GymPartner.payoutBank*. `payoutInfo` trong body bị bỏ qua (không còn quyết định được tiền đi đâu). Chưa đăng ký
+    // tài khoản -> 409.
     const { amount } = req.body ?? {};
     let payout: Awaited<ReturnType<typeof resolveRegisteredPayoutInfo>>;
     try {
@@ -261,7 +274,7 @@ router.post('/gyms/:gymId/withdrawals', requirePartnerOwner, asyncHandler(async 
       }
       throw pe;
     }
-    // Who asked = the authenticated user (a body field would never be trusted); payment-service stores it on the request.
+    // Người yêu cầu = user đã xác thực (không bao giờ tin trường trong body); payment-service lưu nó trên yêu cầu rút.
     const request = await paymentClient.requestGymWithdrawal(gym.id, amount, { payoutInfo: payout.payoutInfo, requestedByUserId: req.user!.userId }, gym.dataOrigin);
     res.status(201).json({ success: true, data: request });
   } catch (e: any) {

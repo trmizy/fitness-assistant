@@ -1,37 +1,35 @@
 import { ROLE_HOME, isSafeReturnPath } from "./landing";
 
 /**
- * "Return here after login" for a link that arrives while signed out and the app is COLD.
+ * "Quay lại đây sau khi đăng nhập" cho link mở app lúc CHƯA đăng nhập và app khởi động nguội (cold start).
  *
- * Why this exists (N17M-08). The role guard sends a signed-out visitor to /login carrying the route
- * they were headed to as `from`, read from `usePathname()`. On a warm app that is right. On a cold
- * start expo-router has not published any route info yet when the guard first renders (on Android
- * the initial URL is a Promise, so the store still holds its default `pathname: "/"`), so the guard
- * captured `from: "/"` — a valid same-app path that resolves to the role home, which is exactly
- * where the user landed after logging in, the gym link lost.
+ * Lý do tồn tại (N17M-08). Guard theo vai trò đưa khách chưa đăng nhập tới /login kèm route họ định vào làm `from`,
+ * lấy từ `usePathname()`. Khi app đang chạy (warm) thì đúng. Khi cold start, expo-router chưa công bố thông tin
+ * route lúc guard render lần đầu (trên Android URL ban đầu là một Promise nên store vẫn giữ mặc định
+ * `pathname: "/"`), nên guard lưu `from: "/"`: một path hợp lệ trong app nhưng chỉ dẫn về trang chủ của vai trò,
+ * đúng chỗ người dùng tới sau khi đăng nhập, còn link phòng gym thì mất.
  *
- * The link itself is known earlier and exactly: `redirectSystemPath` (app/+native-intent.tsx) sees
- * it before any screen renders. It leaves it here, and the guard/login read it back when `from` is
- * missing or meaningless.
+ * Bản thân link thì biết sớm và chính xác hơn: `redirectSystemPath` (app/+native-intent.tsx) thấy nó trước khi
+ * có màn hình nào render. Nó để link lại ở đây, và guard/màn login đọc lại khi `from` thiếu hoặc vô nghĩa.
  *
- * Lifetime is deliberately short so it cannot leak to another account:
- *  - only the cold-start (initial) link is remembered, never warm ones, which carry a reliable `from`;
- *  - it is cleared as soon as ANY signed-in guard renders (the link was served, or was not for this
- *    account) and on logout;
- *  - it expires after {@link PENDING_RETURN_TTL_MS}, so an abandoned link cannot redirect a later login;
- *  - it lives in module memory only: a killed app forgets it.
- * Every candidate still passes `isSafeReturnPath` (internal paths only — no open redirect).
+ * Thời gian sống cố ý ngắn để không rò sang tài khoản khác:
+ *  - chỉ nhớ link cold start (link đầu tiên), không nhớ link warm vì chúng có `from` đáng tin;
+ *  - bị xoá ngay khi BẤT KỲ guard nào ở trạng thái đã đăng nhập render (link đã được phục vụ, hoặc không dành
+ *    cho tài khoản này) và khi đăng xuất;
+ *  - hết hạn sau {@link PENDING_RETURN_TTL_MS}, nên link bị bỏ quên không chuyển hướng một lần đăng nhập sau đó;
+ *  - chỉ nằm trong bộ nhớ module: app bị tắt là quên.
+ * Mọi ứng viên vẫn phải qua `isSafeReturnPath` (chỉ nhận path nội bộ, tránh open redirect).
  */
 export const PENDING_RETURN_TTL_MS = 30 * 60 * 1000;
 
 let pending: { path: string; at: number } | null = null;
 
-/** A path worth returning to: internal and not the bare root, which only means "pick my home". */
+/** Path đáng để quay lại: nội bộ và không phải gốc "/", vì "/" chỉ có nghĩa "đưa tôi về trang chủ". */
 export function isMeaningfulReturnPath(path: string | null | undefined): path is string {
   return isSafeReturnPath(path) && path !== "/";
 }
 
-/** Role workspace roots ("/client", "/pt", ...) derived from ROLE_HOME, plus the home screens themselves. */
+/** Gốc workspace của từng vai trò ("/client", "/pt", ...) suy ra từ ROLE_HOME, cộng với chính các màn home. */
 const BARE_ROOTS: ReadonlySet<string> = new Set([
   "/",
   ...Object.values(ROLE_HOME),
@@ -39,10 +37,10 @@ const BARE_ROOTS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * A path that only means "somewhere in my workspace" ("/", "/client", "/client/dashboard", ...).
- * On a cold start the router first mounts "/" and redirects to the workspace root, so the guard sees
- * "/client" — a real-looking path that is NOT where the link was headed (device log, N17M-08). Such a
- * path must never override a remembered link. Query/hash are ignored.
+ * Path chỉ có nghĩa "đâu đó trong workspace của tôi" ("/", "/client", "/client/dashboard", ...).
+ * Khi cold start, router mount "/" trước rồi chuyển tới gốc workspace nên guard thấy "/client", trông như path thật
+ * nhưng KHÔNG phải nơi link định tới (log thiết bị, N17M-08). Path như vậy không bao giờ được đè lên link đã nhớ.
+ * Query/hash bị bỏ qua.
  */
 export function isBareWorkspaceRoot(path: string | null | undefined): boolean {
   if (typeof path !== "string") return false;
@@ -51,9 +49,9 @@ export function isBareWorkspaceRoot(path: string | null | undefined): boolean {
 }
 
 /**
- * The better of what the guard saw (`candidate`) and the remembered cold-start link: a specific
- * candidate wins; a bare root/missing one yields to the remembered link; with no link, the candidate
- * is used as-is (a plain cold start still ends at the role home).
+ * Chọn giữa thứ guard thấy (`candidate`) và link cold start đã nhớ: candidate cụ thể thì thắng; candidate là
+ * gốc workspace hoặc thiếu thì nhường link đã nhớ; không có link thì dùng nguyên candidate (cold start thường
+ * vẫn kết thúc ở trang chủ của vai trò).
  */
 export function pickReturnPath(
   candidate: string | null | undefined,
@@ -69,7 +67,7 @@ export function rememberReturnPath(path: string | null | undefined, now: number 
   if (isMeaningfulReturnPath(path)) pending = { path, at: now };
 }
 
-/** The remembered path if it is still fresh; does NOT consume it (login reads it from two places). */
+/** Path đã nhớ nếu còn hạn; KHÔNG xoá nó (login đọc từ hai nơi). */
 export function peekReturnPath(now: number = Date.now()): string | null {
   if (!pending) return null;
   if (now - pending.at > PENDING_RETURN_TTL_MS || now < pending.at) {
@@ -84,11 +82,10 @@ export function clearReturnPath(): void {
 }
 
 /**
- * AWS-MOB-ISO-01 — a deliberate "Đăng xuất" is not a session that dropped mid-flow. The guard used to
- * carry the screen being left (a payment result, say) as `from`, so the NEXT account signing in was
- * sent back onto the previous user's screen and re-queried it under the new identity. While this is
- * set, {@link resolveReturnPath} offers nothing and the new login lands on its own role home.
- * It is cleared by the next sign-in.
+ * AWS-MOB-ISO-01: bấm "Đăng xuất" chủ động khác với phiên bị rớt giữa chừng. Guard từng mang màn hình đang rời
+ * đi (vd kết quả thanh toán) làm `from`, nên tài khoản đăng nhập KẾ TIẾP bị đưa lại đúng màn của người dùng
+ * trước và truy vấn lại dữ liệu đó dưới danh tính mới. Khi cờ này đang bật, {@link resolveReturnPath} không
+ * đề xuất gì và lần đăng nhập mới về trang chủ vai trò của chính nó. Cờ được xoá ở lần đăng nhập kế tiếp.
  */
 let signedOutOnPurpose = false;
 
@@ -102,8 +99,8 @@ export function clearSignedOutOnPurpose(): void {
 }
 
 /**
- * The `from` to put on the /login redirect: the path the guard saw when it is meaningful, else the
- * remembered cold-start link, else nothing.
+ * Giá trị `from` đặt vào redirect tới /login: path guard thấy nếu có nghĩa, không thì link cold start
+ * đã nhớ, không thì không có gì.
  */
 export function resolveReturnPath(
   candidate: string | null | undefined,
@@ -114,16 +111,15 @@ export function resolveReturnPath(
 }
 
 /**
- * N17M-01 / FIX8-5 — how to navigate to a route that lives INSIDE a workspace tab's own stack
- * (`/client/services/gyms/<id>`, `/client/profile/wallet`, `/pt/service-orders/<id>` ...) from outside that stack.
+ * N17M-01 / FIX8-5: cách điều hướng tới một route nằm TRONG stack riêng của một tab workspace
+ * (`/client/services/gyms/<id>`, `/client/profile/wallet`, `/pt/service-orders/<id>` ...) từ bên ngoài stack đó.
  *
- * The tab's stack is not mounted yet, so expo-router starts it with ONLY the target screen: the layout's
- * `unstable_settings.initialRouteName` applies to cold-start links only. The hub (`index`) is then missing
- * underneath, and Android SYSTEM back exits the app instead of going to the hub (the in-app arrow worked
- * because it routes explicitly). `withAnchor: true` makes expo-router (getNavigationAction.js: `initial = false`
- * at every level) load the initial route under the target. It works for push and replace alike.
- * Plain tab roots (`/client/services?tab=contracts`, `/client/dashboard`, `/pt/schedule`) have nothing to anchor, so
- * they get no options (the flag would only add a stray `initial` param to their search params).
+ * Stack của tab chưa được mount nên expo-router khởi tạo nó CHỈ với màn đích: `unstable_settings.initialRouteName`
+ * của layout chỉ áp dụng cho link cold start. Khi đó màn hub (`index`) không có bên dưới, và nút back HỆ THỐNG của
+ * Android thoát app thay vì về hub (mũi tên trong app vẫn đúng vì nó điều hướng tường minh). `withAnchor: true`
+ * khiến expo-router (getNavigationAction.js: `initial = false` ở mọi cấp) nạp route khởi đầu bên dưới màn đích;
+ * dùng được cho cả push lẫn replace. Gốc tab thuần (`/client/services?tab=contracts`, `/client/dashboard`,
+ * `/pt/schedule`) không có gì để neo nên không nhận option (cờ sẽ chỉ thêm tham số `initial` thừa vào search params).
  */
 const NESTED_ROUTE = /^\/(?:client|pt|admin|gym-owner)\/[^/?#]+\/[^/?#]+/;
 export function anchorOptionsFor(route: string): { withAnchor: true } | undefined {

@@ -8,7 +8,7 @@ export function failApplication(res: Response, e: any) {
   res.status(e.status || 500).json({
     success: false,
     error: { code: e.code, message: e.message || 'Đã có lỗi xảy ra', issues: e.issues },
-    // Same shape the other listing refusals use: old mobile builds read the top-level `message` (plan 12.13 item 10).
+    // Cùng dạng với các lần từ chối tin đăng khác: bản mobile cũ đọc `message` cấp cao nhất (plan 12.13 mục 10).
     message: e.message || 'Đã có lỗi xảy ra',
   });
 }
@@ -67,7 +67,7 @@ export const applicationController = {
 
   branch: handler(async (req, res) => ok(res, await partnerApplicationService.upsertBranch(ctxOf(req), req.body, listingCompatOf(req)))),
 
-  // Listing Management B3 (plan 6.4): the Amenities step of the wizard.
+  // Listing Management B3 (plan 6.4): bước Tiện ích của wizard.
   amenities: handler(async (req, res) => ok(res, await partnerApplicationService.saveAmenities(ctxOf(req), req.body, listingCompatOf(req)))),
 
   social: handler(async (req, res) => ok(res, await partnerApplicationService.updateSocialLinks(ctxOf(req), req.body, listingCompatOf(req)))),

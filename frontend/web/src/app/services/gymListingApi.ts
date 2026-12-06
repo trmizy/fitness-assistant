@@ -1,12 +1,12 @@
 /**
- * Listing Management (Phase D2) — gym-service calls of the Gym Owner "Tin đăng & tiện ích" page, the add-branch wizard's
- * amenity + photo steps and the partner application's amenity step.
+ * Listing Management (Phase D2) — các lời gọi gym-service của trang "Tin đăng & tiện ích" của chủ gym, các bước tiện ích +
+ * ảnh của wizard thêm chi nhánh và bước tiện ích của hồ sơ đối tác.
  *
- * Own file (not a region of services/api.ts) so it never collides with other workstreams; every call still goes through
- * the shared axios instance. gym-service answers `{ success:true, data }` (unwrapped here); every refusal is
- * `{ success:false, error:{ code, message }, message, ...extra }` — left as axios errors, read by utils/gymListing.ts.
+ * Tách file riêng (không nằm trong services/api.ts) để không đụng các workstream khác; mọi lời gọi vẫn đi qua axios
+ * instance dùng chung. gym-service trả `{ success:true, data }` (được bóc ở đây); mọi lần từ chối có dạng
+ * `{ success:false, error:{ code, message }, message, ...extra }` — giữ nguyên là lỗi axios, utils/gymListing.ts sẽ đọc.
  *
- * Importing this module also registers the "new client" headers (services/listingFlowHeaders.ts).
+ * Import module này cũng đăng ký các header "client mới" (services/listingFlowHeaders.ts).
  */
 import "./listingFlowHeaders";
 import { api } from "./api";
@@ -26,7 +26,7 @@ import { normalizePhoto } from "../utils/ptListing";
 import type { GymListingPreviewDto } from "./ptListingApi";
 import type { AmenityCategory, ListingPhoto, PresignedPostTarget } from "../types";
 
-/** Image confirm re-encodes the file server-side (sharp): give it more than the default 10 s. */
+/** Bước confirm ảnh sẽ encode lại file phía server (sharp): cho nhiều hơn timeout mặc định 10 s. */
 const CONFIRM_TIMEOUT_MS = 60_000;
 
 const unwrap = <T>(res: any): T => (res?.data?.data ?? res?.data) as T;
@@ -38,7 +38,7 @@ export const gymListingService = {
   /** Starts a draft from the published listing, or (copyFromRevisionId) from a closed revision <= 30 days old. */
   createDraft: async (gymId: string, copyFromRevisionId?: string): Promise<GymRevision | null> =>
     normalizeGymRevision(unwrap<any>(await api.post(`${base(gymId)}/draft`, copyFromRevisionId ? { copyFromRevisionId } : {}))?.revision),
-  /** expectedDraftVersion is mandatory (B7): the server answers 409 DRAFT_STALE with the current draft when it moved. */
+  /** expectedDraftVersion là bắt buộc (B7): nếu bản nháp đã đổi, server trả 409 DRAFT_STALE kèm bản nháp hiện tại. */
   saveDraft: async (gymId: string, body: { expectedDraftVersion: number; payload: GymPayload; ownerNote?: string }): Promise<GymRevision | null> =>
     normalizeGymRevision(unwrap<any>(await api.put(`${base(gymId)}/draft`, body))?.revision),
   submit: async (gymId: string, body: { expectedDraftVersion: number; ownerNote?: string }): Promise<GymRevision | null> =>

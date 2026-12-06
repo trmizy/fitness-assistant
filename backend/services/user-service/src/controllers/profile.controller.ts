@@ -243,7 +243,7 @@ function parseSearchPtsBody(
   };
 }
 
-/** Shared page hydration (auth-name backfill, rating attach, slots/matchReason, optional distance, allowlisted DTO). */
+/** Hydrate dùng chung cho một trang (bù tên từ auth, gắn rating, slot/matchReason, khoảng cách tuỳ chọn, DTO theo allowlist). */
 async function hydrateDiscoveryPublicPts(
   profiles: PublishedPtSource[],
   viewerUserId: string | undefined,
@@ -263,8 +263,7 @@ async function hydrateDiscoveryPublicPts(
     ).catch(() => undefined);
   }
 
-  // The single-statement list hydration already carries avgRating/ratingCount; only rows that came from a
-  // Prisma `select` (e.g. the PT detail path) still need the aggregate query.
+  // Hydrate danh sách bằng một câu lệnh đã mang avgRating/ratingCount; chỉ các dòng đến từ Prisma `select` (vd đường chi tiết PT) mới cần truy vấn tổng hợp.
   const alreadyRated = (profiles as any[]).every((p) => "ratingCount" in p);
   const rated = alreadyRated ? (profiles as any[]) : await attachPtRatings(profiles as any[]);
   const enriched = await enrichForDiscovery(rated, viewerUserId, viewerArea, activeViewerGymIds);
@@ -301,10 +300,8 @@ export const profileController = {
   async upsertProfile(req: AuthRequest, res: Response): Promise<void> {
     try {
       const body = profileSchema.parse(req.body);
-      // photoUrl is a storage reference, not free text: without this check anyone could point their profile at
-      // ANOTHER user's photo (s3://profile-photos/<someone else>/...) and have the server sign it for them.
-      // Accepted: an s3 ref under the caller's own prefix, the value already stored (an unchanged re-save, which
-      // also covers a legacy non-s3 value), or "" to clear it.
+      // photoUrl là một tham chiếu lưu trữ, không phải văn bản tự do: nếu không kiểm thì ai cũng trỏ được profile của mình vào ảnh của user KHÁC (s3://profile-photos/<người khác>/...) và bắt server ký hộ.
+      // Được chấp nhận: ref s3 dưới tiền tố của chính người gọi, giá trị đang lưu sẵn (lưu lại không đổi, gồm cả giá trị cũ không phải s3), hoặc "" để xoá.
       if (body.photoUrl !== undefined && body.photoUrl !== "") {
         const current = (await profileRepository.findByUserId(req.user!.id))?.photoUrl ?? null;
         let own = false;
@@ -357,9 +354,7 @@ export const profileController = {
     }
   },
 
-  // AWS Lambda deployment prep (docs/features/USER_SERVICE_LAMBDA_IMPACT_ANALYSIS.md,
-  // Task 8) — additive S3 presigned-upload alternative to uploadPhoto above.
-  // Does not touch/replace the existing local-disk flow.
+  // Cách upload S3 presigned bổ sung cho luồng ổ đĩa local của uploadPhoto ở trên, dùng cho Lambda. Không đụng hay thay luồng local.
   async presignPhotoUpload(req: AuthRequest, res: Response): Promise<void> {
     try {
       const contentType = req.body?.contentType;
@@ -390,9 +385,7 @@ export const profileController = {
         res.status(403).json({ error: "key does not belong to this user" });
         return;
       }
-      // Same downstream write uploadPhoto already makes — one convergent
-      // path for "a profile photo URL was just set", regardless of which
-      // upload mechanism produced it.
+      // Cùng lần ghi phía sau mà uploadPhoto đã làm: một đường hội tụ cho "URL ảnh profile vừa được đặt", bất kể cơ chế upload nào tạo ra nó.
       const photoUrl = profilePhotoUrlForKey(key);
       const result = await profileService.upsertProfile(req.user!.id, { photoUrl });
       res.json({
@@ -445,7 +438,7 @@ export const profileController = {
         limit = Math.min(parsedLimit, PT_DISCOVERY_MAX_LIMIT);
       }
 
-      // Parse and validate numeric filters
+      // Parse và kiểm các bộ lọc số
       let minPrice: number | undefined;
       let maxPrice: number | undefined;
       let provinceCode: number | undefined;
@@ -500,10 +493,8 @@ export const profileController = {
           return;
         }
         wardCode = parsed;
-        // A ward code is only meaningful inside a province — the same number is reused
-        // across provinces, so filtering on it alone quietly matches wards the caller never
-        // meant. The search form already pairs the two; enforcing it only there leaves the
-        // rule off entirely for any caller that is not the form.
+        // Mã phường chỉ có nghĩa trong một tỉnh: cùng một số được dùng lại ở nhiều tỉnh, nên lọc riêng theo nó sẽ lặng lẽ khớp các phường mà người gọi không định chọn. Form tìm kiếm đã ghép cặp hai thứ;
+        // chỉ ép ở đó thì quy tắc không còn với mọi bên gọi không phải form.
         if (provinceCode === undefined) {
           res
             .status(400)
@@ -531,11 +522,10 @@ export const profileController = {
         if (cleaned.length > 0) specialties = cleaned;
       }
 
-      // Fetch viewer's active gyms once before the query so default-order SQL can prioritize
-      // SAME_GYM globally and enrichForDiscovery reuses the exact same set for matchReason.
+      // Lấy các gym còn hiệu lực của người xem một lần TRƯỚC truy vấn, để SQL thứ tự mặc định ưu tiên SAME_GYM toàn cục và enrichForDiscovery dùng lại đúng tập đó cho matchReason.
       const activeViewerGymIds = await viewerGymIds(req.user?.id);
 
-      // Global SQL filtering, sorting, and pagination (no limit:1000 JS sort).
+      // Lọc, sắp xếp và phân trang toàn cục trong SQL (không lấy limit:1000 rồi sắp xếp bằng JS).
       const { pts: profiles, hasMore } = await profileRepository.findPTsPaged({
         q: q?.trim() || undefined,
         minPrice,
@@ -562,7 +552,7 @@ export const profileController = {
     }
   },
 
-  /** Geo / epoch-cursor PT search via POST body so GPS coordinates never appear on URLs or logs. */
+  /** Tìm PT theo vị trí / con trỏ epoch qua POST body để toạ độ GPS không bao giờ nằm trên URL hay log. */
   async searchPTs(req: AuthRequest, res: Response): Promise<void> {
     try {
       const parsed = parseSearchPtsBody(req.body);
@@ -602,7 +592,7 @@ export const profileController = {
         return;
       }
       if (isStatementTimeoutError(err)) {
-        // Never log raw error / params in case SQL parameters contain viewer coordinates.
+        // Không bao giờ log lỗi / tham số thô, vì tham số SQL có thể chứa toạ độ của người xem.
         logger.warn({ code: "QUERY_TIMEOUT" }, "PT search timed out");
         res.status(503).json({ error: "Truy vấn tìm kiếm quá thời gian cho phép", code: "QUERY_TIMEOUT" });
         return;
@@ -615,7 +605,7 @@ export const profileController = {
     }
   },
 
-  /** One PT's public profile, with full discovery fields + rating and the latest commented reviews. */
+  /** Profile công khai của một PT, với đủ trường khám phá + đánh giá và các review có bình luận mới nhất. */
   async getPTDetail(req: AuthRequest, res: Response): Promise<void> {
     try {
       const { userId } = req.params;
@@ -625,8 +615,7 @@ export const profileController = {
         return;
       }
 
-      // Same visibility rule as the list (ptPublicWhere): a suspended / restricted / not-approved trainer is a
-      // 404 here too, so an id typed into the URL cannot get past the filter the list applies.
+      // Cùng quy tắc hiển thị với danh sách (ptPublicWhere): trainer bị đình chỉ / hạn chế / chưa được duyệt cũng là 404 ở đây, nên một id gõ vào URL không qua mặt được bộ lọc mà danh sách áp dụng.
       const source = await profileRepository.findPublicPtByUserId(userId);
       if (!source) {
         res.status(404).json({ error: "PT not found" });
@@ -706,21 +695,16 @@ export const profileController = {
     }
   },
 
-  /** Returns { summary: { [userId]: contractCount } } for all user IDs.
-   *  Called by the API Gateway to enrich the admin User Management list.
+  /** Trả { summary: { [userId]: contractCount } } cho các user id. API Gateway gọi để làm giàu danh sách quản lý user của admin.
    */
   async adminContractsSummary(req: AuthRequest, res: Response): Promise<void> {
     try {
-      // Defense in depth: the gateway also gates /profile/admin/* behind
-      // requireRoles("ADMIN"), but this service must never assume it's
-      // unreachable any other way (a misrouted proxy config, a future
-      // internal caller, ...) — verify independently.
+      // Phòng thủ nhiều lớp: gateway cũng chặn /profile/admin/* bằng requireRoles("ADMIN"), nhưng service này không bao giờ được giả định không có đường nào khác tới được nó (cấu hình proxy sai, bên gọi nội bộ sau này, ...): tự kiểm lại độc lập.
       if (req.user?.role !== "ADMIN") {
         res.status(403).json({ error: "Forbidden: admin role required" });
         return;
       }
-      // FIX5-ADMIN-PERF: a paged admin list only needs the counts of the ids on its page. With
-      // `userIds=a,b,c` (1..200) the counts are taken for exactly those ids — no scan of every contract.
+      // Một danh sách admin có phân trang chỉ cần số đếm của các id trên trang. Với `userIds=a,b,c` (1..200) số đếm chỉ lấy cho đúng các id đó, không quét mọi hợp đồng.
       if (req.query.userIds !== undefined) {
         const raw = typeof req.query.userIds === "string" ? req.query.userIds : "";
         const ids = [...new Set(raw.split(",").map((x) => x.trim()).filter(Boolean))];
@@ -734,8 +718,8 @@ export const profileController = {
         res.json({ summary: await contractRepository.countByUsers(ids) });
         return;
       }
-      // Fetch all REAL contracts and group counts in the repository (no 10k truncation)
-      // We pass all active user IDs extracted from REAL contracts
+      // Lấy mọi hợp đồng THẬT và gộp số đếm trong repository (không cắt ở 10k)
+      // Truyền mọi user id đang hoạt động rút từ các hợp đồng THẬT
       const allContracts = await contractRepository.findAll(0);
       const userIds = [
         ...new Set([
@@ -751,7 +735,7 @@ export const profileController = {
     }
   },
 
-  /** Returns general system stats for the admin dashboard. */
+  /** Trả thống kê chung của hệ thống cho dashboard admin. */
   async adminGetStats(req: AuthRequest, res: Response): Promise<void> {
     try {
       if (req.user?.role !== "ADMIN") {
@@ -760,7 +744,7 @@ export const profileController = {
       }
       const activeContracts = await contractRepository.countActive();
 
-      // Calculate OCR stats for the last 7 days
+      // Tính thống kê OCR của 7 ngày gần nhất
       const sevenDaysAgo = new Date();
       sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
 
@@ -796,8 +780,7 @@ export const profileController = {
         notAcceptingReason
       );
 
-      // Closing the door hides the buy button, so a client who was mid-purchase and a PT
-      // who says "I never stopped taking clients" need a dated record of the switch.
+      // Đóng cửa làm ẩn nút mua, nên một client đang mua dở và một PT nói "tôi chưa từng ngừng nhận khách" cần một bản ghi có ngày của lần chuyển đổi.
       await auditService.record({
         actorUserId: req.user!.id,
         action: isAcceptingClients

@@ -1,3 +1,4 @@
+// Controller workout: validate request (zod), lấy userId từ request đã xác thực, rồi gọi workoutService.
 import { Response } from "express";
 import { z } from "zod";
 import { logger } from "@gym-coach/shared";
@@ -157,7 +158,7 @@ export const workoutController = {
     }
   },
 
-  // Roadmap P3.6 "Exercise history detail page"
+  // Roadmap P3.6 "Trang chi tiết lịch sử bài tập"
   // (docs/features/EXERCISE_HISTORY_DETAIL_IMPACT_ANALYSIS.md).
   async getExerciseHistoryDetail(req: AuthRequest, res: Response): Promise<void> {
     try {
@@ -174,11 +175,11 @@ export const workoutController = {
     }
   },
 
-  // openGym FINAL P0 CLOSURE PASS — optional, slower sibling of
-  // getExerciseProgression above. Never fails just because AI is down: the
-  // service layer always returns a real explanation (AI-written or a local
-  // deterministic fallback), so the only error paths here are "exercise not
-  // found" and genuine unexpected errors, same as getExerciseProgression.
+  // openGym FINAL P0 CLOSURE PASS — anh em tùy chọn, chậm hơn của
+  // getExerciseProgression ở trên. Không bao giờ lỗi chỉ vì AI sập: tầng service luôn
+  // trả một lời giải thích thật (do AI viết hoặc dự phòng tất định cục bộ), nên các
+  // đường lỗi duy nhất ở đây là "không tìm thấy bài tập" và lỗi bất ngờ thật, giống
+  // getExerciseProgression.
   async getExerciseProgressionExplanation(req: AuthRequest, res: Response): Promise<void> {
     try {
       const { exerciseId } = req.params;
@@ -230,10 +231,9 @@ export const workoutController = {
   async updateSet(req: AuthRequest, res: Response): Promise<void> {
     try {
       const data = updateWorkoutSetSchema.parse(req.body);
-      // Roadmap P1.4 "Active-workout offline resilience" — read directly
-      // from the raw body (never part of the zod-validated `data`, which
-      // flows straight into a Prisma `data:` object and would otherwise
-      // leak an unknown field into it).
+      // Roadmap P1.4 "Active-workout offline resilience" — đọc thẳng từ body thô
+      // (không bao giờ là một phần của `data` đã qua zod, vốn đi thẳng vào object `data:`
+      // của Prisma và nếu không sẽ làm lọt một field lạ vào đó).
       const eventId = typeof req.body?.eventId === "string" ? req.body.eventId : undefined;
       const result = await workoutService.updateSet(
         req.params.setId,
@@ -278,7 +278,7 @@ export const workoutController = {
     }
   },
 
-  // POST /workouts/:id/sets — append a single set to a workout's exercise.
+  // POST /workouts/:id/sets — thêm một set vào bài tập của một workout.
   async listSchedules(req: AuthRequest, res: Response): Promise<void> {
     try {
       const limit = req.query.limit ? Number(req.query.limit) : undefined;
@@ -339,10 +339,9 @@ export const workoutController = {
     res: Response,
   ): Promise<void> {
     try {
-      // Body is entirely optional (backward compatible with the old no-body
-      // shape) — see completeScheduleExerciseSchema's comment for why this
-      // exists: it's the only way the actually-performed weight/reps/RPE/RIR
-      // and a session-only exercise swap ever reach the persisted log.
+      // Body hoàn toàn tùy chọn (tương thích ngược với dạng cũ không body) — xem comment
+      // của completeScheduleExerciseSchema về lý do nó tồn tại: đây là cách duy nhất để tạ/rep/
+      // RPE/RIR thực tế đã làm và việc đổi bài chỉ trong buổi tới được log được lưu.
       const body = completeScheduleExerciseSchema.parse(req.body ?? {});
       // Roadmap P1.4 "Active-workout offline resilience".
       const eventId = typeof req.body?.eventId === "string" ? req.body.eventId : undefined;
@@ -374,9 +373,9 @@ export const workoutController = {
     }
   },
 
-  // Roadmap P1.6 "undo last set" — sibling of completeScheduleExercise
-  // above, no request body (nothing to validate — this only ever flips the
-  // named exercise's completion flag back off).
+  // Roadmap P1.6 "undo last set" — anh em của completeScheduleExercise ở trên,
+  // không có body (không có gì để validate — nó chỉ lật cờ hoàn thành của bài được
+  // nêu tên về lại tắt).
   async undoCompleteScheduleExercise(
     req: AuthRequest,
     res: Response,
@@ -450,7 +449,7 @@ export const workoutController = {
         return;
       }
       if (error.status) {
-        // A conflict that needs a client decision carries a machine-readable code + details (nothing was written).
+        // Một xung đột cần client quyết định mang mã đọc được bằng máy + chi tiết (chưa ghi gì).
         res.status(error.status).json({ error: error.message, ...(error.code ? { code: error.code } : {}), ...(error.details ? { details: error.details } : {}) });
         return;
       }
@@ -593,7 +592,7 @@ export const workoutController = {
     }
   },
 
-  // Roadmap P1.3 "Superset / exercise grouping".
+  // Roadmap P1.3 "Superset / nhóm bài tập".
   async createExerciseGroup(req: AuthRequest, res: Response): Promise<void> {
     try {
       const group = await workoutService.createExerciseGroup(
@@ -704,8 +703,8 @@ export const workoutController = {
     }
   },
 
-  // Roadmap P1.2 "Reschedule workout" — moves the SAME logical session to
-  // a new date (see workoutService.rescheduleSchedule's own doc comment).
+  // Roadmap P1.2 "Reschedule workout" — dời CÙNG buổi logic sang một ngày mới
+  // (xem doc của workoutService.rescheduleSchedule).
   async rescheduleSchedule(req: AuthRequest, res: Response): Promise<void> {
     try {
       const newDate = typeof req.body?.newDate === "string" ? req.body.newDate : "";
@@ -727,9 +726,9 @@ export const workoutController = {
     }
   },
 
-  // Phase 2 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — session
-  // feedback addressable directly by schedule id (works for sessions
-  // outside a training cycle too, unlike the older cycle-nested endpoint).
+  // Phase 2 của docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — feedback buổi tập
+  // định địa chỉ trực tiếp theo schedule id (dùng được cả cho buổi ngoài training cycle,
+  // khác endpoint cũ lồng trong cycle).
   async getSessionFeedback(req: AuthRequest, res: Response): Promise<void> {
     try {
       const result = await sessionFeedbackService.getFeedback(req.params.id, req.user!.id);

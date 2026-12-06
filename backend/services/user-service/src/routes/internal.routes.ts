@@ -18,17 +18,17 @@ import { assertContractRefundNotBypassingCase } from "../services/dispute-case/r
 
 const router = Router();
 
-// All routes under /internal are protected by service-secret. Not exposed to public via the gateway.
+// Mọi route dưới /internal đều đi qua serviceSecretMiddleware (header x-service-secret); gateway không publish ra ngoài.
+// Các route này tin vào service gọi tới: userId/clientId lấy từ URL hoặc body của service đó, không phải từ token người dùng.
 router.use(serviceSecretMiddleware);
 
 // D15: lễ tân xem khách có lịch tập PT tại chi nhánh (chỉ id khách, chỉ đọc) - route nằm ở file riêng.
 router.use("/gyms", gymBookedClientsRoutes);
 
 /**
- * Parses the lock command auth-service relays. `seq` is auth-service's durable per-command number
- * (PtDeactivationCall.seq): without it the receiver cannot order this command against a later
- * unlock, so a body without one is refused rather than guessed at. `reason` is optional — the
- * admin screens do not send one yet — and stored as null when absent.
+ * Đọc lệnh khoá/mở khoá PT mà auth-service chuyển tiếp. `seq` là số thứ tự bền vững của từng lệnh bên auth-service
+ * (PtDeactivationCall.seq): thiếu nó thì bên nhận không xếp được thứ tự lệnh này với một lệnh mở khoá đến sau, nên body không có
+ * seq bị từ chối chứ không đoán. `reason` là tuỳ chọn (màn admin chưa gửi), cắt tối đa 500 ký tự, thiếu thì lưu null.
  */
 function parseLockCommand(req: { params: { ptUserId: string }; body?: any }) {
   const { adminId, reason, seq } = req.body ?? {};
@@ -42,13 +42,11 @@ function parseLockCommand(req: { params: { ptUserId: string }; body?: any }) {
 }
 
 /**
- * auth-service calls this right after an admin disables a PT's account: disabling only
- * blocked the login, leaving live contracts, booked sessions and a searchable profile
- * behind. Unwinds every open contract with a prorated refund and hides the PT.
+ * auth-service gọi ngay sau khi admin khoá tài khoản của một PT: khoá chỉ chặn đăng nhập, còn hợp đồng đang chạy, buổi đã đặt và
+ * profile tìm thấy được vẫn còn đó. Route này gỡ mọi hợp đồng còn mở kèm hoàn tiền theo tỷ lệ và ẩn PT.
  *
- * 200 means "nothing left for this command to do": every contract done, or the command was
- * superseded by a later one (`stale: true`). Anything else is an error status, so the relay keeps
- * the command FAILED and calls again; the body lists each contract's outcome either way.
+ * 200 nghĩa là "lệnh này không còn gì để làm": mọi hợp đồng đã xong, hoặc lệnh đã bị lệnh sau thay thế (`stale: true`).
+ * Mọi trường hợp khác trả mã lỗi để bên relay giữ lệnh ở FAILED và gọi lại; body luôn liệt kê kết quả từng hợp đồng.
  */
 router.post("/pt/:ptUserId/deactivate", async (req, res) => {
   try {
@@ -71,9 +69,8 @@ router.post("/pt/:ptUserId/deactivate", async (req, res) => {
 });
 
 /**
- * Re-enabling the account lifts the discovery/booking block. Contracts are NOT restored.
- * A repeated unlock answers `duplicate: true`; one older than the last applied command answers
- * `stale: true` and changes nothing.
+ * Mở khoá tài khoản thì gỡ chặn hiển thị/đặt lịch của PT. Các hợp đồng đã gỡ KHÔNG được khôi phục.
+ * Lệnh mở khoá lặp lại trả `duplicate: true`; lệnh cũ hơn lệnh đã áp dụng gần nhất trả `stale: true` và không đổi gì.
  */
 router.post("/pt/:ptUserId/reactivate", async (req, res) => {
   try {
@@ -90,17 +87,16 @@ router.post("/pt/:ptUserId/reactivate", async (req, res) => {
 });
 
 /**
- * The ONE internal read for "is this PT restricted right now, and how" — what gym-service's future
- * PT coaching check-in (and any other service) must ask before giving a PT coaching access:
+ * Nơi DUY NHẤT để hỏi "PT này hiện có đang bị hạn chế không, và hạn chế kiểu gì": gym-service (check-in huấn luyện của PT) và
+ * mọi service khác phải hỏi route này trước khi cho PT quyền huấn luyện:
  *   { ptUserId, restricted, type: TEMPORARY_SUSPENSION | PERMANENT_BAN | null, since, mayCoach, mayTakeNewBusiness,
  *     restrictedContractIds }
- * Reads only; the answer comes from the restriction record (a flag-only lock fails closed).
+ * Chỉ đọc; câu trả lời lấy từ bản ghi hạn chế (khoá chỉ có cờ mà không có bản ghi thì fail-closed).
  *
- * `restricted` / `mayCoach` here are about the PT as a WHOLE (account restriction): a restriction on ONE
- * contract must not stop the PT teaching another client. For a check-in that is about a session of a
- * specific contract pass `?contractId=`: the answer then also carries { contractId, contractRestricted,
- * scope } and `mayCoach` is false when the account is restricted OR that contract is. A contractId that is
- * not this PT's answers 404 CONTRACT_NOT_FOUND.
+ * `restricted` / `mayCoach` ở đây nói về PT như một TỔNG THỂ (hạn chế cấp tài khoản): hạn chế trên MỘT hợp đồng không được chặn PT dạy
+ * client khác. Với check-in của một buổi thuộc hợp đồng cụ thể thì truyền `?contractId=`: câu trả lời khi đó có thêm
+ * { contractId, contractRestricted, scope } và `mayCoach` là false khi tài khoản bị hạn chế HOẶC hợp đồng đó bị hạn chế.
+ * contractId không phải của PT này trả 404 CONTRACT_NOT_FOUND.
  */
 router.get("/pt/:ptUserId/restriction", async (req, res) => {
   try {
@@ -117,12 +113,12 @@ router.get("/pt/:ptUserId/restriction", async (req, res) => {
 });
 
 /**
- * PT QR check-in (Phase 2 / P2.1, D16 / D17 / D38 / D59 / D70) - READ-ONLY. gym-service asks, per scan, which of this PT's
- * face-to-face sessions at `gymId` touch the window [from, to) (the UTC instants of the local day, computed by gym-service):
+ * Check-in QR của PT tại phòng gym, CHỈ ĐỌC. Mỗi lần quét, gym-service hỏi những buổi tập trực tiếp nào của PT này tại `gymId`
+ * chạm vào khoảng [from, to) (mốc UTC của ngày địa phương, do gym-service tính):
  *   { ptUserId, gymId, ptActive, ptBlockedReason: null | PT_NOT_FOUND | NOT_A_PT | PT_ACCOUNT_RESTRICTED | PT_BANNED,
  *     sessions: [{ sessionId, contractId, status, scheduledStartAt, scheduledEndAt }] }
- * 400 INVALID_QUERY: gymId missing, from/to not ISO-8601 instants with a zone, from >= to, or a window over 48 h. No client
- * identity is returned and nothing is written - see pt-gym-sessions.service.ts for the exact rules.
+ * 400 INVALID_QUERY: thiếu gymId, from/to không phải thời điểm ISO-8601 có múi giờ, from >= to, hoặc khoảng dài quá 48 giờ.
+ * Không trả danh tính client và không ghi gì; quy tắc chi tiết xem pt-gym-sessions.service.ts.
  */
 router.get("/pt/:ptUserId/gym-sessions", async (req, res) => {
   const q = parsePtGymSessionsQuery(req.query);
@@ -138,7 +134,7 @@ router.get("/pt/:ptUserId/gym-sessions", async (req, res) => {
   }
 });
 
-/** Contracts that would block winding a PT down — powers the resign-PT precondition. */
+/** Các hợp đồng chặn việc cho PT nghỉ/gỡ PT: dùng làm điều kiện trước khi cho PT thôi làm (resign). */
 router.get("/pt/:ptUserId/blocking-contracts", async (req, res) => {
   try {
     res.json(
@@ -149,58 +145,57 @@ router.get("/pt/:ptUserId/blocking-contracts", async (req, res) => {
   }
 });
 
-// Chat-service calls this to decide whether a (from, to) pair can chat.
-// Implements BR-29 (loosened): client → APPROVED PT discovery chat is allowed even without contract.
+// chat-service gọi route này để quyết định một cặp (from, to) có được chat với nhau không.
+// Quy tắc đã nới: client được chat khám phá với PT đã APPROVED kể cả khi chưa có hợp đồng.
 router.get("/chat-eligibility", contractController.chatEligibility as any);
 
-// ai-service calls this to verify that a contractId belongs to the given client and is ACTIVE.
-// Returns { ptUserId, contractId } or { ptUserId: null }.
+// ai-service gọi để kiểm tra contractId thuộc về đúng client này và đang ACTIVE.
+// Trả { ptUserId, contractId } hoặc { ptUserId: null }.
 router.get(
   "/contracts/active-pt",
   contractController.getActivePTForClient as any,
 );
 
-// fitness-service calls this before every PT/coach client-data or
-// plan-assignment request (Phase 6 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md).
+// fitness-service gọi trước mọi yêu cầu PT/coach đọc dữ liệu client hoặc gán kế hoạch, để xác nhận giữa PT và client có hợp đồng ACTIVE.
 router.get(
   "/contracts/active-relationship",
   contractController.checkActivePtClientRelationship as any,
 );
 
-// fitness-service calls this to build the PT's roster-wide adherence view: ACTIVE clients only, same condition as active-relationship.
+// fitness-service gọi để dựng bảng theo dõi mức tuân thủ toàn bộ học viên của PT: chỉ client có hợp đồng ACTIVE, cùng điều kiện với active-relationship.
 router.get(
   "/contracts/active-clients",
   contractController.listActiveClientsForPt as any,
 );
 
-// ai-service calls this right after a Marketplace Personalized PT Service
-// purchase is paid, to create the ACTIVE Contract that the whole existing
-// PT-client authorization surface (coach.service.ts, chat eligibility) is
-// keyed on — see ContractSource.MARKETPLACE's schema comment.
+// ai-service gọi ngay sau khi một đơn mua dịch vụ PT cá nhân hoá trên Marketplace được thanh toán, để tạo Contract ACTIVE mà toàn bộ
+// cơ chế phân quyền PT-client hiện có (coach.service.ts, điều kiện chat) dựa vào (xem ContractSource.MARKETPLACE trong schema).
 router.post(
   "/contracts/marketplace",
   contractController.createMarketplaceContract as any,
 );
 
-// ai-service asks this before it starts a personalized-service checkout (BR-27: no second live contract with the
-// same PT while one is requested, awaiting payment or running).
+// ai-service hỏi trước khi bắt đầu checkout dịch vụ cá nhân hoá: không cho có hợp đồng thứ hai với cùng một PT khi hợp đồng cũ
+// đang được yêu cầu, chờ thanh toán hoặc đang chạy.
 router.get(
   "/contracts/pair-conflict",
   contractController.hasStandingPtContract as any,
 );
 
-// ai-service workers run without an end-user bearer token. These read-only
-// endpoints expose the same user-owned context after service-secret validation.
+// Worker của ai-service chạy không có Bearer token của người dùng. Các endpoint chỉ đọc này trả cùng dữ liệu của user sau khi
+// đã kiểm secret dịch vụ.
+// Lấy hồ sơ của user cho ai-service.
 router.get("/profile/:userId", async (req, res) => {
   const result = await profileService.getProfile(req.params.userId);
   res.json(result);
 });
 
+// Cho ai-service biết PT này có đủ điều kiện nhận khách mới trên Marketplace không.
 router.get("/pt-marketplace-eligibility/:userId", async (req, res) => {
   const profile = await profileRepository.findPtMarketplaceEligibilityByUserId(req.params.userId);
   const application = profile?.ptApplication ?? null;
-  // A PT who is restricted right now (temporarily suspended, or banned) — or marked SYNTHETIC — is NOT offered for new business:
-  // ai-service gates personalized-service publishing, browsing and purchase on this flag.
+  // PT đang bị hạn chế (tạm đình chỉ hoặc bị cấm), hoặc bị đánh dấu SYNTHETIC, thì KHÔNG được nhận khách mới:
+  // ai-service dựa vào cờ này để chặn đăng bán, hiển thị và mua dịch vụ cá nhân hoá.
   const isSyntheticPt = profile?.dataOrigin === "SYNTHETIC";
   const restriction = profile?.isPT === true && !isSyntheticPt ? await getActiveRestriction(req.params.userId) : null;
   const isApprovedPt = !isSyntheticPt && profile?.isPT === true && application?.status === "APPROVED" && restriction === null;
@@ -221,18 +216,15 @@ router.get("/pt-marketplace-eligibility/:userId", async (req, res) => {
   });
 });
 
+// Toàn bộ lịch sử InBody của user (cho ai-service); không có kiểm quan hệ PT-client ở đây vì đã có secret dịch vụ.
 router.get("/inbody/:userId", async (req, res) => {
   const history = await inbodyService.getHistory(req.params.userId);
   res.json(history);
 });
 
-// Gymini Adaptive Roadmap Production Closure — bounded single-row lookup.
-// A more specific path than /inbody/:userId above (an extra segment), so
-// it never collides with that route's matching regardless of
-// registration order. `before` is required — omitting it would just be
-// "the latest ever", already served by GET /inbody/:userId/latest's
-// sibling-less equivalent (fetchLatestInBodyOnOrBefore's own callers
-// always have a real cutoff in hand).
+// Tra cứu đúng một dòng: lần đo InBody gần nhất tại/trước mốc `before`. Đường dẫn dài hơn /inbody/:userId ở trên (thêm một đoạn)
+// nên không bao giờ trùng với route đó dù khai báo thứ tự nào. `before` bắt buộc: caller (fetchLatestInBodyOnOrBefore) luôn có
+// sẵn một mốc cắt thật.
 router.get("/inbody/:userId/latest", async (req, res) => {
   const before = typeof req.query.before === "string" ? new Date(req.query.before) : null;
   if (!before || Number.isNaN(before.getTime())) {
@@ -243,9 +235,8 @@ router.get("/inbody/:userId/latest", async (req, res) => {
   res.json(entry ?? null);
 });
 
-// gym-service resolves a client's typed referral code to a PT userId here at membership
-// purchase time (money-flow plan §2.1). A miss is a plain 404, not an error — an invalid
-// code is an ordinary user-input case the caller must surface, not fail on.
+// gym-service đổi mã giới thiệu client gõ vào thành userId của PT ở đây, lúc mua gói thành viên. Không tìm thấy là 404 bình thường,
+// không phải lỗi: mã sai là tình huống nhập liệu thường gặp mà caller phải báo lại cho người dùng.
 router.get("/profile/by-referral-code/:code", async (req, res) => {
   const profile = await profileRepository.findByReferralCode(req.params.code);
   if (!profile) {
@@ -255,14 +246,10 @@ router.get("/profile/by-referral-code/:code", async (req, res) => {
   res.json({ userId: profile.userId, dataOrigin: profile.dataOrigin });
 });
 
-// Gym-onboarding project — fitness-service calls this after every write to
-// its normalized UserEquipment table, to keep UserProfile.availableEquipment
-// (this service, legacy free-text field still read by the AI coach chat's
-// advisory prompt/regex-based routine builder) in sync WITHOUT relying on
-// frontend code remembering to update both. UserEquipment stays the single
-// canonical source of truth for equipment availability; this is a
-// backend-to-backend sync of the read-only compatibility copy, never the
-// other way around.
+// fitness-service gọi sau mỗi lần ghi vào bảng UserEquipment (đã chuẩn hoá) để giữ UserProfile.availableEquipment của service này
+// (trường văn bản cũ mà prompt tư vấn và bộ dựng routine của AI coach chat vẫn đọc) đồng bộ, không phụ thuộc việc frontend nhớ cập nhật
+// cả hai. UserEquipment vẫn là nguồn chuẩn duy nhất về thiết bị; đây chỉ là đồng bộ giữa backend cho bản sao tương thích chỉ đọc,
+// không bao giờ theo chiều ngược lại.
 router.put("/profile/:userId/available-equipment", async (req, res) => {
   const { availableEquipment } = req.body as { availableEquipment?: unknown };
   if (!Array.isArray(availableEquipment) || !availableEquipment.every((v) => typeof v === "string")) {
@@ -273,8 +260,8 @@ router.put("/profile/:userId/available-equipment", async (req, res) => {
   res.json(result);
 });
 
-// Phase 4 — payment-service calls these after wallet-transfer PAID / refund reversal.
-// Both are idempotent and verify the transaction against payment-service before mutating.
+// payment-service gọi sau khi giao dịch ví đã PAID hoặc sau khi hoàn tiền đảo ngược.
+// Cả hai idempotent và đều kiểm lại giao dịch với payment-service trước khi ghi (xem contract.service.ts).
 router.post(
   "/contracts/:id/activate-after-payment",
   contractController.activateAfterPayment as any,
@@ -283,8 +270,9 @@ router.post(
   "/contracts/:id/cancel-after-refund",
   contractController.cancelAfterRefund as any,
 );
-// E6 / F2 (Ngài, 05/11): payment-service asks this BEFORE POST /admin/payments/:id/refund writes anything. READ-ONLY (a POST only so it can travel the same service-call helper):
-// 200 {allowed:true}, or 409 CONTRACT_CASE_OPEN / CONTRACT_CASE_DECISION_EXISTS. Any other failure is a 5xx that payment-service reads as "refuse" (fail-closed).
+// payment-service hỏi route này TRƯỚC khi POST /admin/payments/:id/refund ghi bất cứ thứ gì: hoàn tiền không được vượt mặt một hồ sơ dispute
+// đang mở hoặc đã có quyết định. CHỈ ĐỌC (dùng POST chỉ để đi chung helper gọi giữa các service):
+// 200 {allowed:true}, hoặc 409 CONTRACT_CASE_OPEN / CONTRACT_CASE_DECISION_EXISTS. Lỗi khác là 5xx và payment-service hiểu là "từ chối" (fail-closed).
 router.post("/contracts/:id/refund-guard", async (req, res) => {
   try {
     await assertContractRefundNotBypassingCase(String(req.params.id), { openOnly: req.body?.openOnly === true });
@@ -299,12 +287,9 @@ router.post("/contracts/:id/refund-guard", async (req, res) => {
   }
 });
 
-// Roadmap P4.1 "Notifications/reminders" (§27) — fitness-service calls
-// this to persist a real, listable notification (never had a write path
-// into this table before — see notification.client.ts's own doc comment
-// in fitness-service for the disclosed gap this closes). Reuses
-// notificationService.create UNCHANGED — same preference-gating,
-// same real-time push, as every other notification source in this app.
+// fitness-service gọi để lưu một thông báo thật, liệt kê được (trước đây không có đường ghi nào vào bảng này). Dùng lại
+// notificationService.create nguyên vẹn: cùng cơ chế lọc theo tuỳ chọn thông báo và cùng đẩy realtime như mọi nguồn thông báo khác.
+// dedupeKey (nếu có) tối đa 200 ký tự để tránh tạo trùng.
 router.post("/notifications", async (req, res) => {
   const { userId, text, eventType, entityType, entityId, link, dedupeKey } = req.body ?? {};
   if (!userId || !text || !eventType || !entityType || !entityId) {
@@ -324,8 +309,8 @@ router.post("/notifications", async (req, res) => {
   }
 });
 
-// Listing Management B22 - gym-service tells the admins' open sessions that a branch listing revision was submitted.
-// Realtime only, nothing stored (same as the PT listing submit). Answers 202; delivery is best-effort.
+// gym-service báo cho các phiên đang mở của admin biết có bản sửa listing chi nhánh vừa được gửi duyệt.
+// Chỉ realtime, không lưu gì (giống lúc PT gửi listing). Trả 202; việc gửi là best-effort.
 router.post("/admin-broadcast", (req, res) => {
   const { id, text, eventType, entityType, entityId, link } = req.body ?? {};
   const isStr = (v: unknown): v is string => typeof v === "string" && v.length > 0;
@@ -337,9 +322,8 @@ router.post("/admin-broadcast", (req, res) => {
   res.status(202).json({ accepted: true });
 });
 
-// Mobile E2/E3 — chat-service's realtime phone nudges (incoming call, new chat message). Push
-// only: no notifications row (the bell list would drown, and the conversation already records
-// both). Answers 202 at once; delivery is best-effort and never fails the caller.
+// chat-service đẩy thông báo tức thời tới điện thoại (cuộc gọi đến, tin nhắn mới). Chỉ push, không tạo dòng notifications (danh sách
+// chuông sẽ bị ngập và cuộc trò chuyện đã lưu cả hai). Trả 202 ngay; việc gửi là best-effort và không bao giờ làm lỗi phía gọi.
 router.post("/push", (req, res) => {
   const { userId, title, body, kind, link, data, tag, ttlSeconds } = req.body ?? {};
   const okData =
@@ -370,7 +354,7 @@ router.post("/push", (req, res) => {
   res.status(202).json({ accepted: true });
 });
 
-// Phase 5 (quản lý đối tác phòng tập) — gym-service gọi trước khi cho admin xác nhận
+// gym-service gọi trước khi cho admin xác nhận
 // "Chấm dứt hợp tác", để hiện đúng số hợp đồng PT đang chạy tại các chi nhánh sắp bị ảnh
 // hưởng (đặc tả: "không được để admin bấm chấm dứt mà không biết mình đang ảnh hưởng tới
 // bao nhiêu người").
@@ -390,9 +374,9 @@ router.post("/contracts/count-active-by-gyms", async (req, res) => {
 });
 
 /**
- * B30: the admin dashboard's "sessions today" KPI. Read-only; the gateway calls it with the service secret.
- * Counts coaching sessions that start today in Vietnam time (UTC+7), excluding cancelled and still-unanswered
- * (REQUESTED) ones. Answers { count, date } where date is the Vietnam day as YYYY-MM-DD.
+ * KPI "số buổi tập hôm nay" của dashboard admin. Chỉ đọc; gateway gọi bằng secret dịch vụ.
+ * Đếm các buổi bắt đầu trong ngày hôm nay theo giờ Việt Nam (UTC+7), không tính buổi đã huỷ và buổi chưa được trả lời (REQUESTED).
+ * Trả { count, date }, date là ngày Việt Nam dạng YYYY-MM-DD.
  */
 router.get("/admin/sessions/today-count", async (_req, res) => {
   try {

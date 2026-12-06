@@ -1,21 +1,19 @@
 /**
- * Single source of truth for which embedding backend ai-service uses and how
- * many dimensions its vectors have.
+ * Nguồn duy nhất quyết định ai-service dùng backend embedding nào và vector có bao nhiêu chiều.
  *
- * Every Qdrant read, write, and collection creation derives its vector size
- * from EMBEDDING_VECTOR_SIZE below — never from a hard-coded 768. Mixing
- * vectors of two sizes in one collection is not something Qdrant silently
- * tolerates (it rejects the write), but a collection created at the wrong
- * size blocks every later write, so the size must be decided in one place.
+ * Mọi thao tác đọc, ghi và tạo collection của vector store đều lấy số chiều từ EMBEDDING_VECTOR_SIZE
+ * bên dưới - không hard-code 768. Trộn hai kích thước vector trong một collection thì vector store
+ * từ chối ghi, và collection lỡ tạo sai kích thước sẽ chặn mọi lần ghi sau đó, nên kích thước
+ * phải được quyết định ở đúng một chỗ.
  *
  * EMBEDDING_PROVIDER
- *   bedrock → Amazon Bedrock Cohere Embed (AWS production)
- *   ollama  → Ollama /api/embeddings at LLM_BASE_URL (local development)
- *   mock    → deterministic hash vectors (tests)
- *   unset   → "mock" when LLM_PROVIDER=mock, otherwise "ollama" — exactly the
- *             behaviour before this setting existed.
+ *   bedrock -> Amazon Bedrock Cohere Embed (production trên AWS)
+ *   ollama  -> Ollama /api/embeddings tại LLM_BASE_URL (phát triển local)
+ *   mock    -> vector băm tất định (dùng cho test)
+ *   không đặt -> "mock" nếu LLM_PROVIDER=mock, ngược lại "ollama" - đúng như hành vi
+ *             trước khi có biến này.
  *
- * KNOWLEDGE_VECTOR_SIZE overrides the per-provider default dimension.
+ * KNOWLEDGE_VECTOR_SIZE ghi đè số chiều mặc định theo provider.
  */
 
 export type EmbeddingProvider = "bedrock" | "ollama" | "mock";
@@ -23,7 +21,7 @@ export type EmbeddingInputType = "search_document" | "search_query";
 
 const SUPPORTED_PROVIDERS: readonly EmbeddingProvider[] = ["bedrock", "ollama", "mock"];
 
-/** Cohere Embed v3 models on Bedrock always return 1024-dimension floats. */
+/** Các model Cohere Embed v3 trên Bedrock luôn trả vector 1024 chiều. */
 const FIXED_DIMENSION_BY_BEDROCK_MODEL: Record<string, number> = {
   "cohere.embed-multilingual-v3": 1024,
   "cohere.embed-english-v3": 1024,
@@ -31,11 +29,12 @@ const FIXED_DIMENSION_BY_BEDROCK_MODEL: Record<string, number> = {
 
 const DEFAULT_DIMENSION_BY_PROVIDER: Record<EmbeddingProvider, number> = {
   bedrock: 1024,
-  // nomic-embed-text, the Ollama model every local collection was built with.
+  // nomic-embed-text: model Ollama mà mọi collection local đã được dựng bằng.
   ollama: 768,
   mock: 768,
 };
 
+// Chọn provider từ env; giá trị lạ thì ném lỗi ngay lúc khởi động thay vì âm thầm rơi về provider khác.
 export function resolveEmbeddingProvider(
   env: NodeJS.ProcessEnv = process.env,
 ): EmbeddingProvider {
@@ -55,6 +54,8 @@ export function resolveBedrockEmbeddingModel(
   return env.BEDROCK_EMBEDDING_MODEL || "cohere.embed-multilingual-v3";
 }
 
+// Số chiều = KNOWLEDGE_VECTOR_SIZE nếu có, không thì mặc định theo provider. Với Bedrock, nếu model có số chiều cố định
+// mà cấu hình lệch thì lỗi ngay lúc khởi động (kiểm tra sớm hơn là để vector bị từ chối lúc ghi).
 export function resolveEmbeddingVectorSize(
   env: NodeJS.ProcessEnv = process.env,
 ): number {
@@ -75,8 +76,8 @@ export function resolveEmbeddingVectorSize(
     const model = resolveBedrockEmbeddingModel(env);
     const fixed = FIXED_DIMENSION_BY_BEDROCK_MODEL[model];
     if (fixed !== undefined && fixed !== size) {
-      // A mismatch here can never work: every vector the model returns would
-      // be rejected by a collection sized to the configured value.
+      // Lệch kích thước ở đây không thể chạy được: mọi vector model trả về đều
+      // bị collection dựng theo giá trị cấu hình từ chối.
       throw new Error(
         `KNOWLEDGE_VECTOR_SIZE=${size} does not match ${model}, which always returns ${fixed} dimensions.`,
       );
@@ -89,6 +90,7 @@ export function resolveEmbeddingVectorSize(
 export const EMBEDDING_PROVIDER: EmbeddingProvider = resolveEmbeddingProvider();
 export const EMBEDDING_VECTOR_SIZE: number = resolveEmbeddingVectorSize();
 
+// Lỗi khi vector nhận được có số chiều khác với số chiều đã cấu hình.
 export class EmbeddingDimensionError extends Error {
   constructor(
     readonly actual: number,
@@ -101,6 +103,7 @@ export class EmbeddingDimensionError extends Error {
   }
 }
 
+// Chặn vector sai kích thước trước khi chạm vector store (mặc định so với EMBEDDING_VECTOR_SIZE).
 export function assertEmbeddingDimension(
   vector: readonly number[],
   expected: number = EMBEDDING_VECTOR_SIZE,

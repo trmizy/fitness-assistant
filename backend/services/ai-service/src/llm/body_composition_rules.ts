@@ -1,14 +1,14 @@
 /**
  * body_composition_rules.ts
  * ──────────────────────────
- * Evidence-based rule engine that interprets user body metrics and returns
- * plan adjustments + evidence retrieval queries for the LLM context.
+ * Rule engine dựa trên bằng chứng, diễn giải các chỉ số cơ thể của người dùng và trả về
+ * điều chỉnh kế hoạch + các truy vấn truy hồi bằng chứng cho ngữ cảnh LLM.
  *
- * Rules are conservative (not medical advice):
- *  - Do not diagnose disease.
- *  - Do not recommend extreme deficits.
- *  - Always prefer InBody data over self-reported profile weight.
- *  - Note data quality issues (e.g., single InBody reading, no DXA).
+ * Các luật thận trọng (không phải lời khuyên y tế):
+ *  - Không chẩn đoán bệnh.
+ *  - Không khuyến nghị mức thâm hụt cực đoan.
+ *  - Luôn ưu tiên dữ liệu InBody hơn cân nặng tự khai trong profile.
+ *  - Ghi chú các vấn đề chất lượng dữ liệu (vd chỉ có một lần đo InBody, không có DXA).
  */
 
 import type { AdjustmentReason, UserProfile } from "./types";
@@ -30,7 +30,7 @@ export interface BodyCompAnalysis {
 
 // ── Reference values ──────────────────────────────────────────────────────────
 
-// Exported so the InBody interpretation (inbody-interpretation.ts) classifies with the SAME thresholds as plan generation.
+// Được export để phần diễn giải InBody (inbody-interpretation.ts) phân loại bằng CÙNG ngưỡng với phần sinh kế hoạch.
 export const BF_OBESE_M = 25; // % body fat thresholds
 export const BF_OBESE_F = 32;
 export const BF_HIGH_M = 20;

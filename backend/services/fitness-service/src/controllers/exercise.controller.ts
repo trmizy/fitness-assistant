@@ -81,10 +81,9 @@ export const exerciseController = {
     }
   },
 
-  // Gate 6 — GET /exercises/muscles: canonical muscle taxonomy (29
-  // entries seeded from data/catalog/taxonomy/ref_muscles.csv), the
-  // legend/reference list the muscle-map UI's body silhouette is built
-  // against.
+  // Gate 6 — GET /exercises/muscles: phân loại cơ chuẩn (29 mục được seed
+  // từ data/catalog/taxonomy/ref_muscles.csv), danh sách chú giải/tham chiếu mà
+  // hình người của UI bản đồ cơ được dựng dựa trên.
   async listMuscles(_req: Request, res: Response): Promise<void> {
     try {
       const muscles = await exerciseService.listMuscles();
@@ -95,10 +94,9 @@ export const exerciseController = {
     }
   },
 
-  // Gate 6 — GET /exercises/:id/muscle-map: real primary/secondary
-  // ExerciseMuscle data for one exercise. `mapped: false` (empty
-  // primary/secondary) is a valid, expected response for an exercise
-  // with no mapping yet — never a 404/error for that case.
+  // Gate 6 — GET /exercises/:id/muscle-map: dữ liệu ExerciseMuscle chính/phụ
+  // thật của một bài tập. `mapped: false` (primary/secondary rỗng) là phản hồi hợp lệ,
+  // được kỳ vọng với bài chưa có ánh xạ — không bao giờ là 404/lỗi cho trường hợp đó.
   async getMuscleMap(req: Request, res: Response): Promise<void> {
     try {
       const muscleMap = await exerciseService.getMuscleMap(req.params.id);
@@ -114,9 +112,9 @@ export const exerciseController = {
   },
 
   // Product Completeness pass — GET /exercises/muscles/:muscleId/exercises:
-  // the Muscle Library detail page's "related exercises" list, correctly
-  // sourced from ExerciseMuscle (not the legacy muscleGroupsActivated
-  // string filter GET /exercises?muscleGroup= uses).
+  // danh sách "bài tập liên quan" của trang chi tiết Muscle Library, lấy đúng từ
+  // ExerciseMuscle (không phải bộ lọc chuỗi muscleGroupsActivated cũ mà
+  // GET /exercises?muscleGroup= dùng).
   async listExercisesByMuscle(req: Request, res: Response): Promise<void> {
     try {
       const { muscleId } = req.params;
@@ -136,9 +134,9 @@ export const exerciseController = {
     }
   },
 
-  // POST /exercises — admin-only (BUG-027 / TC-ADMIN-ADV-05). Accepts both the
-  // canonical schema (exerciseName, typeOfActivity, ...) and a friendlier alias
-  // shape that the test cases use ({ name, muscleGroups, equipment, difficulty }).
+  // POST /exercises — chỉ admin (BUG-027 / TC-ADMIN-ADV-05). Chấp nhận cả schema chuẩn
+  // (exerciseName, typeOfActivity, ...) lẫn dạng alias thân thiện hơn mà các test case
+  // dùng ({ name, muscleGroups, equipment, difficulty }).
   async create(req: AuthRequest, res: Response): Promise<void> {
     try {
       if (req.user?.role !== "ADMIN") {
@@ -175,9 +173,8 @@ export const exerciseController = {
     }
   },
 
-  // Roadmap P1.5 "Custom exercises" — any authenticated user (not
-  // admin-only, unlike create() above, which stays the existing
-  // catalog-curation path).
+  // Roadmap P1.5 "Custom exercises" — mọi người dùng đã xác thực (không chỉ
+  // admin, khác create() ở trên, vốn giữ nguyên là đường tuyển chọn catalog).
   async createCustom(req: AuthRequest, res: Response): Promise<void> {
     try {
       const result = await exerciseService.createCustomExercise(req.user!.id, req.body ?? {});
@@ -216,12 +213,11 @@ export const exerciseController = {
     }
   },
 
-  // Gym-onboarding project §17 — "this exercise doesn't fit my equipment,
-  // what else can I do instead?", scoped to the caller's own saved
-  // equipment (Profile → Training Setup → Available Equipment).
-  // Returns a RANKED LIST (not just one best match) so the "Swap exercise"
-  // UI can show the user a few real options with a reason each, rather
-  // than silently picking for them. `?limit=` caps how many (default 5).
+  // Gym-onboarding project §17 — "bài này không hợp thiết bị của tôi, tôi có thể
+  // làm bài nào thay?", giới hạn trong thiết bị đã lưu của chính người gọi (Profile →
+  // Training Setup → Available Equipment). Trả một DANH SÁCH xếp hạng (không chỉ một kết
+  // quả khớp nhất) để UI "Đổi bài" cho người dùng thấy vài lựa chọn thật, mỗi cái có lý
+  // do, thay vì chọn thay họ một cách lặng lẽ. `?limit=` giới hạn số lượng (mặc định 5).
   async getSubstitute(req: AuthRequest, res: Response): Promise<void> {
     try {
       const userId = req.user!.id;
@@ -241,9 +237,8 @@ export const exerciseController = {
         res.status(404).json({ error: "No suitable substitute found for your available equipment" });
         return;
       }
-      // `substitute` (singular, best match) kept for any existing caller
-      // expecting the old single-object shape; `substitutes` is the new
-      // ranked list the UI actually uses.
+      // `substitute` (số ít, kết quả khớp nhất) được giữ cho mọi caller hiện có còn mong
+      // dạng object đơn cũ; `substitutes` là danh sách xếp hạng mới mà UI thật sự dùng.
       res.json({ substitute: substitutes[0], substitutes });
     } catch (error: any) {
       logger.error({ message: error?.message }, "Error finding exercise substitute");

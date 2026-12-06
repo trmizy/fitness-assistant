@@ -1,3 +1,6 @@
+// Service của WorkoutProgram (đơn thuốc tập), WorkoutSchedule (lịch thực thi, là liên kết thật program <-> TrainingCycle qua
+// trainingCycleId) và log buổi tập (Workout/WorkoutExercise/WorkoutSet). Ngày lịch là nhãn ngày UTC-midnight theo múi giờ app.
+// Mọi thao tác ghi đều đi qua guard khóa ngày quá khứ ở server (schedule-lock.util); đổi nội dung program phải tăng WorkoutProgram.version.
 import { Queue } from "bullmq";
 import { isRedisEnabled } from "../repositories/redis";
 import { prisma } from "../repositories/prisma";
@@ -76,7 +79,7 @@ async function resolveScheduleTrainingCycleId(
 
   if (activeCycle) {
     if (activePhase && activeCycle.roadmapPhaseId !== activePhase.id) {
-      // shown as-is by the apps ("Chưa đồng bộ được: …"), so it is user-facing Vietnamese
+      // được các app hiển thị nguyên văn ("Chưa đồng bộ được: …"), nên đây là tiếng Việt hiển thị cho người dùng
       throw { status: 409, message: "Chu kỳ tập hiện tại chưa thuộc giai đoạn đang chạy của lộ trình nên chưa lưu được lịch tập. Vui lòng báo hỗ trợ để đồng bộ lại." };
     }
     return activeCycle.id;
@@ -244,12 +247,12 @@ const PROGRAM_EXERCISE_INCLUDE = {
 };
 
 /**
- * Workout Plan Review: WorkoutProgram.version is the MONOTONIC revision of a program's reviewable prescription (name/goal, day
- * titles, exercises + order, sets/reps/rest/weight, set prescriptions, supersets). Every mutation of that content MUST call this
- * inside the SAME transaction as the content write, so the bump and the edit commit (or roll back) together. The UPDATE takes the
- * program row lock, which is exactly what the PT-approval guard (SELECT … FOR SHARE on this row) serialises against: an edit either
- * commits before an approval (approval refused, stale) or waits until the approval commits (approval then reads as outdated).
- * Never decrement or reset it, and never call it for non-content changes (status/archival/schedules/logs).
+ * Workout Plan Review: WorkoutProgram.version là phiên bản ĐƠN ĐIỆU của đơn thuốc có thể review của một program (tên/mục tiêu, tiêu đề
+ * ngày, bài tập + thứ tự, sets/reps/nghỉ/mức tạ, đơn thuốc theo set, superset). Mọi thay đổi nội dung đó PHẢI gọi hàm này trong
+ * CÙNG transaction với lần ghi nội dung, để việc tăng version và việc sửa cùng commit (hoặc cùng rollback). UPDATE lấy khóa dòng program,
+ * đúng thứ mà guard phê duyệt của PT (SELECT … FOR SHARE trên dòng này) tuần tự hóa theo: một lần sửa hoặc commit trước phê duyệt
+ * (phê duyệt bị từ chối, vì cũ) hoặc chờ tới khi phê duyệt commit (khi đó phê duyệt được đọc là outdated).
+ * Không bao giờ giảm hay đặt lại, và không bao giờ gọi cho thay đổi không thuộc nội dung (trạng thái/archive/lịch/log).
  */
 async function bumpProgramVersion(tx: Pick<typeof prisma, "workoutProgram">, programId: string) {
   await tx.workoutProgram.update({ where: { id: programId }, data: { version: { increment: 1 } } });
@@ -311,14 +314,12 @@ async function createStartedWorkoutForSchedule(
           (programExercise: any, index: number) => ({
             exerciseId: programExercise.exerciseId,
             programExerciseId: programExercise.id,
-            // History-protection snapshot (Gate 4, exerciseNameSnapshot's
-            // own schema doc comment) — populated at creation time so a
-            // later exercise rename/reclassification never retroactively
-            // changes what this logged set displays. Previously only ever
-            // backfilled once by the migration for pre-existing rows; every
-            // NEW WorkoutExercise since then was silently leaving this
-            // null (found via postMigrationIntegrityCheck.ts's snapshot
-            // backfill count still growing post-migration).
+            // Snapshot bảo vệ lịch sử (Gate 4, doc schema của exerciseNameSnapshot) — điền
+            // lúc tạo để việc đổi tên/phân loại lại bài tập về sau không bao giờ làm đổi
+            // retroactive những gì set đã log này hiển thị. Trước đây chỉ được migration
+            // backfill một lần cho các dòng có sẵn; mọi WorkoutExercise MỚI từ đó về sau
+            // đều bị để null âm thầm (phát hiện qua số backfill snapshot của
+            // postMigrationIntegrityCheck.ts vẫn tăng sau migration).
             exerciseNameSnapshot: programExercise.exercise?.exerciseName ?? null,
             sets: Number(programExercise.sets) || 1,
             reps: programExercise.reps ?? null,
@@ -435,13 +436,12 @@ async function recomputeScheduleProgress(
   );
   const percent = progressPercent(completedExercises, totalExercises);
   const completed = totalExercises > 0 && completedExercises === totalExercises;
-  // PARTIALLY_COMPLETED distinguishes "some exercises actually logged" from
-  // "session started but nothing done yet" — previously both read as
-  // IN_PROGRESS, so a session 1-of-4 exercises in was indistinguishable
-  // from one just opened. See docs/CLOUDCODE_IMPLEMENTATION_AUDIT.md G2 /
-  // docs/workout-log-audit.md's Known Gaps. The external API contract
-  // (sessionStatus/dayStatus below) still maps this to "in_progress" —
-  // only the persisted WorkoutSchedule.status gains the finer distinction.
+  // PARTIALLY_COMPLETED phân biệt "đã log một số bài thật sự" với "buổi đã bắt
+  // đầu nhưng chưa làm gì" — trước đây cả hai đều đọc là IN_PROGRESS, nên buổi đã
+  // làm 1/4 bài không phân biệt được với buổi vừa mở. Xem
+  // docs/CLOUDCODE_IMPLEMENTATION_AUDIT.md G2 / Known Gaps của docs/workout-log-audit.md.
+  // Hợp đồng API bên ngoài (sessionStatus/dayStatus bên dưới) vẫn ánh xạ nó về
+  // "in_progress" — chỉ WorkoutSchedule.status được lưu mới có sự phân biệt mịn hơn.
   const status = completed
     ? "COMPLETED"
     : completedExercises > 0
@@ -465,11 +465,10 @@ async function recomputeScheduleProgress(
     },
   });
 
-  // Adaptive Training Cycle Evaluation: this session's progress just
-  // changed — invalidate the cached cycle-progress summary if it's linked
-  // to one. Fire-and-forget (best-effort, matches exercise.repository.ts's
-  // cache-invalidation style) so a slow/unavailable Redis never blocks or
-  // fails the workout-logging request; the 120s TTL self-heals regardless.
+  // Adaptive Training Cycle Evaluation: tiến độ buổi này vừa đổi — xóa cache tóm
+  // tắt tiến độ cycle nếu buổi được liên kết với một cycle. Fire-and-forget
+  // (best-effort, cùng kiểu xóa cache với exercise.repository.ts) để Redis chậm/không
+  // khả dụng không bao giờ chặn hay làm lỗi request log buổi tập; TTL 120 giây tự phục hồi.
   if (schedule.trainingCycleId) {
     void invalidateCycleProgressCache(schedule.trainingCycleId).catch(() => {});
   }
@@ -510,23 +509,19 @@ const WEEKDAY_LABELS: Record<number, string> = {
   6: "Thu 7",
 };
 
-// Real bug found via a Gate-6 E2E test (fitnessassistant-playwright-e2e/
-// tests/25-exercise-muscle-map.spec.ts): this function (and parseDateOnly/
-// formatDateOnly below) used LOCAL Date getters/setters
-// (getDate/getDay/setDate), which only produce the documented "UTC-
-// midnight calendar label" storage convention (see
-// src/utils/schedule-lock.util.ts's own module doc comment, and
-// __tests__/schedule-lock.util.test.ts's explicit "stored ... as a
-// UTC-midnight instant" assumption) when the RUNNING PROCESS's own
-// timezone happens to be UTC. Confirmed live against the real dev
-// service that it is NOT: requesting startDate "2026-08-20" was stored
-// as "2026-08-19T17:00:00.000Z" (Ho_Chi_Minh midnight, not UTC midnight)
-// — one full calendar day off from what every reader of this column
-// (schedule-lock.util.ts, its frontend mirror, this file's own
-// formatDateOnly) assumes, so a schedule created for "today" was locked
-// as already-passed. Switched to UTC getters/setters throughout so the
-// stored value actually matches the documented contract regardless of
-// the server process's own ambient timezone.
+// Lỗi thật tìm ra qua một test E2E Gate-6 (fitnessassistant-playwright-e2e/
+// tests/25-exercise-muscle-map.spec.ts): hàm này (và parseDateOnly/formatDateOnly
+// bên dưới) từng dùng getter/setter LOCAL của Date (getDate/getDay/setDate), thứ
+// chỉ cho đúng quy ước lưu "nhãn ngày UTC-midnight" đã ghi (xem doc module của
+// src/utils/schedule-lock.util.ts, và giả định tường minh "stored ... as a
+// UTC-midnight instant" của __tests__/schedule-lock.util.test.ts) khi múi giờ của
+// CHÍNH process đang chạy tình cờ là UTC. Đã xác nhận trực tiếp trên service dev
+// thật rằng không phải vậy: yêu cầu startDate "2026-08-20" được lưu thành
+// "2026-08-19T17:00:00.000Z" (nửa đêm Ho_Chi_Minh, không phải nửa đêm UTC) — lệch
+// đúng một ngày lịch so với những gì mọi nơi đọc cột này (schedule-lock.util.ts, bản
+// phản chiếu frontend, formatDateOnly của file này) giả định, nên lịch tạo cho "hôm
+// nay" bị khóa như đã qua. Đã đổi sang getter/setter UTC xuyên suốt để giá trị lưu thật
+// sự khớp hợp đồng đã ghi, bất kể múi giờ môi trường của process server.
 function nextDateForWeekday(
   startDate: Date,
   weekday: number,
@@ -573,15 +568,14 @@ async function validateAiPlanExerciseEquipment(
   }
 }
 
-// --- Past-date lock guards -------------------------------------------------
-// The server is the sole authority on whether a given day's log/plan data
-// may still be mutated; the frontend calendar's disabled/locked styling is
-// only a UI convenience and must never be the only enforcement point (a
-// stale client or a direct API call must be rejected here regardless of
-// what the calendar shows). Every mutating entry point below resolves the
-// relevant WorkoutSchedule.date (or, for a schedule-less ad-hoc workout log,
-// the workout's own `date`) and asserts it via schedule-lock.util before
-// touching the database.
+// --- Guard khóa ngày quá khứ -------------------------------------------------
+// Server là nơi quyết định duy nhất việc dữ liệu log/plan của một ngày còn được
+// sửa hay không; kiểu hiển thị khóa/vô hiệu của lịch frontend chỉ là tiện ích UI
+// và không bao giờ được là điểm cưỡng chế duy nhất (một client cũ hay lời gọi API
+// trực tiếp phải bị từ chối ở đây bất kể lịch hiển thị gì). Mọi điểm vào có ghi bên
+// dưới đều xác định WorkoutSchedule.date liên quan (hoặc, với log workout tự do không
+// có lịch, `date` của chính workout) và assert nó qua schedule-lock.util trước khi
+// đụng tới database.
 
 async function assertWorkoutEditableByWorkoutId(workoutId: string) {
   const schedule = await prisma.workoutSchedule.findFirst({
@@ -617,13 +611,12 @@ export const workoutQueue = isRedisEnabled()
       async close() {},
     };
 
-// Shared core of getExerciseProgression / getExerciseProgressionExplanation —
-// see docs/TRAINING_PROGRESSION_ARCHITECTURE.md §5. Every external lookup
-// (profile, active cycle, latest assessment) is independently fail-soft: a
-// missing profile/cycle/assessment degrades to the engine's own documented
-// defaults (UNKNOWN experience level, null cycle decision) rather than
-// erroring the whole request — this is reference/explanation, never a
-// blocker to logging a workout.
+// Lõi dùng chung của getExerciseProgression / getExerciseProgressionExplanation —
+// xem docs/TRAINING_PROGRESSION_ARCHITECTURE.md §5. Mọi tra cứu bên ngoài (profile,
+// cycle active, assessment mới nhất) đều độc lập fail-soft: thiếu profile/cycle/
+// assessment thì rơi về mặc định đã ghi của chính engine (trình độ UNKNOWN, quyết
+// định cycle null) thay vì làm lỗi cả request — đây là tham khảo/giải thích, không
+// bao giờ chặn việc log buổi tập.
 async function computeExerciseProgressionInternal(
   userId: string,
   exerciseId: string,
@@ -696,13 +689,12 @@ const PROGRESSION_STATUS_LABEL_VI: Record<string, string> = {
   INSUFFICIENT_DATA: "chưa đủ dữ liệu để kết luận",
 };
 
-// Local, non-AI fallback used only when ai-service itself is unreachable
-// (network error/timeout at the HTTP call level) — distinct from, and in
-// addition to, ai-service's OWN internal deterministic fallback (used when
-// ai-service is up but its LLM backend is not). Mirrors
-// exercise-progression-explanation.service.ts's buildDeterministicFallback
-// in ai-service so both fallback paths read the same regardless of which
-// layer produced them.
+// Phương án dự phòng cục bộ, không AI, chỉ dùng khi chính ai-service không tới
+// được (lỗi mạng/timeout ở mức lời gọi HTTP) — khác với, và bổ sung cho, phương án
+// dự phòng tất định NỘI BỘ của ai-service (dùng khi ai-service chạy nhưng backend
+// LLM thì không). Phản chiếu buildDeterministicFallback của
+// exercise-progression-explanation.service.ts bên ai-service để hai đường dự phòng
+// đọc giống nhau bất kể tầng nào tạo ra.
 function buildLocalDeterministicExplanation(
   exerciseName: string,
   result: { status: string; reasonCodes: string[] },
@@ -713,9 +705,9 @@ function buildLocalDeterministicExplanation(
 }
 
 /**
- * Maps an AI plan's days onto the exercise master (canonical Exercise.id) and validates equipment. Shared by the new-program import and by the
- * in-place sync of an already-imported program, so both apply EXACTLY the same identity/equipment rules. Throws 400 (nothing written) on any
- * exercise that cannot be mapped.
+ * Ánh xạ các ngày của một plan AI vào exercise master (Exercise.id chuẩn) và kiểm tra thiết bị. Dùng chung cho việc import program mới và
+ * việc đồng bộ tại chỗ một program đã import, để cả hai áp ĐÚNG cùng quy tắc định danh/thiết bị. Throw 400 (không ghi gì) với bất kỳ
+ * bài tập nào không ánh xạ được.
  */
 async function mapAiPlanDays(userId: string, weeklySchedule: ImportAiPlanDto["weeklySchedule"]): Promise<MappedAiDay[]> {
     const unmatchedExercises = new Set<string>();
@@ -786,13 +778,13 @@ async function mapAiPlanDays(userId: string, weeklySchedule: ImportAiPlanDto["we
 }
 
 /**
- * Brings an ALREADY-IMPORTED WorkoutProgram in line with a REVISED AI plan, in place (same program id, same day rows, same schedules).
- * Per day (matched by dayNumber): the title follows the plan; exercises are reconciled by canonical exerciseId so rows that survive keep their
- * id; new ones are created, removed ones deleted. Completed workout history is never touched (WorkoutExercise.programExerciseId is a plain
- * reference, not a cascade). Returns whether the reviewable content actually changed — the caller bumps WorkoutProgram.version in the SAME
- * transaction only then, so an identical re-save never invalidates a PT approval.
+ * Đưa một WorkoutProgram ĐÃ IMPORT về khớp với một plan AI ĐÃ SỬA, tại chỗ (cùng program id, cùng dòng ngày, cùng lịch).
+ * Theo từng ngày (khớp theo dayNumber): tiêu đề theo plan; bài tập được đối chiếu theo exerciseId chuẩn để các dòng còn sống giữ id;
+ * cái mới được tạo, cái bị bỏ thì xóa. Lịch sử workout đã hoàn thành không bao giờ bị đụng (WorkoutExercise.programExerciseId là tham chiếu
+ * thường, không cascade). Trả về việc nội dung có thể review có thật sự đổi không — caller chỉ khi đó mới tăng WorkoutProgram.version
+ * trong CÙNG transaction, nên một lần lưu lại y hệt không bao giờ làm mất hiệu lực phê duyệt của PT.
  */
-/** Test seam only (never set in production code): runs inside the sync transaction after the content was written and before the version moves. */
+/** Chỉ là điểm chèn cho test (không bao giờ đặt trong code production): chạy trong transaction đồng bộ sau khi nội dung được ghi và trước khi version di chuyển. */
 export const programSyncTestHooks: { afterContentSync?: () => void | Promise<void> } = {};
 
 async function syncProgramContentFromAiPlan(
@@ -806,10 +798,10 @@ async function syncProgramContentFromAiPlan(
   const daysTo = mappedDays.length;
   let changed = false;
 
-  // Fewer days: the dropped days (the LAST ones — day i of the plan is dayNumber i of the program, the same rule scheduling uses) may still carry
-  // UNSTARTED FUTURE sessions. Deleting those is only allowed when the client explicitly chose "replace the old schedule"; otherwise nothing is
-  // written and a structured conflict tells the client exactly what would be lost. Completed sessions (workoutId set) and workout logs are never
-  // deleted: a removed day only detaches them (WorkoutSchedule.programDayId is ON DELETE SET NULL).
+  // Ít ngày hơn: các ngày bị bỏ (những ngày CUỐI — ngày i của plan là dayNumber i của program, cùng quy tắc xếp lịch dùng) vẫn có thể còn
+  // các buổi TƯƠNG LAI CHƯA BẮT ĐẦU. Chỉ được xóa chúng khi client chọn tường minh "thay lịch cũ"; không thì không ghi gì và một xung đột có
+  // cấu trúc báo cho client chính xác cái gì sẽ mất. Buổi đã hoàn thành (có workoutId) và log workout không bao giờ bị xóa: một ngày bị bỏ chỉ
+  // tách chúng ra (WorkoutSchedule.programDayId là ON DELETE SET NULL).
   const removedDays = days.slice(daysTo);
   if (removedDays.length > 0) {
     if (!opts.replaceExisting) {
@@ -839,7 +831,7 @@ async function syncProgramContentFromAiPlan(
   for (const [i, wanted] of mappedDays.entries()) {
     const day = days[i];
     if (!day) {
-      // More days: new program days appended in plan order (dayNumber is the plan's position, so the unique (programId, dayNumber) holds).
+      // Nhiều ngày hơn: các ngày program mới được nối thêm theo thứ tự plan (dayNumber là vị trí trong plan, nên unique (programId, dayNumber) vẫn đúng).
       await tx.workoutProgramDay.create({
         data: {
           programId: program.id,
@@ -867,7 +859,7 @@ async function syncProgramContentFromAiPlan(
         if (match.order !== order) patch.order = order;
         if (match.sets !== w.sets) {
           patch.sets = w.sets;
-          // Per-set prescriptions are keyed by set number: fewer sets => the prescriptions beyond the new count would describe sets that no longer exist.
+          // Đơn thuốc theo set gắn theo số set: ít set hơn => các đơn thuốc vượt quá số mới sẽ mô tả những set không còn tồn tại.
           if (w.sets < match.sets && (match.setPrescriptions ?? []).some((p: any) => p.setNumber > w.sets)) {
             await tx.workoutProgramExerciseSetPrescription.deleteMany({ where: { programExerciseId: match.id, setNumber: { gt: w.sets } } });
           }
@@ -928,23 +920,19 @@ export const workoutService = {
     } else if (data.date) {
       assertScheduleDateEditable(new Date(data.date));
     } else {
-      // Real bug found via this session's own regression testing (reproduces
-      // reliably every day roughly VN-midnight-to-7am, i.e. right now):
-      // leaving `date` unset here let Prisma's raw `Workout.date
-      // @default(now())` apply — a true UTC instant. Every OTHER date this
-      // codebase writes/compares (WorkoutSchedule.date, and every call site
-      // in this same file) is a UTC-midnight-anchored calendar-day LABEL in
-      // APP_SCHEDULE_TIME_ZONE (see schedule-lock.util.ts's own module doc
-      // comment) — a real instant is not the same value once VN-local-day
-      // has advanced past UTC-day, which happens for ~7 hours every single
-      // day. assertWorkoutEditableByWorkoutId's schedule-less fallback then
-      // read that "yesterday" UTC label and immediately locked a workout the
-      // user had just that moment created — a false SCHEDULE_DATE_LOCKED
-      // ("past") on brand-new data, for anyone logging a freeform/unscheduled
-      // workout during that window. Fixed by using the same
-      // todayAsScheduleDate() helper every other "what day is today" call
-      // site in this codebase already uses, instead of letting a raw instant
-      // default silently apply here.
+      // Lỗi thật tìm ra qua chính regression test của phiên này (tái hiện ổn định mỗi
+      // ngày khoảng từ nửa đêm đến 7 giờ sáng giờ VN, tức đúng lúc này): để `date` không
+      // đặt ở đây làm Prisma áp `Workout.date @default(now())` thô — một instant UTC thật.
+      // Mọi ngày KHÁC mà codebase này ghi/so sánh (WorkoutSchedule.date, và mọi chỗ gọi
+      // trong chính file này) là NHÃN ngày lịch neo ở UTC-midnight theo
+      // APP_SCHEDULE_TIME_ZONE (xem doc module của schedule-lock.util.ts) — một instant
+      // thật không cùng giá trị khi ngày VN đã đi trước ngày UTC, điều xảy ra khoảng 7
+      // tiếng mỗi ngày. Nhánh dự phòng không-có-lịch của assertWorkoutEditableByWorkoutId
+      // khi đó đọc nhãn UTC "hôm qua" đó và khóa ngay một workout người dùng vừa tạo — một
+      // SCHEDULE_DATE_LOCKED ("past") sai trên dữ liệu mới tinh, với bất kỳ ai log workout
+      // tự do/chưa lên lịch trong khung giờ đó. Sửa bằng dùng cùng helper
+      // todayAsScheduleDate() mà mọi chỗ "hôm nay là ngày nào" khác trong codebase đã dùng,
+      // thay vì để một instant thô mặc định áp dụng âm thầm ở đây.
       workoutData.date = todayAsScheduleDate().toISOString();
     }
     return workoutRepository.create(userId, workoutData);
@@ -982,12 +970,11 @@ export const workoutService = {
     return { message: "Workout deleted" };
   },
 
-  // "Previous performance" prefill (docs/TRAINING_PROGRESSION_ARCHITECTURE.md
-  // §3, gap analysis P0 #1: confirmed absent before this — no per-exercise
-  // history endpoint existed anywhere in this controller). Returns exactly
-  // what the user logged last time for this exercise, per set, with no
-  // recommendation attached — the caller (UI/AI) must never present this as
-  // a target, only as reference context ("last time you did...").
+  // Điền sẵn "thành tích lần trước" (docs/TRAINING_PROGRESSION_ARCHITECTURE.md
+  // §3, gap analysis P0 #1: đã xác nhận chưa có trước đây — không có endpoint lịch sử
+  // theo bài tập nào trong controller này). Trả đúng những gì người dùng đã log lần
+  // trước cho bài tập này, theo từng set, không kèm khuyến nghị — caller (UI/AI) không
+  // bao giờ được trình bày nó như mục tiêu, chỉ là ngữ cảnh tham khảo ("lần trước bạn làm...").
   async getPreviousPerformance(userId: string, exerciseId: string, excludeWorkoutId?: string) {
     const prior = await workoutRepository.findLastCompletedSetsForExercise(
       userId,
@@ -1015,32 +1002,28 @@ export const workoutService = {
     };
   },
 
-  // Wires exercise-progression.engine.ts (built and unit-tested earlier in
-  // this pass, but never actually reachable by a real user until this
-  // endpoint — a real, honestly-flagged gap this pass closes) to real data:
-  // recent session history, the exercise's loggingMode, the user's
-  // experienceLevel (via the existing fitness-service -> user-service
-  // client, never touching user-service's own files), and the current
-  // active cycle's latest decision (for the precedence envelope —
-  // docs/TRAINING_PROGRESSION_ARCHITECTURE.md §2). Every external lookup is
-  // independently fail-soft: a missing profile/cycle/assessment degrades to
-  // the engine's own documented defaults (UNKNOWN experience level, null
-  // cycle decision) rather than erroring the whole request — this is
-  // reference/explanation, never a blocker to logging a workout.
+  // Nối exercise-progression.engine.ts (đã xây và unit test trước đó trong lượt này,
+  // nhưng chưa người dùng thật nào dùng tới được cho tới endpoint này — một khoảng trống
+  // thật, được ghi nhận trung thực mà lượt này đóng lại) với dữ liệu thật: lịch sử các buổi
+  // gần đây, loggingMode của bài tập, experienceLevel của người dùng (qua client
+  // fitness-service -> user-service sẵn có, không đụng file của user-service), và quyết định
+  // mới nhất của cycle đang active (cho phong bì ưu tiên —
+  // docs/TRAINING_PROGRESSION_ARCHITECTURE.md §2). Mọi tra cứu bên ngoài đều độc lập
+  // fail-soft: thiếu profile/cycle/assessment thì rơi về mặc định đã ghi của chính engine
+  // (trình độ UNKNOWN, quyết định cycle null) thay vì làm lỗi cả request — đây là tham
+  // khảo/giải thích, không bao giờ chặn việc log buổi tập.
   async getExerciseProgression(userId: string, exerciseId: string, excludeWorkoutId?: string) {
     const { result } = await computeExerciseProgressionInternal(userId, exerciseId, excludeWorkoutId);
     return { exerciseId, ...result };
   },
 
   // openGym FINAL P0 CLOSURE PASS — docs/TRAINING_PROGRESSION_ARCHITECTURE.md
-  // §5. OPTIONAL, separate, slower sibling of getExerciseProgression above:
-  // that endpoint stays purely deterministic and MUST keep working with zero
-  // AI dependency; this one additionally asks ai-service to explain the
-  // already-computed decision in natural Vietnamese. explainExerciseProgressionSafe
-  // never throws (ai-service down/timeout -> null), and even then this method
-  // still returns a real, locally-built explanation — AI is never a
-  // dependency of this request succeeding, only of whether the explanation
-  // text happens to be LLM-written vs mechanically templated.
+  // §5. Anh em TÙY CHỌN, riêng biệt, chậm hơn của getExerciseProgression ở trên:
+  // endpoint kia giữ thuần tất định và PHẢI chạy được không cần AI; endpoint này thêm
+  // việc nhờ ai-service giải thích quyết định đã tính bằng tiếng Việt tự nhiên.
+  // explainExerciseProgressionSafe không bao giờ throw (ai-service sập/timeout -> null), và
+  // kể cả khi đó phương thức này vẫn trả một lời giải thích thật dựng cục bộ — AI không bao giờ là
+  // phụ thuộc để request thành công, chỉ quyết định văn bản giải thích do LLM viết hay theo mẫu cơ học.
   async getExerciseProgressionExplanation(userId: string, exerciseId: string, excludeWorkoutId?: string) {
     const { exercise, experienceLevel, result } = await computeExerciseProgressionInternal(
       userId,
@@ -1072,8 +1055,8 @@ export const workoutService = {
       return { exerciseId, ...aiResult };
     }
 
-    // ai-service itself unreachable (not just its LLM backend) — local,
-    // non-AI fallback so this endpoint never errors just because AI is down.
+    // bản thân ai-service không tới được (không chỉ backend LLM của nó) — dùng dự
+    // phòng cục bộ không AI để endpoint không bao giờ lỗi chỉ vì AI sập.
     return {
       exerciseId,
       explanation: buildLocalDeterministicExplanation(exercise.exerciseName, result),
@@ -1092,13 +1075,11 @@ export const workoutService = {
     return exercises;
   },
 
-  // "Kết thúc buổi tập → hiển thị PR và tiến độ": end-of-session summary
-  // shown once on the WorkoutLogPage completion screen. A PR here means
-  // this session's best set for an exercise beat that exercise's prior
-  // best (by estimated 1RM, so "same weight, more reps" correctly counts
-  // as an improvement, not just a heavier absolute weight) — a user's
-  // very first time doing an exercise is deliberately NOT flagged as a
-  // PR, since there is nothing yet to have beaten.
+  // "Kết thúc buổi tập → hiển thị PR và tiến độ": tóm tắt cuối buổi hiện một lần
+  // trên màn hoàn thành của WorkoutLogPage. PR ở đây nghĩa là set tốt nhất của buổi
+  // này cho một bài tập vượt mức tốt nhất trước đó của bài đó (theo 1RM ước tính, nên
+  // "cùng mức tạ, nhiều rep hơn" được tính là cải thiện, không chỉ mức tạ tuyệt đối
+  // nặng hơn) — lần đầu người dùng làm một bài được cố ý KHÔNG gắn cờ PR, vì chưa có gì để vượt qua.
   async getSessionSummary(userId: string, workoutId: string) {
     const workout = await workoutRepository.findOne(workoutId, userId);
     if (!workout) throw { status: 404, message: "Workout not found" };
@@ -1176,13 +1157,11 @@ export const workoutService = {
       }
     }
 
-    // Bodyweight exercises (no added load — weight is null): the e1RM
-    // comparison above never applies to these (estimate1RM needs a weight),
-    // so without this block a user doing only bodyweight work would never
-    // see a PR, ever. PR here is simply "more reps than your prior best for
-    // this exercise" — reps is the only performance axis available. A
-    // user's first time doing the exercise is not flagged, same rule as
-    // the weighted path above (nothing yet to have beaten).
+    // Bài không tạ ngoài (bodyweight, weight là null): phép so e1RM ở trên không
+    // bao giờ áp dụng cho chúng (estimate1RM cần mức tạ), nên thiếu khối này thì người
+    // chỉ tập bodyweight sẽ không bao giờ thấy PR. PR ở đây đơn giản là "nhiều rep hơn
+    // mức tốt nhất trước đó của bạn cho bài này" — rep là trục hiệu suất duy nhất có sẵn.
+    // Lần đầu làm bài không gắn cờ, cùng quy tắc với đường có tạ ở trên (chưa có gì để vượt qua).
     const bodyweightExercises = workout.exercises.filter(
       (ex: any) => ex.weight == null && ex.reps != null && ex.reps > 0,
     );
@@ -1266,12 +1245,11 @@ export const workoutService = {
       await assertWorkoutEditableByWorkoutId(workoutExerciseForLock.workoutId);
     }
 
-    // Roadmap P1.4 "Active-workout offline resilience" — the update and
-    // its progress recompute now run in ONE transaction (previously two
-    // separate operations) specifically so the idempotency check below is
-    // atomic with the mutation: either both the ledger row and the write
-    // commit together, or a crash rolls back both and a retry starts
-    // clean. See workout-idempotency.util.ts's own doc comment.
+    // Roadmap P1.4 "Active-workout offline resilience" — việc cập nhật và việc
+    // tính lại tiến độ giờ chạy trong MỘT transaction (trước đây là hai thao tác riêng)
+    // cụ thể để kiểm tra idempotency bên dưới nguyên tử với thay đổi: hoặc dòng sổ cái và
+    // lần ghi cùng commit, hoặc crash rollback cả hai và retry bắt đầu sạch. Xem doc của
+    // workout-idempotency.util.ts.
     return prisma.$transaction((tx) =>
       withIdempotentEvent(
         tx,
@@ -1299,18 +1277,14 @@ export const workoutService = {
             where: { id: existing.workoutExerciseId, workout: { userId } },
             select: { workoutId: true, exerciseId: true, programExerciseId: true },
           });
-          // Roadmap P1.1 "true set-by-set table UI" — the recompute already
-          // ran here before that change, its result was just discarded.
-          // Returning it lets a caller completing the LAST remaining set of
-          // an exercise via this endpoint (instead of
-          // completeScheduleExercise, which would otherwise overwrite every
-          // SIBLING set's already-logged distinct values — see
-          // docs/features/SET_BY_SET_TABLE_UI_IMPACT_ANALYSIS.md) learn the
-          // same completedExercises/totalExercises/progressPercent/status/
-          // trainingCycleId completeScheduleExercise's response already
-          // carries, without a second network round-trip. `undefined` (the
-          // pre-existing behavior) when this set isn't linked to a
-          // schedule at all (the ad-hoc/freeform logging path).
+          // Roadmap P1.1 "true set-by-set table UI" — việc tính lại đã chạy ở đây từ
+          // trước thay đổi đó, chỉ là kết quả bị bỏ đi. Trả nó cho phép caller hoàn
+          // thành set CÒN LẠI CUỐI CÙNG của một bài qua endpoint này (thay vì
+          // completeScheduleExercise, vốn sẽ ghi đè giá trị riêng đã log của mọi set ANH EM
+          // — xem docs/features/SET_BY_SET_TABLE_UI_IMPACT_ANALYSIS.md) biết cùng
+          // completedExercises/totalExercises/progressPercent/status/trainingCycleId mà phản hồi
+          // của completeScheduleExercise đã mang, không cần thêm một lượt mạng. `undefined`
+          // (hành vi có sẵn) khi set này không gắn với lịch nào (đường log tự do/ad-hoc).
           let progress: Awaited<ReturnType<typeof recomputeScheduleProgress>> | undefined;
           if (workoutExercise?.workoutId) {
             const schedule = await tx.workoutSchedule.findFirst({
@@ -1332,9 +1306,9 @@ export const workoutService = {
     );
   },
 
-  // POST /workouts/:id/sets - append a single set to an existing workout. Finds or
-  // creates the WorkoutExercise(workoutId, exerciseId), then appends a new WorkoutSet
-  // with the next set_number for that exercise.
+  // POST /workouts/:id/sets - thêm một set vào workout đã có. Tìm hoặc tạo
+  // WorkoutExercise(workoutId, exerciseId), rồi thêm một WorkoutSet mới với
+  // set_number kế tiếp của bài đó.
   async addSet(
     workoutId: string,
     userId: string,
@@ -1396,13 +1370,11 @@ export const workoutService = {
   ) {
     const where: any = {
       userId,
-      // Hide un-executed placeholder days from an abandoned (archived)
-      // program so an old plan doesn't keep cluttering the calendar after
-      // the user switches plans — but a schedule that already has a real
-      // completed workout attached must ALWAYS stay visible regardless of
-      // its program's current status; that's real history, not a stale
-      // placeholder, and archiving a later plan must never make a past
-      // completed session disappear.
+      // Ẩn các ngày giữ chỗ chưa thực hiện của một program đã bỏ (archive) để một plan
+      // cũ không còn làm rối lịch sau khi người dùng đổi plan — nhưng một lịch đã có workout
+      // hoàn thành thật gắn vào thì LUÔN phải hiện bất kể trạng thái hiện tại của program;
+      // đó là lịch sử thật, không phải chỗ giữ cũ, và việc archive một plan sau không bao giờ
+      // được làm một buổi đã hoàn thành trong quá khứ biến mất.
       OR: [
         { programDayId: null },
         { programDay: { program: { status: "ACTIVE" } } },
@@ -1414,9 +1386,9 @@ export const workoutService = {
       if (params.startDate) where.date.gte = parseDateOnly(params.startDate);
       if (params.endDate) where.date.lte = parseDateOnly(params.endDate);
     }
-    // When a date range is provided (calendar month query), don't cap results with a low
-    // default - a month with 6 training days/week can have up to ~26 schedules.
-    // Only apply the limit when explicitly passed (or fallback to 200 for safety).
+    // Khi có khoảng ngày (truy vấn lịch theo tháng), không giới hạn kết quả bằng một mức
+    // mặc định thấp - một tháng 6 ngày tập/tuần có thể có tới ~26 lịch.
+    // Chỉ áp giới hạn khi được truyền tường minh (hoặc dự phòng 200 cho an toàn).
     const takeLimit =
       params.startDate || params.endDate
         ? (params.limit ?? 200)
@@ -1443,7 +1415,7 @@ export const workoutService = {
               include: PROGRAM_EXERCISE_INCLUDE,
               orderBy: { order: "asc" },
             },
-            // Roadmap P1.3 "Superset / exercise grouping".
+            // Roadmap P1.3 "Superset / nhóm bài tập".
             exerciseGroups: {
               include: { members: true },
               orderBy: { order: "asc" },
@@ -1544,11 +1516,10 @@ export const workoutService = {
 
       let workoutId = schedule.workoutId;
       if (!workoutId) {
-        // Only block *creating* a brand-new session for a locked past day —
-        // a day that already has a workout attached is allowed to resume
-        // here (idempotent progress recompute), since that's also how the
-        // frontend re-enters an existing session to show it read-only.
-        // Historical data must stay viewable even once it's locked.
+        // Chỉ chặn việc *tạo* một buổi hoàn toàn mới cho một ngày quá khứ đã khóa —
+        // ngày đã có workout gắn vào thì được phép tiếp tục ở đây (tính lại tiến độ
+        // idempotent), vì đó cũng là cách frontend vào lại một buổi có sẵn để hiển thị chỉ
+        // đọc. Dữ liệu lịch sử phải xem được kể cả khi đã khóa.
         assertScheduleDateEditable(schedule.date);
         const workout = await createStartedWorkoutForSchedule(
           tx,
@@ -1589,19 +1560,18 @@ export const workoutService = {
     performed?: CompleteScheduleExerciseDto,
     eventId?: string | null,
   ) {
-    // performed carries what the user ACTUALLY logged in WorkoutLogPage's
-    // "Ghi chép" card (weight/reps/RPE/RIR) and/or a session-only exercise
-    // swap (SwapExerciseModal) — falls back to the plan's prescribed values
-    // when omitted, exactly matching the old (no-body) behavior. Only the
-    // WorkoutExercise/WorkoutSet LOG rows are affected; plannedExercise
-    // (the WorkoutProgramExercise row) is never written to, so the
-    // underlying program/plan and any other schedule stay untouched.
+    // performed mang những gì người dùng THẬT SỰ log trong thẻ "Ghi chép" của
+    // WorkoutLogPage (tạ/rep/RPE/RIR) và/hoặc việc đổi bài chỉ trong buổi (SwapExerciseModal)
+    // — rơi về giá trị plan kê khi bỏ trống, đúng khớp hành vi cũ (không body). Chỉ các dòng
+    // LOG của WorkoutExercise/WorkoutSet bị ảnh hưởng; plannedExercise (dòng
+    // WorkoutProgramExercise) không bao giờ bị ghi, nên program/plan gốc và mọi lịch khác
+    // không bị đụng.
     if (performed?.exerciseId) {
       await validateExerciseIds([performed.exerciseId], userId);
     }
-    // Roadmap P1.4 "Active-workout offline resilience" — see
-    // workout-idempotency.util.ts's own doc comment. Optional eventId,
-    // fully backward compatible with every existing caller.
+    // Roadmap P1.4 "Active-workout offline resilience" — xem doc của
+    // workout-idempotency.util.ts. eventId tùy chọn, tương thích ngược hoàn toàn với mọi
+    // caller hiện có.
     return prisma.$transaction((tx) => withIdempotentEvent(tx, eventId, userId, "EXERCISE_COMPLETED", async () => {
       const schedule = await tx.workoutSchedule.findFirst({
         where: { id: scheduleId, userId },
@@ -1656,8 +1626,8 @@ export const workoutService = {
       let finalExerciseId: string;
 
       if (!workoutExercise) {
-        // First time this exercise is being logged — fall back to the
-        // PLAN's prescribed values (there's nothing else to fall back to).
+        // Lần đầu bài này được log — dùng giá trị plan kê làm mặc định
+        // (không còn gì khác để dùng).
         const actualExerciseId = performed?.exerciseId ?? plannedExercise.exerciseId;
         const actualWeight = performed?.weight ?? plannedExercise.weight ?? null;
         const actualReps = performed?.reps ?? plannedExercise.reps ?? null;
@@ -1666,10 +1636,9 @@ export const workoutService = {
         const actualDurationSeconds = performed?.durationSeconds ?? plannedExercise.duration ?? null;
         const actualDistanceMeters = performed?.distanceMeters ?? null;
         finalExerciseId = actualExerciseId;
-        // History-protection snapshot (see createStartedWorkoutForSchedule's
-        // matching comment above) — the ACTUALLY performed exercise's name
-        // (a session-only swap counts as "actually performed", not the
-        // originally-planned one) at the moment it was logged.
+        // Snapshot bảo vệ lịch sử (xem comment tương ứng ở createStartedWorkoutForSchedule
+        // phía trên) — tên bài tập THỰC SỰ được làm (đổi bài chỉ trong buổi tính là "thực sự
+        // được làm", không phải bài được lên kế hoạch ban đầu) tại thời điểm nó được log.
         const actualExerciseName =
           actualExerciseId === plannedExercise.exerciseId
             ? plannedExercise.exercise?.exerciseName ?? null
@@ -1720,14 +1689,12 @@ export const workoutService = {
           include: { workoutSets: true },
         });
       } else if (performed) {
-        // Re-completing an already-logged WorkoutExercise (e.g. the user
-        // navigated back and re-submitted, or `startSchedule` pre-created
-        // this row before any completion happened — the common case in
-        // practice) — fall back to what's ALREADY on the row, not the
-        // plan's original defaults. Falling back to the plan here would
-        // silently revert a session-only swap (or a previously-logged
-        // weight/RPE/RIR) the moment any LATER completion call for this
-        // exercise omits that one field.
+        // Hoàn thành lại một WorkoutExercise đã log (vd người dùng quay lại và gửi lại,
+        // hoặc `startSchedule` đã tạo sẵn dòng này trước khi có bất kỳ lần hoàn thành nào —
+        // trường hợp phổ biến trong thực tế) — dùng lại những gì ĐÃ có trên dòng, không phải
+        // mặc định ban đầu của plan. Dùng plan ở đây sẽ lặng lẽ hoàn nguyên việc đổi bài chỉ
+        // trong buổi (hoặc tạ/RPE/RIR đã log trước đó) ngay khi một lần hoàn thành SAU cho
+        // bài này bỏ trống đúng field đó.
         const actualExerciseId = performed.exerciseId ?? workoutExercise.exerciseId;
         const actualWeight = performed.weight ?? workoutExercise.weight ?? null;
         const actualReps = performed.reps ?? workoutExercise.reps ?? null;
@@ -1740,9 +1707,9 @@ export const workoutService = {
           performed.durationSeconds ?? existingSet?.durationSeconds ?? workoutExercise.duration ?? null;
         const actualDistanceMeters = performed.distanceMeters ?? existingSet?.distanceMeters ?? null;
         finalExerciseId = actualExerciseId;
-        // Only re-resolve the snapshot when the exercise itself actually
-        // changed on this re-submit (a late swap) — avoids a needless
-        // lookup on every ordinary re-completion (weight/RPE correction).
+        // Chỉ giải quyết lại snapshot khi bản thân bài tập thật sự đổi ở lần gửi lại này
+        // (đổi bài muộn) — tránh một lần tra cứu thừa ở mỗi lần hoàn thành lại thông thường
+        // (sửa tạ/RPE).
         const exerciseNameSnapshotUpdate =
           actualExerciseId === workoutExercise.exerciseId
             ? undefined
@@ -1772,8 +1739,8 @@ export const workoutService = {
           },
         });
       } else {
-        // Row already existed and no `performed` override was sent (the old
-        // no-body call shape) — nothing to change, just report what's there.
+        // Dòng đã tồn tại và không có override `performed` nào được gửi (dạng gọi cũ không
+        // body) — không có gì để đổi, chỉ báo những gì đang có.
         finalExerciseId = workoutExercise.exerciseId;
       }
 
@@ -1792,27 +1759,24 @@ export const workoutService = {
     }));
   },
 
-  // Roadmap P1.6 "undo last set" / Milestone P1-A exit criterion. Deliberately
-  // narrow (see docs/features/UNDO_LAST_SET_IMPACT_ANALYSIS.md): reverts the
-  // ONE exercise the caller names back to not-completed, never a general
-  // multi-step history undo. recomputeScheduleProgress is the exact same
-  // derivation completeScheduleExercise already uses — it always recomputes
-  // completedExercises/progressPercent/status fresh from the current
-  // WorkoutSet.completed flags, so undo needs no parallel counting logic at
-  // all, just the flag flip. The frontend is responsible for only ever
-  // offering this for the most-recently-completed exercise in the current
-  // session (never a general edit-history undo) — this method's own
-  // authorization is ownership + "is this exercise currently completed",
-  // same trust boundary completeScheduleExercise already has for "which
-  // exercise" (both take an explicit programExerciseId from the caller).
+  // Roadmap P1.6 "undo last set" / tiêu chí thoát Milestone P1-A. Cố ý hẹp (xem
+  // docs/features/UNDO_LAST_SET_IMPACT_ANALYSIS.md): đưa MỘT bài mà caller chỉ ra về lại
+  // chưa hoàn thành, không bao giờ là undo lịch sử nhiều bước chung. recomputeScheduleProgress
+  // chính là phép suy diễn mà completeScheduleExercise đã dùng — nó luôn tính lại
+  // completedExercises/progressPercent/status từ cờ WorkoutSet.completed hiện tại, nên undo
+  // không cần logic đếm song song nào, chỉ lật cờ. Frontend chịu trách nhiệm chỉ đưa ra việc
+  // này cho bài vừa hoàn thành gần nhất trong buổi hiện tại (không bao giờ là undo lịch sử
+  // sửa chung) — việc phân quyền của chính phương thức này là sở hữu + "bài này hiện đang
+  // hoàn thành", cùng ranh giới tin cậy mà completeScheduleExercise đã có cho "bài nào"
+  // (cả hai nhận programExerciseId tường minh từ caller).
   async undoCompleteScheduleExercise(
     userId: string,
     scheduleId: string,
     programExerciseId: string,
     eventId?: string | null,
   ) {
-    // Roadmap P1.4 "Active-workout offline resilience" — same pattern as
-    // completeScheduleExercise above.
+    // Roadmap P1.4 "Active-workout offline resilience" — cùng mẫu như
+    // completeScheduleExercise ở trên.
     return prisma.$transaction((tx) => withIdempotentEvent(tx, eventId, userId, "EXERCISE_UNDONE", async () => {
       const schedule = await tx.workoutSchedule.findFirst({
         where: { id: scheduleId, userId },
@@ -1890,15 +1854,13 @@ export const workoutService = {
       });
       let cancelledScheduleCount = 0;
       if (shouldReplace) {
-        // Delete ALL of this user's incomplete schedules (any date, past or
-        // future), not just ones on/after the new startDate. A schedule row
-        // dated before the new plan's start would otherwise survive here,
-        // then become invisible once its program is archived below
-        // (listSchedules only returns ACTIVE-program schedules) while still
-        // permanently occupying its (userId, date) slot — createMany's
-        // skipDuplicates then silently drops the new row for that same date
-        // forever. This is the exact bug where some calendar days vanish
-        // after editing/regenerating a schedule.
+        // Xóa TẤT CẢ lịch chưa hoàn thành của người dùng này (mọi ngày, quá khứ hay
+        // tương lai), không chỉ những lịch từ startDate mới trở đi. Một dòng lịch có ngày
+        // trước ngày bắt đầu của plan mới sẽ sống sót ở đây, rồi vô hình khi program của nó
+        // bị archive bên dưới (listSchedules chỉ trả lịch của program ACTIVE) nhưng vẫn
+        // chiếm vĩnh viễn ô (userId, date) — skipDuplicates của createMany khi đó lặng lẽ bỏ
+        // dòng mới cho đúng ngày đó mãi mãi. Đây chính là lỗi một số ngày trên lịch biến mất
+        // sau khi sửa/tạo lại lịch.
         const deleteResult = await (tx.workoutSchedule as any).deleteMany({
           where: {
             userId,
@@ -2040,7 +2002,7 @@ export const workoutService = {
               include: PROGRAM_EXERCISE_INCLUDE,
               orderBy: { order: "asc" },
             },
-            // Roadmap P1.3 "Superset / exercise grouping".
+            // Roadmap P1.3 "Superset / nhóm bài tập".
             exerciseGroups: {
               include: { members: true },
               orderBy: { order: "asc" },
@@ -2094,7 +2056,7 @@ export const workoutService = {
       patch.status = data.status;
       patch.archivedAt = data.status === "ARCHIVED" ? new Date() : null;
     }
-    // name/goal are part of the reviewed prescription: a real change bumps the version in the same single (atomic) UPDATE.
+    // name/goal là một phần của đơn thuốc đã review: một thay đổi thật tăng version trong cùng một UPDATE đơn (nguyên tử).
     const reviewableChanged =
       (patch.name !== undefined && patch.name !== existing.name) || (patch.goal !== undefined && patch.goal !== existing.goal);
     return prisma.workoutProgram.update({
@@ -2125,7 +2087,7 @@ export const workoutService = {
       patch.description = data.description;
     if (typeof data.duration === "number" || data.duration === null)
       patch.duration = data.duration;
-    // The day title is reviewed content; description/duration are not.
+    // Tiêu đề ngày là nội dung được review; description/duration thì không.
     if (patch.title !== undefined && patch.title !== existing.title) {
       return prisma.$transaction(async (tx) => {
         await bumpProgramVersion(tx, existing.programId);
@@ -2206,7 +2168,7 @@ export const workoutService = {
     if (typeof data.notes === "string" || data.notes === null)
       patch.notes = data.notes;
 
-    // Any real prescription change (or an explicit set-prescription rewrite) is a new reviewable version.
+    // Mọi thay đổi đơn thuốc thật (hoặc ghi lại đơn thuốc theo set tường minh) là một phiên bản mới có thể review.
     const prescriptionChanged =
       Array.isArray(data.setPrescriptions) ||
       Object.keys(patch).some((k) => (patch as any)[k] !== (existing as any)[k]);
@@ -2264,19 +2226,17 @@ export const workoutService = {
   },
 
   /**
-   * Roadmap P1.3 "Superset / exercise grouping"
-   * (docs/features/SUPERSET_GROUPING_IMPACT_ANALYSIS.md). Purely a
-   * program-day planning concept — never touches WorkoutExercise/
-   * WorkoutSet, so already-logged history is never at risk.
-   *
-   * Reorders the day's exercises so the selected members become a
-   * CONTIGUOUS block (in the order the caller selected them), inserted at
-   * the position of the earliest one. This is deliberate, not incidental:
-   * the active-session "is the next exercise a fellow group member" check
-   * (used to pick the right rest duration) only needs to compare adjacent
-   * entries if this invariant holds by construction, rather than search
-   * past unrelated exercises.
-   */
+     * Roadmap P1.3 "Superset / nhóm bài tập"
+     * (docs/features/SUPERSET_GROUPING_IMPACT_ANALYSIS.md). Thuần là khái niệm lập kế
+     * hoạch của ngày program — không bao giờ đụng WorkoutExercise/WorkoutSet, nên
+     * lịch sử đã log không bao giờ gặp rủi ro.
+     *
+     * Sắp xếp lại các bài của ngày để các thành viên được chọn thành một khối LIÊN
+     * TIẾP (theo thứ tự caller chọn), chèn tại vị trí của bài sớm nhất. Đây là có chủ
+     * ý, không phải ngẫu nhiên: việc kiểm tra "bài kế tiếp có phải thành viên cùng nhóm"
+     * trong buổi tập đang chạy (dùng để chọn đúng thời gian nghỉ) chỉ cần so các mục kề
+     * nhau nếu bất biến này đúng ngay từ cách xây, thay vì tìm qua các bài không liên quan.
+     */
   async createExerciseGroup(
     userId: string,
     programDayId: string,
@@ -2391,9 +2351,9 @@ export const workoutService = {
     });
   },
 
-  /** Removes the group and its membership records only — the underlying
-   * WorkoutProgramExercise rows (and their current `order`) are untouched,
-   * so ungrouping never silently reshuffles the day again. */
+  /** Xóa nhóm và chỉ các bản ghi thành viên của nó — các dòng
+     * WorkoutProgramExercise bên dưới (và `order` hiện tại của chúng) không bị đụng, nên bỏ
+     * nhóm không bao giờ âm thầm xáo lại ngày một lần nữa. */
   async ungroupExercises(id: string, userId: string) {
     const existing = await prisma.workoutProgramExerciseGroup.findFirst({
       where: { id, programDay: { program: { userId } } },
@@ -2424,19 +2384,17 @@ export const workoutService = {
   },
 
   /**
-   * Explicit "I'm not doing this session" — writes SKIPPED, a status value
-   * that has existed in the schema/comment all along but that no code path
-   * ever set (see docs/workout-log-audit.md's Known Gaps / G1 in
-   * docs/CLOUDCODE_IMPLEMENTATION_AUDIT.md). Before this, a due session
-   * that was never started just stayed NOT_STARTED forever, with "missed"
-   * only ever inferred ad hoc per call site (e.g. cycle adherence treating
-   * any past non-COMPLETED schedule as missed) rather than being a
-   * first-class, directly queryable state.
-   *
-   * assertScheduleDateEditable already restricts this to "today" under the
-   * current lock policy (past is locked — already effectively missed with
-   * no action needed; future is locked — nothing to skip yet).
-   */
+     * Tường minh "tôi không làm buổi này" — ghi SKIPPED, một giá trị trạng thái đã có
+     * trong schema/comment từ đầu nhưng chưa đường code nào từng đặt (xem Known Gaps của
+     * docs/workout-log-audit.md / G1 trong docs/CLOUDCODE_IMPLEMENTATION_AUDIT.md). Trước
+     * đó, một buổi đến hạn mà chưa từng bắt đầu cứ ở NOT_STARTED mãi, với "bỏ lỡ" chỉ được
+     * suy ra tùy nơi gọi (vd adherence của cycle coi mọi lịch quá khứ không COMPLETED là bỏ
+     * lỡ) thay vì là một trạng thái hạng nhất truy vấn trực tiếp được.
+     *
+     * assertScheduleDateEditable đã giới hạn việc này ở "hôm nay" theo chính sách khóa hiện
+     * tại (quá khứ bị khóa — đã coi như bỏ lỡ, không cần hành động; tương lai bị khóa —
+     * chưa có gì để bỏ qua).
+     */
   async skipSchedule(id: string, userId: string, notes?: string) {
     const existing = await prisma.workoutSchedule.findFirst({ where: { id, userId } });
     if (!existing) throw { status: 404, message: "Schedule not found" };
@@ -2451,14 +2409,12 @@ export const workoutService = {
   },
 
   /**
-   * Explicit cancellation with a mandatory reason — distinct from SKIPPED
-   * (a normal "didn't do it today") in that it represents an operator-level
-   * decision to void the session entirely (e.g. plan changed, injury). No
-   * coach/admin role exists yet for workout schedules (see
-   * docs/workout-log-audit.md Known Gaps), so this is currently
-   * self-service only — the "audit log when coach/admin overrides"
-   * requirement doesn't yet apply since there is no such override actor.
-   */
+     * Hủy tường minh với lý do bắt buộc — khác SKIPPED (một "hôm nay không làm" bình
+     * thường) ở chỗ nó là quyết định cấp vận hành để vô hiệu cả buổi (vd đổi plan, chấn
+     * thương). Hiện chưa có vai trò coach/admin cho lịch workout (xem Known Gaps của
+     * docs/workout-log-audit.md), nên hiện chỉ tự phục vụ — yêu cầu "audit log khi
+     * coach/admin ghi đè" chưa áp dụng vì chưa có actor ghi đè nào.
+     */
   async cancelSchedule(id: string, userId: string, reason: string) {
     const existing = await prisma.workoutSchedule.findFirst({ where: { id, userId } });
     if (!existing) throw { status: 404, message: "Schedule not found" };
@@ -2473,19 +2429,17 @@ export const workoutService = {
   },
 
   /**
-   * Roadmap P1.2 "Reschedule workout"
-   * (docs/features/RESCHEDULE_WORKOUT_IMPACT_ANALYSIS.md) — moves the SAME
-   * logical session to a new date. Deliberately NOT built on
-   * assertScheduleDateEditable (which restricts every other mutation to
-   * "today only"): a missed (past) session must be reschedulable (case 3
-   * in the impact analysis), and a future session too (case 1) — only the
-   * TARGET date is restricted to today-or-future. This is a plain UPDATE
-   * of `date` on the existing row (never a new row) — see the impact
-   * analysis's "Audit findings" for why that is not just simpler but more
-   * correct than a two-row/logicalScheduleId design, given
-   * @@unique([userId, date]) already rules out two rows per day and
-   * computeAdherence already just range-queries the current `date`.
-   */
+     * Roadmap P1.2 "Reschedule workout"
+     * (docs/features/RESCHEDULE_WORKOUT_IMPACT_ANALYSIS.md) — dời CÙNG buổi logic sang một
+     * ngày mới. Cố ý KHÔNG dựng trên assertScheduleDateEditable (vốn giới hạn mọi thao tác
+     * khác ở "chỉ hôm nay"): một buổi bỏ lỡ (quá khứ) phải dời được (case 3 trong impact
+     * analysis), và buổi tương lai cũng vậy (case 1) — chỉ ngày ĐÍCH bị giới hạn là hôm
+     * nay hoặc tương lai. Đây là UPDATE thuần của `date` trên dòng có sẵn (không bao giờ là
+     * dòng mới) — xem "Audit findings" của impact analysis để biết vì sao đó không chỉ đơn
+     * giản hơn mà còn đúng hơn thiết kế hai dòng / logicalScheduleId, vì
+     * @@unique([userId, date]) đã loại hai dòng một ngày và computeAdherence vốn chỉ truy
+     * vấn khoảng theo `date` hiện tại.
+     */
   async rescheduleSchedule(
     userId: string,
     id: string,
@@ -2497,11 +2451,10 @@ export const workoutService = {
     }
     const existing = await prisma.workoutSchedule.findFirst({ where: { id, userId } });
     if (!existing) throw { status: 404, message: "Schedule not found" };
-    // Case 7 ("completed session cannot be casually moved") + the same
-    // trust boundary skip/cancel already use: workoutId set means a real
-    // session was started/logged. Also excludes SKIPPED/CANCELLED (both
-    // status !== "NOT_STARTED" with workoutId still null) — deliberate,
-    // see the impact analysis's "Scope boundary".
+    // Case 7 ("buổi đã hoàn thành không được dời tùy tiện") + cùng ranh giới tin cậy
+    // mà skip/cancel dùng: có workoutId nghĩa là một buổi thật đã bắt đầu/được log. Cũng
+    // loại SKIPPED/CANCELLED (cả hai status !== "NOT_STARTED" với workoutId vẫn null) —
+    // có chủ ý, xem "Scope boundary" của impact analysis.
     if (existing.workoutId || existing.status !== "NOT_STARTED") {
       throw {
         status: 409,
@@ -2533,19 +2486,18 @@ export const workoutService = {
         where: { id },
         data: {
           date: newDate,
-          // Set once, on the FIRST reschedule only — never overwritten by
-          // a later one, so it always points at the truly original plan.
+          // Chỉ đặt một lần, ở lần dời ĐẦU TIÊN — không bao giờ bị lần sau ghi đè,
+          // nên luôn trỏ về plan gốc thật sự.
           originalPlannedDate: existing.originalPlannedDate ?? existing.date,
           rescheduledAt: new Date(),
           rescheduleReason: reason ?? null,
         },
       });
 
-      // Roadmap P4.1 "Notifications/reminders" (§27) — a real, listable
-      // confirmation record of the reschedule (same "you just did X, here's
-      // a record of it" convention as e.g. an order confirmation), not a
-      // blocker to the reschedule itself succeeding (best-effort, see
-      // createPersistentNotification's own doc comment).
+      // Roadmap P4.1 "Notifications/reminders" (§27) — một bản ghi xác nhận thật, liệt
+      // kê được về việc dời lịch (cùng quy ước "bạn vừa làm X, đây là bản ghi" như xác nhận
+      // đơn hàng), không phải rào chắn để việc dời lịch thành công (best-effort, xem doc của
+      // createPersistentNotification).
       void createPersistentNotification({
         userId,
         text: `Đã dời lịch buổi tập từ ${scheduledDateLabel(existing.date)} sang ${scheduledDateLabel(newDate)}`,
@@ -2556,9 +2508,9 @@ export const workoutService = {
 
       return updated;
     } catch (error: any) {
-      // Defensive: the explicit conflict check above already covers the
-      // common case, but a concurrent request could still race past it —
-      // the DB's own @@unique([userId, date]) is the real guarantee.
+      // Phòng thủ: check xung đột tường minh ở trên đã bao trường hợp phổ biến, nhưng
+      // một request đồng thời vẫn có thể vượt qua — @@unique([userId, date]) của chính DB
+      // mới là bảo đảm thật.
       if (error?.code === "P2002") {
         throw { status: 409, message: "You already have a session scheduled for that date" };
       }
@@ -2587,9 +2539,9 @@ export const workoutService = {
     });
 
     if (existingProgram) {
-      // The AI plan was REVISED in place (same plan id, higher version) after this program was imported: the program must follow it, otherwise
-      // re-saving a revised plan would silently keep the old content. Mapping/validation (canonical exercise ids, equipment) happens first and
-      // throws before anything is written.
+      // Plan AI đã được SỬA tại chỗ (cùng plan id, version cao hơn) sau khi program này được import: program phải theo nó, nếu không
+      // việc lưu lại một plan đã sửa sẽ lặng lẽ giữ nội dung cũ. Việc ánh xạ/kiểm tra (exercise id chuẩn, thiết bị) chạy trước và
+      // throw trước khi ghi bất cứ thứ gì.
       const previousAiPlanVersion: number | null = existingProgram.aiPlanVersion ?? null;
       const planIsNewer = input.sourcePlanVersion !== undefined && input.sourcePlanVersion > (previousAiPlanVersion ?? 0);
       const syncDays = planIsNewer ? await mapAiPlanDays(userId, input.weeklySchedule) : null;
@@ -2630,8 +2582,8 @@ export const workoutService = {
       let appliedPreviousAiPlanVersion: number | null = previousAiPlanVersion;
       const result = await prisma.$transaction(async (tx) => {
         let cancelledScheduleCount = 0;
-        // Serialise on the program row, then judge from a FRESH snapshot: a concurrent sync/edit that committed after the pre-transaction read
-        // above is seen here, so a retry or a racing request never re-applies the same revision or builds on a stale day list.
+        // Tuần tự hóa trên dòng program, rồi đánh giá từ một snapshot MỚI: một lần đồng bộ/sửa đồng thời đã commit sau lần đọc trước transaction
+        // ở trên sẽ được thấy ở đây, nên một lần retry hay request đua nhau không bao giờ áp lại cùng revision hay xây trên danh sách ngày đã cũ.
         const locked = await tx.$queryRaw<Array<{ version: number; aiPlanVersion: number | null }>>`
           SELECT "version", "ai_plan_version" AS "aiPlanVersion" FROM "workout_programs" WHERE "id" = ${existingProgram.id} AND "user_id" = ${userId} FOR UPDATE`;
         if (!locked[0]) throw { status: 404, message: "Chương trình tập không còn tồn tại" };
@@ -2642,7 +2594,7 @@ export const workoutService = {
         appliedPreviousAiPlanVersion = freshProgram.aiPlanVersion ?? null;
         const applyRevision = syncDays !== null && input.sourcePlanVersion !== undefined && input.sourcePlanVersion > (freshProgram.aiPlanVersion ?? 0);
         if (applyRevision) {
-          // A session that is IN PROGRESS (started today or yesterday; older unfinished ones count as abandoned) references this program's exercise rows: rewriting or deleting them under the user's feet would lose exercises mid-workout.
+          // Một buổi ĐANG DIỄN RA (bắt đầu hôm nay hoặc hôm qua; buổi chưa xong cũ hơn tính là bị bỏ) tham chiếu các dòng bài tập của program này: viết lại hay xóa chúng dưới chân người dùng sẽ làm mất bài tập giữa buổi.
           const live = await (tx.workoutSchedule as any).count({ where: { userId, status: "IN_PROGRESS", date: { gte: new Date(todayAsScheduleDate().getTime() - 86_400_000) }, programDay: { programId: existingProgram.id } } });
           if (live > 0) throw { status: 409, code: "PROGRAM_SYNC_SESSION_IN_PROGRESS", message: "Bạn đang có một buổi tập diễn ra dở dang. Hãy kết thúc buổi tập đó rồi áp dụng bản kế hoạch mới.", details: { sessionsInProgress: live } };
         }
@@ -2654,9 +2606,9 @@ export const workoutService = {
         });
         const shouldReplace = input.replaceExisting !== false;
         if (shouldReplace) {
-          // Any date, not just >= startDate — see the matching comment in
-          // createManualProgram for why a date lower-bound here leaves
-          // orphaned schedule rows that silently vanish from the calendar.
+          // Mọi ngày, không chỉ >= startDate — xem comment tương ứng trong
+          // createManualProgram về lý do cận dưới theo ngày ở đây để lại các dòng lịch mồ côi
+          // âm thầm biến mất khỏi lịch.
           const deleteResult = await (tx.workoutSchedule as any).deleteMany({
             where: {
               userId,
@@ -2698,7 +2650,7 @@ export const workoutService = {
           data: { status: "ARCHIVED", archivedAt: new Date() },
         });
 
-        // In-place content sync + the atomic version bump (same transaction, same row lock the PT-approval guard serialises on).
+        // Đồng bộ nội dung tại chỗ + tăng version nguyên tử (cùng transaction, cùng khóa dòng mà guard phê duyệt của PT tuần tự hóa theo).
         const outcome = applyRevision
           ? await syncProgramContentFromAiPlan(tx, freshProgram, syncDays!, { replaceExisting: shouldReplace, today: todayAsScheduleDate() })
           : { changed: false, daysFrom: freshProgram.days.length, daysTo: freshProgram.days.length };
@@ -2706,13 +2658,13 @@ export const workoutService = {
         contentSynced = contentChanged;
         if (outcome.daysFrom !== outcome.daysTo) syncInfo.daysChange = { from: outcome.daysFrom, to: outcome.daysTo };
         if (programSyncTestHooks.afterContentSync) await programSyncTestHooks.afterContentSync();
-        // Conditional update: the row lock above makes this the only writer, and the predicate turns any surprise into a rollback instead of a lost update.
+        // Cập nhật có điều kiện: khóa dòng ở trên làm đây là writer duy nhất, và điều kiện biến mọi bất ngờ thành rollback thay vì mất cập nhật.
         const moved = await (tx.workoutProgram as any).updateMany({
           where: { id: existingProgram.id, version: freshProgram.version },
           data: {
             status: "ACTIVE",
             archivedAt: null,
-            // Only ever moves FORWARD: a stale client re-sending an older plan version must not lower the marker (it would re-apply a newer revision later and overwrite manual edits).
+            // Chỉ đi TIẾN: một client cũ gửi lại phiên bản plan cũ hơn không được hạ mốc (nếu không sau này sẽ áp lại một revision mới hơn và ghi đè các sửa thủ công).
             aiPlanVersion: input.sourcePlanVersion === undefined ? (freshProgram.aiPlanVersion ?? null) : Math.max(input.sourcePlanVersion, freshProgram.aiPlanVersion ?? 0),
             ...(contentChanged ? { version: { increment: 1 }, daysPerWeek: outcome.daysTo } : {}),
           },
@@ -2773,7 +2725,7 @@ export const workoutService = {
           for (let weekIndex = 0; weekIndex < repeatWeeks; weekIndex += 1) {
             for (const day of programDays) {
               const plannedDate = new Date(startDate);
-              // UTC — see nextDateForWeekday's doc comment above for why.
+              // UTC — xem doc của nextDateForWeekday ở trên để biết lý do.
               plannedDate.setUTCDate(
                 plannedDate.getUTCDate() + weekIndex * 7 + (day.dayNumber - 1),
               );
@@ -2831,11 +2783,11 @@ export const workoutService = {
         cancelledScheduleCount: result.cancelledScheduleCount,
         skippedDuplicateCount: result.skippedDuplicateCount,
         alreadyExists: true,
-        // Transparency for the client: did saving this plan change the program that is being trained?
+        // Minh bạch cho client: việc lưu plan này có làm đổi program đang được tập không?
         contentSynced,
         previousAiPlanVersion: appliedPreviousAiPlanVersion,
         programVersion: (result.program as any).version,
-        // Present only when the revision changed the number of training days (client shows "5 -> 3 buổi/tuần").
+        // Chỉ có khi revision đổi số ngày tập (client hiển thị "5 -> 3 buổi/tuần").
         ...(syncInfo.daysChange ? { daysChange: syncInfo.daysChange } : {}),
         selectedWeekdays: input.selectedWeekdays,
         schedulePreview: result.schedulePreview,
@@ -2875,16 +2827,14 @@ export const workoutService = {
       });
 
       if (shouldReplace) {
-        // Delete ALL incomplete schedules for this user, any date — not just
-        // startDate onwards. We cannot limit by programDayId because old
-        // archived programs' schedules are still in the DB and their dates
-        // conflict with new ones due to @@unique([userId, date]). A date
-        // lower-bound has the same problem in the other direction: a row
-        // dated *before* the new startDate survives, then becomes invisible
-        // once its program is archived below (listSchedules only returns
-        // ACTIVE-program schedules) while still permanently blocking that
-        // date via skipDuplicates — the exact bug where some calendar days
-        // silently vanish after regenerating a plan.
+        // Xóa TẤT CẢ lịch chưa hoàn thành của người dùng này, mọi ngày — không chỉ từ
+        // startDate trở đi. Không giới hạn theo programDayId được vì lịch của các program đã
+        // archive cũ vẫn nằm trong DB và ngày của chúng xung đột với ngày mới do
+        // @@unique([userId, date]). Cận dưới theo ngày có cùng vấn đề theo chiều ngược lại: một
+        // dòng có ngày *trước* startDate mới vẫn sống sót, rồi vô hình khi program của nó bị
+        // archive bên dưới (listSchedules chỉ trả lịch của program ACTIVE) mà vẫn chặn vĩnh viễn
+        // ngày đó qua skipDuplicates — đúng lỗi một số ngày trên lịch lặng lẽ biến mất sau khi tạo
+        // lại plan.
         const deleteResult = await (tx.workoutSchedule as any).deleteMany({
           where: {
             userId,
@@ -2893,13 +2843,13 @@ export const workoutService = {
         });
         cancelledScheduleCount = deleteResult.count ?? 0;
 
-        // Archive all currently ACTIVE programs for this user
+        // Archive mọi program đang ACTIVE của người dùng này
         await (tx.workoutProgram as any).updateMany({
           where: { userId, status: "ACTIVE" },
           data: { status: "ARCHIVED", archivedAt: new Date() },
         });
       } else {
-        // Append mode: still archive other active programs so only one is ACTIVE at a time
+        // Chế độ nối thêm: vẫn archive các program active khác để mỗi lúc chỉ có một program ACTIVE
         await (tx.workoutProgram as any).updateMany({
           where: { userId, status: "ACTIVE" },
           data: { status: "ARCHIVED", archivedAt: new Date() },
@@ -2989,7 +2939,7 @@ export const workoutService = {
         for (let weekIndex = 0; weekIndex < repeatWeeks; weekIndex += 1) {
           for (const day of programDays) {
             const plannedDate = new Date(startDate);
-            // UTC — see nextDateForWeekday's doc comment above for why.
+            // UTC — xem doc của nextDateForWeekday ở trên để biết lý do.
             plannedDate.setUTCDate(
               plannedDate.getUTCDate() + weekIndex * 7 + (day.dayNumber - 1),
             );
@@ -3046,17 +2996,17 @@ export const workoutService = {
   },
 
   /**
-   * Batch, read-only check: for each given weeklySchedule, do ALL its exercises resolve
-   * to a real catalog entry (by exerciseId or name match)? Mirrors the exact same
-   * exercise-mapping logic importAiPlanToSchedule enforces at apply-time — reuses
-   * strict exerciseReferenceResolver as the single source of truth, just
-   * without building the mapped program structure or writing anything.
-   *
-   * Exists so ai-service's marketplace browse() can filter out listings (often leftover
-   * E2E-fixture data — "Fixture Exercise 1", "Full body" as an exercise name, etc.) that
-   * would otherwise 400 with "Unable to map AI exercises to exercise master" the moment
-   * a real user tries to apply them — found live while testing the marketplace flow.
-   */
+     * Kiểm tra theo lô, chỉ đọc: với mỗi weeklySchedule được đưa vào, TẤT CẢ bài tập của nó có
+     * ánh xạ được vào một mục thật trong catalog (theo exerciseId hoặc khớp tên) không? Phản
+     * chiếu đúng logic ánh xạ bài tập mà importAiPlanToSchedule cưỡng chế lúc áp dụng — dùng lại
+     * exerciseReferenceResolver nghiêm ngặt làm nguồn sự thật duy nhất, chỉ là không dựng cấu
+     * trúc program đã ánh xạ và không ghi gì.
+     *
+     * Tồn tại để browse() của marketplace bên ai-service lọc bỏ các listing (thường là dữ liệu
+     * fixture E2E còn sót — "Fixture Exercise 1", "Full body" làm tên bài tập, v.v.) mà nếu không
+     * sẽ trả 400 "Unable to map AI exercises to exercise master" ngay khi người dùng thật thử áp
+     * dụng — phát hiện trực tiếp khi test luồng marketplace.
+     */
   async validateMarketplaceSchedules(
     schedules: Array<{ listingId: string; weeklySchedule: unknown }>,
   ): Promise<Array<{ listingId: string; mappable: boolean; unmatchedExercises: string[] }>> {
@@ -3095,12 +3045,11 @@ export const workoutService = {
 };
 
 function parseDateOnly(dateValue?: string) {
-  // No date given -> "today", computed the SAME way
-  // schedule-lock.util.ts's own lock check computes "today" (Ho_Chi_Minh
-  // calendar day, not the server process's ambient timezone) — using a
-  // DIFFERENT "today" here than the one the lock check compares against
-  // would silently recreate this exact class of bug for the no-date-given
-  // path even after fixing the explicit-date-string path below.
+  // Không truyền ngày -> "hôm nay", tính CÙNG cách mà chính phép kiểm tra khóa của
+  // schedule-lock.util.ts tính "hôm nay" (ngày lịch Ho_Chi_Minh, không phải múi giờ môi
+  // trường của process server) — dùng một "hôm nay" KHÁC với cái mà phép kiểm tra khóa so
+  // sánh sẽ lặng lẽ tái tạo đúng loại lỗi này cho đường không-truyền-ngày dù đã sửa đường
+  // truyền chuỗi ngày tường minh bên dưới.
   if (!dateValue) {
     return todayAsScheduleDate();
   }
@@ -3110,16 +3059,15 @@ function parseDateOnly(dateValue?: string) {
     return todayAsScheduleDate();
   }
 
-  // UTC — see nextDateForWeekday's doc comment for why: a WorkoutSchedule
-  // .date must be stored as an actual UTC-midnight instant to match what
-  // every reader of this column (schedule-lock.util.ts, its frontend
-  // mirror, formatDateOnly below) already assumes.
+  // UTC — xem doc của nextDateForWeekday để biết lý do: WorkoutSchedule.date phải được
+  // lưu là một instant UTC-midnight thật để khớp những gì mọi nơi đọc cột này
+  // (schedule-lock.util.ts, bản phản chiếu frontend, formatDateOnly bên dưới) đã giả định.
   return new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
 }
 
 function formatDateOnly(date: Date) {
-  // UTC — must match parseDateOnly's storage convention above, or a
-  // round-trip through parse -> format silently shifts by a day again.
+  // UTC — phải khớp quy ước lưu của parseDateOnly ở trên, nếu không một vòng parse ->
+  // format sẽ lại lặng lẽ lệch một ngày.
   const year = date.getUTCFullYear();
   const month = String(date.getUTCMonth() + 1).padStart(2, "0");
   const day = String(date.getUTCDate()).padStart(2, "0");

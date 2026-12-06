@@ -7,14 +7,13 @@ import {
 } from "../../src/components/navigation/WorkspaceTabs";
 
 /**
- * PT workspace. Tabs from the design prototype's `ptTabs`.
+ * Workspace PT. Các tab lấy từ `ptTabs` của bản thiết kế mẫu.
  *
- * No onboarding guard: that wizard collects a CLIENT training profile and has nothing to say about
- * a trainer's professional space — web draws the same line.
+ * Không có guard onboarding: wizard đó thu thập hồ sơ tập luyện của CLIENT, không liên quan tới không gian
+ * làm việc chuyên môn của huấn luyện viên; web cũng phân định như vậy.
  *
- * A PT also has a second, personal client workspace (see app/client/_layout.tsx, which admits
- * "pt"). The switch between the two arrives in Phase 10; the routing that makes it possible is
- * already here.
+ * PT còn có workspace client cá nhân thứ hai (xem app/client/_layout.tsx, cho phép role "pt"). Việc chuyển
+ * qua lại giữa hai workspace thuộc Phase 10; phần định tuyến để làm được điều đó đã có sẵn ở đây.
  */
 const ptTabs: WorkspaceTab[] = [
   { name: "dashboard", label: "Tổng quan", icon: LayoutDashboard },
@@ -25,8 +24,8 @@ const ptTabs: WorkspaceTab[] = [
 ];
 
 /**
- * Listing Management (M1): "Tin đăng" is reached from the profile hub like Gói dịch vụ — hidden, never a tab.
- * Kept as its own constant and spread into `hiddenRoutes` below so the existing list stays untouched.
+ * Listing Management (M1): "Tin đăng" được mở từ hub hồ sơ giống Gói dịch vụ, là route ẩn chứ không phải tab.
+ * Tách thành hằng riêng và rải vào `hiddenRoutes` bên dưới để danh sách cũ không bị đụng tới.
  */
 const LISTING_HIDDEN_ROUTES = ["listing"];
 
@@ -36,9 +35,9 @@ export default function PtLayout() {
       <WorkspaceTabs
         workspace="pt"
         tabs={ptTabs}
-        // Reachable but never a tab: every file under app/pt/ becomes a Tabs.Screen, so anything
-        // not listed here would silently grow a sixth tab. Contracts is a drill-down from the
-        // dashboard (five tabs is the design's bar — see CLAUDE.md on avoiding page explosion).
+        // Vào được nhưng không phải tab: mọi file dưới app/pt/ đều thành một Tabs.Screen, nên thứ gì không
+        // liệt kê ở đây sẽ lặng lẽ mọc thêm tab thứ sáu. Contracts là màn đi sâu từ dashboard (thiết kế giới
+        // hạn năm tab, xem CLAUDE.md về tránh bùng nổ số trang).
         hiddenRoutes={[...LISTING_HIDDEN_ROUTES, "contracts", "plan-review", "plan-reviews", "packages", "collaborations", "service-orders", "gym-checkin"]}
       />
     </RequireRole>

@@ -1,15 +1,8 @@
 /**
- * Admin observability controller.
+ * Controller quan sát (observability) cho admin. Mọi handler đọc trạng thái DB + BullMQ thật, không có payload tĩnh hay dữ liệu demo.
  *
- * All handlers read from real DB + BullMQ state.
- * No static payloads, no demo data.
- *
- * Routes (all require requireAuth — gateway enforces ADMIN role before forwarding):
- *   GET /admin/ai/overview
- *   GET /admin/ai/requests
- *   GET /admin/ai/requests/:id
- *   GET /admin/ai/queue
- *   GET /admin/ai/errors
+ * Các route (đều qua requireAuth + requireRole(["ADMIN"]) ở routes/admin.routes.ts; gateway cũng ép role ADMIN trước khi chuyển tiếp):
+ *   GET /admin/ai/overview, /requests, /requests/:id, /queue, /errors, /knowledge ... (xem routes/admin.routes.ts)
  */
 import { Request, Response, NextFunction } from "express";
 import { logger, testAccountsBlocked } from "@gym-coach/shared";
@@ -80,10 +73,7 @@ function isKnowledgeJobKind(kind: string): kind is KnowledgeJobKind {
 
 export const adminController = {
   /**
-   * GET /admin/ai/overview
-   * Aggregate stats: totals, avg latency, fallback rates, intent distribution,
-   * language split, and plan job counts.
-   * Also enriches with live BullMQ queue counts.
+   * GET /admin/ai/overview: thống kê tổng hợp (tổng số, độ trễ trung bình, tỷ lệ fallback, phân bố intent, tách ngôn ngữ, số job plan), kèm số đếm hàng đợi trực tiếp.
    */
   async getOverview(
     _req: Request,
@@ -92,7 +82,7 @@ export const adminController = {
   ): Promise<void> {
     try {
       const [dbStats, queue] = await Promise.all([
-        // test/seed/eval accounts left out on the server only (2026-11-08)
+        // tài khoản test/seed/eval chỉ bị loại trên server đã deploy (2026-11-08)
         (async () => conversationRepository.adminGetOverviewStats(testAccountsBlocked() ? await fetchTestAccountIds() : null))(),
         getAiQueueStats(),
       ]);
@@ -106,8 +96,7 @@ export const adminController = {
           languages: dbStats.languages,
           plans: {
             ...dbStats.plans,
-            // Live queue counts (BullMQ or SQS depending on QUEUE_PROVIDER) — individual
-            // fields are null when that backend doesn't expose the count or is unreachable.
+            // Số đếm hàng đợi trực tiếp (BullMQ hoặc SQS tuỳ QUEUE_PROVIDER): từng trường là null khi backend đó không có số này hoặc không tới được.
             queue,
           },
         }),
@@ -119,9 +108,7 @@ export const adminController = {
   },
 
   /**
-   * GET /admin/ai/requests?filter=all|fallback|slow|warnings&intent=...&page=1&limit=20
-   * Paginated list of conversations with observability metadata.
-   * No raw answer text — just metadata for the table.
+   * GET /admin/ai/requests?filter=all|fallback|slow|warnings&intent=...&page=1&limit=20: danh sách hội thoại có phân trang kèm metadata quan sát; không trả nội dung câu trả lời thô, chỉ metadata cho bảng.
    */
   async listRequests(
     req: Request,
@@ -145,9 +132,7 @@ export const adminController = {
   },
 
   /**
-   * GET /admin/ai/requests/:id
-   * Full conversation detail for the trace drawer.
-   * Returns question + answer text + all observability fields.
+   * GET /admin/ai/requests/:id: chi tiết đầy đủ của hội thoại cho ngăn trace: câu hỏi + câu trả lời + mọi trường quan sát.
    */
   async getRequest(
     req: Request,
@@ -174,8 +159,7 @@ export const adminController = {
   },
 
   /**
-   * GET /admin/ai/queue
-   * Recent WorkoutPlan records (last 30) plus live BullMQ queue counts.
+   * GET /admin/ai/queue: các bản ghi WorkoutPlan gần nhất (30) cùng số đếm hàng đợi trực tiếp.
    */
   async getQueue(
     _req: Request,
@@ -202,8 +186,7 @@ export const adminController = {
   },
 
   /**
-   * GET /admin/ai/errors
-   * Failed plans (any time) + conversations with validation warnings (last 7 days).
+   * GET /admin/ai/errors: plan thất bại (mọi thời điểm) + hội thoại có cảnh báo validation (7 ngày gần nhất).
    */
   async getErrors(
     _req: Request,
@@ -225,9 +208,7 @@ export const adminController = {
   },
 
   /**
-   * GET /admin/ai/knowledge
-   * Knowledge-update pipeline dashboard data: recent runs, review queue,
-   * live BullMQ counts, and scheduled repeatable jobs.
+   * GET /admin/ai/knowledge: dữ liệu dashboard pipeline cập nhật kiến thức: các lần chạy gần đây, hàng đợi review, số đếm BullMQ trực tiếp và các job lặp đã lên lịch.
    */
   async getKnowledgePipeline(
     _req: Request,
@@ -235,11 +216,9 @@ export const adminController = {
     next: NextFunction,
   ): Promise<void> {
     try {
-      // 2026-10-25 live incident: on AWS (QUEUE_PROVIDER=sqs) there is no Redis, and BullMQ
-      // pointed at the default localhost:6379 never answers — this handler hung until the
-      // 30s Lambda timeout, which made the whole AI Observability page fail ("timeout of
-      // 10000ms exceeded"). Skip BullMQ entirely when SQS is the provider, and bound every
-      // queue call otherwise so a dead Redis degrades to "unavailable" instead of a hang.
+      // Sự cố thật 2026-10-25: trên AWS (QUEUE_PROVIDER=sqs) không có Redis, và BullMQ trỏ vào localhost:6379 mặc định không bao giờ trả lời: handler này treo tới timeout 30 s của Lambda,
+      // làm cả trang AI Observability lỗi ("timeout of 10000ms exceeded"). Bỏ qua hẳn BullMQ khi provider là SQS, và giới hạn thời gian mọi lời gọi hàng đợi ở trường hợp còn lại để Redis chết
+      // chỉ thành "không khả dụng" chứ không treo.
       const bullmqAvailable = process.env.QUEUE_PROVIDER !== "sqs";
       const bounded = <T,>(p: Promise<T>, fallback: T): Promise<T> =>
         Promise.race([
@@ -279,8 +258,7 @@ export const adminController = {
   },
 
   /**
-   * POST /admin/ai/knowledge/jobs/:kind
-   * Queue a manual pipeline refresh. kind is one of: local, pubmed, rss, web.
+   * POST /admin/ai/knowledge/jobs/:kind: xếp hàng một lần làm mới pipeline thủ công. kind là một trong: local, pubmed, rss, web.
    */
   async enqueueKnowledgePipeline(
     req: Request,
@@ -343,8 +321,7 @@ export const adminController = {
   },
 
   /**
-   * POST /admin/ai/knowledge/review/:reviewId/approve
-   * Approve a review item and optionally embed it immediately.
+   * POST /admin/ai/knowledge/review/:reviewId/approve: duyệt một mục review và (tuỳ chọn) embed ngay.
    */
   async approveKnowledgeReviewItem(
     req: Request,
@@ -399,8 +376,7 @@ export const adminController = {
   },
 
   /**
-   * POST /admin/ai/knowledge/review/:reviewId/reject
-   * Reject a pending review item.
+   * POST /admin/ai/knowledge/review/:reviewId/reject: từ chối một mục review đang chờ.
    */
   async rejectKnowledgeReviewItem(
     req: Request,
@@ -446,8 +422,7 @@ export const adminController = {
   },
 
   /**
-   * POST /admin/ai/knowledge/schedule
-   * Register repeatable BullMQ jobs for the knowledge pipeline.
+   * POST /admin/ai/knowledge/schedule: đăng ký các job BullMQ lặp cho pipeline kiến thức.
    */
   async scheduleKnowledgePipeline(
     _req: Request,
@@ -464,8 +439,7 @@ export const adminController = {
   },
 
   /**
-   * DELETE /admin/ai/knowledge/schedule
-   * Remove repeatable BullMQ jobs for the knowledge pipeline.
+   * DELETE /admin/ai/knowledge/schedule: gỡ các job BullMQ lặp của pipeline kiến thức.
    */
   async clearKnowledgeSchedule(
     _req: Request,

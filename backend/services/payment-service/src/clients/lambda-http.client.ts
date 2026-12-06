@@ -15,6 +15,8 @@ function getLambdaClient(): LambdaClient {
   return lambdaClient;
 }
 
+// Gọi một Lambda HTTP (đóng gói như sự kiện API Gateway HTTP v2) và trả { statusCode, body } đã parse JSON. Dùng khi service đích chạy dạng Lambda; payment-service tự xưng
+// sourceIp/userAgent riêng để dễ nhận ra trong log của service đích.
 export async function invokeHttpLambda(params: {
   functionName: string;
   method: string;
@@ -65,6 +67,7 @@ export async function invokeHttpLambda(params: {
   return { statusCode, body };
 }
 
+// Ném lỗi có `status` và `response.{status,data}` (cùng dạng lỗi axios) khi statusCode ngoài 2xx, để code gọi dùng chung một cách bắt lỗi cho cả đường Lambda lẫn HTTP.
 export function throwForLambdaHttpError(result: { statusCode: number; body: any }): void {
   if (result.statusCode >= 200 && result.statusCode < 300) return;
   const err: any = new Error(result.body?.error?.message || result.body?.error || `Lambda HTTP call failed with ${result.statusCode}`);

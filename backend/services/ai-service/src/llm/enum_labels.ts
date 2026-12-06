@@ -1,7 +1,7 @@
 /**
- * Readable labels for profile enums shown to users or placed in prompts the model may quote (Nova Pro recheck 2026-11-12:
- * "Giới tính: FEMALE" in the deterministic routine, "your INTERMEDIATE experience level and MUSCLE_GAIN goal" in an answer).
- * Unknown values are humanised (underscores → spaces, lower-case) instead of passed through raw.
+ * Nhãn dễ đọc cho các enum của profile khi hiển thị cho người dùng hoặc đặt vào prompt mà model có thể trích lại (kiểm lại Nova Pro 2026-11-12:
+ * "Giới tính: FEMALE" trong buổi tập tất định, "your INTERMEDIATE experience level and MUSCLE_GAIN goal" trong một câu trả lời).
+ * Giá trị lạ được "người hoá" (gạch dưới -> khoảng trắng, chữ thường) thay vì để nguyên dạng thô.
  */
 type Lang = "vi" | "en";
 const LABELS: Record<string, Record<Lang, string>> = {

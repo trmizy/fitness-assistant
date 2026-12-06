@@ -1,24 +1,27 @@
 import type { RetrievalDocument } from "./types";
 
 /**
- * Chat retrieval ranking (legacy V1 path, retriever.retrieveForChat). Pure and offline-testable.
+ * Xếp hạng kết quả truy hồi cho chat (đường V1 cũ, retriever.retrieveForChat). Hàm thuần, test offline được.
  *
- * Problem (Qdrant :6340, 2026-11-11): fitness_faq holds 5.946 rows, most of them generated from the exercise catalog by a
- * template ("Nên tập X bao nhiêu set và rep?" → "Với mục tiêu tăng cơ, X thường hợp khoảng 8-20 reps. Nếu ưu tiên sức mạnh,
- * thử…"), against 87 rows of curated fitness_evidence. Pure cosine top-K let near-identical template rows crowd out
- * evidence, and the model copied them verbatim ("Plank … 8-20 hoặc 20-60 giây reps", eval B1-21; reps instead of weekly
- * sets, B2-49). Now:
- *  - template rows are tagged `metadata.synthetic = true` (rendered as such in the prompt) and slightly down-weighted;
- *  - curated evidence is slightly up-weighted;
- *  - near-duplicates (same template, different exercise) collapse to one;
- *  - at most MAX_SYNTHETIC template rows survive.
- * Collections are not modified or rebuilt.
+ * Vấn đề (Qdrant :6340, 2026-11-11): fitness_faq có 5.946 dòng, phần lớn sinh tự động từ danh mục bài tập bằng
+ * template ("Nên tập X bao nhiêu set và rep?" -> "Với mục tiêu tăng cơ, X thường hợp khoảng 8-20 reps. Nếu ưu tiên sức mạnh,
+ * thử..."), so với chỉ 87 dòng fitness_evidence do con người tuyển chọn. Nếu chỉ lấy top-K theo cosine thì các dòng
+ * template gần như giống hệt nhau chiếm hết chỗ của bằng chứng, và model chép nguyên văn ("Plank ... 8-20 hoặc 20-60 giây reps",
+ * eval B1-21; reps thay vì số set mỗi tuần, B2-49). Cách xử lý hiện tại:
+ *  - dòng template được gắn `metadata.synthetic = true` (prompt hiển thị đúng là dữ liệu tổng hợp) và bị trừ điểm nhẹ;
+ *  - bằng chứng curated được cộng điểm nhẹ;
+ *  - các dòng gần trùng (cùng template, khác bài tập) gộp thành một;
+ *  - tối đa MAX_SYNTHETIC dòng template được giữ lại.
+ * Không sửa hay dựng lại các collection.
  */
 export const MAX_SYNTHETIC = 1;
+// Điểm cosine bị trừ 0.08 cho dòng template, cộng 0.05 cho fitness_evidence.
+// Ngưỡng 0.6: hai đoạn có Jaccard 3-gram từ >= 0.6 coi là trùng nội dung.
 const SYNTHETIC_PENALTY = 0.08;
 const EVIDENCE_BONUS = 0.05;
 const NEAR_DUPLICATE_JACCARD = 0.6;
 
+// Mẫu câu đặc trưng của các dòng FAQ sinh từ template; isTemplateGenerated so khớp theo nội dung + tên collection nguồn.
 const TEMPLATE_FAQ = [
   /Với mục tiêu tăng cơ, .{2,80} thường hợp khoảng/i,
   /Nếu ưu tiên sức mạnh, thử .{1,40}; nếu ưu tiên sức bền/i,
@@ -31,6 +34,7 @@ export function isTemplateGenerated(doc: RetrievalDocument): boolean {
   return TEMPLATE_FAQ.some((re) => re.test(doc.pageContent));
 }
 
+// Tập 3-gram từ (đã bỏ dấu câu, chữ thường) dùng để đo độ trùng bằng Jaccard.
 function shingles(text: string): Set<string> {
   const w = text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter(Boolean);
   const s = new Set<string>();
@@ -44,6 +48,8 @@ function jaccard(a: Set<string>, b: Set<string>): number {
   return x / (a.size + b.size - x);
 }
 
+// Các bước: gộp trùng id (giữ điểm cao nhất) -> chỉnh điểm -> sắp xếp -> lọc dòng synthetic vượt MAX_SYNTHETIC
+// và dòng gần trùng với dòng đã giữ -> cắt còn topK.
 export function rankChatDocuments(docs: RetrievalDocument[], topK: number): RetrievalDocument[] {
   const byId = new Map<string, RetrievalDocument>();
   for (const d of docs) {

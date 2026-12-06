@@ -4,13 +4,14 @@ import { proposeTx } from './gym-amenity-catalog.service';
 import { ListingError } from './gym-listing.schemas';
 
 /**
- * Listing Management B3 - the amenity selection of a branch that has NO published listing yet: the application's single DRAFT
- * branch, a branch of the "Add branch" wizard (DRAFT) and a quick-created branch (PENDING_REVIEW). There is no revision for such
- * a branch, so the selection IS its `gym_amenities` rows (catalogue amenities) plus its owner's PENDING `amenity_proposals`
- * bound to it (`gym_id`). `gyms.facilities` stays a mirror (syncFacilitiesMirrorTx, the only writer).
+ * Listing Management B3 — lựa chọn tiện ích của chi nhánh CHƯA có tin đăng công khai: chi nhánh DRAFT duy nhất của hồ
+ * sơ, chi nhánh của wizard "Thêm chi nhánh" (DRAFT) và chi nhánh tạo nhanh (PENDING_REVIEW). Chi nhánh như vậy không có
+ * revision, nên lựa chọn CHÍNH LÀ các dòng `gym_amenities` của nó (tiện ích catalogue) cộng các `amenity_proposals`
+ * PENDING của chủ gym gắn vào nó (`gym_id`). `gyms.facilities` vẫn là bản phản chiếu (syncFacilitiesMirrorTx, nơi ghi
+ * duy nhất).
  *
- * Everything here runs inside the caller's transaction, so the selection is saved (or rolled back) together with the business
- * write that carries it.
+ * Mọi thứ ở đây chạy trong transaction của caller, nên lựa chọn được lưu (hoặc rollback) cùng với lần ghi nghiệp vụ
+ * mang nó.
  */
 type Tx = Prisma.TransactionClient;
 
@@ -29,14 +30,11 @@ export interface SelectionGym {
 }
 
 /**
- * Applies a selection to `gym`:
- *  - `amenityIds` present  -> the gym's `gym_amenities` become exactly those (plus the catalogue rows `proposals` matched);
- *    absent -> the current rows stay (matched rows are added);
- *  - `proposals`           -> each goes through the plan 12.3 owner algorithm (proposeTx): an ACTIVE catalogue name comes back as a
- *    matched amenity and is selected, otherwise a PENDING proposal bound to this gym;
- *  - `proposalIds` present -> exactly those of the owner's PENDING proposals (plus the ones just proposed) stay bound to the gym;
- *    every other PENDING proposal of the owner for this gym is CANCELLED. Absent -> proposals are left alone.
- * A DISABLED / unknown amenity id is a 422. Returns the resulting counts. The caller holds whatever row lock it needs.
+ * Áp một lựa chọn lên `gym`:
+ *  - có `amenityIds`  -> `gym_amenities` của gym thành đúng những cái đó (cộng các dòng catalogue mà `proposals` khớp); vắng -> giữ các dòng hiện có (dòng khớp được thêm vào);
+ *  - `proposals`      -> mỗi cái đi qua thuật toán chủ gym plan 12.3 (proposeTx): tên catalogue ACTIVE trả về thành một tiện ích đã khớp và được chọn, nếu không là một đề xuất PENDING gắn vào gym này;
+ *  - có `proposalIds` -> đúng những đề xuất PENDING của chủ gym (cộng những cái vừa đề xuất) vẫn gắn với gym; mọi đề xuất PENDING khác của chủ gym cho gym này bị CANCELLED. Vắng -> đề xuất không bị đụng.
+ * Id tiện ích DISABLED / không biết là 422. Trả số lượng kết quả. Caller giữ bất kỳ khóa dòng nào nó cần.
  */
 export async function applyAmenitySelectionTx(
   tx: Tx,
@@ -52,7 +50,7 @@ export async function applyAmenitySelectionTx(
     if ('matchedAmenity' in res.body) {
       matchedIds.push(res.body.matchedAmenity.id);
     } else {
-      // one PENDING proposal per (owner, branch, name): this is always the proposal of THIS branch
+      // mỗi (chủ gym, chi nhánh, tên) một đề xuất PENDING: đây luôn là đề xuất của CHÍNH chi nhánh này
       keepProposalIds.add(res.body.proposal.id);
     }
   }
@@ -67,7 +65,7 @@ export async function applyAmenitySelectionTx(
     if (bad.length > 0) {
       throw new ListingError(422, 'PROPOSAL_INVALID', 'Có đề xuất tiện ích không còn hiệu lực hoặc không thuộc chi nhánh này.', { proposalIds: bad });
     }
-    // every other PENDING proposal of this branch is deselected by the owner: cancel it (nothing else references it)
+    // mọi đề xuất PENDING khác của chi nhánh này bị chủ gym bỏ chọn: hủy nó (không gì khác tham chiếu nó)
     await tx.amenityProposal.updateMany({
       where: { gymId: gym.id, ownerUserId: gym.ownerId, status: 'PENDING', id: { notIn: [...keepProposalIds] } },
       data: { status: 'CANCELLED' },
@@ -98,7 +96,7 @@ export async function applyAmenitySelectionTx(
   return selectionCountsTx(tx, gym);
 }
 
-/** ACTIVE catalogue amenities attached to the branch, and the owner's PENDING proposals bound to it. */
+/** Tiện ích catalogue ACTIVE gắn với chi nhánh, và các đề xuất PENDING của chủ gym gắn vào nó. */
 export async function selectionCountsTx(tx: Tx, gym: Pick<SelectionGym, 'id' | 'ownerId'>): Promise<{ amenityCount: number; pendingProposalCount: number }> {
   const [amenityCount, pendingProposalCount] = await Promise.all([
     tx.gymAmenity.count({ where: { gymId: gym.id, amenity: { status: 'ACTIVE' } } }),

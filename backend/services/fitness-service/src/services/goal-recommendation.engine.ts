@@ -1,24 +1,24 @@
 /**
- * Goal recommendation from body metrics (G4, docs/goal-coherence/GOAL_COHERENCE_AUDIT_AND_DESIGN_20261121.md §3.4).
+ * Gợi ý mục tiêu từ số đo cơ thể (G4, docs/goal-coherence/GOAL_COHERENCE_AUDIT_AND_DESIGN_20261121.md §3.4).
  *
- * Pure and deterministic: no AI, no I/O. One function, so the roadmap wizard, the profile page and any future caller can never
- * disagree on "what should I aim for, given my body". The AI chat still has its own BMI-only recommender (ai-service
- * conversational-intelligence/recommenders.ts recommendGoal); switching it to this engine is a separate step, not done yet.
- * It SUGGESTS a goal with reasons and caveats; the user always decides. It is never a diagnosis and never writes anything.
+ * Thuần và tất định: không AI, không I/O. Chỉ một hàm, để wizard roadmap, trang profile và mọi caller sau này không bao giờ
+ * bất đồng về "tôi nên nhắm tới gì, với cơ thể này". Chat AI vẫn có bộ gợi ý chỉ-BMI riêng (conversational-intelligence/recommenders.ts
+ * recommendGoal của ai-service); chuyển nó sang engine này là một bước riêng, chưa làm.
+ * Nó GỢI Ý một mục tiêu kèm lý do và lưu ý; người dùng luôn là người quyết định. Không bao giờ là chẩn đoán và không bao giờ ghi gì.
  *
- * Evidence discipline (gymini-fitness-science-guardrails): every number shown says whether it is MEASURED (InBody),
- * USER_ENTERED or ESTIMATED (derived). A body-fat figure guessed from a photo ("visual_reference") is NEVER used as a basis.
- * The thresholds are PRODUCT_HEURISTIC screening bands, not clinical cut-offs, and are named and cited below so a reviewer can change them.
+ * Kỷ luật bằng chứng (gymini-fitness-science-guardrails): mọi con số hiển thị đều nói rõ là ĐO ĐƯỢC (InBody),
+ * NGƯỜI DÙNG NHẬP hay ƯỚC LƯỢNG (suy ra). Tỉ lệ mỡ đoán từ ảnh ("visual_reference") KHÔNG BAO GIỜ được dùng làm cơ sở.
+ * Các ngưỡng là dải sàng lọc PRODUCT_HEURISTIC, không phải ngưỡng lâm sàng, được đặt tên và trích dẫn bên dưới để người xem xét đổi được.
  *
- *   BMI            WHO international cut-offs 18.5 / 25 / 30 (WHO Expert Consultation, Lancet 2004;363:157-63 retained them and added
- *                  public-health action points at 23 / 27.5 for Asian populations: used here only as a "borderline" caveat).
- *   Body fat %     Gallagher et al., Am J Clin Nutr 2000;72:694-701 — healthy body-fat bands derived from the BMI 18.5/25/30 limits, by sex
- *                  and age (20-39, 40-59, 60-79). Only the 20-39 rows were confirmed against a secondary table in the 21/11 review; the
- *                  other rows are from the paper as recalled and MUST be reviewed before release. A 2012 NHANES study found the BMI-to-body-
- *                  fat mapping differs by population, so the bands are one reasonable estimate, never a standard.
- *   FFMI           fat-free mass / height^2. Reference range for adults of normal BMI: men 16.7-19.8, women 14.6-16.8 kg/m2
- *                  (Kyle et al. 2003, from the Schutz 2002 cohort). No validated "low" cut-off exists, so it only nudges a suggestion and
- *                  is shown as supporting evidence.
+ *   BMI            Ngưỡng quốc tế WHO 18.5 / 25 / 30 (WHO Expert Consultation, Lancet 2004;363:157-63 giữ nguyên chúng và thêm
+ *                  các điểm hành động y tế công cộng ở 23 / 27.5 cho dân số châu Á: ở đây chỉ dùng như lưu ý "ranh giới").
+ *   Body fat %     Gallagher et al., Am J Clin Nutr 2000;72:694-701 — các dải mỡ cơ thể khỏe mạnh suy từ giới hạn BMI 18.5/25/30, theo giới
+ *                  và tuổi (20-39, 40-59, 60-79). Chỉ các dòng 20-39 được đối chiếu với một bảng thứ cấp trong lần xem xét 21/11; các
+ *                  dòng còn lại lấy từ bài báo theo trí nhớ và PHẢI được xem xét trước khi phát hành. Một nghiên cứu NHANES 2012 cho thấy
+ *                  ánh xạ BMI-sang-mỡ khác nhau giữa các dân số, nên các dải chỉ là một ước lượng hợp lý, không bao giờ là chuẩn.
+ *   FFMI           khối lượng không mỡ / chiều cao^2. Khoảng tham chiếu cho người lớn BMI bình thường: nam 16.7-19.8, nữ 14.6-16.8 kg/m2
+ *                  (Kyle et al. 2003, từ nhóm Schutz 2002). Không có ngưỡng "thấp" nào được xác thực, nên nó chỉ nhích nhẹ một gợi ý và
+ *                  được hiện như bằng chứng bổ trợ.
  */
 import { computeFfmi } from "./fitness-diagnosis.engine";
 
@@ -35,10 +35,10 @@ export interface GoalRecommendationInput {
   weightKg: number | null;
   bodyFatPct: number | null;
   bodyFatSource: BodyFatSource | null;
-  /** when the InBody reading was taken (MEASURED only) */
+  /** thời điểm đo InBody (chỉ MEASURED) */
   bodyFatMeasuredAt: Date | null;
   experienceLevel: "BEGINNER" | "INTERMEDIATE" | "ADVANCED" | null;
-  /** existing safety screening outcome (flags / follow-up suggested / minor) — see nutrition-bootstrap-screening.ts */
+  /** kết quả sàng lọc an toàn có sẵn (cờ / gợi ý theo dõi / vị thành niên) — xem nutrition-bootstrap-screening.ts */
   professionalReviewRequired: boolean;
   now: Date;
 }
@@ -52,9 +52,9 @@ export interface EvidenceRow {
 
 export interface GoalRecommendation {
   status: RecommendationStatus;
-  /** the single suggested goal (RECOMMENDED), or the safe default (REVIEW_FIRST); null when the user should choose */
+  /** mục tiêu gợi ý duy nhất (RECOMMENDED), hoặc mặc định an toàn (REVIEW_FIRST); null khi người dùng nên tự chọn */
   recommended: Goal | null;
-  /** goals that make sense to choose between (USER_CHOICE) or alongside the suggestion */
+  /** các mục tiêu hợp lý để chọn giữa (USER_CHOICE) hoặc đi kèm gợi ý */
   options: Goal[];
   confidence: Confidence | null;
   basis: "BODY_FAT" | "BMI" | "NONE";
@@ -66,15 +66,15 @@ export interface GoalRecommendation {
   missing: string[];
 }
 
-/** InBody older than this is "stale": the suggestion is still shown but with a lower tier and a caveat. */
+/** InBody cũ hơn mức này (90 ngày) là "stale": gợi ý vẫn hiện nhưng ở bậc thấp hơn và kèm lưu ý. */
 export const STALE_AFTER_DAYS = 90;
 const BMI = { UNDER: 18.5, BORDERLINE_ASIAN: 23, OVER: 25, OBESE: 30, VERY_LOW: 16 } as const;
-/** adults only: below this the adult deficit/surplus logic is not validated; at/above the upper bound, sarcopenia and frailty need a professional */
+/** chỉ người lớn: dưới 18 thì logic thâm hụt/thặng dư của người lớn chưa được xác thực; từ 65 trở lên, thiếu cơ/yếu cần chuyên gia */
 const ADULT_MIN_AGE = 18;
 const REVIEW_AT_AGE = 65;
 
 type BfBand = { under: number; healthyMax: number; overweightMax: number };
-// [maxAgeInclusive, band]; Gallagher 2000 (see header for what is and is not verified)
+// [tuổi tối đa gồm cả, dải]; Gallagher 2000 (xem header về phần nào đã/chưa được xác minh). under = dưới mức thấp; healthyMax = mỡ khỏe mạnh tối đa (%); overweightMax = thừa cân tối đa (%), trên đó là béo
 const BF_BANDS: Record<"MALE" | "FEMALE", Array<[number, BfBand]>> = {
   MALE: [
     [39, { under: 8, healthyMax: 19.9, overweightMax: 24.9 }],
@@ -87,7 +87,7 @@ const BF_BANDS: Record<"MALE" | "FEMALE", Array<[number, BfBand]>> = {
     [79, { under: 24, healthyMax: 35.9, overweightMax: 41.9 }],
   ],
 };
-// Kyle 2003 / Schutz 2002 reference FFMI (kg/m2) for adults of normal BMI
+// FFMI tham chiếu Kyle 2003 / Schutz 2002 (kg/m2) cho người lớn BMI bình thường
 const FFMI_REFERENCE = { MALE: { low: 16.7, high: 19.8 }, FEMALE: { low: 14.6, high: 16.8 } } as const;
 
 export type BfCategory = "UNDER" | "HEALTHY" | "OVERWEIGHT" | "OBESE";
@@ -132,7 +132,7 @@ export function recommendGoalFromBody(input: GoalRecommendationInput): GoalRecom
     { label: "Chỉ số khối cơ thể (BMI)", value: vn(bmi), kind: "ESTIMATED", note: "Tính từ chiều cao và cân nặng" },
   ];
 
-  // ── Safety gates first: these never get a "lose/gain" direction ──────────────────────────────────────────
+  // ── Cổng an toàn trước: các trường hợp này không bao giờ có hướng "giảm/tăng" ─────────────────────────────
   const gates: Array<{ code: string; reason: string }> = [];
   if (age < ADULT_MIN_AGE) gates.push({ code: "MINOR", reason: "Bạn dưới 18 tuổi: cơ thể đang phát triển nên Gymini không gợi ý giảm hay tăng cân." });
   if (age >= REVIEW_AT_AGE) gates.push({ code: "AGE_65_PLUS", reason: "Ở tuổi này, thay đổi cân nặng và khối cơ nên có tư vấn của bác sĩ hoặc chuyên gia dinh dưỡng." });
@@ -151,7 +151,7 @@ export function recommendGoalFromBody(input: GoalRecommendationInput): GoalRecom
     });
   }
 
-  // ── Which body-fat figure may be used as a basis ────────────────────────────────────────────────────────
+  // ── Con số mỡ cơ thể nào được dùng làm cơ sở ───────────────────────────────────────────────────────
   const caveats: string[] = [];
   const reasonCodes: string[] = [];
   const sex = input.gender === "MALE" || input.gender === "FEMALE" ? input.gender : null;
@@ -174,7 +174,7 @@ export function recommendGoalFromBody(input: GoalRecommendationInput): GoalRecom
     });
   }
 
-  // ── Body-fat based suggestion ──────────────────────────────────────────────────────────────────────────
+  // ── Gợi ý dựa trên mỡ cơ thể ─────────────────────────────────────────────────────────────────────
   if (bfUsable && sex && ageInBandRange) {
     const category = bodyFatCategory(sex, age, input.bodyFatPct!);
     const ffmi = computeFfmi(weightKg, heightCm, input.bodyFatPct!);
@@ -193,7 +193,7 @@ export function recommendGoalFromBody(input: GoalRecommendationInput): GoalRecom
 
     if (category === "OVERWEIGHT" || category === "OBESE") {
       if (bmi < BMI.UNDER) {
-        // underweight with a high fat share: little muscle, not too much weight. Never a weight-loss direction.
+        // thiếu cân nhưng tỉ lệ mỡ cao: ít cơ, không phải quá nhiều cân. Không bao giờ có hướng giảm cân.
         reasonCodes.push("HIGH_BODY_FAT_UNDERWEIGHT");
         return {
           status: "RECOMMENDED", recommended: "MUSCLE_GAIN", options: ["MUSCLE_GAIN"], confidence: tier("MEDIUM"), basis: "BODY_FAT",
@@ -206,7 +206,7 @@ export function recommendGoalFromBody(input: GoalRecommendationInput): GoalRecom
         };
       }
       if (bmi < BMI.BORDERLINE_ASIAN) {
-        // high fat at a normal weight: more muscle matters as much as less fat
+        // mỡ cao ở cân nặng bình thường: thêm cơ quan trọng ngang giảm mỡ
         reasonCodes.push("HIGH_BODY_FAT_NORMAL_BMI");
         return {
           status: "USER_CHOICE", recommended: null, options: ["WEIGHT_LOSS", "MUSCLE_GAIN"], confidence: tier("MEDIUM"), basis: "BODY_FAT",
@@ -238,7 +238,7 @@ export function recommendGoalFromBody(input: GoalRecommendationInput): GoalRecom
         caveats: [...caveats, "Nếu bạn sụt cân ngoài ý muốn, hãy đi khám."], evidence, reasonCodes, missing: [],
       };
     }
-    // healthy body fat
+    // mỡ cơ thể khỏe mạnh
     if (bmi >= BMI.OVER) {
       reasonCodes.push("HIGH_BMI_HEALTHY_BODY_FAT");
       return {
@@ -272,7 +272,7 @@ export function recommendGoalFromBody(input: GoalRecommendationInput): GoalRecom
     };
   }
 
-  // ── BMI-only suggestion (no usable body-fat figure) ────────────────────────────────────────────────────
+  // ── Gợi ý chỉ dựa BMI (không có con số mỡ dùng được) ────────────────────────────────────────────
   caveats.push("Gymini chưa có số đo tỷ lệ mỡ của bạn. BMI không phân biệt cơ với mỡ, nên hãy đo InBody để gợi ý chính xác hơn.");
   if (input.bodyFatPct != null && bfUsable && !sex) caveats.push("Khoảng tỷ lệ mỡ tham chiếu chỉ có cho nam và nữ, nên Gymini dùng BMI cho bạn.");
   if (input.bodyFatPct != null && bfUsable && !ageInBandRange) caveats.push("Khoảng tỷ lệ mỡ tham chiếu chỉ áp dụng đến 64 tuổi, nên Gymini dùng BMI cho bạn.");

@@ -516,9 +516,9 @@ export function ContractPage() {
                       <AlertCircle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
                       <p className="text-sm text-amber-200">
                         Huấn luyện viên đã vắng mặt <strong>{ptNoShowCount} lần</strong> được xác
-                        nhận ở hợp đồng này. Ngài có quyền chấm dứt hợp đồng ngay và nhận lại{" "}
+                        nhận ở hợp đồng này. Bạn có quyền chấm dứt hợp đồng ngay và nhận lại{" "}
                         <strong>100% giá trị chưa dùng</strong>, hoặc tiếp tục hợp đồng như bình
-                        thường — tuỳ Ngài chọn, hệ thống không tự động chấm dứt.
+                        thường — tuỳ bạn chọn, hệ thống không tự động chấm dứt.
                       </p>
                     </div>
                     <div className="flex gap-2 justify-end">

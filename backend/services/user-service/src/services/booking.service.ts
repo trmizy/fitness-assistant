@@ -1,3 +1,5 @@
+// Đặt lịch và vòng đời buổi tập (đặt, xác nhận, báo xong, no-show, huỷ, dời lịch, tranh chấp). Mọi thao tác đổi trạng thái buổi hoặc đụng tới tiền
+// đều chạy dưới khoá của PT/hợp đồng; tiền thật do payment-service di chuyển qua contract-payout.service.ts.
 import { createHmac } from "crypto";
 import { logger } from "@gym-coach/shared";
 import {
@@ -63,8 +65,8 @@ import {
 } from "./session-booking-rules";
 
 /**
- * An online session that is no longer CONFIRMED has no room any more — end the call row its
- * room may have left behind (see open-room-call.service.ts for what happens when nobody does).
+ * Buổi online không còn CONFIRMED thì không còn phòng: kết thúc dòng cuộc gọi mà phòng có thể để lại
+ * (xem open-room-call.service.ts để biết chuyện gì xảy ra khi không ai làm việc này).
  */
 function closeRoomOf(session: { id: string; sessionMode: SessionMode | null }, reason: string): void {
   if (session.sessionMode === SessionMode.ONLINE) endOpenRoomCall(session.id, reason);
@@ -84,14 +86,14 @@ function err(message: string, status: number) {
   return Object.assign(new Error(message), { status });
 }
 
-/** BR-30: booking and rescheduling share BOOKING_LEAD_TIME_MS. */
-/** A reschedule may not be requested this close to the ORIGINAL start (unchanged rule). */
+/** Đặt lịch và dời lịch dùng chung BOOKING_LEAD_TIME_MS. */
+/** Không được yêu cầu dời lịch khi đã quá gần giờ bắt đầu GỐC (quy tắc không đổi). */
 const RESCHEDULE_ORIGINAL_CUTOFF_MS = 12 * 60 * 60 * 1000;
 
 export const RESCHEDULE_LEAD_TIME_TOO_SHORT = "RESCHEDULE_LEAD_TIME_TOO_SHORT";
 export const SESSION_OUTSIDE_CONTRACT_VALIDITY = "SESSION_OUTSIDE_CONTRACT_VALIDITY";
 
-/** BR-30: throws unless the session starts at least the booking lead time from now. The one validator booking and rescheduling both call. */
+/** Ném lỗi nếu buổi không bắt đầu sau ít nhất thời gian báo trước tính từ bây giờ. Một hàm kiểm duy nhất mà cả đặt lịch lẫn dời lịch gọi. */
 function assertBookingLeadTime(startAt: Date, now: number, message: string, code?: string): void {
   if (startAt.getTime() - now < BOOKING_LEAD_TIME_MS) {
     throw code ? codedError(message, 400, code) : err(message, 400);
@@ -99,9 +101,8 @@ function assertBookingLeadTime(startAt: Date, now: number, message: string, code
 }
 
 /**
- * The session must start inside the contract's validity window: not after its end date (and not before its
- * start date, when it has one). Booking checks the end date; rescheduling must too, or a move could push a
- * paid session past the day the contract expires.
+ * Buổi phải bắt đầu trong thời hạn hiệu lực của hợp đồng: không sau ngày kết thúc (và không trước ngày bắt đầu nếu có). Đặt lịch kiểm ngày kết thúc;
+ * dời lịch cũng phải kiểm, nếu không một lần dời có thể đẩy buổi đã trả tiền qua ngày hợp đồng hết hạn.
  */
 function assertWithinContractValidity(
   contract: { startDate?: Date | null; endDate?: Date | null },
@@ -116,15 +117,13 @@ function assertWithinContractValidity(
 }
 
 /**
- * D45 / L2 - the contract the session belongs to has ended (completed, expired, cancelled, ...). A PT's (or
- * the sweeps') money-triggering session actions - cancelling late, admitting/claiming a no-show, answering a
- * no-show report, reporting a session delivered, joining a room (which feeds the late/no-show sweep) - are
- * refused there, so a session left behind on an ended contract can never trigger a compensation or a payout
- * a second time. (The ending itself calls such sessions off, see contract-session-closure.ts; this is the
- * guard for legacy leftovers and for the instant between the ending's read and its write.)
+ * Hợp đồng chứa buổi này đã kết thúc (hoàn thành, hết hạn, huỷ, ...). Các hành động sinh tiền của PT (hoặc sweep): huỷ muộn, nhận / khai no-show, trả lời báo cáo no-show,
+ * báo buổi đã giao, vào phòng (nuôi sweep đến muộn / no-show) đều bị từ chối ở đó, để một buổi bị bỏ lại trên hợp đồng đã kết thúc không bao giờ kích hoạt
+ * khoản đền hay khoản trả lần thứ hai. (Bản thân việc kết thúc đã huỷ các buổi như vậy, xem contract-session-closure.ts; đây là chốt chặn cho phần sót lại cũ và cho khoảng
+ * giữa lúc việc kết thúc đọc và lúc nó ghi.)
  */
 export { CONTRACT_ENDED, CONTRACT_ENDING };
-/** The session is not in a state this action works from (another request, a sweep or the contract's ending already moved it): 400 + a machine-readable code, never a bare string. */
+/** Buổi không ở trạng thái mà hành động này xuất phát (request khác, sweep hay việc kết thúc hợp đồng đã đổi nó): 400 kèm mã máy đọc được, không bao giờ là một chuỗi trần. */
 function stateNotAllowed(message: string) {
   return codedError(message, 400, SESSION_STATE_NOT_ALLOWED);
 }
@@ -132,7 +131,7 @@ async function assertContractRunning(contractId: string, db?: Prisma.Transaction
   const contract = await contractRepository.findById(contractId, db);
   if (!contract) throw err("Không tìm thấy hợp đồng", 404);
   if (contract.status !== ContractStatus.ACTIVE) throw contractEndedError();
-  // D59: the ending was accepted but its money is not confirmed yet - nothing that creates or changes an obligation runs.
+  // Việc kết thúc đã được chấp nhận nhưng tiền chưa xác nhận: không gì tạo hay đổi nghĩa vụ được chạy.
   await assertNotEnding(contractId, db);
 }
 
@@ -154,21 +153,17 @@ export const NO_SHOW_GRACE_MINUTES = Number(
 );
 const NO_SHOW_GRACE_MS = NO_SHOW_GRACE_MINUTES * 60 * 1000;
 
-// ── Open-room online sessions ("meeting room", not a 1:1 ring call) ─────────────
-// Room opens before the scheduled start so neither side has to hit the exact second, and
-// closes hard at scheduledEndAt (== scheduledStartAt + the contract's own session duration) —
-// no grace tail on the close, a session mid-sentence is cut exactly like a real Meet/Teams
-// call would be. ROOM_LATE_GRACE_MS deliberately reuses NO_SHOW_GRACE_MINUTES (same 15
-// minutes, same tunable) rather than a second constant — "how long is a reasonable grace
-// window past the start time" is one policy question, not two independent numbers to keep in
-// sync by hand.
+// ── Buổi online dạng phòng mở ("phòng họp", không phải cuộc gọi 1-1) ─────────────
+// Phòng mở trước giờ bắt đầu để không bên nào phải bấm đúng giây, và đóng cứng tại scheduledEndAt (== scheduledStartAt + thời lượng buổi của chính hợp đồng),
+// không có đuôi ân hạn khi đóng: buổi đang nói dở bị cắt đúng như một cuộc Meet/Teams thật. ROOM_LATE_GRACE_MS cố ý dùng lại NO_SHOW_GRACE_MINUTES (cùng 15 phút,
+// cùng một chỗ chỉnh) thay vì hằng số thứ hai: "ân hạn hợp lý sau giờ bắt đầu là bao lâu" là một câu hỏi chính sách, không phải hai con số phải tự giữ đồng bộ.
 export const ROOM_OPEN_BEFORE_MINUTES = Number(
   process.env.ROOM_OPEN_BEFORE_MINUTES ?? "15",
 );
 const ROOM_OPEN_BEFORE_MS = ROOM_OPEN_BEFORE_MINUTES * 60 * 1000;
 const ROOM_LATE_GRACE_MS = NO_SHOW_GRACE_MS;
 
-/** What a delivery claim moves the session from / to (always to COMPLETED) - see sessionRepository.claimDelivery. */
+/** Việc claim giao buổi chuyển buổi từ trạng thái nào sang trạng thái nào (luôn sang COMPLETED), xem sessionRepository.claimDelivery. */
 export interface DeliveryTransition {
   from: SessionStatus[];
   extra?: Record<string, unknown>;
@@ -177,9 +172,8 @@ export interface DeliveryTransition {
 /** Collaborators of {@link deductQuotaOnce}, injectable so the once-only rule is testable. */
 export interface QuotaDeps {
   /**
-   * The compare-and-set on the session. The real one (sessionRepository.claimDelivery) runs on the contract-locked
-   * transaction `tx`, moves the status when a transition is given and says whether the contract had already ended
-   * (`endedAtClaim`: the value is one the ending HELD). A plain boolean is the legacy shape.
+   * Compare-and-set trên buổi. Bản thật (sessionRepository.claimDelivery) chạy trên transaction có khoá hợp đồng `tx`, đổi trạng thái khi có transition và báo hợp đồng đã kết thúc
+   * hay chưa (`endedAtClaim`: giá trị là thứ việc kết thúc đã GIỮ). Trả boolean trơn là dạng cũ.
    */
   claimDeduction: (
     sessionId: string,
@@ -187,30 +181,28 @@ export interface QuotaDeps {
     tx?: Prisma.TransactionClient,
     transition?: DeliveryTransition,
   ) => Promise<boolean | { claimed: boolean; endedAtClaim: boolean }>;
-  /** `tx` = the decision's contract-locked transaction: the count commits or rolls back TOGETHER with the claim. */
+  /** `tx` = transaction có khoá hợp đồng của quyết định: bộ đếm commit hoặc rollback CÙNG với việc claim. */
   incrementSession: (contractId: string, tx?: Prisma.TransactionClient) => Promise<unknown>;
   /**
-   * Records the money step's INTENT row inside the decision's transaction (Phase 0 / D58), so "this session was delivered"
-   * and "its release is owed" are one fact. Absent (unit tests with fake deps): nothing is recorded; the money step below
-   * records it itself.
+   * Ghi dòng Ý ĐỊNH của bước tiền trong transaction của quyết định, để "buổi này đã giao" và "phải giải ngân" là một sự thật. Vắng mặt (unit test dùng dep giả):
+   * không ghi gì; bước tiền bên dưới tự ghi.
    */
   recordMoneyIntent?: (tx: Prisma.TransactionClient, contractId: string, sessionId: string, endedAtClaim?: boolean, caseDecisionId?: string) => Promise<void>;
   checkAndCompleteContract: (contractId: string) => Promise<unknown>;
-  /** Runs AFTER the decision committed, with no lock and no transaction around it (it calls payment-service). */
+  /** Chạy SAU khi quyết định đã commit, không khoá và không transaction quanh nó (nó gọi payment-service). */
   releaseMoney: (contractId: string, sessionId: string, endedAtClaim?: boolean) => Promise<void>;
   /**
-   * Runs the DECISION (claim + counter + intent) as ONE short transaction under the contract lock, so an ending that is in
-   * flight snapshots {used sessions, already released, awaiting / disputed} either wholly before or wholly after it, and a
-   * contract whose ending is recorded refuses it (409 CONTRACT_ENDING). Without it (unit tests) the steps simply run in sequence.
+   * Chạy QUYẾT ĐỊNH (claim + bộ đếm + ý định) như MỘT transaction ngắn dưới khoá hợp đồng, để một việc kết thúc đang diễn ra chụp {buổi đã dùng, đã giải ngân, đang chờ / tranh chấp}
+   * hoàn toàn trước hoặc hoàn toàn sau nó, và hợp đồng đã ghi việc kết thúc thì từ chối nó (409 CONTRACT_ENDING). Không có (unit test) thì các bước chạy tuần tự.
    */
   exclusive?: <T>(contractId: string, fn: (tx?: Prisma.TransactionClient) => Promise<T>) => Promise<T>;
 }
 
 /**
- * Dispute Case slice 2: what the CaseDecision executor adds to the delivery claim. Absent (every other caller): nothing changes.
- *  - beforeClaim: runs INSIDE the contract-locked decision transaction, after the "ending?" check and BEFORE the compare-and-set (B-1 guard).
- *  - caseDecisionId: written into the intent's request_snapshot (the session row gets it through the transition's `extra`).
- *  - afterDecisionCommitted: TEST SEAM, awaited between the committed decision and its money step.
+ * Dispute Case: phần CaseDecision executor thêm vào việc claim giao buổi. Vắng mặt (mọi bên gọi khác): không đổi gì.
+ *  - beforeClaim: chạy TRONG transaction quyết định có khoá hợp đồng, sau bước kiểm "đang kết thúc?" và TRƯỚC compare-and-set.
+ *  - caseDecisionId: ghi vào request_snapshot của ý định (dòng buổi nhận nó qua `extra` của transition).
+ *  - afterDecisionCommitted: ĐIỂM CHÈN CHO TEST, được await giữa quyết định đã commit và bước tiền của nó.
  */
 export interface QuotaHooks {
   beforeClaim?: (tx: Prisma.TransactionClient) => Promise<void>;
@@ -226,28 +218,23 @@ const defaultQuotaDeps: QuotaDeps = {
   incrementSession: (id, tx) => contractRepository.incrementSession(id, tx),
   recordMoneyIntent: (tx, contractId, sessionId, endedAtClaim, caseDecisionId) => recordReleaseIntent(tx, contractId, sessionId, endedAtClaim, caseDecisionId),
   checkAndCompleteContract: (id) => contractService.checkAndCompleteContract(id),
-  // On a contract that has ENDED (any reason), a delivered session settles against the value payment-service HELD
-  // for it; on a running contract this is the ordinary release.
+  // Với hợp đồng đã KẾT THÚC (mọi lý do), buổi đã giao được tất toán trên giá trị payment-service đã GIỮ cho nó; với hợp đồng đang chạy thì là giải ngân thường.
   releaseMoney: (contractId, sessionId, endedAtClaim) => releaseOrResolveSessionMoney(contractId, sessionId, endedAtClaim),
   exclusive: (contractId, fn) => withContractLock(contractId, (tx) => fn(tx)),
 };
 
 /**
- * Consumes exactly one session of the contract's quota, once and only once, and pays out that
- * session's share of the money.
+ * Trừ đúng một buổi khỏi hạn mức của hợp đồng, một lần duy nhất, và trả phần tiền của buổi đó.
  *
- * `claimDeduction` is a guarded update on `sessionDeducted` (false → true) - and, given a `transition`, on the
- * session's STATUS too - that reports whether it actually claimed the row; the contract counter is incremented ONLY
- * then. Two concurrent confirms, a retry, or a manual confirm racing the auto-confirm sweep or an admin ruling
- * therefore still cost the client a single session, and a session that was cancelled / disputed / settled meanwhile
- * is never overwritten (F3).
+ * `claimDeduction` là một update có điều kiện trên `sessionDeducted` (false -> true), và nếu có `transition` thì cả trên TRẠNG THÁI buổi, báo có thật sự claim được dòng không;
+ * bộ đếm hợp đồng chỉ tăng KHI đó. Hai lần xác nhận đồng thời, một lần thử lại, hay xác nhận thủ công đua với sweep auto-confirm hoặc phán quyết admin
+ * vì vậy vẫn chỉ tốn của client một buổi, và buổi đã huỷ / tranh chấp / tất toán trong lúc đó không bao giờ bị ghi đè.
  *
- * The money release hangs off the same claim, in the same contract-locked step. Quota and payout are two views of one
- * fact — "this session was delivered" — so gating both on the single compare-and-swap is what stops a retry from
- * paying the PT twice for one session, and what orders the release against a contract ending concurrently.
- * (The completion check runs AFTER the step: it may itself end the contract, which takes the same lock.)
+ * Việc giải ngân treo trên cùng lần claim, trong cùng bước có khoá hợp đồng. Hạn mức và tiền là hai góc nhìn của một sự thật ("buổi này đã giao"), nên gắn cả hai vào một
+ * compare-and-swap duy nhất là thứ chặn thử lại trả PT hai lần cho một buổi, và xếp thứ tự việc giải ngân với một lần kết thúc hợp đồng đồng thời.
+ * (Bước kiểm hoàn thành chạy SAU bước này: nó có thể tự kết thúc hợp đồng, việc đó lấy cùng một khoá.)
  *
- * Returns true when this call is the one that consumed the quota.
+ * Trả true khi lần gọi này là lần đã trừ hạn mức.
  */
 export async function deductQuotaOnce(
   sessionId: string,
@@ -258,9 +245,8 @@ export async function deductQuotaOnce(
 ): Promise<boolean> {
   const exclusive = deps.exclusive ?? (async <T>(_c: string, fn: (tx?: Prisma.TransactionClient) => Promise<T>) => fn());
   let endedAtClaim: boolean | undefined;
-  // THE DECISION: claim + counter + money intent commit together, in one short transaction, and the lock is released
-  // BEFORE payment-service is called (a crash after this leaves a durable intent that is repeated with the same key;
-  // a crash before it leaves nothing - the claim, the count and the intent roll back together).
+  // QUYẾT ĐỊNH: claim + bộ đếm + ý định tiền commit cùng nhau trong một transaction ngắn, và khoá được nhả TRƯỚC khi gọi payment-service
+  // (sập sau đó để lại ý định bền được lặp lại với cùng khoá; sập trước đó không để lại gì vì claim, bộ đếm và ý định rollback cùng nhau).
   const won = await exclusive(contractId, async (tx) => {
     if (tx) await assertNotEnding(contractId, tx); // D59: the ending is recorded but unconfirmed - nothing is delivered / released now
     if (hooks?.beforeClaim) {
@@ -277,7 +263,7 @@ export async function deductQuotaOnce(
   });
   if (!won) return false;
   if (hooks?.afterDecisionCommitted) await hooks.afterDecisionCommitted();
-  // The money step (idempotent on the intent's key; a failure is recorded on the row and retried, never lost).
+  // Bước tiền (idempotent theo khoá của ý định; thất bại được ghi trên dòng và thử lại, không bao giờ mất).
   await deps.releaseMoney(contractId, sessionId, endedAtClaim);
   // After the lock: completing the contract takes it.
   await deps.checkAndCompleteContract(contractId);
@@ -288,9 +274,8 @@ export async function deductQuotaOnce(
 export const CLIENT_SCHEDULE_CONFLICT = "CLIENT_SCHEDULE_CONFLICT";
 
 /**
- * The client-side half of the slot rule: a client cannot be in two sessions at once, even with two different PTs.
- * When `tx` is passed (always inside withPtScheduleLock) the client's own schedule lock is taken first, so two
- * concurrent bookings with two different PTs - which hold two different PT locks - still serialise here.
+ * Nửa phía client của quy tắc slot: client không thể ở hai buổi cùng lúc, kể cả với hai PT khác nhau. Khi truyền `tx` (luôn nằm trong withPtScheduleLock) thì khoá lịch của chính client
+ * được lấy trước, nên hai lần đặt đồng thời với hai PT khác nhau (giữ hai khoá PT khác nhau) vẫn được tuần tự hoá ở đây.
  */
 async function assertClientSlotFree(
   clientUserId: string,
@@ -313,19 +298,18 @@ async function assertClientSlotFree(
   }
 }
 
-/** 409 - the SAME person already has a live session in their OTHER role (a PT who also trains as a client, or a
- *  client who is also a PT) overlapping the slot. Same-role overlaps keep their own answers (CLIENT_SCHEDULE_CONFLICT / plain 409). */
+/** 409: CHÍNH người đó đã có buổi còn sống ở vai trò KHÁC (PT cũng tập như client, hoặc client cũng là PT) trùng slot. Trùng cùng vai trò giữ câu trả lời riêng
+ *  (CLIENT_SCHEDULE_CONFLICT / 409 trơn). */
 export const SCHEDULE_CONFLICT_OTHER_ROLE = "SCHEDULE_CONFLICT_OTHER_ROLE";
 
 type CrossRoleParty = "PT" | "CLIENT";
 
 /**
- * Which participant of a PT<->client session is already busy in their OTHER role over [startAt, endAt), or null.
- *  - the PT is busy when they are the CLIENT of someone else's session (findClientConflict on the PT's id);
- *  - the client is busy when they are the PT of someone else's session (findConflict on the client's id).
- * Same live statuses / overlap rule as the same-role checks (REQUESTED + CONFIRMED, touching ends do not overlap);
- * `statuses` narrows it for the confirm path, which (BR-31) only counts CONFIRMED. `excludeSessionId` is the session
- * being moved. When `tx` is given, BOTH users' `user-schedule` locks are taken first, in sorted id order.
+ * Bên nào của một buổi PT<->client đang bận ở vai trò KHÁC trong [startAt, endAt), hoặc null.
+ *  - PT bận khi là CLIENT của buổi người khác (findClientConflict theo id của PT);
+ *  - client bận khi là PT của buổi người khác (findConflict theo id của client).
+ * Cùng các trạng thái sống và quy tắc chồng lấn với kiểm cùng vai trò (REQUESTED + CONFIRMED, hai đầu chạm nhau không tính là chồng);
+ * `statuses` thu hẹp cho đường xác nhận, vốn chỉ tính CONFIRMED. `excludeSessionId` là buổi đang được dời. Khi có `tx`, khoá `user-schedule` của CẢ HAI user được lấy trước, theo thứ tự id đã sắp.
  */
 async function findCrossRoleBusyParty(p: {
   ptUserId: string;
@@ -355,7 +339,7 @@ function crossRoleMessage(busy: CrossRoleParty, actor: "CLIENT" | "PT"): string 
     : "Học viên đang có một buổi dạy khác (với tư cách huấn luyện viên) trùng khung giờ này";
 }
 
-/** Throws 409 SCHEDULE_CONFLICT_OTHER_ROLE when either participant is busy in their other role (see findCrossRoleBusyParty). */
+/** Ném 409 SCHEDULE_CONFLICT_OTHER_ROLE khi một trong hai bên đang bận ở vai trò khác (xem findCrossRoleBusyParty). */
 async function assertNoCrossRoleConflict(p: {
   ptUserId: string;
   clientUserId: string;
@@ -371,13 +355,10 @@ async function assertNoCrossRoleConflict(p: {
 }
 
 /**
- * Daily cap (session-booking-rules.ts): the client may hold at most MAX_CLIENT_SESSIONS_PER_DAY live sessions
- * (REQUESTED counts like CONFIRMED) starting on the same local day, over all their PTs. Must run inside the booking
- * transaction: the client's schedule lock is taken here (re-entrant if assertClientSlotFree already took it) so two
- * concurrent bookings - even with two different PTs, which hold two different PT locks - count one after the other.
- * Rescheduling applies the same cap to the target day (owner rule 19/11/2026): `excludeSessionId` is the session being moved,
- * which never counts against its own target day. Without `tx` (the request-time check) nothing is locked; the accept-time
- * check runs under the lock and is the authoritative one.
+ * Giới hạn theo ngày (session-booking-rules.ts): client chỉ được có tối đa MAX_CLIENT_SESSIONS_PER_DAY buổi còn sống (REQUESTED tính như CONFIRMED) bắt đầu trong cùng một ngày địa phương,
+ * qua mọi PT. Phải chạy trong transaction đặt lịch: khoá lịch của client được lấy ở đây (vào lại được nếu assertClientSlotFree đã lấy) nên hai lần đặt đồng thời, kể cả với hai PT
+ * khác nhau giữ hai khoá PT khác nhau, được đếm lần lượt. Dời lịch áp cùng giới hạn cho ngày đích: `excludeSessionId` là buổi đang dời, không tính vào ngày đích của chính nó.
+ * Không có `tx` (kiểm lúc nhận request) thì không khoá; kiểm lúc chấp nhận chạy dưới khoá và mới là bản có thẩm quyền.
  */
 async function assertClientDailyCap(
   clientUserId: string,
@@ -393,9 +374,8 @@ async function assertClientDailyCap(
 }
 
 /**
- * Everything about a booking that does not depend on a particular slot: contract ownership / state / session mode.
- * Shared by bookSession and bookSessionsBatch so the two cannot drift. Returns the contract; `data.sessionMode` is
- * filled from the contract when the caller left it out (BR-28).
+ * Mọi thứ của một lần đặt không phụ thuộc slot cụ thể: quyền sở hữu hợp đồng / trạng thái / hình thức buổi. Dùng chung cho bookSession và bookSessionsBatch để hai nơi không lệch nhau.
+ * Trả hợp đồng; `data.sessionMode` được điền từ hợp đồng khi bên gọi bỏ trống.
  */
 async function loadContractForBooking(
   clientUserId: string,
@@ -411,9 +391,8 @@ async function loadContractForBooking(
   }
   assertNotSynthetic(contract);
 
-  // A restricted PT (temporarily suspended, or banned) takes no new sessions: the contract stays
-  // ACTIVE but is PAUSED_BY_ADMIN. Machine-readable refusal; re-checked under the PT's lock below.
-  // Also refused while THIS contract has its own restriction (scope CONTRACT): other contracts of the PT are unaffected.
+  // PT bị hạn chế (tạm đình chỉ hoặc bị cấm) không nhận buổi mới: hợp đồng vẫn ACTIVE nhưng là PAUSED_BY_ADMIN. Từ chối có mã máy đọc được; kiểm lại dưới khoá PT bên dưới.
+  // Cũng từ chối khi CHÍNH hợp đồng này bị hạn chế riêng (phạm vi CONTRACT): hợp đồng khác của PT không bị ảnh hưởng.
   await assertContractAcceptsClientAction(contract, "BOOK_SESSION");
 
   // Contract must be ACTIVE
@@ -439,9 +418,8 @@ async function loadContractForBooking(
 }
 
 /**
- * The per-slot checks of a booking that need no lock (static / slow-changing data): the slot is in the future, at
- * least 24 h away, inside the contract's validity, inside the PT's published hours and not on a blocked day.
- * Throws on the first failure. `ptAvailability` is the PT's weekly rows, read once by the caller.
+ * Các kiểm tra theo slot của một lần đặt không cần khoá (dữ liệu tĩnh / đổi chậm): slot ở tương lai, cách ít nhất 24 giờ, nằm trong thời hạn hợp đồng, trong giờ PT đã công bố và không
+ * rơi vào ngày bị chặn. Ném lỗi ở lần thất bại đầu tiên. `ptAvailability` là các dòng lịch tuần của PT, bên gọi đọc một lần.
  */
 async function assertSlotAllowedForBooking(
   contract: { ptUserId: string; endDate?: Date | null; gymId?: string | null; clientUserId?: string },
@@ -463,10 +441,8 @@ async function assertSlotAllowedForBooking(
     throw err("Ngày buổi tập vượt quá ngày kết thúc hợp đồng", 400);
   }
 
-  // Check PT availability. Money-flow plan 3.5: a PT who never published a weekly schedule
-  // used to be treated as bookable at ANY hour ("no published hours = no constraint") — the
-  // exact opposite of what an empty schedule should mean. Inverted: no published hours now
-  // blocks booking entirely, with a clear message telling the client why.
+  // Kiểm lịch rảnh của PT. PT chưa từng công bố lịch tuần trước đây bị coi là đặt được ở BẤT KỲ giờ nào ("không công bố giờ = không ràng buộc"), đúng ngược với nghĩa của một lịch rỗng.
+  // Đã đảo lại: không có giờ công bố thì chặn hẳn việc đặt, kèm thông báo rõ lý do cho client.
   if (ptAvailability.length === 0) {
     throw err("Huấn luyện viên chưa công bố lịch rảnh — chưa thể đặt lịch", 400);
   }
@@ -495,18 +471,16 @@ async function assertSlotAllowedForBooking(
     throw err("Huấn luyện viên không có lịch trống vào ngày này", 400);
   }
 
-  // Owner rule 19/11/2026: a session at a gym branch needs the client's membership (active or queued renewal) on that date.
+  // Buổi tại chi nhánh gym cần gói thành viên của client (đang hiệu lực hoặc gia hạn đang xếp hàng) vào ngày đó.
   if (contract.gymId && contract.clientUserId) {
     await assertGymMembershipCoversSession({ gymId: contract.gymId, clientUserId: contract.clientUserId }, startAt, sessionMode);
   }
 }
 
 /**
- * The slot rules a booking must satisfy: inside the trainer's published hours, not on a
- * blocked date, and not overlapping another session.
+ * Các quy tắc slot mà một lần đặt phải thoả: trong giờ PT đã công bố, không rơi vào ngày bị chặn, và không chồng với buổi khác.
  *
- * Extracted so rescheduling enforces exactly what booking does. Two copies of these checks
- * would drift, and the drift would show up as a double-booked trainer.
+ * Tách ra để dời lịch ép đúng những gì đặt lịch ép. Hai bản kiểm sẽ lệch nhau, và độ lệch đó hiện ra thành một trainer bị đặt trùng lịch.
  */
 async function assertSlotBookable(
   ptUserId: string,
@@ -515,11 +489,8 @@ async function assertSlotBookable(
   excludeSessionId?: string,
   db?: Prisma.TransactionClient,
 ): Promise<void> {
-  // P0 cluster H2: db (when passed) threads through ONLY to the conflict check — the one
-  // part of this function that needs to run on the SAME connection currently holding the
-  // per-PT advisory lock, so its result is atomic with the write that follows it. The
-  // availability/exception reads below are read-only, slow-changing data — no correctness
-  // reason to route them through the transaction too.
+  // `db` (khi được truyền) chỉ đi vào phần kiểm xung đột: phần duy nhất cần chạy trên CÙNG connection đang giữ advisory lock của PT, để kết quả nguyên tử với lần ghi tiếp theo.
+  // Các lần đọc lịch rảnh / ngoại lệ bên dưới là dữ liệu chỉ đọc, đổi chậm, không có lý do đúng đắn nào phải đi qua transaction.
   const conflict = await sessionRepository.findConflict(
     ptUserId,
     startAt,
@@ -530,9 +501,7 @@ async function assertSlotBookable(
   );
   if (conflict) throw err("Khung giờ này trùng với một buổi tập khác", 409);
 
-  // Money-flow plan 3.5: same inversion as bookSession — no published hours now blocks
-  // rather than allowing anything, so a reschedule cannot land a PT in a slot outside what
-  // they have (or have not) published either.
+  // Cùng cách đảo như bookSession: không có giờ công bố thì chặn thay vì cho phép mọi thứ, để dời lịch không thể đưa PT vào slot ngoài những gì họ đã (hoặc chưa) công bố.
   const ptAvailability = await availabilityRepository.findByPT(ptUserId);
   if (ptAvailability.length === 0) {
     throw err("Huấn luyện viên chưa công bố lịch rảnh — chưa thể dời lịch", 400);
@@ -559,14 +528,9 @@ async function assertSlotBookable(
 }
 
 /**
- * P0 cluster B5: a DISPUTED session can arrive here from either direction —
- * disputeSession (client disputes what the PT reported as delivered) or
- * respondToNoShowReport's DENY branch (PT denies a client's no-show report). The first
- * direction only ever needed COMPLETED/CANCELLED. The second needed a third outcome:
- * confirming the client was right settles exactly like markNoShow's PT-self-admit branch
- * (cash compensation, quota untouched) — CANCELLED alone left the client uncompensated for
- * a PT absence an admin had just confirmed really happened, the same session's value a
- * self-admitted no-show always pays out simply vanishing depending on which path got there.
+ * Một buổi DISPUTED có thể tới đây từ hai hướng: disputeSession (client tranh chấp điều PT báo là đã giao) hoặc nhánh DENY của respondToNoShowReport (PT phủ nhận báo cáo no-show của client).
+ * Hướng đầu chỉ cần COMPLETED/CANCELLED. Hướng sau cần kết quả thứ ba: xác nhận client đúng được tất toán giống hệt nhánh PT tự nhận của markNoShow (đền tiền mặt, hạn mức không đụng);
+ * chỉ CANCELLED thì client không được đền cho việc PT vắng mặt mà admin vừa xác nhận có thật, và giá trị buổi mà một no-show tự nhận luôn trả ra thì biến mất tuỳ đường nào tới đây.
  */
 export async function resolveDisputeCore(
   sessionId: string,
@@ -589,14 +553,10 @@ export async function resolveDisputeCore(
     throw err("Buổi tập này không ở trạng thái đang khiếu nại", 400);
   }
 
-  // F2 / D45-L3 + F3: a disputed session of a contract that has ENDED (for any reason) is one whose value
-  // payment-service HELD at the ending; this ruling settles that held value (DELIVERED / NOT_DELIVERED) instead of
-  // the ordinary quota / no-show-compensation steps. The ruling is claimed with ONE compare-and-swap from DISPUTED
-  // (two admins cannot rule it two ways, and nothing else - a confirm, a cancel - can overwrite it), and the "has the
-  // contract ended?" fact is read in that same step under the contract lock, so it is ordered against an ending in
-  // flight. Phase 0 / D58: the ruling (the status CAS) and the INTENT of its money step commit together in that one
-  // short transaction; the money step itself runs after the lock is released, idempotent on the intent's key. A contract
-  // whose ending is recorded but unconfirmed refuses the ruling (409 CONTRACT_ENDING, D59).
+  // Buổi bị tranh chấp của hợp đồng đã KẾT THÚC (mọi lý do) là buổi mà payment-service đã GIỮ giá trị lúc kết thúc; phán quyết này tất toán khoản giữ đó (DELIVERED / NOT_DELIVERED) thay vì các bước hạn mức /
+  // đền no-show thông thường. Phán quyết được claim bằng MỘT compare-and-swap từ DISPUTED (hai admin không phán hai kiểu được, và không gì khác như confirm, cancel ghi đè được), và việc "hợp đồng đã kết thúc chưa?"
+  // được đọc ngay trong bước đó dưới khoá hợp đồng, nên có thứ tự so với việc kết thúc đang diễn ra. Phán quyết (CAS trạng thái) và Ý ĐỊNH của bước tiền cùng commit trong transaction ngắn đó;
+  // bước tiền chạy sau khi nhả khoá, idempotent theo khoá của ý định. Hợp đồng đã ghi việc kết thúc nhưng chưa xác nhận thì từ chối phán quyết (409 CONTRACT_ENDING).
   const claimRuling = async (
     next: SessionStatus,
     extra: Record<string, unknown>,
@@ -605,7 +565,7 @@ export async function resolveDisputeCore(
   ) => {
     const endedAtClaim = await withContractLock(session.contractId, async (tx) => {
       await assertNotEnding(session.contractId, tx);
-      // Dispute Case slice 2: the CaseDecision + D77 (B-1) guard, under THIS lock and BEFORE the compare-and-set below. No ctx = the old exit: nothing here.
+      // CaseDecision + chốt chặn D77, dưới CHÍNH khoá này và TRƯỚC compare-and-set bên dưới. Không có ctx = lối cũ: không làm gì ở đây.
       await assertPolicyEligibility(tx, session.contractId); // D-NEW-12: every door (the old route and every retry included), fail-closed, before anything is written
       await assertNoCaseForOldDoor(tx, ctx, sessionId); // D65 track B: the old door never rules over a Case (T0 off included). After the policy guard so that guard's answers are unchanged.
       await assertBeforeRulingClaim(tx, ctx, sessionId, resolution);
@@ -641,13 +601,10 @@ export async function resolveDisputeCore(
       },
       async (ended) => {
         if (ended) {
-          // The PT did not turn up: the value held for this session goes back to the client. No separate
-          // no-show compensation (that would pay the same session twice) and no completion check (the
-          // contract already ended).
+          // PT không đến: giá trị đã giữ cho buổi này trả về client. Không có khoản đền no-show riêng (sẽ trả cùng một buổi hai lần) và không kiểm hoàn thành (hợp đồng đã kết thúc).
           await resolveUnresolvedSessionMoney(session.contractId, sessionId, "NOT_DELIVERED");
         } else {
-          // Same settlement markNoShow's PT-self-admit branch uses — cash compensation, charged
-          // to the three parties in proportion, the client's quota never touched.
+          // Cùng cách tất toán với nhánh PT tự nhận của markNoShow: đền tiền mặt, tính cho ba bên theo tỷ lệ, hạn mức của client không bị đụng.
           moneyAnswer = await compensateNoShowMoney(session.contractId, sessionId);
         }
       },
@@ -655,7 +612,7 @@ export async function resolveDisputeCore(
     // After the lock: completing the contract takes the same lock.
     if (!endedAtClaim) await contractService.checkAndCompleteContract(session.contractId);
 
-    // DQ-2(a): the notices go out only after the money step has answered, and the amount is only stated when it is known.
+    // Thông báo chỉ gửi sau khi bước tiền đã có câu trả lời, và chỉ nêu số tiền khi biết.
     const adminLead = "Quản trị viên xác nhận huấn luyện viên vắng mặt.";
     for (const userId of [session.clientUserId, session.ptUserId]) {
       await notificationService
@@ -688,16 +645,15 @@ export async function resolveDisputeCore(
   let deducted = false;
   let updated: Awaited<ReturnType<typeof sessionRepository.findById>>;
   if (resolution === "COMPLETED") {
-    // Only a COMPLETED ruling costs the client a session (and, on an ended contract, releases the held value).
-    // The ruling IS the delivery claim: status DISPUTED -> COMPLETED and the quota claim are one update (F3), so no
-    // instant exists where the session is "ruled delivered" but neither charged nor paid.
+    // Chỉ phán quyết COMPLETED mới tốn của client một buổi (và với hợp đồng đã kết thúc thì giải ngân giá trị đang giữ). Phán quyết CHÍNH LÀ lần claim giao buổi:
+    // DISPUTED -> COMPLETED và việc claim hạn mức là một update (F3), nên không có khoảnh khắc nào buổi được "phán đã giao" mà chưa bị tính cũng chưa được trả.
     deducted = await deductQuotaOnce(
       sessionId,
       session.contractId,
       undefined,
       { from: [SessionStatus.DISPUTED], extra: { ...rulingFields, ...(ctx ? { resolvedByCaseDecisionId: ctx.caseDecisionId } : {}) } },
       {
-        // D-NEW-12 + the CaseDecision guard, under the contract lock, before the compare-and-set - for the old route too (no ctx).
+        // Chốt chặn D-NEW-12 + CaseDecision, dưới khoá hợp đồng, trước compare-and-set, cũng áp dụng cho route cũ (không ctx).
         beforeClaim: async (tx) => {
           await assertPolicyEligibility(tx, session.contractId);
           await assertNoCaseForOldDoor(tx, ctx, sessionId); // D65 track B (after the policy guard, whose answers stay as they were)
@@ -710,7 +666,7 @@ export async function resolveDisputeCore(
     if (!deducted) throw sessionAlreadyProcessedError("Buổi tập này đã được phân xử");
     updated = await sessionRepository.findById(sessionId);
   } else {
-    // "Not delivered": nothing was consumed, so on an ended contract the held value is refunded to the client.
+    // "Không giao": không tiêu thụ gì, nên với hợp đồng đã kết thúc, giá trị đang giữ được hoàn cho client.
     const ruled = await claimRuling(
       rulingStatus,
       rulingFields,
@@ -755,9 +711,7 @@ export const bookingService = {
   ) {
     const contract = await loadContractForBooking(clientUserId, contractId, data);
 
-    // Parse datetime. Money-flow plan 3.4: duration comes ONLY from the contract's own
-    // frozen snapshot, never the request body — a client calling the API directly used to be
-    // able to book e.g. 180 minutes against a package sold as 60.
+    // Parse thời gian. Thời lượng CHỈ lấy từ snapshot đã đóng băng của chính hợp đồng, không bao giờ từ body request: client gọi thẳng API từng đặt được vd 180 phút cho gói bán 60 phút.
     const durationMin = contract.sessionDurationMinutes ?? 60;
     const startAt = new Date(`${data.scheduledDate}T${data.scheduledTime}:00`);
     if (isNaN(startAt.getTime())) {
@@ -769,13 +723,9 @@ export const bookingService = {
     const ptAvailability = await availabilityRepository.findByPT(contract.ptUserId);
     await assertSlotAllowedForBooking(contract, ptAvailability, startAt, endAt, data.sessionMode);
 
-    // P0 cluster B1 + B2: the session-limit check and the PT time-conflict check both have to
-    // run again right here, inside the same lock as the create — everything validated above
-    // (dates, PT availability, blocked days) is static/slow-changing and does not need to be
-    // re-checked under lock, but "how many active sessions does this contract have" and "does
-    // the PT already have something in this slot" can both change between two concurrent
-    // requests. Without the lock, two requests can each read the pre-write count/conflict
-    // state, both see room, and both create — one contract oversold, or the PT double-booked.
+    // Kiểm giới hạn số buổi và kiểm xung đột thời gian của PT phải chạy lại ngay tại đây, trong cùng khoá với lần tạo: mọi thứ kiểm ở trên (ngày, lịch rảnh PT, ngày bị chặn) là dữ liệu tĩnh / đổi chậm
+    // nên không cần kiểm lại dưới khoá, nhưng "hợp đồng có bao nhiêu buổi đang hoạt động" và "PT đã có gì trong slot này chưa" đều có thể đổi giữa hai request đồng thời. Không có khoá thì hai request đều đọc
+    // trạng thái trước khi ghi, đều thấy còn chỗ và cùng tạo: bán quá một hợp đồng, hoặc PT bị đặt trùng.
     const session = await withPtScheduleLock(contract.ptUserId, contractId, async (tx) => {
       // Vòng 4 / Phase A3: `contract` above was read BEFORE the lock was ever acquired — by
       // the time we're in here, another session on this same contract may have completed or
@@ -789,19 +739,18 @@ export const bookingService = {
       // The ending may have been recorded since the unlocked check above (D59: refused, not queued).
       if (freshContract.status !== ContractStatus.ACTIVE) throw contractEndedError();
       await assertNotEnding(contractId, tx);
-      // The suspension takes this same lock: a booking that passed the check above before the PT was
-      // suspended cannot create its session after the suspension has called the PT's sessions off.
+      // Việc đình chỉ lấy cùng khoá này: một lần đặt đã qua bước kiểm ở trên trước khi PT bị đình chỉ không thể tạo buổi sau khi việc đình chỉ đã huỷ các buổi của PT.
       await assertContractAcceptsClientAction(contract, "BOOK_SESSION", tx);
 
-      // Quota A+: a session that turns NO_SHOW books compensatedSessions + 1 in ITS transaction (under the CONTRACT lock, not this per-PT lock). The active count is therefore read FIRST and the contract
-      // AFTER it: a no-show that commits between the two reads is then counted twice (as active and as consumed) - stricter, never an extra session. (Read the other way round it would let one through.)
+      // Một buổi thành NO_SHOW cộng compensatedSessions + 1 trong transaction CỦA NÓ (dưới khoá HỢP ĐỒNG, không phải khoá PT này). Nên đọc số buổi đang hoạt động TRƯỚC và hợp đồng SAU:
+      // một no-show commit giữa hai lần đọc sẽ bị đếm hai lần (vừa đang hoạt động vừa đã tiêu thụ): chặt hơn, không bao giờ dư một buổi. (Đọc ngược thứ tự thì để lọt một buổi.)
       const activeSessionCount = await sessionRepository.countActiveByContract(contractId, tx);
       const entitled = (await contractRepository.findById(contractId, tx)) ?? freshContract;
       if (getRemainingEntitlements(entitled) <= activeSessionCount) {
         throw err("Hợp đồng đã dùng hết số buổi", 400);
       }
 
-      // ONE schedule lock per person, both participants, sorted order: PT lock -> contract lock -> user-schedule locks.
+      // MỘT khoá lịch cho mỗi người, cả hai bên, theo thứ tự đã sắp: khoá PT -> khoá hợp đồng -> các khoá user-schedule.
       await sessionRepository.lockUserSchedules(tx, [contract.ptUserId, clientUserId]);
       const conflict = await sessionRepository.findConflict(
         contract.ptUserId,
@@ -817,7 +766,7 @@ export const bookingService = {
       await assertClientSlotFree(clientUserId, startAt, endAt, "CLIENT", undefined, tx);
       // Cross-role: the PT may be a client elsewhere at this hour, the client may be teaching.
       await assertNoCrossRoleConflict({ ptUserId: contract.ptUserId, clientUserId, startAt, endAt, actor: "CLIENT", tx });
-      // Daily cap: REQUESTED + CONFIRMED (+ other live) sessions of the client on this day, under the client lock.
+      // Giới hạn theo ngày: các buổi REQUESTED + CONFIRMED (+ còn sống khác) của client trong ngày này, dưới khoá của client.
       await assertClientDailyCap(clientUserId, startAt, tx);
 
       return sessionRepository.create(
@@ -851,15 +800,12 @@ export const bookingService = {
     return session;
   },
 
-  // ── Client books several sessions at once (all-or-nothing) ──────
-  /**
-   * POST /sessions/batch. Every slot is held to exactly the rules of a single booking (24 h notice, contract
-   * validity, PT hours / blocked days, PT overlap, the client's overlap with their OTHER PTs, the daily cap -
-   * counted together with the other slots of the batch) plus: no duplicate / overlapping slots inside the batch,
-   * and the batch must fit in the contract's remaining sessions. ONE transaction under the same locks as bookSession:
-   * either every session is created or none is; a refusal lists the reason per slot (`slotErrors`).
-   * The PT gets ONE summary notification, not one per session.
-   */
+  // ── Client đặt nhiều buổi cùng lúc (được hoặc mất tất cả) ──────
+  // /**
+  //  * POST /sessions/batch. Mỗi slot chịu đúng các quy tắc của một lần đặt đơn (báo trước 24 giờ, thời hạn hợp đồng, giờ PT / ngày bị chặn, PT trùng lịch, client trùng với các PT KHÁC,
+  //  * giới hạn theo ngày tính cùng các slot khác của lô) cộng thêm: không có slot trùng / chồng nhau trong lô, và lô phải nằm trong số buổi còn lại của hợp đồng. MỘT transaction dưới cùng các khoá như bookSession:
+  //  * hoặc mọi buổi được tạo hoặc không buổi nào; từ chối liệt kê lý do theo từng slot (`slotErrors`). PT nhận MỘT thông báo tổng hợp, không phải mỗi buổi một cái.
+  //  */
   async bookSessionsBatch(
     clientUserId: string,
     contractId: string,
@@ -946,7 +892,7 @@ export const bookingService = {
       const remaining = getRemainingEntitlements(entitled) - activeSessionCount;
       if (remaining <= 0) throw err("Hợp đồng đã dùng hết số buổi", 400);
 
-      // Both participants' user-schedule locks (sorted) before any client-side read: PT lock -> contract lock -> user locks.
+      // Khoá user-schedule của cả hai bên (đã sắp) trước mọi lần đọc phía client: khoá PT -> khoá hợp đồng -> khoá user.
       await sessionRepository.lockUserSchedules(tx, [contract.ptUserId, clientUserId]);
 
       const candidates = wellFormed.filter((r) => !problems.has(r.index));
@@ -980,7 +926,7 @@ export const bookingService = {
         }
       }
 
-      // Daily cap including the batch itself: the client's live sessions on each of these days, plus the batch's own.
+      // Giới hạn theo ngày kể cả chính lô: các buổi còn sống của client trong từng ngày này, cộng các buổi của lô.
       const stillOk = candidates.filter((r) => !problems.has(r.index));
       if (stillOk.length > 0) {
         const times = stillOk.map((r) => r.startAt.getTime());
@@ -1069,14 +1015,9 @@ export const bookingService = {
       // Restricted mode (same lock the suspension takes): a suspended PT confirms nothing.
       await assertPtMayActOnContract(ptUserId, freshSession.contractId, tx);
 
-      // This session is REQUESTED right now, one of the five statuses countActiveByContract
-      // treats as still holding a claim — so it is already counted in activeSessionCount, and
-      // confirming it (REQUESTED → CONFIRMED, both "holding" statuses) does not add a new
-      // claim. The question here is not bookSession's "is there room for one more" (`<=`); it
-      // is "does entitlement still cover everything already committed, this session included"
-      // — blocked only if entitlement has fallen strictly below what is already held (e.g.
-      // another session on the same contract completed/was compensated since this one was
-      // requested, using up entitlement this one was counting on).
+      // Buổi này đang REQUESTED, một trong năm trạng thái mà countActiveByContract coi là còn giữ chỗ, nên đã nằm trong activeSessionCount, và xác nhận nó (REQUESTED -> CONFIRMED, cùng là trạng thái "giữ chỗ")
+      // không thêm chỗ giữ mới. Câu hỏi ở đây không phải "còn chỗ cho thêm một buổi không" (`<=`) của bookSession mà là "quyền lợi còn bao phủ mọi thứ đã cam kết, kể cả buổi này không":
+      // chỉ chặn khi quyền lợi đã tụt hẳn xuống dưới số đã giữ (vd một buổi khác của hợp đồng đã hoàn thành / được đền kể từ lúc buổi này được yêu cầu, dùng hết quyền lợi mà buổi này trông cậy).
       const activeSessionCount = await sessionRepository.countActiveByContract(contract.id, tx);
       if (getRemainingEntitlements(contract) < activeSessionCount) {
         throw err("Hợp đồng không còn đủ quyền lợi cho buổi tập này", 409);
@@ -1094,8 +1035,7 @@ export const bookingService = {
       if (conflict) {
         throw err("Huấn luyện viên đã có một buổi tập khác trong khung giờ này", 409);
       }
-      // Cross-role (BR-31 statuses: only CONFIRMED sessions block a confirmation): the PT is not a client elsewhere at
-      // this hour, and the client is not teaching. Both user-schedule locks (sorted) are taken inside.
+      // Chéo vai trò (quy tắc BR-31: chỉ buổi CONFIRMED chặn việc xác nhận): PT không phải client ở nơi khác giờ này và client không đang dạy. Cả hai khoá user-schedule (đã sắp) được lấy bên trong.
       await assertNoCrossRoleConflict({
         ptUserId: freshSession.ptUserId,
         clientUserId: freshSession.clientUserId,
@@ -1133,12 +1073,10 @@ export const bookingService = {
     return updated;
   },
 
-  // ── PT reports the session as delivered ─────────────────────────
-  /**
-   * Moves the session to PENDING_CLIENT_CONFIRMATION instead of COMPLETED. The PT's word
-   * alone no longer consumes the client's quota — the client confirms, disputes, or the
-   * auto-confirm job settles it after AUTO_CONFIRM_DAYS.
-   */
+  // ── PT báo buổi đã giao ─────────────────────────
+  // /**
+  //  * Chuyển buổi sang PENDING_CLIENT_CONFIRMATION thay vì COMPLETED. Lời PT một mình không còn tiêu hạn mức của client: client xác nhận, tranh chấp, hoặc job auto-confirm tất toán sau AUTO_CONFIRM_DAYS.
+  //  */
   async completeSession(sessionId: string, ptUserId: string, ptNotes?: string) {
     const session = await sessionRepository.findById(sessionId);
     if (!session) throw err("Không tìm thấy buổi tập", 404);
@@ -1148,20 +1086,15 @@ export const bookingService = {
     if (session.status !== SessionStatus.CONFIRMED) {
       throw stateNotAllowed("Không thể hoàn thành buổi tập ở trạng thái hiện tại");
     }
-    // P0 cluster B3: "completed" means the whole session happened — gated on scheduledEndAt
-    // (not scheduledStartAt), unlike the no-show checks below, which only need to establish
-    // that the moment someone was due to arrive has passed. Nothing enforced this before: a
-    // PT could report a session delivered seconds after confirming it, well before any actual
-    // training took place.
+    // "Hoàn thành" nghĩa là cả buổi đã diễn ra: chặn theo scheduledEndAt (không phải scheduledStartAt), khác các kiểm no-show bên dưới chỉ cần xác lập rằng thời điểm có người phải tới đã qua.
+    // Trước đây không gì ép điều này: PT báo buổi đã giao vài giây sau khi xác nhận, rất lâu trước khi buổi tập diễn ra.
     if (session.scheduledEndAt.getTime() > Date.now()) {
       throw err("Chưa tới giờ kết thúc buổi tập — chưa thể báo hoàn thành", 400);
     }
 
     const deadline = new Date(Date.now() + AUTO_CONFIRM_MS);
-    // N9 / L2: a new completion report is written ONLY while the PT may still act on a RUNNING contract, decided
-    // under the same per-PT lock a suspension / ban takes (so "the PT was banned at T" and "this report was
-    // created before T" are one ordered fact), and only from CONFIRMED (a session cancelled / called off /
-    // settled in the meantime is never overwritten).
+    // Báo cáo hoàn thành mới chỉ được ghi khi PT còn được hành động trên hợp đồng ĐANG CHẠY, quyết định dưới cùng khoá PT mà việc đình chỉ / cấm lấy (nên "PT bị cấm lúc T" và
+    // "báo cáo này được tạo trước T" là một sự thật có thứ tự), và chỉ từ CONFIRMED (buổi đã huỷ / bị gọi tắt / tất toán trong lúc đó không bao giờ bị ghi đè).
     await withPtScheduleLock(session.ptUserId, session.contractId, async (tx) => {
       await assertPtMayActOnContract(ptUserId, session.contractId, tx);
       await assertContractRunning(session.contractId, tx);
@@ -1200,9 +1133,8 @@ export const bookingService = {
       throw err("Không thể xác nhận buổi tập ở trạng thái hiện tại", 400);
     }
 
-    // F3: the confirmation IS the state transition - one compare-and-set from PENDING_CLIENT_CONFIRMATION to COMPLETED
-    // that also claims the quota. A session cancelled / disputed / ruled / settled in the meantime matches zero rows:
-    // it is never overwritten, and neither quota nor money moves for it.
+    // Việc xác nhận LÀ bước chuyển trạng thái: một compare-and-set từ PENDING_CLIENT_CONFIRMATION sang COMPLETED, đồng thời claim hạn mức. Buổi đã huỷ / tranh chấp / phán / tất toán
+    // trong lúc đó khớp 0 dòng: không bao giờ bị ghi đè, và không hạn mức hay tiền nào di chuyển cho nó.
     const deducted = await deductQuotaOnce(sessionId, session.contractId, undefined, {
       from: [SessionStatus.PENDING_CLIENT_CONFIRMATION],
       extra: { completedAt: new Date() },
@@ -1253,8 +1185,8 @@ export const bookingService = {
         ? SessionDisputeType.CLIENT_NO_SHOW_CLAIM
         : SessionDisputeType.DELIVERY_DISPUTE;
 
-    // Quota is deliberately left untouched — an admin decides in resolveDispute.
-    // F3: from PENDING_CLIENT_CONFIRMATION only - a confirmation that won the race has already settled the session.
+    // Hạn mức cố ý không đụng: admin quyết trong resolveDispute.
+    // Chỉ từ PENDING_CLIENT_CONFIRMATION: một lần xác nhận đã thắng cuộc đua đã tất toán buổi rồi.
     const disputed = await sessionRepository.transitionStatus(
       sessionId,
       [SessionStatus.PENDING_CLIENT_CONFIRMATION],
@@ -1278,8 +1210,8 @@ export const bookingService = {
     return updated;
   },
 
-  // ── Admin rules on a disputed session ───────────────────────────
-  /** Old exit (the route, scripts): the ruling core without a CaseDecision. T0 (slice 2) refuses it when the flag is on. */
+  // ── Admin phán một buổi bị tranh chấp ───────────────────────────
+  // /** Lối cũ (route, scripts): phần lõi của phán quyết không có CaseDecision. Khi cờ bật thì bị T0 từ chối. */
   async resolveDispute(
     sessionId: string,
     adminId: string,
@@ -1296,8 +1228,7 @@ export const bookingService = {
     ]);
   },
 
-  // Money-flow plan 4.3: sessions where a client reported this PT as a no-show, awaiting the
-  // PT's response.
+  // Các buổi mà client đã báo PT là no-show, đang chờ PT phản hồi.
   async listNoShowReportsForPT(ptUserId: string) {
     return sessionRepository.findByStatusForPT(ptUserId, [
       SessionStatus.PT_NO_SHOW_REPORTED,
@@ -1322,8 +1253,7 @@ export const bookingService = {
     if (session.clientUserId !== userId && session.ptUserId !== userId) {
       throw err("Bạn không có quyền thực hiện thao tác này", 403);
     }
-    // L2: nobody cancels (and so nobody is charged / compensated for) a session of an ended contract - said first, so an ended
-    // contract is reported as CONTRACT_ENDED even when its ending already called this very session off.
+    // Không ai huỷ (và nên không ai bị tính phí / được đền) một buổi của hợp đồng đã kết thúc. Nói trước: hợp đồng đã kết thúc được báo CONTRACT_ENDED kể cả khi việc kết thúc đã tự huỷ chính buổi này.
     await assertContractRunning(session.contractId);
     if (
       session.status !== SessionStatus.REQUESTED &&
@@ -1335,14 +1265,11 @@ export const bookingService = {
     const isClient = userId === session.clientUserId;
     const otherUserId = isClient ? session.ptUserId : session.clientUserId;
 
-    // Restricted mode applies to the PT cancelling for themselves. A CLIENT cancelling while the PT is
-    // restricted pays nothing: the shared matrix's FORCE_MAJEURE row (quota kept, no fee, no payout).
+    // Chế độ hạn chế áp dụng khi PT tự huỷ. CLIENT huỷ khi PT bị hạn chế thì không mất gì: dòng FORCE_MAJEURE của ma trận chung (giữ hạn mức, không phí, không trả).
     if (!isClient) await assertPtMayActOnContract(userId, session.contractId);
     const ptRestricted = isClient && (await getBlockingRestriction({ id: session.contractId, ptUserId: session.ptUserId })) !== null;
 
-    // REQUESTED (never confirmed) — nothing was ever committed, so matrix 0.1 does not apply
-    // (same distinction addException makes for a not-yet-confirmed session): just cancel, no
-    // money or quota either way.
+    // REQUESTED (chưa từng xác nhận): chưa cam kết gì nên ma trận không áp dụng (cùng cách phân biệt như addException với buổi chưa xác nhận): chỉ huỷ, không tiền hay hạn mức nào.
     if (session.status === SessionStatus.REQUESTED) {
       // Vòng 4 / Phase A1: CAS on the read-above status, not an unconditional write — a
       // second concurrent cancel (or anything else that moved this session on) gets `false`
@@ -1389,7 +1316,7 @@ export const bookingService = {
     // short transaction (all on `tx`); the lock is released BEFORE payment-service is called. The money step then runs
     // idempotently on the intent's key; a crash in between leaves the durable intent for the sweep / the ending to repeat.
     const outcome = await withRunningContract(session.contractId, async (tx) => {
-      // Owner decision 20/11/2026: no 24 h grace - the outcome no longer depends on how far away the session is.
+      // Quyết định của chủ sản phẩm: không có ân hạn 24 giờ, kết quả không còn phụ thuộc buổi còn cách bao xa.
       const decided = resolveSessionOutcome({
         actor: isClient ? (ptRestricted ? "FORCE_MAJEURE" : "CLIENT") : "PT",
         event: "CANCEL",
@@ -1407,7 +1334,7 @@ export const bookingService = {
       );
       if (!won) await throwSessionRaceLost(session.contractId);
 
-      // Same order deductQuotaOnce uses (charge, then release/compensate; the completion check follows the lock).
+      // Cùng thứ tự mà deductQuotaOnce dùng (tính phí, rồi giải ngân/đền; bước kiểm hoàn thành chạy sau khoá).
       if (decided.clientQuotaEffect === "DEDUCT") {
         await contractRepository.incrementSession(session.contractId, tx);
       }
@@ -1464,9 +1391,7 @@ export const bookingService = {
     }
     await assertPtMayActOnContract(userId, session.contractId); // restricted mode
     await assertContractRunning(session.contractId); // L2: no PT-initiated no-show on an ended contract
-    // Money-flow plan 4.3: also reachable from PT_NO_SHOW_REPORTED — respondToNoShowReport
-    // calls straight into this same function when the PT agrees with the client's report,
-    // rather than re-implementing the exact same compensation logic a second time.
+    // Cũng tới được từ PT_NO_SHOW_REPORTED: respondToNoShowReport gọi thẳng vào hàm này khi PT đồng ý với báo cáo của client, thay vì cài lại cùng logic đền bù lần thứ hai.
     if (
       session.status !== SessionStatus.CONFIRMED &&
       session.status !== SessionStatus.PT_NO_SHOW_REPORTED
@@ -1487,28 +1412,19 @@ export const bookingService = {
 
     const isClientNoShow = noShowBy === "CLIENT";
 
-    // A PT admitting their own absence is not a claim against anyone: settle it straight
-    // away as NO_SHOW with no quota cost. Accusing the CLIENT of not showing up DOES cost
-    // the client a session, so it goes through the same confirmation window as a completed
-    // session rather than being charged on the PT's say-so.
+    // PT tự nhận vắng mặt không phải khiếu nại ai: tất toán ngay thành NO_SHOW không tốn hạn mức. Tố CLIENT không tới thì TỐN của client một buổi, nên đi qua cùng cửa sổ xác nhận
+    // như một buổi hoàn thành chứ không bị tính phí chỉ theo lời PT.
     //
-    // Money-flow plan 3.1: routed through the shared matrix (session-outcome.ts) — matrix row
-    // 5 always compensates a PT no-show regardless of notice, so the outcome here is fixed,
-    // but this call site must still go through the SAME function as addException/cancelSession
-    // rather than hardcoding the same values independently.
+    // Đi qua ma trận chung (session-outcome.ts): dòng 5 của ma trận luôn đền PT no-show bất kể báo trước, nên kết quả ở đây là cố định, nhưng nơi gọi vẫn phải đi qua CÙNG hàm với addException/cancelSession
+    // thay vì tự đặt cứng các giá trị đó.
     if (!isClientNoShow) {
       const outcome = resolveSessionOutcome({ actor: "PT", event: "NO_SHOW" });
 
-      // F4 / D56: the CAS on the status that was read, the compensation and its counters are ONE critical section on
-      // the contract (see cancelSession). A session called off / settled meanwhile is never overwritten (409
-      // SESSION_ALREADY_PROCESSED), a contract that has ended is refused (409 CONTRACT_ENDED), and the ending's
-      // snapshot of compensatedSessions is taken either before this compensation or after it, never half-way.
+      // CAS trên trạng thái đã đọc, khoản đền và bộ đếm của nó là MỘT đoạn găng trên hợp đồng (xem cancelSession). Buổi bị gọi tắt / tất toán trong lúc đó không bao giờ bị ghi đè (409 SESSION_ALREADY_PROCESSED),
+      // hợp đồng đã kết thúc thì bị từ chối (409 CONTRACT_ENDED), và ảnh chụp compensatedSessions của việc kết thúc được lấy trước khoản đền này hoặc sau nó, không bao giờ nửa chừng.
       //
-      // The client is owed one session's value in cash, charged back to the three parties.
-      // Money-flow plan 1.6: compensateNoShowMoney does not throw - the session above is already NO_SHOW once it
-      // runs and that status guard blocks every future retry through this endpoint, so a thrown error would only hide
-      // a stuck-forever compensation. It records a failure for the settlement sweep to retry instead (and the
-      // contract's ending refuses to settle while one is unsettled: SESSION_SETTLEMENT_PENDING).
+      // Client được nợ giá trị một buổi bằng tiền mặt, tính ngược cho ba bên. compensateNoShowMoney không ném lỗi: buổi đã là NO_SHOW khi nó chạy và cổng trạng thái đó chặn mọi lần thử lại qua endpoint này,
+      // nên ném lỗi chỉ che một khoản đền kẹt mãi. Nó ghi lại thất bại cho sweep tất toán thử lại (và việc kết thúc hợp đồng từ chối tất toán khi còn một bước chưa xong: SESSION_SETTLEMENT_PENDING).
       await withRunningContract(session.contractId, async (tx) => {
         const won = await sessionRepository.transitionStatus(
           sessionId,
@@ -1523,7 +1439,7 @@ export const bookingService = {
           tx,
         );
         if (!won) await throwSessionRaceLost(session.contractId);
-        // The compensation's INTENT commits with the status (Phase 0 / D58); the payment-service call is made after the lock.
+        // Ý ĐỊNH của khoản đền commit cùng trạng thái; lời gọi payment-service được thực hiện sau khi nhả khoá.
         if (outcome.clientCompensation) await recordNoShowIntent(tx, session.contractId, sessionId);
       });
       const moneyAnswer: unknown = outcome.clientCompensation
@@ -1548,8 +1464,7 @@ export const bookingService = {
     }
 
     const deadline = new Date(Date.now() + AUTO_CONFIRM_MS);
-    // Like completeSession (N9 / L2): a NEW claim against the client is only created while the PT may still act
-    // on a running contract, under the per-PT lock, from the status that was read.
+    // Giống completeSession: một khiếu nại MỚI với client chỉ được tạo khi PT còn được hành động trên hợp đồng đang chạy, dưới khoá PT, từ trạng thái đã đọc.
     await withPtScheduleLock(session.ptUserId, session.contractId, async (tx) => {
       await assertPtMayActOnContract(userId, session.contractId, tx);
       await assertContractRunning(session.contractId, tx);
@@ -1579,10 +1494,9 @@ export const bookingService = {
     return updated;
   },
 
-  // ── Client reports the PT never showed up (money-flow plan 4.3) ──────
-  // Before this, only the PT could ever call markNoShow — a client whose PT genuinely never
-  // showed had no way to report it at all. Parks the session in PT_NO_SHOW_REPORTED until the
-  // PT responds; nothing settles (quota untouched, no money moves) until then.
+  // ── Client báo PT không tới ──────
+  // Trước đây chỉ PT gọi được markNoShow: client có PT thật sự không tới không có cách nào báo. Đặt buổi vào PT_NO_SHOW_REPORTED tới khi PT phản hồi; chưa tất toán gì
+  // (hạn mức không đụng, không tiền nào di chuyển) cho tới lúc đó.
   async reportPtNoShow(sessionId: string, clientUserId: string, reason: string) {
     if (!reason?.trim()) throw err("Phải nêu lý do báo cáo", 400);
 
@@ -1603,10 +1517,8 @@ export const bookingService = {
       );
     }
 
-    // Race 8 (D57 item 3): this CAS used to run WITHOUT the contract lock, so an ending that had already called the session
-    // off (while the contract still read ACTIVE) made it lose with a misleading 409 SESSION_ALREADY_PROCESSED. Under the lock
-    // the report either lands before the ending (which then HOLDS it, Decision A) or is refused with CONTRACT_ENDED /
-    // CONTRACT_ENDING - the reason the report was refused is always told.
+    // CAS này từng chạy KHÔNG có khoá hợp đồng, nên một việc kết thúc đã huỷ buổi (khi hợp đồng vẫn đọc là ACTIVE) làm nó thua với 409 SESSION_ALREADY_PROCESSED gây hiểu nhầm. Dưới khoá,
+    // báo cáo hoặc đến trước việc kết thúc (khi đó nó GIỮ báo cáo) hoặc bị từ chối với CONTRACT_ENDED / CONTRACT_ENDING: luôn nói lý do báo cáo bị từ chối.
     await withRunningContract(session.contractId, async (tx) => {
       const reported = await sessionRepository.transitionStatus(
         sessionId,
@@ -1651,14 +1563,11 @@ export const bookingService = {
     }
 
     if (response === "AGREE") {
-      // The PT accepts the client's account — same outcome as a PT self-admitted no-show,
-      // reusing that exact logic (compensation, notification) rather than duplicating it.
+      // PT chấp nhận lời của client: cùng kết quả với PT tự nhận no-show, dùng lại đúng logic đó (đền bù, thông báo) thay vì nhân đôi.
       return this.markNoShow(sessionId, ptUserId, "PT");
     }
 
-    // DENY — escalate to an admin. Reuses the EXACT same DISPUTED state and admin-resolution
-    // flow money-flow plan 4.2 built for the client-confirmation dispute path; the admin
-    // screen there does not care which flow put a session into DISPUTED.
+    // DENY: chuyển lên admin. Dùng lại đúng trạng thái DISPUTED và luồng admin phán đã dựng cho đường tranh chấp xác nhận của client; màn admin không quan tâm luồng nào đưa buổi vào DISPUTED.
     await withRunningContract(session.contractId, async (tx) => {
       const denied = await sessionRepository.transitionStatus(
         sessionId,
@@ -1666,8 +1575,7 @@ export const bookingService = {
         SessionStatus.DISPUTED,
         {
           ptNotes: note?.trim() || "PT phản đối báo cáo vắng mặt của khách",
-          // FH-4: keep the client's report time (set by reportPtNoShow) as the dispute's first mark, so the admin SLA
-          // age counts from when the client first raised it, not from the PT's denial.
+          // Giữ thời điểm client báo (do reportPtNoShow đặt) làm mốc đầu của tranh chấp, để tuổi SLA của admin đếm từ lúc client lần đầu nêu ra, không phải lúc PT phủ nhận.
           ...(session.disputedAt ? {} : { disputedAt: new Date() }),
           // Vòng 4 / Phase E4 — unambiguous here: the client's own claim was "PT no-showed"
           // (reportPtNoShow), and this is the PT contesting exactly that claim.
@@ -1711,8 +1619,7 @@ export const bookingService = {
     });
   },
 
-  /** Mirror-image of reviewSession: the PT rates the CLIENT's conduct for a completed
-   *  session, instead of the client rating the PT. */
+  /** Chiều ngược của reviewSession: PT đánh giá thái độ của CLIENT trong một buổi đã hoàn thành, thay vì client đánh giá PT. */
   async reviewClient(
     sessionId: string,
     ptUserId: string,
@@ -1750,8 +1657,7 @@ export const bookingService = {
     if (contract.clientUserId !== userId && contract.ptUserId !== userId) {
       throw err("Bạn không có quyền thực hiện thao tác này", 403);
     }
-    // DQ-2(a): a NO_SHOW (PT-fault) session also carries refundState / refundedAmount / refundPendingAmount - how much of the
-    // client's refund the ledger really paid (session-refund-state.ts). Best-effort: a failure here never hides the sessions.
+    // Buổi NO_SHOW (lỗi PT) cũng mang refundState / refundedAmount / refundPendingAmount: sổ cái thật sự đã trả cho client bao nhiêu (session-refund-state.ts). Best-effort: lỗi ở đây không bao giờ làm ẩn danh sách buổi.
     const sessions = await sessionRepository.findByContract(contractId);
     return attachRefundStates(sessions).catch((e: unknown) => {
       logger.warn(`[Booking] refund state of contract ${contractId} sessions unavailable: ${(e as Error).message}`);
@@ -1787,10 +1693,8 @@ export const bookingService = {
       throw err("Buổi tập này không phải buổi online nên không cần gọi video", 400);
     }
 
-    // Open-room window: opens ROOM_OPEN_BEFORE_MINUTES early, closes hard at scheduledEndAt.
-    // Re-checked on every join (not just the first), same as every other time-gated action in
-    // this file — a token handed out before the room opened, or kept past close, would let a
-    // stale client tab bypass the window entirely.
+    // Cửa sổ phòng mở: mở sớm ROOM_OPEN_BEFORE_MINUTES, đóng cứng tại scheduledEndAt. Kiểm lại ở mỗi lần vào (không chỉ lần đầu) như mọi hành động có giới hạn thời gian khác trong file:
+    // token cấp trước khi phòng mở, hoặc giữ quá giờ đóng, sẽ để một tab client cũ vượt cửa sổ.
     const now = Date.now();
     const opensAt = session.scheduledStartAt.getTime() - ROOM_OPEN_BEFORE_MS;
     const closesAt = session.scheduledEndAt.getTime();
@@ -1804,10 +1708,8 @@ export const bookingService = {
       throw err("Phòng học đã đóng — buổi tập đã kết thúc", 400);
     }
 
-    // First-arrival attendance, immutable once set — see recordRoomJoin's own doc comment.
-    // Best-effort: a write hiccup here must not block the join itself (the room-close sweep's
-    // own resolution already treats a session with neither timestamp set conservatively, as
-    // "nobody showed", so losing one write here is safe, just less generous to whoever it was).
+    // Mốc có mặt lần đầu, bất biến sau khi đặt (xem doc comment của recordRoomJoin). Best-effort: lỗi ghi ở đây không được chặn việc vào phòng; sweep đóng phòng
+    // coi buổi chưa có mốc nào theo hướng thận trọng là "không ai tới", nên mất một lần ghi là an toàn, chỉ kém thoáng với người đó.
     const isPt = session.ptUserId === userId;
     await sessionRepository
       .recordRoomJoin(sessionId, isPt ? "pt" : "client")
@@ -1849,8 +1751,7 @@ export const bookingService = {
       status: session.status,
       scheduledStartAt: session.scheduledStartAt,
       scheduledEndAt: session.scheduledEndAt,
-      // So the frontend's room UI (countdown, "closes in 5 min" warning) never has to
-      // recompute or hardcode these constants itself.
+      // Để UI phòng của frontend (đếm ngược, cảnh báo "đóng trong 5 phút") không phải tự tính lại hay cứng hoá các hằng số này.
       roomOpensAt: new Date(opensAt),
       roomClosesAt: session.scheduledEndAt,
       ptLateAfter: new Date(session.scheduledStartAt.getTime() + ROOM_LATE_GRACE_MS),
@@ -1886,8 +1787,7 @@ export const bookingService = {
       const key = s.ptUserId === userId ? "clientProfile" : "ptProfile";
       const other = profileMap.get(otherId) ?? null;
       if (key !== "clientProfile") return { ...s, [key]: other };
-      // Privacy: a PT works with the client's name, avatar and goal, never their contact e-mail (same shaping as GET /contracts/pt) -
-      // not on the profile, and not on the contract row that rides along (the legacy signer address the client gave on old rows).
+      // Riêng tư: PT làm việc với tên, avatar và mục tiêu của client, không bao giờ thấy email liên hệ (cùng cách định dạng với GET /contracts/pt), cả trên profile lẫn trên dòng hợp đồng đi kèm (địa chỉ ký cũ client đã khai trên các dòng cũ).
       const contract = (s as { contract?: Record<string, unknown> | null }).contract;
       const ptSafeContract = contract && typeof contract === "object" ? (({ clientSignerEmail: _drop, ...rest }) => rest)(contract) : contract;
       return { ...s, ...(contract !== undefined ? { contract: ptSafeContract } : {}), [key]: toPtVisibleClientProfile(other) };
@@ -1901,9 +1801,7 @@ export const bookingService = {
     userId: string,
     data: {
       proposedStartAt: string;
-      // P0 cluster H1: kept accepted-but-ignored on the input type only so a stale client
-      // still sending it does not fail request validation — the actual end time is always
-      // server-computed below, never read from here.
+      // Chỉ giữ trên kiểu input để client cũ vẫn gửi nó không bị lỗi validation; giờ kết thúc thật luôn do server tính bên dưới, không bao giờ đọc từ đây.
       proposedEndAt?: string;
       reason: string;
     }
@@ -1940,15 +1838,13 @@ export const bookingService = {
       throw err("Lý do dời lịch tối đa 500 ký tự", 400);
     }
 
-    // Only one open request per session. Without this both sides can have a proposal in
-    // flight at once, and whichever is accepted second silently overwrites the first.
+    // Mỗi buổi chỉ một yêu cầu đang mở. Nếu không thì cả hai bên có thể cùng có đề xuất đang bay, và đề xuất được chấp nhận sau lặng lẽ ghi đè đề xuất đầu.
     const open = await sessionRepository.findOpenRescheduleRequest(sessionId);
     if (open) {
       throw err("Buổi tập này đang có một yêu cầu dời lịch chờ phản hồi", 409);
     }
 
-    // At most two moves per session, counting both sides. Past that the honest option is to
-    // cancel rather than keep pushing the booking around.
+    // Tối đa hai lần dời mỗi buổi, tính cả hai phía. Quá đó thì cách thẳng thắn là huỷ thay vì cứ đẩy lịch đi.
     const usedMoves = await sessionRepository.countAcceptedReschedules(sessionId);
     if (usedMoves >= 2) {
       throw err("Buổi tập này đã dời 2 lần — chỉ còn cách huỷ", 409);
@@ -1966,10 +1862,7 @@ export const bookingService = {
       throw codedError("Giờ đề xuất trùng với giờ hiện tại của buổi tập, hãy chọn một giờ khác", 400, "RESCHEDULE_SAME_TIME");
     }
 
-    // P0 cluster H1: duration comes ONLY from the contract's own frozen snapshot, never the
-    // request body — exactly the same discipline bookSession already follows (money-flow
-    // plan 3.4). A direct-API caller used to be able to propose e.g. a 180-minute session
-    // against a package sold as 60, by simply naming a different proposedEndAt.
+    // Thời lượng CHỈ lấy từ snapshot đã đóng băng của hợp đồng, không bao giờ từ body request: cùng kỷ luật bookSession đã theo. Caller gọi thẳng API từng đề xuất được buổi 180 phút cho gói bán 60 phút chỉ bằng cách đặt proposedEndAt khác.
     const contract = await contractRepository.findById(session.contractId);
     if (!contract) throw err("Không tìm thấy hợp đồng", 404);
     const durationMin = contract.sessionDurationMinutes ?? 60;
@@ -1989,20 +1882,18 @@ export const bookingService = {
       SESSION_OUTSIDE_CONTRACT_VALIDITY,
     );
 
-    // The proposed slot has to survive the SAME checks a fresh booking does. Skipping this
-    // was the real hole: a reschedule could put the trainer in two places at once, or outside
-    // the hours they published, with no error at all.
+    // Slot đề xuất phải qua CÙNG các kiểm tra mà một lần đặt mới phải qua. Bỏ qua điều này là lỗ hổng thật: một lần dời có thể đặt trainer ở hai nơi cùng lúc, hoặc ngoài giờ họ đã công bố, không báo lỗi gì.
     await assertSlotBookable(
       session.ptUserId,
       proposedStart,
       proposedEnd,
       sessionId,
     );
-    // Owner rule 19/11/2026: the new date must also be covered by the client's gym membership (active or queued renewal).
+    // Ngày mới cũng phải được gói thành viên gym của client bao phủ (đang hiệu lực hoặc gia hạn đang xếp hàng).
     await assertGymMembershipCoversSession(contract, proposedStart, session.sessionMode);
     // ...and the client must be free then too (re-checked under lock on accept).
     await assertClientSlotFree(session.clientUserId, proposedStart, proposedEnd, isClient ? "CLIENT" : "PT", sessionId);
-    // ...and neither participant may be busy in their OTHER role then (re-checked under the locks on accept).
+    // ...và không bên nào bận ở vai trò KHÁC lúc đó (kiểm lại dưới khoá khi chấp nhận).
     await assertNoCrossRoleConflict({
       ptUserId: session.ptUserId,
       clientUserId: session.clientUserId,
@@ -2011,7 +1902,7 @@ export const bookingService = {
       actor: isClient ? "CLIENT" : "PT",
       excludeSessionId: sessionId,
     });
-    // Daily cap on the target day (same 409 CLIENT_DAILY_SESSION_LIMIT as booking; the moved session is not counted).
+    // Giới hạn theo ngày ở ngày đích (cùng 409 CLIENT_DAILY_SESSION_LIMIT như đặt lịch; buổi đang dời không được tính).
     await assertClientDailyCap(session.clientUserId, proposedStart, undefined, sessionId);
 
     const request = await sessionRepository.createRescheduleRequest({
@@ -2025,14 +1916,10 @@ export const bookingService = {
       status: "PENDING",
     });
 
-    // The session deliberately stays CONFIRMED. A proposal is an offer, not a change: until
-    // the other side accepts, the original booking is still what both parties owe each other,
-    // and the old time is still the time to turn up at.
+    // Buổi cố ý giữ nguyên CONFIRMED. Đề xuất là một lời mời, không phải một thay đổi: tới khi bên kia chấp nhận, lịch đặt gốc vẫn là thứ hai bên nợ nhau, và giờ cũ vẫn là giờ phải tới.
     //
-    // The previous code cast "RESCHEDULE_PENDING" to SessionStatus with a comment hoping the
-    // value existed. It does not, so every valid proposal died on a 500 from the status
-    // update — after the request row had already been written, which is why the "only one
-    // open request" rule appeared to work while nothing else did.
+    // Code trước ép "RESCHEDULE_PENDING" sang SessionStatus kèm một comment hy vọng giá trị đó tồn tại. Nó không tồn tại, nên mọi đề xuất hợp lệ chết bằng 500 ở lần cập nhật trạng thái, sau khi dòng yêu cầu
+    // đã được ghi; vì vậy quy tắc "chỉ một yêu cầu đang mở" trông như chạy trong khi mọi thứ khác không.
 
     await auditService.record({
       actorUserId: userId,
@@ -2054,9 +1941,7 @@ export const bookingService = {
     notificationService.create({
       userId: targetUserId,
       text: `Có yêu cầu dời lịch buổi tập sang ${formatViDateTime(proposedStart)}`,
-      // "SESSION_UPDATE" is not a NotificationEventType, so Prisma rejected every one of
-      // these and the .catch swallowed it: the other party was never told a proposal had
-      // been made. The enum has had the right value all along.
+      // "SESSION_UPDATE" không phải một NotificationEventType nên Prisma từ chối mọi thông báo này và .catch nuốt lỗi: bên kia không bao giờ được báo có đề xuất. Enum vẫn luôn có đúng giá trị.
       eventType: "SESSION_RESCHEDULE_REQUESTED",
       entityType: "SESSION",
       entityId: sessionId
@@ -2068,8 +1953,7 @@ export const bookingService = {
   },
 
   /**
-   * The requester withdraws their own proposal. Only they may do it, and only while it is
-   * still open — once the other side has answered, the answer stands.
+   * Người yêu cầu tự rút đề xuất của mình. Chỉ họ làm được, và chỉ khi nó còn mở: khi bên kia đã trả lời thì câu trả lời có hiệu lực.
    */
   async cancelRescheduleRequest(requestId: string, userId: string) {
     const request = await sessionRepository.findRescheduleRequestById(requestId);
@@ -2106,8 +1990,7 @@ export const bookingService = {
   },
 
   /**
-   * Every proposal ever made on a session, newest first. Exists for dispute resolution —
-   * "who moved this, when, and why" has to be answerable after the fact.
+   * Mọi đề xuất từng có trên một buổi, mới nhất trước. Tồn tại để xử lý tranh chấp: "ai dời cái này, khi nào, vì sao" phải trả lời được sau sự việc.
    */
   async getRescheduleHistory(sessionId: string, userId: string) {
     const session = await sessionRepository.findById(sessionId);
@@ -2151,20 +2034,16 @@ export const bookingService = {
     }
 
     if (action === "ACCEPT") {
-      // Money-flow plan 3.2 / P0 cluster H2: requestReschedule checked this SLOT was free at
-      // proposal time, but that check-then-write gap is the EXACT same race B2 closed for
-      // booking itself — two concurrent accepts (or an accept racing a fresh booking) could
-      // both pass the conflict check before either commits. Runs inside the same per-PT
-      // advisory lock bookSession uses: the conflict re-check and both writes below are now
-      // one atomic unit, not three separate statements a concurrent call can interleave with.
-      // Membership on the proposed date, re-asked at acceptance (outside the lock: it is a call to gym-service, and a refusal changes nothing).
+      // requestReschedule đã kiểm SLOT còn trống lúc đề xuất, nhưng khoảng hở kiểm-rồi-ghi là CHÍNH cuộc đua B2 đã đóng cho việc đặt lịch: hai lần chấp nhận đồng thời (hoặc một lần chấp nhận đua với một lần đặt mới)
+      // có thể cùng qua kiểm xung đột trước khi cái nào commit. Chạy trong cùng advisory lock theo PT mà bookSession dùng: kiểm lại xung đột và cả hai lần ghi bên dưới là một khối nguyên tử,
+      // không phải ba câu lệnh riêng mà một lời gọi đồng thời có thể chen vào.
+      // Gói thành viên ở ngày đề xuất được hỏi lại lúc chấp nhận (ngoài khoá: đó là lời gọi gym-service, và bị từ chối thì không đổi gì).
       const membershipContract = await contractRepository.findById(session.contractId);
       if (membershipContract) await assertGymMembershipCoversSession(membershipContract, request.proposedStartAt, session.sessionMode);
       await withPtScheduleLock(session.ptUserId, null, async (tx) => {
         // Both participants' user-schedule locks first (sorted) - see sessionRepository.lockUserSchedules.
         await sessionRepository.lockUserSchedules(tx, [session.ptUserId, session.clientUserId]);
-        // B27: time has passed since the proposal - the 24 h lead time and the contract window are re-checked
-        // at the moment of acceptance, on the contract as it is now.
+        // Thời gian đã trôi qua kể từ lúc đề xuất: báo trước 24 giờ và thời hạn hợp đồng được kiểm lại tại lúc chấp nhận, trên hợp đồng như hiện nay.
         assertBookingLeadTime(
           request.proposedStartAt,
           Date.now(),
@@ -2203,7 +2082,7 @@ export const bookingService = {
           excludeSessionId: session.id,
           tx,
         });
-        // Daily cap re-checked at accept time under the client lock: a booking made since the proposal may have filled the day.
+        // Giới hạn theo ngày kiểm lại lúc chấp nhận dưới khoá client: một lần đặt kể từ lúc đề xuất có thể đã làm đầy ngày.
         await assertClientDailyCap(session.clientUserId, request.proposedStartAt, tx, session.id);
 
         await sessionRepository.updateRescheduleRequestStatus(
@@ -2236,8 +2115,7 @@ export const bookingService = {
       );
     }
 
-    // The session's time changing is the single most disputed fact in this flow — "I was
-    // never told it moved" is answered here, with who accepted and what the time was before.
+    // Việc giờ buổi đổi là dữ kiện bị tranh chấp nhiều nhất trong luồng này ("tôi không được báo là đã dời"): trả lời ở đây, kèm ai chấp nhận và giờ trước đó là gì.
     await auditService.record({
       actorUserId: userId,
       action:
@@ -2252,8 +2130,7 @@ export const bookingService = {
         respondedBy: isClient ? "CLIENT" : "PT",
         originalStartAt: request.originalStartAt.toISOString(),
         proposedStartAt: request.proposedStartAt.toISOString(),
-        // On a rejection the session keeps its original time; spell that out rather than
-        // leaving the reader to infer it from the action name.
+        // Khi từ chối, buổi giữ nguyên giờ gốc; nói rõ ra thay vì để người đọc tự suy từ tên hành động.
         effectiveStartAt:
           action === "ACCEPT"
             ? request.proposedStartAt.toISOString()
@@ -2271,9 +2148,7 @@ export const bookingService = {
           action === "ACCEPT"
             ? `Yêu cầu dời lịch đã được chấp nhận. Giờ mới: ${formatViDateTime(request.proposedStartAt)}`
             : `Yêu cầu dời lịch đã bị từ chối. Buổi tập giữ nguyên giờ cũ.`,
-        // Same invalid enum value as on the request side — the answer never reached the
-        // person who had asked. The event type has to match the branch, or an acceptance
-        // and a rejection arrive looking identical to anything that filters on it.
+        // Cùng giá trị enum sai như phía yêu cầu: câu trả lời không bao giờ tới người đã đề xuất. Loại sự kiện phải khớp nhánh, nếu không chấp nhận và từ chối trông giống hệt nhau với mọi thứ lọc theo nó.
         eventType:
           action === "ACCEPT"
             ? "SESSION_RESCHEDULE_ACCEPTED"

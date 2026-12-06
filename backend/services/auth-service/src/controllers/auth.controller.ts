@@ -23,14 +23,16 @@ import {
 import { isUserListQueryError, parseUserListQuery } from "../services/admin-user-list-query";
 import { isDashboardSummaryQueryError, parseDashboardSummaryBody } from "../services/admin-dashboard-summary-query";
 
+// Controller HTTP của auth-service: kiểm tra input bằng zod, xác thực/phân quyền, rồi gọi authService.
+// Lỗi nghiệp vụ do service ném ra dạng { status, message, code } được trả lại nguyên mã status đó.
+// Secret dùng chung giữa các service; các route /internal/* so header x-service-secret với giá trị này.
 const INTERNAL_SERVICE_SECRET =
   process.env.INTERNAL_SERVICE_SECRET ||
   "dev_internal_service_secret_change_in_production";
 
-// Security review 2026-09-03 (M6) — same fail-fast fitness-service's internalAuthMiddleware
-// already does: a missing/default/short secret in production means anyone who has read this
-// (public, in-source-control) file can forge internal-service calls against the endpoints
-// below. Refusing to boot beats silently accepting the well-known default.
+// Cùng kiểu fail-fast như internalAuthMiddleware của fitness-service: ở production mà secret thiếu/mặc định/
+// ngắn thì ai đọc được file này (nằm trong source) cũng giả được lời gọi nội bộ vào các endpoint bên dưới.
+// Từ chối khởi động còn hơn lặng lẽ chấp nhận giá trị mặc định ai cũng biết.
 if (process.env.NODE_ENV === "production") {
   const raw = process.env.INTERNAL_SERVICE_SECRET;
   if (!raw || raw === "dev_internal_service_secret_change_in_production" || raw.length < 32) {
@@ -40,18 +42,20 @@ if (process.env.NODE_ENV === "production") {
   }
 }
 
-// User ids are generated UUIDs. Anything else cannot exist, so admin routes answer 400 for a
-// malformed id instead of letting it reach the database (C1-05). Deliberately version-agnostic.
+// Id user là UUID do hệ thống sinh. Giá trị khác không thể tồn tại nên route admin trả 400 cho id sai dạng
+// thay vì đưa xuống database. Cố ý không phân biệt phiên bản UUID.
 const USER_ID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function isWellFormedUserId(value: unknown): boolean {
   return typeof value === "string" && USER_ID_SHAPE.test(value);
 }
 
+// Lấy token từ header "Authorization: Bearer <token>" (chỉ cắt theo khoảng trắng, không kiểm tra chữ "Bearer")
 function getBearerToken(req: Request): string | null {
   const token = req.headers.authorization?.split(" ")[1];
   return token || null;
 }
 
+// IP và user-agent ghi kèm audit log
 function auditMeta(req: Request) {
   return {
     ipAddress: req.ip || req.socket.remoteAddress || null,
@@ -61,8 +65,8 @@ function auditMeta(req: Request) {
 
 export const authController = {
   /**
-   * POST /auth/users/dashboard-summary - admin only (same actor check as listUsers). Counts, per-month signups and the newest accounts for the
-   * admin dashboard, computed in the database. Replaces the dashboard reading every account (a Lambda answer is capped at ~6 MB).
+   * POST /auth/users/dashboard-summary: chỉ admin (kiểm tra người gọi giống listUsers). Số liệu, đăng ký theo tháng và tài khoản mới nhất
+   * cho dashboard admin, tính ngay trong database. Thay cho việc dashboard đọc toàn bộ tài khoản (response của Lambda bị giới hạn ~6 MB).
    */
   async dashboardSummary(req: Request, res: Response): Promise<void> {
     try {
@@ -92,6 +96,7 @@ export const authController = {
     }
   },
 
+  // Danh sách user cho admin. Danh tính admin lấy từ token (verifyToken), không từ request.
   async listUsers(req: Request, res: Response): Promise<void> {
     try {
       const token = getBearerToken(req);
@@ -106,10 +111,10 @@ export const authController = {
         return;
       }
 
-      // C1-09: an unrecognised filter used to be silently ignored (every account came back).
-      // ADMIN is deliberately not listable here — this endpoint has always excluded admins.
-      // FIX5-ADMIN-PERF: status / search / id / page / limit are validated the same way; with none of
-      // them the answer is the unchanged full list, with page/limit it is one page plus `total`.
+      // Bộ lọc không nhận ra thì báo lỗi, không bỏ qua lặng lẽ (trước đây bỏ qua nên trả về mọi tài khoản).
+      // ADMIN cố ý không liệt kê được ở đây: endpoint này luôn loại admin ra.
+      // status / search / id / page / limit được kiểm tra cùng cách; không có tham số nào thì trả danh sách đầy đủ
+      // như cũ, có page/limit thì trả một trang kèm `total`.
       const parsed = parseUserListQuery(req.query as Record<string, unknown>);
       if (isUserListQueryError(parsed)) {
         res.status(parsed.status).json({ error: parsed.message, code: parsed.code });
@@ -144,6 +149,7 @@ export const authController = {
     }
   },
 
+  // Bước 1 đăng ký: lưu bản ghi chờ và gửi OTP; trả 202 vì tài khoản chưa được tạo
   async register(req: Request, res: Response): Promise<void> {
     try {
       const body = registerStartSchema.parse(req.body);
@@ -163,6 +169,7 @@ export const authController = {
     }
   },
 
+  // Bước 2 đăng ký: nhập đúng OTP thì tạo tài khoản và đăng nhập luôn (nền tảng lấy từ header x-gymini-client)
   async verifyRegistration(req: Request, res: Response): Promise<void> {
     try {
       const body = registerVerifySchema.parse(req.body);
@@ -187,7 +194,7 @@ export const authController = {
     }
   },
 
-  /** GAP-5 — see authService.resendRegistrationOtp. */
+  /** Gửi lại OTP đăng ký, xem authService.resendRegistrationOtp. */
   async resendRegistration(req: Request, res: Response): Promise<void> {
     try {
       const body = registerResendSchema.parse(req.body);
@@ -208,22 +215,21 @@ export const authController = {
   },
 
   /**
-   * GAP-4 — see authService.requestPasswordReset.
+   * Quên mật khẩu, xem authService.requestPasswordReset.
    *
-   * Link host: `x-trusted-web-origin` when present, otherwise FRONTEND_URL — never the gateway's
-   * x-public-base-url. That header's host comes from X-Forwarded-Host, which the caller controls,
-   * and this endpoint needs no login: trusting it would let anyone request a reset for someone
-   * else's email with a forged host, so the victim receives a genuine email whose link hands their
-   * token to the attacker's domain (password-reset poisoning). The gateway sets
-   * x-trusted-web-origin only from a browser Origin that passes its CORS trust policy (stripping any
-   * client-sent copy), so web requests follow the machine's current LAN address or tunnel without
-   * that risk. Requests from the mobile app send no Origin and use FRONTEND_URL.
+   * Host của link: `x-trusted-web-origin` nếu có, không thì FRONTEND_URL; không bao giờ dùng x-public-base-url
+   * của gateway. Host của header đó lấy từ X-Forwarded-Host mà người gọi tự đặt được, và endpoint này không cần
+   * đăng nhập: tin nó thì ai cũng xin được email đặt lại cho người khác với host giả, nạn nhân nhận email thật
+   * nhưng link đưa token cho domain của kẻ tấn công (password-reset poisoning). Gateway chỉ đặt
+   * x-trusted-web-origin từ Origin của trình duyệt qua được chính sách tin cậy CORS (và xoá bản client tự gửi),
+   * nên request web theo được IP LAN hoặc tunnel hiện tại mà không có rủi ro đó. App mobile không gửi Origin
+   * nên dùng FRONTEND_URL.
    */
   async requestPasswordReset(req: Request, res: Response): Promise<void> {
     try {
       const body = passwordResetRequestSchema.parse(req.body);
-      // Only honoured when the request provably came through the gateway: this service's port is
-      // published too, and a caller hitting it directly could otherwise set the header itself.
+      // Chỉ tin header này khi request chứng minh được là đi qua gateway (có đúng x-gateway-secret): cổng của
+      // service này cũng được mở ra, người gọi vào thẳng sẽ tự đặt được header.
       const gatewaySecret = req.headers["x-gateway-secret"];
       const fromGateway =
         (Array.isArray(gatewaySecret) ? gatewaySecret[0] : gatewaySecret) === INTERNAL_SERVICE_SECRET;
@@ -248,6 +254,7 @@ export const authController = {
     }
   },
 
+  // Đăng nhập; thành công thì ghi audit log LOGIN. Nền tảng (web/mobile) lấy từ header x-gymini-client.
   async login(req: Request, res: Response): Promise<void> {
     try {
       const body = loginSchema.parse(req.body);
@@ -274,6 +281,7 @@ export const authController = {
     }
   },
 
+  // Đổi refresh token lấy cặp token mới, ghi audit log REFRESH_TOKEN
   async refresh(req: Request, res: Response): Promise<void> {
     try {
       const body = refreshSchema.parse(req.body);
@@ -316,7 +324,7 @@ export const authController = {
       }
       res.json({ message: "Logged out successfully" });
     } catch (error: any) {
-      // N13A-07: a missing/invalid body is a client error, not a 500.
+      // Thiếu/sai body là lỗi phía client (400), không phải 500.
       if (error instanceof z.ZodError) {
         res.status(400).json({ error: "Thiếu refresh token", code: "REFRESH_TOKEN_REQUIRED" });
         return;
@@ -326,6 +334,7 @@ export const authController = {
     }
   },
 
+  // POST /auth/verify: gateway và các service gọi để xác thực access token; trả về user hiện tại
   async verify(req: Request, res: Response): Promise<void> {
     try {
       const token = req.headers.authorization?.split(" ")[1];
@@ -390,7 +399,7 @@ export const authController = {
       res.json(result);
     } catch (error: any) {
       if (error instanceof z.ZodError) {
-        // N-A-07: a weak new password gets the same Vietnamese policy sentence as reset/invite.
+        // Mật khẩu mới yếu thì trả cùng câu chính sách tiếng Việt như khi đặt lại/nhận thư mời.
         const weakNew = error.errors.some((e) => e.path[0] === "newPassword");
         res.status(400).json({
           error: weakNew ? PASSWORD_POLICY_MESSAGE_VI : "Validation failed",
@@ -427,8 +436,7 @@ export const authController = {
         return;
       }
 
-      // B42: an admin must not demote/re-role their own account (the identity comes from the
-      // verified token, never from the body).
+      // Admin không được tự đổi role của chính mình (danh tính lấy từ token đã xác thực, không từ body).
       if (req.params.userId === actor.id) {
         res.status(403).json({
           error: "Admins cannot change their own role",
@@ -437,6 +445,7 @@ export const authController = {
         return;
       }
 
+      // Không cho gán role ADMIN qua API
       const body = updateUserRoleSchema.parse(req.body);
       if (body.role === "ADMIN") {
         res
@@ -463,9 +472,9 @@ export const authController = {
   },
 
   /**
-   * GET /auth/internal/test-account-ids — ids of accounts on reserved, never-deliverable test email domains
-   * (@gym-coach/shared isTestAccountEmail). payment/gym/ai-service use it to leave test data out of admin statistics
-   * on the server; only auth knows emails. Same x-service-secret gate as the other /internal routes.
+   * GET /auth/internal/test-account-ids: id các tài khoản dùng domain email test dành riêng, không gửi được thư
+   * (isTestAccountEmail trong @gym-coach/shared). payment/gym/ai-service dùng để loại dữ liệu test khỏi thống kê admin
+   * ở phía server; chỉ auth biết email. Cùng cổng x-service-secret như các route /internal khác.
    */
   async testAccountIdsInternal(req: Request, res: Response): Promise<void> {
     try {
@@ -481,6 +490,7 @@ export const authController = {
     }
   },
 
+  // Nội bộ (x-service-secret): lấy nhiều user theo danh sách id
   async batchGetUsersInternal(req: Request, res: Response): Promise<void> {
     try {
       const serviceSecret = req.headers["x-service-secret"];
@@ -509,9 +519,8 @@ export const authController = {
   },
 
   /**
-   * Generic email send for other services — used where a flow needs to notify a user but
-   * has no SMTP setup of its own (e.g. contract-payment confirmation). Same
-   * x-service-secret gate as the other /internal/* routes.
+   * Gửi email chung cho các service khác, dùng khi một luồng cần báo cho user mà không có SMTP riêng
+   * (vd xác nhận thanh toán hợp đồng). Cùng cổng x-service-secret như các route /internal/* khác.
    */
   async sendEmailInternal(req: Request, res: Response): Promise<void> {
     try {
@@ -542,7 +551,7 @@ export const authController = {
     }
   },
 
-  /** Read-only, service-secret: ACTIVE ADMIN accounts (id + names only) for the dispute assignee picker. */
+  /** Chỉ đọc, cần service-secret: các tài khoản ADMIN đang hoạt động (chỉ id + tên) cho ô chọn người xử lý tranh chấp. */
   async listActiveAdminsInternal(req: Request, res: Response): Promise<void> {
     try {
       const serviceSecret = req.headers["x-service-secret"];
@@ -570,9 +579,8 @@ export const authController = {
         ? serviceSecret[0]
         : serviceSecret;
 
-      // Defense-in-depth: server.ts already fails to start without
-      // INTERNAL_SERVICE_SECRET, but we re-check here so a future code path can't
-      // accidentally bypass it.
+      // Phòng thủ nhiều lớp: server.ts đã không khởi động nếu thiếu INTERNAL_SERVICE_SECRET,
+      // vẫn kiểm lại ở đây để đường code mới sau này không vô tình vượt qua.
       if (!INTERNAL_SERVICE_SECRET) {
         res.status(503).json({ error: "Internal endpoint disabled" });
         return;
@@ -587,7 +595,7 @@ export const authController = {
         res.status(404).json({ error: "User not found" });
         return;
       }
-      // Minimal response shape — never leak password/refresh-token.
+      // Chỉ trả các trường tối thiểu, không bao giờ lộ mật khẩu/refresh token.
       res.json({
         user: {
           id: user.id,
@@ -604,9 +612,8 @@ export const authController = {
     }
   },
 
-  // Admin disable/enable user (BUG-002, BUG-025, BUG-026).
-  // Admin token-protected (route attaches no service-secret); we check role via JWT
-  // — reuse the existing verify-token middleware pattern by calling authService.verify.
+  // Admin khoá/mở khoá user. Route được bảo vệ bằng token admin (không dùng service-secret):
+  // role được kiểm qua JWT bằng cách gọi authService.verifyToken.
   async setUserActive(req: Request, res: Response): Promise<void> {
     try {
       const authHeader = req.headers.authorization;
@@ -632,8 +639,8 @@ export const authController = {
             ? false
             : true;
       if (!isActive) {
-        // B42: an admin must not lock their own account (the web only hid the button), and the
-        // system must never be left without an active admin — nobody could reopen it but a DB edit.
+        // Admin không được tự khoá chính mình (trước đây web chỉ ẩn nút), và hệ thống không được
+        // để không còn admin nào đang hoạt động, vì lúc đó chỉ còn cách sửa trực tiếp DB để mở lại.
         if (req.params.userId === verified.id) {
           res.status(403).json({
             error: "Admins cannot disable their own account",
@@ -655,8 +662,8 @@ export const authController = {
           return;
         }
       }
-      // The reason is optional (the admin screens do not send one yet); anything but a
-      // non-empty string is dropped, and it is capped so it cannot bloat the audit row.
+      // Lý do là tuỳ chọn (màn admin chưa gửi); giá trị không phải chuỗi khác rỗng bị bỏ,
+      // và bị cắt tối đa 500 ký tự để không làm phình dòng audit.
       const rawReason = req.body?.reason;
       const reason =
         typeof rawReason === "string" && rawReason.trim() ? rawReason.trim().slice(0, 500) : undefined;
@@ -677,11 +684,10 @@ export const authController = {
     }
   },
 
-  // "Quản lý gym & owner" — admin correcting/updating another user's display name (currently
-  // only exposed on the frontend for GYM_OWNER accounts, but not role-restricted here since
-  // there's nothing role-specific about a display name). Same manual Bearer+ADMIN check as
-  // setUserActive/createGymOwner above; email is deliberately not accepted here — see
-  // authService.updateUserNameAsAdmin's doc comment for why.
+  // Admin sửa tên hiển thị của user khác (màn "Quản lý gym & owner"; hiện frontend chỉ mở cho tài khoản
+  // GYM_OWNER, nhưng ở đây không giới hạn role vì tên hiển thị không gắn với role nào). Cùng cách kiểm tra
+  // Bearer + ADMIN thủ công như setUserActive; cố ý không nhận email, lý do xem comment của
+  // authService.updateUserNameAsAdmin.
   async updateUserName(req: Request, res: Response): Promise<void> {
     try {
       const authHeader = req.headers.authorization;
@@ -722,6 +728,7 @@ export const authController = {
   // mật khẩu, buộc đăng xuất, và lập tài khoản đăng nhập khi ai đó nhận thư mời. Đặt sau
   // hàng rào service-secret chứ không phải token quản trị viên, vì phía gọi là một dịch
   // vụ khác chứ không phải trình duyệt của người dùng.
+  // Các op: password-reset, revoke-sessions, set-active, create-invited-account (lấy từ :op trên URL).
   async partnerAuthInternal(req: Request, res: Response): Promise<void> {
     try {
       const serviceSecret = req.headers["x-service-secret"];
@@ -754,6 +761,7 @@ export const authController = {
         return;
       }
 
+      // Khoá/mở khoá do gym-service chuyển sang; thiếu actorUserId thì ghi người thực hiện là "SYSTEM"
       if (op === "set-active") {
         const { userId, isActive, actorUserId, reason } = req.body ?? {};
         if (!userId || typeof isActive !== "boolean") {
@@ -811,6 +819,7 @@ export const authController = {
     }
   },
 
+  // Nội bộ (x-service-secret): service khác đổi role của user, cũng không được gán ADMIN
   async updateUserRoleInternal(req: Request, res: Response): Promise<void> {
     try {
       const serviceSecret = req.headers["x-service-secret"];

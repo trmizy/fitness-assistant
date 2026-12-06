@@ -23,23 +23,18 @@ const CATEGORY_LABEL: Record<BranchReviewCategory, string> = {
 const TOTAL_STEPS = 7;
 
 /**
- * GYM_BRANCH_FORM_SPEC.md, Phase 4 — "Request Changes" by category on a branch's first-time
- * wizard submission. Distinct from gymService.requestChanges (name/address only, for an
- * ALREADY-APPROVED branch's later rename) — see GymBranchReviewIssue's own schema doc
- * comment for the full reasoning.
+ * GYM_BRANCH_FORM_SPEC.md, Phase 4 — "Yêu cầu chỉnh sửa" theo nhóm trên lần nộp wizard đầu tiên của chi nhánh. Khác
+ * gymService.requestChanges (chỉ tên/địa chỉ, cho lần đổi tên sau của chi nhánh ĐÃ duyệt) — xem doc của
+ * GymBranchReviewIssue trong schema để biết đầy đủ lý do.
  */
 export const gymBranchReviewService = {
   /**
-   * Admin action: only valid while the branch sits in PENDING_REVIEW (a first-time
-   * submission awaiting a decision — the same three-way choice as before, Approve/Reject/
-   * Request Changes, just richer than the old blunt setStatus('REJECTED') for the middle
-   * option). Sends the branch back to DRAFT so the owner can use the SAME wizard that
-   * collected all 7 steps' data to fix whatever was flagged — GymManagePage.tsx has no
-   * equivalent editors for opening hours/facilities/photos/verification yet (that's Phase
-   * 5's post-approval workspace), so the wizard is the only place this can actually be
-   * fixed today. wizardStep is set to the max (7) rather than reset to 1 — every step was
-   * already reachable once (the owner already submitted), re-locking them would force
-   * re-clicking through unrelated steps just to reach a flagged one.
+   * Hành động admin: chỉ hợp lệ khi chi nhánh đang PENDING_REVIEW (lần nộp đầu chờ quyết định — cùng lựa chọn ba hướng
+   * như trước, Duyệt/Từ chối/Yêu cầu chỉnh sửa, chỉ phong phú hơn setStatus('REJECTED') thô cho lựa chọn giữa). Đưa chi
+   * nhánh về DRAFT để chủ gym dùng CHÍNH wizard đã thu dữ liệu của cả 7 bước mà sửa chỗ bị gắn cờ — GymManagePage.tsx
+   * chưa có trình sửa tương đương cho giờ mở cửa/tiện nghi/ảnh/xác minh (đó là workspace sau duyệt của Phase 5), nên
+   * wizard là nơi duy nhất sửa được hiện nay. wizardStep được đặt ở mức tối đa (7) thay vì về 1 — mọi bước đã từng tới
+   * được (chủ gym đã nộp), khóa lại sẽ bắt bấm qua các bước không liên quan chỉ để tới bước bị gắn cờ.
    */
   async requestChanges(gymId: string, adminId: string, issues: { category: BranchReviewCategory; message: string }[]) {
     const gym = await gymRepository.findById(gymId);

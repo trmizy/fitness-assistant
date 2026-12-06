@@ -7,7 +7,8 @@ import { callService } from "../services/call.service";
 import { verifyToken } from "../clients/auth-service.client";
 import { SocketAuth, registerAuthRefreshHandler } from "./socket-auth";
 
-// Track online users: userId → Set of socket IDs (user may have multiple tabs)
+// Socket.IO của chat-service (chat + cuộc gọi). Xác thực token lúc handshake, quản lý online/offline và thời gian chờ nối lại khi đang gọi.
+// Theo dõi user đang online: userId -> tập socket id (một user có thể mở nhiều tab)
 export const onlineUsers = new Map<string, Set<string>>();
 
 let _io: Server | null = null;
@@ -16,8 +17,8 @@ export function getIo(): Server | null {
 }
 
 /**
- * Cuts every live socket of one user (all tabs/devices) — used when the account is locked. Returns whether a
- * socket server was there to ask.
+ * Ngắt mọi socket đang mở của một user (mọi tab/thiết bị), dùng khi tài khoản bị khoá. Trả về cho biết có
+ * socket server để gọi hay không.
  */
 export function disconnectUserSockets(server: Pick<Server, "in"> | null, userId: string): boolean {
   if (!server) return false;
@@ -34,7 +35,8 @@ export function initSocket(httpServer: http.Server) {
   });
   _io = io;
 
-  // ── JWT authentication ────────────────────────────────────────
+  // Xác thực JWT lúc handshake: token lấy từ handshake.auth.token và được auth-service xác thực.
+  // Chỉ xác thực tại đây; việc làm mới token về sau do SocketAuth lo.
   io.use(async (socket: Socket, next) => {
     try {
       const token = socket.handshake.auth?.token as string | undefined;
@@ -43,7 +45,7 @@ export function initSocket(httpServer: http.Server) {
       }
 
       const data = await verifyToken(token);
-      // Fail closed: a 2xx from auth-service without a user is not an authenticated connection.
+      // Fail closed: auth-service trả 2xx mà không có user thì không tính là kết nối đã xác thực.
       if (!data?.user?.id) return next(new Error("Invalid token"));
 
       (socket as any).user = data.user;
@@ -62,38 +64,38 @@ export function initSocket(httpServer: http.Server) {
     };
     logger.info({ userId: user.id, socketId: socket.id }, "Socket connected");
 
-    // Track metrics
+    // Ghi số liệu số kết nối đang mở
     websocketConnectionsActive.inc();
 
-    // Track online presence
+    // Ghi nhận trạng thái online
     if (!onlineUsers.has(user.id)) onlineUsers.set(user.id, new Set());
     onlineUsers.get(user.id)!.add(socket.id);
 
-    // Auto-join personal room so user receives notifications for all their conversations
+    // Tự vào room cá nhân để nhận thông báo của mọi cuộc trò chuyện
     socket.join(`user:${user.id}`);
 
-    // Admin joins broadcast room for real-time admin notifications
+    // Admin vào room broadcast để nhận thông báo admin theo thời gian thực
     if (String(user.role).toUpperCase() === "ADMIN") {
       socket.join("admin:notifications");
     }
 
     socket.broadcast.emit("user:online", { userId: user.id });
 
-    // CALL-01: the access token is refreshed over the socket's life (auth:refresh push / auth:request_token pull),
-    // re-verified by auth-service each time; a refused or replaced token disconnects the socket.
+    // Access token được làm mới trong suốt đời socket (client đẩy auth:refresh / server kéo auth:request_token),
+    // mỗi lần đều được auth-service xác thực lại; token bị từ chối hoặc phiên bị thay thế thì socket bị ngắt.
     const socketAuth = new SocketAuth(socket, user.id, (socket as any).handshakeToken as string);
     registerAuthRefreshHandler(socket, socketAuth);
 
-    // Register event handlers, passing io so handlers can emit to rooms
+    // Đăng ký các handler sự kiện, truyền io để handler emit tới room
     registerChatHandlers(io, socket, user);
     registerCallHandlers(io, socket, user, socketAuth);
 
-    // If user reconnects during a grace period, cancel the grace timer
+    // Nếu user nối lại trong thời gian chờ (grace period) của cuộc gọi thì huỷ timer đó
     const existingGrace = graceTimers.get(user.id);
     if (existingGrace) {
       clearTimeout(existingGrace.timeout);
       graceTimers.delete(user.id);
-      // The other side was told peer_disconnected when this user dropped; tell it they are back (N13H-08).
+      // Phía kia đã được báo peer_disconnected khi user này rớt; giờ báo là họ đã quay lại.
       if (existingGrace.otherUserId) {
         io.to(`user:${existingGrace.otherUserId}`).emit("call:peer_reconnected", {
           callSessionId: existingGrace.callSessionId,
@@ -116,11 +118,11 @@ export function initSocket(httpServer: http.Server) {
           onlineUsers.delete(user.id);
           socket.broadcast.emit("user:offline", { userId: user.id });
 
-          // Check if user was in an active call — start 30s grace period
+          // Chỉ khi user hết socket nào (offline hẳn) mới xét: đang trong cuộc gọi thì bắt đầu thời gian chờ 30 giây
           callService
             .findActiveCallForUser(user.id)
             .then((activeCall) => {
-              // The user may already be back (a reconnect inside the DB lookup): nothing to wait out then.
+              // User có thể đã quay lại (nối lại trong lúc tra DB): lúc đó không cần chờ.
               if (onlineUsers.has(user.id)) return;
               if (
                 activeCall &&
@@ -133,11 +135,10 @@ export function initSocket(httpServer: http.Server) {
                     ? activeCall.calleeId
                     : activeCall.callerId;
 
-                // Open-room redesign: a SESSION call's own lifetime is bounded by the
-                // room's window, not by a 30s reconnect grace — a dropped connection here
-                // must behave exactly like an explicit call:leave_room (peer notified, row
-                // left untouched so a later rejoin reuses it), never an auto-end. Only a
-                // CHAT call still arms the grace-timer/auto-end below.
+                // Cuộc gọi SESSION (open-room) có vòng đời bị chặn bởi khung giờ của phòng, không phải
+                // 30 giây chờ nối lại: rớt kết nối ở đây phải hành xử y như call:leave_room chủ động (báo
+                // phía kia, giữ nguyên dòng để lần vào lại dùng tiếp), không bao giờ tự kết thúc.
+                // Chỉ cuộc gọi CHAT mới đặt timer chờ/tự kết thúc ở dưới.
                 if (activeCall.origin === "SESSION") {
                   io.to(`user:${otherUserId}`).emit("call:peer_disconnected", {
                     callSessionId: activeCall.id,
@@ -153,7 +154,7 @@ export function initSocket(httpServer: http.Server) {
                 const timeout = setTimeout(async () => {
                   graceTimers.delete(user.id);
                   if (onlineUsers.has(user.id)) return;
-                  // Grace period expired — end the call
+                  // Hết thời gian chờ: kết thúc cuộc gọi
                   const ended = await callService.endCall(
                     activeCall.id,
                     user.id,
@@ -177,7 +178,7 @@ export function initSocket(httpServer: http.Server) {
                   otherUserId,
                 });
 
-                // Notify the other party about temporary disconnect
+                // Báo phía kia là đối phương tạm mất kết nối
                 io.to(`user:${otherUserId}`).emit("call:peer_disconnected", {
                   callSessionId: activeCall.id,
                   userId: user.id,

@@ -1,20 +1,20 @@
 /**
- * Post-LLM check of PERSONAL BMI figures (V1 RC1, 2026-11-12 — B4-30: "chỉ số BMI khoảng 20.8" for a 170 cm / 70 kg user whose
- * prompt carried no weight at all; the model invented one). The authority is computeBmi() over the resolved profile
- * (body_composition_rules.ts); the model never is.
+ * Kiểm tra sau LLM các con số BMI CÁ NHÂN (V1 RC1, 2026-11-12 - B4-30: "chỉ số BMI khoảng 20.8" cho người dùng 170 cm / 70 kg mà
+ * prompt hoàn toàn không có cân nặng; model tự bịa). Nguồn có thẩm quyền là computeBmi() trên profile đã giải quyết
+ * (body_composition_rules.ts); model thì không bao giờ.
  *
- *  - wrong personal figure (|stated − computed| > 0.2)  → the figure is replaced by the computed one and an adjacent ADULT
- *    category phrase ("(trong khoảng bình thường)", "is in the normal range") is dropped (it described the wrong number)
- *  - personal figure but no computable BMI               → the sentence is removed (nothing supports it)
- *  - the user is a minor                                  → adult categories are dropped and one BMI-for-age note is added
- *  - generic statements ("BMI trên 25 là thừa cân", "BMI không phân biệt cơ và mỡ") and conditionals are never touched
- * Deterministic; never returns an empty answer.
+ *  - số cá nhân sai (|nêu - tính| > 0.2)  -> thay bằng số đã tính và bỏ cụm phân loại người lớn liền kề ("(trong khoảng bình thường)",
+ *    "is in the normal range") vì nó mô tả con số sai
+ *  - có số cá nhân nhưng không tính được BMI -> xoá câu (không có gì chống đỡ nó)
+ *  - người dùng là vị thành niên          -> bỏ phân loại người lớn và thêm một ghi chú BMI-theo-tuổi
+ *  - câu nói chung ("BMI trên 25 là thừa cân", "BMI không phân biệt cơ và mỡ") và câu điều kiện không bao giờ bị đụng tới
+ * Tất định; không bao giờ trả về câu trả lời rỗng.
  */
 type Bmi = { value: number; minor: boolean } | null;
 
 const PERSONAL = /(?<![\p{L}])(bạn|em|của bạn|của em|hồ sơ|your|you)(?![\p{L}])/iu;
 const CONDITIONAL = /(?<![\p{L}])(nếu|giả sử|if|suppose)(?![\p{L}])/iu;
-// BMI … <figure>, within one clause; thresholds ("trên 25", "over 25") are not a personal figure
+// BMI ... <số>, trong một mệnh đề; ngưỡng ("trên 25", "over 25") không phải số cá nhân
 const FIGURE = /\bBMI\b((?:(?!\b(?:trên|dưới|từ|lớn hơn|nhỏ hơn|over|above|below|under)\b)[^\d.!?\n]){0,30}?)(\d{1,2}(?:[.,]\d{1,2})?)(?!\s*(?:kg|cm|%|tuổi|years?)\b)/giu;
 const CATEGORY_WORDS = "(?:bình thường|thừa cân|béo phì|thiếu cân|gầy|khỏe mạnh|lý tưởng|normal|healthy|overweight|obese|underweight|ideal)";
 const CATEGORY_AFTER = new RegExp(String.raw`^(\s*\([^()]{0,40}?${CATEGORY_WORDS}[^()]{0,20}\)|,?\s*(?:thuộc|nằm trong|nằm ở|trong|ở)\s+(?:khoảng|mức|nhóm|ngưỡng|phạm vi)?\s*[^,.;!?\n]{0,25}?${CATEGORY_WORDS}(?:\s+range)?|\s+(?:is|which is)\s+(?:in|within)\s+the\s+(?:\w+\s+)?${CATEGORY_WORDS}(?:\s+range)?)`, "iu");

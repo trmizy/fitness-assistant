@@ -9,16 +9,17 @@ import { userClient, PtGymSessionsResponse } from '../clients/user.client';
 import { authServiceClient } from '../clients/auth-service.client';
 
 /**
- * Phase 2 / P2.2 - PT QR check-in (decisions D16, D17, D70).
+ * Phase 2 / P2.2 — PT check-in bằng QR (quyết định D16, D17, D70).
  *
- * The PT scans the BRANCH's QR (the same signed token members use); the server decides. Entry is
- * allowed on a local day only when user-service reports at least one qualifying in-person session
- * of this PT at this branch overlapping that day.
+ * PT quét QR của CHI NHÁNH (cùng token đã ký mà hội viên dùng); server là bên quyết định. PT chỉ được vào trong một
+ * ngày địa phương khi
+ * user-service báo có ít nhất một buổi trực tiếp đủ điều kiện của PT này tại chi nhánh này chồng lên ngày đó.
  *
- * Owner rule D70: check-in is attendance only. It does NOT complete a session and does NOT touch
- * money - gym-service makes exactly one READ call to user-service, never a write, and this path
- * never reads or writes gym_membership_contracts / gym_check_ins (Q15: a PT who is also a member
- * uses this path and no visit is deducted).
+ * Quy tắc D70 của chủ dự án: check-in chỉ là điểm danh. KHÔNG hoàn thành buổi tập và KHÔNG đụng tiền — gym-service chỉ
+ * gọi đúng MỘT lần
+ * ĐỌC sang user-service, không bao giờ ghi, và đường này không đọc/ghi gym_membership_contracts / gym_check_ins (Q15:
+ * PT đồng thời là
+ * hội viên vẫn đi đường này và không bị trừ lượt).
  */
 
 const INTERNAL_SERVICE_SECRET =
@@ -28,7 +29,7 @@ function err(code: string, status: number) {
   return Object.assign(new Error(code), { status });
 }
 
-/** ptBlockedReason (user-service) -> the code the app shows. */
+/** ptBlockedReason (user-service) -> mã mà app hiển thị. */
 const BLOCKED_REASON_CODE: Record<string, string> = {
   PT_NOT_FOUND: 'PT_NOT_FOUND',
   NOT_A_PT: 'NOT_A_PT',
@@ -44,14 +45,14 @@ interface Session {
 }
 
 /**
- * Validates user-service's payload. Anything that does not match the contract is treated as
- * "could not verify" (503), never as "no sessions" - a malformed answer must not become a refusal
- * the PT is told is final, nor an entry.
+ * Kiểm payload của user-service. Gì không khớp hợp đồng đều coi là "không xác minh được" (503), không bao giờ là "không
+ * có buổi nào" —
+ * câu trả lời lỗi không được biến thành lời từ chối mà PT bị báo là cuối cùng, cũng không được thành một lượt vào cửa.
  */
 function parseSessionsResponse(raw: unknown): { ptActive: boolean; blockedReason: string | null; sessions: Session[] } {
   let body: any = raw;
   if (body && typeof body === 'object' && body.ptActive === undefined && body.data && typeof body.data === 'object') {
-    body = body.data; // tolerate a {success, data} envelope
+    body = body.data; // chấp nhận cả dạng bọc {success, data}
   }
   if (!body || typeof body !== 'object' || typeof body.ptActive !== 'boolean' || !Array.isArray(body.sessions)) {
     throw new Error('malformed gym-sessions response');
@@ -90,7 +91,7 @@ interface PtCheckInRow {
   contract_ids: string[];
 }
 
-/** Best-effort display name (auth-service owns names). Never throws; never returns the e-mail. */
+/** Tên hiển thị cố gắng hết sức (auth-service giữ tên). Không bao giờ ném lỗi; không bao giờ trả email. */
 async function fetchPtName(userId: string): Promise<string | null> {
   try {
     const data = await authServiceClient.getInternalUser(userId, INTERNAL_SERVICE_SECRET);
@@ -104,22 +105,22 @@ async function fetchPtName(userId: string): Promise<string | null> {
 
 export const ptCheckinService = {
   /**
-   * @param now the instant the server received the scan (injectable for tests; default = now).
+   * @param now thời điểm server nhận lượt quét (tiêm được cho test; mặc định = bây giờ).
    */
   async checkInByGymToken(ptUserId: string, token: string, now: Date = new Date()) {
-    const { gymId } = verifyGymCheckinToken(token); // INVALID_TOKEN / TOKEN_EXPIRED (400)
+    const { gymId } = verifyGymCheckinToken(token); // INVALID_TOKEN / TOKEN_EXPIRED (400): token sai hoặc hết hạn
 
     const gym = await prisma.gym.findUnique({
       where: { id: gymId },
       select: { id: true, name: true, brandId: true, status: true, operationalStatus: true },
     });
     if (!gym) throw err('GYM_NOT_FOUND', 404);
-    assertGymOpenForCheckin(gym.status, gym.operationalStatus); // GYM_NOT_ACTIVE (409) - same rule as members
+    assertGymOpenForCheckin(gym.status, gym.operationalStatus); // GYM_NOT_ACTIVE (409) — cùng quy tắc với hội viên
 
     const { localDate, start: dayStart, end: dayEnd } = localDayWindow(now);
 
-    // The only cross-service call: READ. Any failure to get a valid answer is "unavailable",
-    // not "no session today" (Q16) - and nothing has been written yet.
+    // Lời gọi liên service duy nhất: ĐỌC. Không lấy được câu trả lời hợp lệ thì là "không khả dụng" (503), không phải
+    // "hôm nay không có buổi" (Q16) — và chưa có gì được ghi.
     let verdict: ReturnType<typeof parseSessionsResponse>;
     try {
       const raw: PtGymSessionsResponse = await userClient.getPtGymSessions({
@@ -138,13 +139,14 @@ export const ptCheckinService = {
       throw err(BLOCKED_REASON_CODE[verdict.blockedReason ?? ''] ?? 'PT_RESTRICTED', 403);
     }
 
-    // Defence in depth: only sessions that really overlap the day (user-service already filters).
+    // Phòng thủ nhiều lớp: chỉ giữ buổi thật sự chồng lên ngày (user-service đã lọc sẵn).
     let qualifying = verdict.sessions.filter((s) => overlaps(s, dayStart, dayEnd));
 
-    // Q-B - a session already recorded as basis for a DIFFERENT local day of this PT does not
-    // qualify again once it has been moved off that day (one session must not buy entry on
-    // several days via reschedules). A session that still overlaps the other day's window (it
-    // spans midnight, Q18) was never moved and legitimately counts on both days.
+    // Q-B — buổi đã được ghi làm căn cứ cho MỘT ngày địa phương KHÁC của PT này thì không tính lại một khi nó đã bị dời
+    // khỏi ngày đó
+    // (một buổi không được "mua" lượt vào nhiều ngày bằng cách đổi lịch). Buổi vẫn chồng lên cửa sổ của ngày kia (kéo
+    // qua nửa đêm, Q18)
+    // thì chưa từng bị dời và hợp lệ tính cho cả hai ngày.
     if (qualifying.length > 0) {
       const used = await prisma.$queryRaw<Array<{ local_date: string; qualifying_session_ids: string[] }>>`
         SELECT to_char(local_date, 'YYYY-MM-DD') AS local_date, qualifying_session_ids
@@ -157,7 +159,7 @@ export const ptCheckinService = {
           used.every((u) => {
             if (!u.qualifying_session_ids.includes(s.sessionId)) return true;
             const w = windowOfLocalDate(u.local_date);
-            return overlaps(s, w.start, w.end); // still on that day => not moved
+            return overlaps(s, w.start, w.end); // vẫn nằm trong ngày đó => chưa bị dời
           }),
         );
       }
@@ -169,8 +171,8 @@ export const ptCheckinService = {
     const contractIds = [...new Set(qualifying.map((s) => s.contractId))];
     const scanAt = now.toISOString();
 
-    // ONE atomic statement: first scan inserts, every later/concurrent scan of the same
-    // (branch, PT, local day) lands on the same row. No read-then-write window to race in.
+    // MỘT câu lệnh nguyên tử: lượt quét đầu INSERT, mọi lượt quét sau/đồng thời của cùng (chi nhánh, PT, ngày địa
+    // phương) rơi vào cùng một dòng (ON CONFLICT DO UPDATE). Không có khoảng đọc-rồi-ghi để race.
     const rows = await prisma.$queryRaw<PtCheckInRow[]>`
       INSERT INTO gym_pt_check_ins
         (id, gym_id, brand_id, pt_user_id, local_date, first_scan_at, last_scan_at, scan_count,
@@ -191,7 +193,7 @@ export const ptCheckinService = {
     const row = rows[0];
 
     logger.info(`[PtCheckin] gym=${gym.id} pt=${ptUserId} date=${localDate} scans=${row.scan_count}`);
-    // No client identity, no visit counts: the PT sees only their own entry.
+    // Không lộ danh tính khách, không có số lượt: PT chỉ thấy lượt vào của chính mình.
     return {
       ok: true,
       kind: 'PT' as const,
@@ -206,7 +208,7 @@ export const ptCheckinService = {
     };
   },
 
-  /** Owner/manager list of PT entries at one branch (Q19). Never exposes client identity. */
+  /** Chủ gym/quản lý: danh sách lượt vào của PT tại một chi nhánh (Q19), mới nhất trước. Không bao giờ lộ danh tính khách. */
   async listForGym(gymId: string, ownerId: string, limit = 50) {
     await gymService.getOwnedGym(gymId, ownerId);
     const rows = await prisma.gymPtCheckIn.findMany({
@@ -222,7 +224,7 @@ export const ptCheckinService = {
       id: r.id,
       ptUserId: r.ptUserId,
       ptName: names.get(r.ptUserId) ?? null,
-      localDate: r.localDate.toISOString().slice(0, 10), // DATE column: UTC midnight == the stored day
+      localDate: r.localDate.toISOString().slice(0, 10), // cột DATE: nửa đêm UTC == ngày đã lưu
       firstScanAt: r.firstScanAt,
       lastScanAt: r.lastScanAt,
       scanCount: r.scanCount,

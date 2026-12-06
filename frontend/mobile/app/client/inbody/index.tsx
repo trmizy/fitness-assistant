@@ -532,7 +532,7 @@ function TrendBars({ entries, metric, color }: { entries: InBodyEntry[]; metric:
 }
 
 /**
- * 14B.7 (PG-C3) — web's "Cân bằng cơ thể" radar, redone against published reference ranges (Ngài 5/10):
+ * 14B.7 (PG-C3) — web's "Cân bằng cơ thể" radar, redone against published reference ranges (chốt 5/10):
  * each rated metric is a Thấp / Chuẩn / Cao gauge with a marker, like the bars on a real InBody sheet.
  * Ranges and sources: src/features/inbody/bodyBalance.ts.
  */

@@ -1,34 +1,30 @@
 /**
- * Deterministic Atwater-conversion consistency check for a NutritionGoal
- * save (PUT /nutrition/goals). Root-cause context: the AI-nutrition bug
- * report's exact reproduction case is a stored goal of 3000 kcal / 150g
- * protein / 200g carb / 65g fat — whose macros (150*4 + 200*4 + 65*9 =
- * 1985 kcal) don't actually add up to 1985 kcal, not 3000 — being saved
- * and displayed with no warning. This mirrors the existing pattern already
- * used for the LLM-generated cycle-assessment mealPlanDraft
- * (ai-service/src/llm/meal-plan-validator.ts) — same tolerance, same
- * Atwater constants — applied here to the user-facing/PT-facing
- * NutritionGoal save path instead.
+ * Kiểm tra tất định tính nhất quán Atwater cho một lần lưu NutritionGoal
+ * (PUT /nutrition/goals). Bối cảnh gốc: ca tái hiện của báo cáo lỗi AI-nutrition là
+ * một goal lưu 3000 kcal / 150g protein / 200g carb / 65g chất béo — mà macro của nó
+ * (150*4 + 200*4 + 65*9 = 1985 kcal) chỉ cộng ra 1985 kcal chứ không phải 3000 —
+ * vẫn được lưu và hiển thị không cảnh báo. Mô phỏng mẫu có sẵn cho mealPlanDraft của
+ * cycle-assessment do LLM sinh (ai-service/src/llm/meal-plan-validator.ts) — cùng dung
+ * sai, cùng hằng số Atwater — áp cho đường lưu NutritionGoal phía người dùng/PT.
  *
- * Calorie-floor audit (2026-09-07): found three DIFFERENT "minimum
- * calories" numbers live in this codebase — the deterministic engines'
- * 1200 (cycleThresholds.nutritionAdaptive.minPrescriptionCalories, "a
- * basic safety rail, not a clinical minimum"), a hardcoded, uncommented
- * 800 in the PT-modify Zod schema, and NO floor at all on the client's own
- * manual goal edit (PUT /nutrition/goals only checked `.positive()`) — so
- * a client, or a PT acting for a client, could save an arbitrarily low
- * (even single-digit) calorie target through those two direct-entry paths
- * while the AI-derived paths were the only ones actually protected. Fixed
- * by having every direct-entry path (client self-edit, PT modify) share
- * this ONE floor check, reusing the existing 1200 constant rather than
- * inventing a new number — see assertCalorieFloor below.
+ * Calorie-floor audit (2026-09-07): phát hiện ba con số "calo tối thiểu" KHÁC NHAU
+ * trong codebase — 1200 của các engine tất định
+ * (cycleThresholds.nutritionAdaptive.minPrescriptionCalories, "rào chắn an toàn cơ
+ * bản, không phải mức tối thiểu lâm sàng"), 800 hard-code không giải thích trong schema
+ * Zod của PT-modify, và KHÔNG có sàn nào ở việc client tự sửa goal (PUT /nutrition/goals
+ * chỉ kiểm `.positive()`) — nên một client, hoặc PT hành động thay client, có thể lưu
+ * mục tiêu calo thấp tùy ý (kể cả một chữ số) qua hai đường nhập trực tiếp đó trong khi
+ * chỉ các đường do AI suy ra thật sự được bảo vệ. Sửa bằng cách cho mọi đường nhập
+ * trực tiếp (client tự sửa, PT modify) dùng chung MỘT check sàn này, dùng lại hằng
+ * số 1200 có sẵn thay vì bịa số mới — xem assertCalorieFloor bên dưới.
  */
 import { cycleThresholds } from "../config/cycle-thresholds.config";
 
+// Năng lượng quy đổi Atwater: protein 4, carb 4, chất béo 9 kcal mỗi gram.
 export const ATWATER_KCAL_PER_GRAM = { protein: 4, carb: 4, fat: 9 } as const;
 
-// PRODUCT_HEURISTIC: matches ai-service's meal-plan-validator.ts tolerance —
-// roughly one typical gram-rounding slip, not a clinically-derived number.
+// PRODUCT_HEURISTIC: khớp dung sai của meal-plan-validator.ts bên ai-service —
+// xấp xỉ một lần làm tròn gram điển hình, không phải con số suy từ lâm sàng (50 kcal).
 export const MACRO_CALORIE_TOLERANCE_KCAL = 50;
 
 export interface NutritionGoalMacroCheck {
@@ -38,6 +34,7 @@ export interface NutritionGoalMacroCheck {
   consistent: boolean;
 }
 
+// So calo khai báo với calo tính từ macro (protein*4 + carb*4 + fat*9); nhất quán khi chênh không quá dung sai.
 export function checkNutritionGoalMacroConsistency(
   calories: number,
   protein: number,
@@ -58,13 +55,12 @@ export function checkNutritionGoalMacroConsistency(
   };
 }
 
-/** Throws a 400 (never silently clamps — this is an EXPLICIT client/PT-
- * typed number, not an internal engine computation; silently overriding
- * what someone actually typed would desync their intent from what got
- * saved, the same reasoning checkNutritionGoalMacroConsistency above
- * already applies to a macro mismatch). The bootstrap/adaptive ENGINES'
- * own `Math.max(floor, targetCalories)` clamp is a different, still-
- * correct pattern for a number THEY computed, not one a person entered. */
+/** Throw 400 (không bao giờ lặng lẽ kẹp — đây là một con số do client/PT TỰ GÕ
+ * rõ ràng, không phải một phép tính nội bộ của engine; lặng lẽ ghi đè thứ ai đó
+ * thật sự gõ sẽ làm ý định lệch với thứ được lưu, cùng lý do mà
+ * checkNutritionGoalMacroConsistency ở trên áp cho macro không khớp). Phép kẹp
+ * `Math.max(floor, targetCalories)` của các ENGINE bootstrap/thích ứng là một mẫu
+ * khác, vẫn đúng, cho con số CHÚNG tính, không phải con số một người nhập. */
 export function assertCalorieFloor(calories: number, context: "CLIENT" | "PT"): void {
   const floor = cycleThresholds.nutritionAdaptive.minPrescriptionCalories;
   if (calories >= floor) return;

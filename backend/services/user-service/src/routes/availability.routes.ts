@@ -5,15 +5,14 @@ import { availabilityController } from "../controllers/availability.controller";
 
 const router = Router();
 
-// PT/Admin can read their own availability.
+// PT/Admin đọc lịch rảnh của chính mình.
 router.get(
   "/me",
   authMiddleware,
   availabilityController.getMyAvailability as any,
 );
 
-// Only PT (or ADMIN as override) may modify the PT-side schedule — clients must NOT
-// be able to PUT /availability/me and silently set another user's slots (BUG-031).
+// Chỉ PT (hoặc ADMIN ghi đè) mới sửa được lịch phía PT: client KHÔNG được PUT /availability/me để lặng lẽ đặt slot của người khác.
 router.put(
   "/me",
   authMiddleware,
@@ -32,7 +31,7 @@ router.post(
   roleMiddleware(["PT", "ADMIN"]),
   availabilityController.addException as any,
 );
-// Listing schedule: stop new bookings only; existing client sessions are never cancelled here.
+// Lịch listing: chỉ dừng nhận lịch đặt mới; buổi của client đã đặt không bao giờ bị huỷ ở đây.
 router.post(
   "/me/planning-exceptions",
   authMiddleware,
@@ -46,7 +45,7 @@ router.delete(
   availabilityController.removeException as any,
 );
 
-// Public-ish: clients need to read a PT's availability to book.
+// Công khai: client cần đọc lịch rảnh của PT để đặt lịch (không cần vai trò đặc biệt).
 router.get("/:ptUserId", availabilityController.getAvailability as any);
 router.get("/:ptUserId/slots", availabilityController.getAvailableSlots as any);
 

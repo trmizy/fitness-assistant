@@ -1,10 +1,10 @@
 import axios from "axios";
 import { api } from "./api";
-// Listing Management D2: registers the "new client" headers (X-Gymini-Listing-Flow: 2 on every /owner/application call).
+// Listing Management D2: đăng ký các header "client mới" (X-Gymini-Listing-Flow: 2 trên mọi lời gọi /owner/application).
 import "./listingFlowHeaders";
-// Batch 0b — type-only here; the value is imported inside saveAmenities. RootRedirect imports this
-// module (APPLICANT_STATES) on every launch, and a static value import dragged the whole gym
-// listing util + amenity icon map + PT listing util into the entry chunk.
+// Batch 0b — ở đây chỉ import kiểu; giá trị được import bên trong saveAmenities. RootRedirect import
+// module này (APPLICANT_STATES) ở mỗi lần khởi động, và import giá trị tĩnh từng kéo cả util gym
+// listing + bản đồ icon tiện ích + util PT listing vào entry chunk.
 import type { AmenitySelection } from "../utils/gymListing";
 import type { AmenityCategory } from "../types";
 

@@ -1,8 +1,8 @@
 /**
- * Keeps the semantic type of a protein figure (V1 RC1, 2026-11-12 — H-13: "bạn hiện đang tiêu thụ 88g đạm/ngày" where 88 g is
- * the user's NutritionGoal TARGET and nothing was logged). A sentence asserting CURRENT intake whose figure equals the target,
- * while no intake is logged, is rewritten to state the target. Logged intake, advice ("bạn nên ăn 88g"), conditionals
- * ("nếu bạn đang ăn 60g") and other figures are never touched. Deterministic.
+ * Giữ đúng KIỂU ngữ nghĩa của một con số protein (V1 RC1, 2026-11-12 - H-13: "bạn hiện đang tiêu thụ 88g đạm/ngày" trong đó 88 g là
+ * MỤC TIÊU NutritionGoal của người dùng và chưa hề ghi nhận gì). Câu khẳng định lượng ăn HIỆN TẠI mà con số bằng mục tiêu,
+ * trong khi chưa ghi nhận lượng ăn nào, bị viết lại thành nêu mục tiêu. Lượng ăn đã ghi, lời khuyên ("bạn nên ăn 88g"), câu điều kiện
+ * ("nếu bạn đang ăn 60g") và các con số khác không bao giờ bị đụng tới. Tất định.
  */
 const VI = /(?<![\p{L}])(bạn|em)\s+(?:hiện\s+(?:tại\s+)?)?(?:đang|đã|vẫn)\s+(?:tiêu thụ|ăn|nạp|hấp thụ|bổ sung)(?:\s+(?:được|khoảng|tầm|vào khoảng))?\s+(\*{0,2})(\d+(?:[.,]\d+)?)\s*g(?![\p{L}])/iu;
 const EN = /\b(you(?:'re| are)?)\s+(?:currently\s+)?(?:eating|consuming|getting|taking in)\s+(?:about\s+|around\s+)?(\*{0,2})(\d+(?:\.\d+)?)\s*g\b/i;

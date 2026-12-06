@@ -48,7 +48,7 @@ export const nutritionRepository = {
 
   delete: (id: string) => prisma.nutritionLog.delete({ where: { id } }),
 
-  // Partial update — only mutable snapshot fields are accepted.
+  // Cập nhật một phần — chỉ chấp nhận các field snapshot có thể sửa.
   update: (id: string, data: any) => {
     const patch: Record<string, any> = {};
     if (data.mealType !== undefined) patch.mealType = data.mealType;
@@ -67,8 +67,8 @@ export const nutritionRepository = {
       where: { userId, date: { gte: startDate } },
     }),
 
-  // Only the currently-ACTIVE prescription — callers wanting history should
-  // use findGoalHistoryByUserId instead.
+  // Chỉ đơn kê đang ACTIVE hiện tại — caller muốn lịch sử thì dùng
+  // findGoalHistoryByUserId.
   findGoalByUserId: async (
     userId: string,
   ): Promise<NutritionGoalRow | null> => {
@@ -97,8 +97,8 @@ export const nutritionRepository = {
     return rows[0] ?? null;
   },
 
-  /** By id, any status — for rendering "Current: X -> Proposed: Y" in a PT
-   * review UI, which needs to read a specific (possibly SUPERSEDED) row. */
+  /** Theo id, mọi status — để hiển thị "Hiện tại: X -> Đề xuất: Y" trong một UI review
+     * của PT, cần đọc một dòng cụ thể (có thể đã SUPERSEDED). */
   findGoalById: async (id: string): Promise<NutritionGoalRow | null> => {
     const rows = await prisma.$queryRaw<NutritionGoalRow[]>`
       SELECT
@@ -115,8 +115,8 @@ export const nutritionRepository = {
     return rows[0] ?? null;
   },
 
-  /** Full version history, newest first — for an eventual "why did my
-   * calories change" audit view. Not currently surfaced by any route. */
+  /** Toàn bộ lịch sử phiên bản, mới nhất trước — cho một view audit "vì sao calo của tôi
+     * đổi" sau này. Hiện chưa route nào dùng. */
   findGoalHistoryByUserId: async (userId: string): Promise<NutritionGoalRow[]> =>
     prisma.$queryRaw<NutritionGoalRow[]>`
       SELECT
@@ -133,13 +133,12 @@ export const nutritionRepository = {
     `,
 
   /**
-   * Creates a NEW active nutrition-goal version, superseding whatever was
-   * previously ACTIVE for this user rather than overwriting it in place —
-   * the old row (and every row before it) stays in the table forever,
-   * `status = 'SUPERSEDED'`, so "what was my calorie target 3 weeks ago and
-   * why did it change" stays answerable. Mirrors PersonalizedServicePlanVersion's
-   * DELIVERED/ACCEPTED/SUPERSEDED pattern (ai-service).
-   */
+     * Tạo một phiên bản mục tiêu dinh dưỡng active MỚI, thay thế (supersede) bất cứ thứ gì đang
+     * ACTIVE của người dùng này thay vì ghi đè tại chỗ — dòng cũ (và mọi dòng trước nó) ở lại
+     * bảng mãi mãi, `status = 'SUPERSEDED'`, để "mục tiêu calo của tôi 3 tuần trước là gì và vì
+     * sao đổi" vẫn trả lời được. Phản chiếu mẫu DELIVERED/ACCEPTED/SUPERSEDED của
+     * PersonalizedServicePlanVersion (ai-service). NutritionGoal là nguồn chuẩn của calo/macro.
+     */
   upsertGoal: async (
     userId: string,
     data: {
@@ -159,11 +158,10 @@ export const nutritionRepository = {
     },
   ): Promise<NutritionGoalRow> => {
     const newId = randomUUID();
-    // Phase 2 (PT nutrition workflow) — capture whatever WAS active right
-    // before this call as previousGoalId. The append-only SUPERSEDED chain
-    // already makes this reconstructable from validFrom ordering, but an
-    // explicit pointer is what the PT "Current -> Proposed" review UI reads
-    // directly, with no ambiguity.
+    // Phase 2 (workflow dinh dưỡng của PT) — ghi lại bất cứ thứ gì ĐANG active ngay
+    // trước lời gọi này làm previousGoalId. Chuỗi SUPERSEDED chỉ-thêm đã làm điều này dựng lại
+    // được từ thứ tự validFrom, nhưng một con trỏ tường minh là thứ UI review "Hiện tại ->
+    // Đề xuất" của PT đọc trực tiếp, không mơ hồ.
     const current = await nutritionRepository.findGoalByUserId(userId);
     await prisma.$transaction([
       prisma.$executeRaw`
@@ -202,15 +200,14 @@ export const nutritionRepository = {
   },
 
   /**
-   * Atomic get-or-create of a user's FIRST active goal (onboarding bootstrap).
-   * A per-user transaction-scoped advisory lock serialises concurrent creators
-   * FOR THE SAME USER ONLY (different users never block each other); the
-   * winner inserts, every other caller re-reads inside the lock, sees the
-   * winner's ACTIVE row and gets `created: false`. The partial unique index
-   * `nutrition_goals_user_id_active_unique` stays the last line of defence —
-   * this method just stops expected races from surfacing as 23505/P2010.
-   * Never supersedes an existing ACTIVE goal (bootstrap must not churn one).
-   */
+     * Get-or-create nguyên tử cho goal active ĐẦU TIÊN của người dùng (onboarding bootstrap).
+     * Một khóa advisory trong phạm vi transaction theo từng người dùng tuần tự hóa các bên tạo đồng
+     * thời CHỈ CHO CÙNG MỘT NGƯỜI DÙNG (người dùng khác nhau không bao giờ chặn nhau); bên thắng
+     * insert, mọi bên còn lại đọc lại trong khóa, thấy dòng ACTIVE của bên thắng và nhận
+     * `created: false`. Unique index một phần `nutrition_goals_user_id_active_unique` vẫn là tuyến
+     * phòng thủ cuối — method này chỉ ngăn các race dự kiến lộ ra thành 23505/P2010.
+     * Không bao giờ supersede một goal ACTIVE sẵn có (bootstrap không được làm xáo trộn một goal).
+     */
   createFirstActiveGoalIfAbsent: async (
     userId: string,
     data: { calories: number; protein: number; carbs: number; fat: number; waterMl?: number | null },

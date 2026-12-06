@@ -5,13 +5,13 @@ import { getDatasetConfig } from "../utils/datasetConfig";
 import type { FoodDetail, FoodSearchItem } from "../types";
 
 /**
- * Food Search Service — unified entry point for food queries.
+ * Food Search Service - điểm vào thống nhất cho các truy vấn thực phẩm.
  *
- * Search precedence:
- *   1. USDA FoodData Central (authoritative for macro totals)
- *   2. Open Food Facts (supplementary — enriches branding, barcode, images)
+ * Thứ tự ưu tiên khi tìm kiếm:
+ *   1. USDA FoodData Central (có thẩm quyền về tổng macro)
+ *   2. Open Food Facts (bổ sung - làm giàu thương hiệu, mã vạch, hình ảnh)
  *
- * USDA macro totals always win when both sources are present.
+ * Tổng macro USDA luôn thắng khi cả hai nguồn cùng có.
  */
 export const foodSearchService = {
   /**

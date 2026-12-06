@@ -1,12 +1,11 @@
 import { postServiceJson } from '../clients/service-lambda.client';
 
 /**
- * E6 / F2 (Ngài, 05/11/2026) - a refund through POST /admin/payments/:id/refund must not BYPASS a dispute Case. Before anything is written, the SERVICE THAT OWNS the paid entity is asked
- * (read-only internal route, nothing is changed there):
- *   GYM_MEMBERSHIP -> gym-service   POST /internal/gym-memberships/:id/refund-guard   (gym refund-guard.ts: an unfinished Case or an approved decision on the membership)
- *   PT_CONTRACT    -> user-service  POST /internal/contracts/:id/refund-guard         (an open Case or an approved decision on any session of the contract)
- * 409 from the owner = refused with the owner's stable code. The owner not answering (network, 5xx, malformed answer) = REFUSED (503, fail-closed): an unreadable guard is never read as "no Case".
- * Other payment kinds have no Case and are not asked. An independent refund of an entity with no Case works exactly as before.
+ * Hoàn tiền qua POST /admin/payments/:id/refund không được LÁCH một Case tranh chấp. Trước khi ghi bất cứ gì, DỊCH VỤ SỞ HỮU entity đã trả được hỏi (route nội bộ chỉ đọc, không đổi gì ở đó):
+ *   GYM_MEMBERSHIP -> gym-service   POST /internal/gym-memberships/:id/refund-guard   (refund-guard.ts của gym: có Case chưa xong hoặc quyết định đã duyệt trên membership)
+ *   PT_CONTRACT    -> user-service  POST /internal/contracts/:id/refund-guard         (có Case đang mở hoặc quyết định đã duyệt trên bất kỳ buổi nào của hợp đồng)
+ * 409 từ service sở hữu = từ chối với mã ổn định của nó. Service sở hữu không trả lời (mạng, 5xx, trả lời sai dạng) = TỪ CHỐI (503, fail-closed): một chốt không đọc được không bao giờ được hiểu là "không có Case".
+ * Các loại thanh toán khác không có Case và không bị hỏi. Hoàn tiền độc lập của entity không có Case chạy y như trước.
  */
 export class RefundGuardError extends Error {
   constructor(

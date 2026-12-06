@@ -8,22 +8,22 @@ import { requirePartnerOwnerForOwners } from '../middleware/partner-context.midd
 
 const router = Router();
 
-// Mounted at '/' in app.ts — see client.routes.ts for why the gate is per-route here.
+// Mount ở '/' trong app.ts — xem client.routes.ts để biết vì sao cổng được gắn từng route.
 const gate = [extractUser, requireAuth, requireRoles('PT')];
 
 router.get('/pt/gym-invitations', ...gate, asyncHandler(affiliationController.listInvitations));
 router.patch('/pt/gym-invitations/:id', ...gate, asyncHandler(affiliationController.respond));
 router.get('/pt/gym-affiliations', ...gate, asyncHandler(affiliationController.listAffiliations));
 
-// PT-initiated side of a revenue-share negotiation (plan §1.2). The gym-owner side lives in
-// owner.routes.ts under /owner — same collaborationController, different actor.
+// Phía PT khởi xướng đàm phán chia doanh thu (plan §1.2). Phía chủ gym nằm trong owner.routes.ts dưới /owner — cùng
+// collaborationController, khác người thao tác.
 router.post('/gyms/:gymId/collaborations', ...gate, asyncHandler(collaborationController.proposeAsPt));
 router.patch('/collaborations/:id', ...gate, asyncHandler(collaborationController.respondAsPt));
 router.delete('/collaborations/:id', ...gate, asyncHandler(collaborationController.terminateAsPt));
 
-// One shared URL for both roles rather than duplicating it under /owner (which would give
-// GYM_OWNER a *different* path, /owner/me/collaborations — not what the gateway/plan expect).
-// Mounted here because this router sits at '/', same reasoning as client.routes.ts's gate.
+// Một URL dùng chung cho cả hai vai trò thay vì nhân đôi dưới /owner (sẽ cho GYM_OWNER một đường KHÁC,
+// /owner/me/collaborations —
+// không phải thứ gateway/plan mong đợi). Đặt ở đây vì router này mount ở '/', cùng lý do với cổng của client.routes.ts.
 router.get(
   '/me/collaborations',
   extractUser,

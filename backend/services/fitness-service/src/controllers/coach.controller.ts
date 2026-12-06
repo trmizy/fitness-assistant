@@ -1,3 +1,5 @@
+// Controller của PT/coach: validate request, lấy ptUserId từ token đã xác thực (không bao giờ từ body/param), gọi coachService
+// — nơi kiểm lại quan hệ PT-client ACTIVE ở từng request.
 import { Response } from "express";
 import { z } from "zod";
 import type { AuthRequest } from "../middleware/auth.middleware";
@@ -25,14 +27,12 @@ const triggerDietBreakSchema = z.object({
   note: z.string().max(1000).optional(),
 });
 
-// Safety-floor audit (2026-09-07): this used to be a bare, uncommented
-// `.min(800)` — a different, unexplained number from the deterministic
-// engines' own 1200 safety rail (cycleThresholds.nutritionAdaptive.
-// minPrescriptionCalories). Reusing that same constant here (this is
-// still just the request-shape sanity check; coachService.
-// modifyNutritionRecommendation -> applyNutritionReviewDecision is the
-// authoritative check, with the actionable Vietnamese error message —
-// see assertCalorieFloor's doc comment).
+// Safety-floor audit (2026-09-07): trước đây đây là một `.min(800)` trần trụi,
+// không giải thích — một con số khác, không có lý do, so với rào chắn an toàn 1200 của
+// các engine tất định (cycleThresholds.nutritionAdaptive.minPrescriptionCalories). Dùng lại
+// đúng hằng số đó ở đây (đây vẫn chỉ là kiểm tra hình dạng request; coachService.
+// modifyNutritionRecommendation -> applyNutritionReviewDecision mới là check có thẩm quyền, với
+// thông báo lỗi tiếng Việt hành động được — xem doc của assertCalorieFloor).
 const modifyNutritionRecommendationSchema = z.object({
   assessmentId: z.string().min(1).optional(),
   note: z.string().max(1000).optional(),
@@ -67,7 +67,7 @@ const aiProposalDecisionSchema = z.object({
 const rosterAdherenceQuerySchema = z.object({ windowDays: z.coerce.number().int().refine((n) => [7, 14, 28].includes(n), "windowDays must be 7, 14 or 28").optional() });
 
 export const coachController = {
-  /** POST /coach/clients/:clientId/ai-proposals/decision — audit of a PT's approve/dismiss of an AI-drafted proposal (writes no client data). */
+  /** POST /coach/clients/:clientId/ai-proposals/decision — audit việc PT duyệt/bỏ qua một đề xuất do AI soạn (không ghi dữ liệu client). */
   async recordAiProposalDecision(req: AuthRequest, res: Response): Promise<void> {
     try {
       const parsed = aiProposalDecisionSchema.safeParse(req.body);
@@ -81,7 +81,7 @@ export const coachController = {
     }
   },
 
-  /** GET /coach/clients/adherence — roster-wide adherence for the verified PT's ACTIVE clients (the PT id is the token's, never a parameter). */
+  /** GET /coach/clients/adherence — adherence toàn roster cho các client ACTIVE của PT đã xác thực (id PT lấy từ token, không bao giờ là tham số). */
   async getRosterAdherence(req: AuthRequest, res: Response): Promise<void> {
     try {
       const parsed = rosterAdherenceQuerySchema.safeParse(req.query);
@@ -95,7 +95,7 @@ export const coachController = {
     }
   },
 
-  // Phase 6 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md
+  // Phase 6 của docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md
   async getClientSummary(req: AuthRequest, res: Response): Promise<void> {
     try {
       const result = await coachService.getClientSummary(req.user!.id, req.params.clientId);
@@ -181,10 +181,10 @@ export const coachController = {
     }
   },
 
-  // Phase 2 — PT Approve/Modify/Reject on a client's AI nutrition
-  // recommendation (spec §XXIII). `cycleId` names WHICH cycle's assessment
-  // (a client may have cycle history); `assessmentId` optionally pins a
-  // specific one, defaulting to the latest COMPLETED assessment.
+  // Phase 2 — PT Approve/Modify/Reject đề xuất dinh dưỡng AI của client
+  // (spec §XXIII). `cycleId` nêu assessment của cycle NÀO (một client có thể có lịch sử
+  // cycle); `assessmentId` tùy chọn ghim một assessment cụ thể, mặc định là assessment
+  // COMPLETED mới nhất.
   async approveNutritionRecommendation(req: AuthRequest, res: Response): Promise<void> {
     try {
       const { assessmentId } = reviewNutritionRecommendationSchema.parse(req.body ?? {});
@@ -246,7 +246,7 @@ export const coachController = {
     }
   },
 
-  // Diet break / maintenance-phase modeling — PT-initiated trigger (2026-09-07).
+  // Mô hình diet break / giai đoạn duy trì — PT chủ động kích hoạt (2026-09-07).
   async triggerDietBreakRecommendation(req: AuthRequest, res: Response): Promise<void> {
     try {
       const { note } = triggerDietBreakSchema.parse(req.body ?? {});
@@ -266,7 +266,7 @@ export const coachController = {
     }
   },
 
-  // Phase 7 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md
+  // Phase 7 của docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md
   async generatePlanDraft(req: AuthRequest, res: Response): Promise<void> {
     try {
       const input = generatePlanDraftSchema.parse(req.body);

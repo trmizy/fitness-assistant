@@ -1,8 +1,7 @@
 /**
- * The sentence the server put in an error response, whichever shape it used: `{ error: "…" }`
- * (auth-service), `{ error: { message } }` (gateway / gym-service) or `{ message }`. Returns "" when
- * there is none, so callers keep their own Vietnamese fallback. Never returns an object — a toast
- * given `data.error` as an object would render nothing useful.
+ * Câu mà server đặt trong response lỗi, dù nó dùng dạng nào: `{ error: "…" }` (auth-service),
+ * `{ error: { message } }` (gateway / gym-service) hay `{ message }`. Trả "" khi không có, để nơi gọi giữ
+ * câu tiếng Việt dự phòng của mình. Không bao giờ trả object: toast nhận `data.error` là object sẽ không hiện được gì hữu ích.
  */
 export function serverMessage(error: unknown): string {
   const data = (error as { response?: { data?: any } } | null)?.response?.data;

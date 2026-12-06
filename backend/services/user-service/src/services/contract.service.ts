@@ -1,3 +1,5 @@
+// Vòng đời hợp đồng PT-client: yêu cầu, chấp nhận, thanh toán, huỷ, hoàn thành, hết hạn. Giá và số buổi luôn lấy từ gói dịch vụ của PT, không lấy từ request.
+// Tiền thật nằm ở payment-service; file này chỉ chuyển trạng thái và gọi sang đó.
 import { randomUUID } from "crypto";
 import { logger } from "@gym-coach/shared";
 import {
@@ -60,17 +62,17 @@ function err(message: string, status: number) {
   return Object.assign(new Error(message), { status });
 }
 
-/** B33: 422 - the trainer has switched "accepting new clients" off. */
+/** 422: PT đã tắt chế độ nhận khách mới. */
 export const PT_NOT_ACCEPTING_CLIENTS = "PT_NOT_ACCEPTING_CLIENTS";
-/** B44: 400 - a gym contract was requested but the trainer has no active agreement with that gym's brand (none, or it is being terminated). */
+/** 400: yêu cầu hợp đồng gắn phòng gym nhưng PT không có thoả thuận còn hiệu lực với thương hiệu của gym (chưa có, hoặc đang bị chấm dứt). */
 export const GYM_AGREEMENT_NOT_ACTIVE = "GYM_AGREEMENT_NOT_ACTIVE";
 type VenueConsent = "NOT_REQUIRED" | "ACKNOWLEDGED" | "LEGACY_GRACE";
 
 /**
- * N15M-14: refuse an offline/hybrid request with no Gymini gym unless the client acknowledged the venue warning.
- * Legacy grace (see independent-venue-consent.ts): a request from an app that predates the consent step - no
- * X-Gymini-Venue-Consent header, flag field MISSING - is accepted while the grace is on. Only the HTTP route passes `ctx`;
- * the agent path never does, so it never gets the grace.
+ * Từ chối yêu cầu offline/hybrid không có gym Gymini nếu client chưa xác nhận cảnh báo về địa điểm tập bên ngoài.
+ * Giai đoạn nới cho app cũ (xem independent-venue-consent.ts): request từ app chưa có bước xác nhận (không có header
+ * X-Gymini-Venue-Consent, thiếu cờ) vẫn được nhận khi còn bật chế độ nới. Chỉ route HTTP truyền `ctx`;
+ * đường của agent không bao giờ truyền nên không được nới.
  */
 async function assertIndependentVenueAcknowledged(
   sessionMode: string,
@@ -96,10 +98,10 @@ function codedError(message: string, status: number, code: string) {
   return Object.assign(new Error(message), { status, code });
 }
 
-/** A client may have live (non-terminal) session-package contracts or requests with at most this many DIFFERENT PTs at
- *  once. Pending review / signature / payment count as well as ACTIVE; marketplace orders do not. */
+/** Client chỉ được có tối đa chừng này PT KHÁC NHAU cùng lúc với hợp đồng gói buổi hoặc yêu cầu còn sống (chưa ở trạng thái cuối).
+ *  Đang chờ duyệt / chờ ký / chờ thanh toán cũng tính như ACTIVE; đơn marketplace thì không. */
 export const MAX_LIVE_PTS_PER_CLIENT = 2;
-/** 409 - the client already has live contracts/requests with MAX_LIVE_PTS_PER_CLIENT other PTs. */
+/** 409: client đã có hợp đồng/yêu cầu còn sống với MAX_LIVE_PTS_PER_CLIENT PT khác. */
 export const CLIENT_PT_LIMIT_REACHED = "CLIENT_PT_LIMIT_REACHED";
 function clientPtLimitError() {
   return codedError(
@@ -109,14 +111,12 @@ function clientPtLimitError() {
   );
 }
 
-/** Machine-readable code of the 409 activate-after-payment answers when the contract cannot be
- * activated by the payment that just landed. payment-service matches on it to refund the
- * client — keep the two in step (payment-service reconciliation.service.ts). */
+/** Mã máy đọc được của câu trả lời 409 ở activate-after-payment khi hợp đồng không thể kích hoạt bằng khoản thanh toán vừa tới.
+ * payment-service khớp theo mã này để hoàn tiền cho client; hai bên phải đồng bộ với nhau (payment-service reconciliation.service.ts). */
 export const CONTRACT_NOT_ACTIVATABLE = "CONTRACT_NOT_ACTIVATABLE";
 
-/** Vòng 4 / Phase E2 — how many confirmed PT no-shows on one contract earn the client the
- * right to terminate it themselves for a full refund (TerminationReason PT_REPEATED_NO_SHOW,
- * enforced in contract.controller.ts's terminate()). */
+/** Số buổi PT vắng mặt đã xác nhận trên một hợp đồng thì client có quyền tự chấm dứt và được hoàn tiền đầy đủ
+ * (lý do PT_REPEATED_NO_SHOW, được ép trong terminate() của contract.controller.ts). */
 export const PT_REPEATED_NO_SHOW_THRESHOLD = 3;
 
 /** Hạn thanh toán: một hợp đồng phải được trả trong vòng bao nhiêu giờ kể từ lúc nó VÀO
@@ -138,9 +138,9 @@ export const CONTRACT_PAYMENT_CHECKOUT_GRACE_MINUTES = (() => {
   return Number.isFinite(n) && n > 0 ? n : 60;
 })();
 
-/** D13 (owner decision APPROVED): a contract's payment deadline is extended by a checkout AT MOST ONCE (one 60-minute extension per contract).
- * ON by default. Only an explicit `false` (CHECKOUT_EXTENSION_ONCE=false, trimmed, case-insensitive) turns it off - an emergency switch that
- * restores the old unlimited extension and is warned about every time it is used. Read on every call so tests and ops can flip it. */
+/** Hạn thanh toán của một hợp đồng chỉ được gia hạn TỐI ĐA MỘT LẦN bởi checkout (một lần +60 phút cho mỗi hợp đồng).
+ * Mặc định BẬT. Chỉ khi đặt rõ `false` (CHECKOUT_EXTENSION_ONCE=false, bỏ khoảng trắng, không phân biệt hoa thường) mới tắt: đây là công tắc khẩn cấp
+ * để quay về kiểu gia hạn không giới hạn cũ, và mỗi lần dùng đều có cảnh báo. Đọc lại ở mỗi lần gọi để test và vận hành đổi được. */
 export function checkoutExtensionOnce(): boolean {
   return (process.env.CHECKOUT_EXTENSION_ONCE ?? "").trim().toLowerCase() !== "false";
 }
@@ -157,11 +157,11 @@ function codedErr(message: string, status: number, code: string) {
 }
 
 /**
- * D25/D74 - THE one terms gate for taking a NEW contract: the PT of a PENDING_REVIEW request must have confirmed the CURRENT PT
- * terms. Used by acceptContract (the PT) AND by the admin "force to PENDING_PAYMENT" path in updateStatus: an admin may force it but can never
- * accept the terms on the PT's behalf, so that path asks the SAME question about the contract's PT (never about the admin).
- * A contract past PENDING_REVIEW was already accepted (under the terms of its time) and is not asked again.
- * Refuses with 409 PT_TERMS_NOT_ACCEPTED and writes nothing.
+ * Cổng điều khoản DUY NHẤT khi nhận hợp đồng MỚI: PT của yêu cầu PENDING_REVIEW phải đã xác nhận điều khoản PT HIỆN HÀNH.
+ * Dùng bởi acceptContract (PT) VÀ bởi đường admin "ép sang PENDING_PAYMENT" trong updateStatus: admin ép được hợp đồng đi tiếp nhưng không bao giờ
+ * đồng ý điều khoản thay PT, nên đường đó hỏi cùng một câu về PT của hợp đồng (không phải về admin).
+ * Hợp đồng đã qua PENDING_REVIEW là đã chấp nhận (theo điều khoản thời điểm đó) nên không hỏi lại.
+ * Từ chối bằng 409 PT_TERMS_NOT_ACCEPTED và không ghi gì.
  */
 async function assertPtTermsForNewContract(contract: { ptUserId: string; status: ContractStatus }): Promise<void> {
   if (contract.status !== ContractStatus.PENDING_REVIEW) return;
@@ -227,13 +227,10 @@ export async function assertGymStillAcceptsContract(contract: {
 }
 
 /**
- * Money-flow plan 1.5 — the single shared formula for "how many sessions does this contract
- * still owe". `totalSessions` (purchasedSessions in the plan's naming) is immutable once
- * signed; `usedSessions` counts sessions the client actually trained (or was charged for by
- * cancelling late); `compensatedSessions` counts PT no-shows the client was already paid cash
- * for. Every caller — the completion check below, the booking quota gate in booking.service.ts
- * — must go through this instead of re-deriving it, so a data model change only has to update
- * arithmetic in one place.
+ * Công thức chung DUY NHẤT cho "hợp đồng còn nợ bao nhiêu buổi". `totalSessions` (số buổi đã mua) không đổi sau khi chốt;
+ * `usedSessions` là số buổi client thật sự tập (hoặc bị tính tiền vì huỷ muộn); `compensatedSessions` là số buổi PT vắng mặt mà client
+ * đã được đền bằng tiền. Mọi nơi gọi (kiểm tra hoàn thành bên dưới, cổng hạn mức đặt lịch trong booking.service.ts) phải đi qua hàm này
+ * thay vì tự tính lại, để khi mô hình dữ liệu đổi thì chỉ phải sửa phép tính ở một chỗ.
  */
 export interface SessionAccounting {
   totalSessions: number;
@@ -246,9 +243,8 @@ export function getRemainingEntitlements(contract: SessionAccounting): number {
   return Math.max(0, contract.totalSessions - consumed);
 }
 
-/** Collaborators of {@link contractService.checkAndCompleteContract}, injectable so the
- * money-flow plan 1.2 fix (natural completion must settle money) is testable without a DB
- * or an HTTP call — same pattern as `QuotaDeps` in booking.service.ts. */
+/** Các phụ thuộc của {@link contractService.checkAndCompleteContract}, cho phép tiêm vào để test việc hoàn thành tự nhiên
+ * có tất toán tiền mà không cần DB hay HTTP (cùng mẫu `QuotaDeps` trong booking.service.ts). */
 export interface CompleteContractDeps {
   findById: (id: string) => Promise<
     ({ id: string; status: ContractStatus } & SessionAccounting) | null
@@ -264,18 +260,16 @@ export interface CompleteContractDeps {
 
 const defaultCompleteContractDeps: CompleteContractDeps = {
   findById: (id) => contractRepository.findById(id),
-  // F4: guarded - only an ACTIVE contract is completed. A contract that was ended another way between the read and this write
-  // (client cancel, expiry, ban) is NOT rewritten to COMPLETED (null = lost the race; checkAndCompleteContract then stops).
-  // FH-3b (DQ-8): the CONTRACT_TERMINATION intent is written in the SAME transaction as the status flip, so a crash right after
-  // "COMPLETED" can no longer leave a completed contract the settlement sweep does not know about. (`status` is always COMPLETED here.)
+  // Chỉ hợp đồng ACTIVE mới được chuyển sang hoàn thành (ghi có điều kiện). Hợp đồng đã kết thúc bằng cách khác giữa lúc đọc và lúc ghi
+  // (client huỷ, hết hạn, bị cấm) KHÔNG bị ghi đè thành COMPLETED (null = thua cuộc đua; checkAndCompleteContract dừng lại).
+  // Ý định CONTRACT_TERMINATION được ghi trong CÙNG transaction với việc đổi trạng thái, nên sập ngay sau "COMPLETED" không còn để lại
+  // hợp đồng đã hoàn thành mà sweep tất toán không biết tới. (`status` ở đây luôn là COMPLETED.)
   updateStatus: (id, _status, extra) => completeContractRecordingEnding(id, extra),
   deriveClientJourney: (id) => deriveForCompletedContract(id),
-  // Money-flow plan 1.6: tracked, because by the time this runs updateStatus has already
-  // committed the contract to COMPLETED — there is no going back to retry a failed settlement
-  // through any status-gated endpoint, so the sweep is the only path left for it. The CONTRACT_TERMINATION intent row was
-  // written together with that status (FH-3b); the ending here carries it through and settles it on payment-service's
-  // confirmation. recordTerminationAttemptFailed stays as a belt-and-braces upsert for a contract with no row (it is a no-op
-  // for a row that exists) so the sweep still finds the ending if the ending itself died before it could look at the row.
+  // Phải theo dõi: tới lúc chạy đây updateStatus đã chốt hợp đồng thành COMPLETED, không còn endpoint nào theo trạng thái để thử lại
+  // việc tất toán thất bại, nên sweep là đường duy nhất còn lại. Dòng ý định CONTRACT_TERMINATION đã được ghi cùng trạng thái;
+  // bước kết thúc ở đây mang nó đi tiếp và tất toán khi payment-service xác nhận. recordTerminationAttemptFailed giữ lại như một lớp
+  // upsert dự phòng cho hợp đồng chưa có dòng nào (với dòng đã có thì không làm gì) để sweep vẫn tìm thấy nếu bước kết thúc chết trước khi kịp đọc dòng đó.
   settleMoney: async (id, reason) => {
     try {
       return await terminateContractMoney(id, reason);
@@ -287,8 +281,8 @@ const defaultCompleteContractDeps: CompleteContractDeps = {
 };
 
 /**
- * 409 PACKAGE_CHANGED: the package the client showed is not the package the server would sell. Carries the CURRENT
- * package (public shape, with its version) so the UI can show the new terms and let the person decide again.
+ * 409 PACKAGE_CHANGED: gói client đang xem không phải gói mà server sẽ bán. Kèm gói HIỆN TẠI (dạng công khai, có version)
+ * để UI hiện điều khoản mới và để người dùng quyết định lại.
  */
 function packageChangedError(current: LockedPackageRow | NonNullable<Awaited<ReturnType<typeof ptServicePackageRepository.findById>>>) {
   return Object.assign(new Error("Gói dịch vụ đã thay đổi. Hãy xem lại giá và nội dung mới trước khi tiếp tục."), {
@@ -298,7 +292,7 @@ function packageChangedError(current: LockedPackageRow | NonNullable<Awaited<Ret
   });
 }
 
-/** The subset of a PTServicePackage a contract copies. */
+/** Phần của PTServicePackage mà hợp đồng sao chép. */
 export interface SnapshotSource {
   id: string;
   name: string;
@@ -306,7 +300,7 @@ export interface SnapshotSource {
   price: Prisma.Decimal | number | string;
   sessionMode: SessionMode;
   sessionDurationMinutes: number;
-  /** Money-flow plan 3.6: null = no expiry, matching the package's own field. */
+  /** Hạn dùng của gói, tính theo ngày: null = không hết hạn, giống trường cùng tên của gói. */
   validityDays?: number | null;
 }
 
@@ -322,22 +316,18 @@ export interface PackageSnapshot {
 }
 
 /**
- * Copy a package's commercial terms onto a contract.
+ * Sao chép điều khoản thương mại của gói vào hợp đồng.
  *
- * Takes ONLY the package. That is the security property, not a style choice: the client's
- * request body is the one place these values must never come from, because a caller who can
- * name their own `price` buys a ten-session package for a đồng. Keeping the request out of
- * this function's signature means no future edit can quietly start trusting it.
+ * Chỉ nhận DUY NHẤT gói. Đó là thuộc tính bảo mật chứ không phải sở thích viết code: body request của client là nơi những giá trị này
+ * tuyệt đối không được lấy, vì ai tự đặt được `price` thì mua gói mười buổi với giá một đồng. Để request ra khỏi chữ ký của hàm
+ * này thì về sau không ai sửa code mà vô tình bắt đầu tin nó.
  *
- * It is also a copy, not a reference. The PT may reprice or archive the package tomorrow;
- * a contract already signed is unaffected — the same rule the revenue split follows
- * (docs/money-flow.md §12).
+ * Đây là bản SAO, không phải tham chiếu: PT có thể đổi giá hoặc lưu trữ gói ngày mai, hợp đồng đã chốt không bị ảnh hưởng
+ * (cùng quy tắc với phần chia doanh thu, docs/money-flow.md §12).
  *
- * `price` is narrowed to a JS number because that is what the contract repository takes.
- * Safe here rather than by luck: the column is Decimal(14,2), so the largest representable
- * value is 10^12 with two decimals — 10^14 in minor units, well inside the 2^53 integers a
- * double represents exactly. Arithmetic on money still belongs in payment-service, in
- * Decimal; this is a verbatim carry-across, not a calculation.
+ * `price` được ép về number của JS vì repository hợp đồng nhận kiểu đó. An toàn có lý do chứ không phải may mắn: cột là Decimal(14,2) nên
+ * giá trị lớn nhất là 10^12 với hai chữ số thập phân, tức 10^14 đơn vị nhỏ, nằm gọn trong số nguyên 2^53 mà double biểu diễn chính xác.
+ * Tính toán tiền vẫn thuộc về payment-service, dùng Decimal; ở đây chỉ chép nguyên văn, không tính.
  */
 export function buildPackageSnapshot(pkg: SnapshotSource): PackageSnapshot {
   return {
@@ -353,11 +343,10 @@ export function buildPackageSnapshot(pkg: SnapshotSource): PackageSnapshot {
 }
 
 /**
- * Record a contract changing state, with the state it came from.
+ * Ghi lại việc hợp đồng đổi trạng thái, kèm trạng thái cũ.
  *
- * The "from" half is what makes the row useful: "cancelled" alone leaves open whether the
- * client walked away from an active contract they had paid for or declined one that was
- * still awaiting signature — two very different arguments to settle.
+ * Phần "từ trạng thái nào" mới làm dòng audit có ích: chỉ ghi "đã huỷ" thì không biết client bỏ một hợp đồng đã trả tiền
+ * hay từ chối một hợp đồng còn chờ ký, hai tranh chấp rất khác nhau.
  */
 async function auditContractStatus(
   actorUserId: string,
@@ -376,12 +365,11 @@ async function auditContractStatus(
 }
 
 /**
- * The other party on each contract, keyed by userId, always nameable.
+ * Thông tin bên còn lại của mỗi hợp đồng, theo userId, luôn có tên để hiển thị.
  *
- * Two gaps have to be closed or the UI ends up showing a raw UUID where a person belongs:
- * a UserProfile row is created lazily (a client who never opened the profile screen has
- * none), and even an existing row usually has null firstName/lastName/email because the
- * identity of record lives in auth-service. So stub the missing rows, then enrich the lot.
+ * Phải bịt hai lỗ hổng, nếu không UI sẽ hiện UUID thô ở chỗ lẽ ra là tên người: dòng UserProfile được tạo muộn (client chưa từng mở màn
+ * profile thì chưa có dòng), và kể cả dòng đã có thường vẫn null firstName/lastName/email vì danh tính gốc nằm ở auth-service.
+ * Nên tạo dòng giả cho các profile thiếu rồi bổ sung thông tin cho tất cả.
  */
 async function counterpartyProfiles(
   userIds: string[],
@@ -400,12 +388,12 @@ async function counterpartyProfiles(
     }
   }
   await enrichProfilesWithAuthNames([...byId.values()]);
-  // The counterparty is ANOTHER user: an `s3://profile-photos/...` ref must leave as a signed URL.
+  // Bên còn lại là user KHÁC: ref `s3://profile-photos/...` phải được ký thành URL trước khi trả ra.
   await signOtherUserPhotosInMap(byId);
   return byId;
 }
 
-/** Fire-and-forget: a notification email must never fail the flow that triggered it. */
+/** Gửi và quên: email thông báo không bao giờ được làm hỏng luồng đã kích hoạt nó. */
 async function sendConfirmationEmail(to: string, subject: string, text: string): Promise<void> {
   try {
     await authServiceClient.internalPost(
@@ -456,14 +444,13 @@ function fullName(
 }
 
 /**
- * Whether a user's account is active (auth.users.isActive), asked of auth-service.
+ * Tài khoản của user còn hoạt động không (auth.users.isActive), hỏi auth-service.
  *
- * FAILS CLOSED. If auth-service cannot answer (unreachable, timeout, 5xx, rejected service secret) this THROWS
- * AuthServiceUnavailableError - it never guesses "active". The two callers (chat eligibility, call permission)
- * exist precisely to keep deactivated/banned accounts out, so treating an outage as "active" let a banned user chat or
- * call for as long as auth-service was down. The controllers turn the error into 503, and chat-service denies on a
- * failed check. Only "auth-service answered and has no such user" (404) or "answered with no isActive column yet"
- * (pre-migration) count as active, because in those cases nothing says the account is blocked.
+ * FAIL-CLOSED. Nếu auth-service không trả lời được (không tới được, timeout, 5xx, secret dịch vụ bị từ chối) thì hàm NÉM
+ * AuthServiceUnavailableError, không bao giờ đoán "đang hoạt động". Hai nơi gọi (điều kiện chat, quyền gọi) tồn tại đúng để chặn tài khoản
+ * bị khoá/cấm, nên coi lúc sự cố là "hoạt động" từng cho user bị cấm chat hoặc gọi suốt thời gian auth-service sập. Controller đổi lỗi này thành 503
+ * và chat-service từ chối khi kiểm tra thất bại. Chỉ "auth-service trả lời mà không có user này" (404) hoặc "trả lời nhưng chưa có cột isActive"
+ * (trước migration) mới tính là hoạt động, vì khi đó không có gì cho thấy tài khoản bị chặn.
  */
 async function isUserActive(userId: string): Promise<boolean> {
   try {
@@ -482,7 +469,7 @@ async function isUserActive(userId: string): Promise<boolean> {
   }
 }
 
-/** Account-status codes on the contract paths (Codex #4). */
+/** Mã trạng thái tài khoản trên các đường hợp đồng. */
 export const ACCOUNT_STATUS_UNAVAILABLE = "ACCOUNT_STATUS_UNAVAILABLE";
 export const ACCOUNT_INACTIVE = "ACCOUNT_INACTIVE";
 
@@ -502,10 +489,10 @@ function accountInactive() {
 }
 
 /**
- * Codex #4 - both parties of a NEW contract must be active accounts, asked of auth-service, and the answer must be an answer:
- * unreachable / timeout / 5xx / rejected service secret -> 503 ACCOUNT_STATUS_UNAVAILABLE (never "assume active"); a deactivated
- * (banned) account -> 403 ACCOUNT_INACTIVE. Called before anything is written. Deliberately NOT used by createMarketplaceContract:
- * that runs after the order is paid, and refusing there would strand the money.
+ * Cả hai bên của một hợp đồng MỚI phải là tài khoản đang hoạt động, hỏi auth-service, và câu trả lời phải là một câu trả lời thật:
+ * không tới được / timeout / 5xx / secret dịch vụ bị từ chối -> 503 ACCOUNT_STATUS_UNAVAILABLE (không bao giờ "giả định hoạt động"); tài khoản bị
+ * khoá (cấm) -> 403 ACCOUNT_INACTIVE. Gọi trước khi ghi bất cứ thứ gì. Cố ý KHÔNG dùng trong createMarketplaceContract: hàm đó chạy sau khi
+ * đơn đã trả tiền, từ chối ở đó sẽ làm kẹt tiền.
  */
 async function assertContractPartiesActive(userIds: string[]): Promise<void> {
   let results: boolean[];
@@ -519,10 +506,9 @@ async function assertContractPartiesActive(userIds: string[]): Promise<void> {
 }
 
 /**
- * auth-service's record of an account (e-mail, name, isActive) for acceptContract, which needs the e-mails anyway - one lookup
- * per party, so the active check and the e-mail come from the same answer. STRICT, unlike getUserInfo: an outage is a 503 (the
- * lookup used to collapse into null and surface as a misleading 500 "account not found"); only "auth-service has no such user"
- * (404) returns null.
+ * Bản ghi tài khoản (email, tên, isActive) từ auth-service cho acceptContract, vốn cần email: mỗi bên một lần tra cứu, nên việc kiểm hoạt động
+ * và lấy email cùng đến từ một câu trả lời. NGHIÊM NGẶT, khác getUserInfo: sự cố là 503 (trước đây lần tra cứu bị gộp thành null và hiện ra
+ * như lỗi 500 "không có tài khoản" gây hiểu nhầm); chỉ "auth-service không có user này" (404) mới trả null.
  */
 async function getUserInfoStrict(userId: string): Promise<{
   email: string;
@@ -548,11 +534,10 @@ async function getUserInfoStrict(userId: string): Promise<{
 }
 
 export const contractService = {
-  // ── Client requests a contract with a PT ─────────────────────────
+  // ── Client gửi yêu cầu hợp đồng cho một PT ─────────────────────────
   //
-  // SECURITY: price and totalSessions are NOT accepted from the client.
-  // They are read from PTServicePackage and snapshotted into the contract.
-  // Accepting these from the client is a classic price-manipulation vulnerability.
+  // BẢO MẬT: price và totalSessions KHÔNG nhận từ client. Chúng được đọc từ PTServicePackage và chụp lại (snapshot) vào hợp đồng.
+  // Nhận chúng từ client là lỗ hổng thao túng giá kinh điển.
   async requestContract(
     clientUserId: string,
     data: {
@@ -596,16 +581,15 @@ export const contractService = {
         return prior;
       }
     }
-    // N13C-01: a trainer cannot buy their own package - the contract would pay the PT's own wallet and let one
-    // person be both parties of a coaching relationship. The caller identity (token) is authoritative.
+    // Trainer không được mua gói của chính mình: hợp đồng sẽ trả tiền vào ví của chính PT và để một người là cả hai bên của quan hệ huấn luyện.
+    // Danh tính người gọi (token) là nguồn đáng tin.
     if (data.ptUserId && data.ptUserId === clientUserId) {
       throw codedError("Bạn không thể gửi yêu cầu hợp đồng cho chính mình", 400, "SELF_CONTRACT_NOT_ALLOWED");
     }
-    // 1. Load the package (source of truth for price/sessions/mode)
+    // 1. Đọc gói dịch vụ (nguồn chuẩn của giá / số buổi / hình thức)
     //
-    // Guard the id before it reaches Prisma: findUnique({ where: { id: undefined } }) is a
-    // validation error, not a miss, so a request that simply forgot packageId surfaced as a
-    // 500 with a raw Prisma stack instead of telling the caller what was wrong.
+    // Kiểm id trước khi tới Prisma: findUnique({ where: { id: undefined } }) là lỗi validation chứ không phải "không thấy", nên request quên packageId
+    // từng ra 500 kèm stack Prisma thô thay vì cho người gọi biết sai ở đâu.
     if (!data.packageId) throw err("Thiếu packageId — hãy chọn gói dịch vụ", 400);
     const pkg = await ptServicePackageRepository.findById(data.packageId);
     if (!pkg) throw err("Gói dịch vụ không tồn tại", 404);
@@ -625,17 +609,16 @@ export const contractService = {
       throw err("PT không tồn tại hoặc chưa được duyệt", 404);
     assertAllNotSynthetic([ptProfile, clientProfile]);
 
-    // expectedPackageVersion: fail fast on the cheap read (a stale buyer should not wait for the slow checks below);
-    // the AUTHORITATIVE comparison is repeated inside the transaction against the locked row (step 6).
+    // expectedPackageVersion: từ chối sớm bằng lần đọc rẻ (người mua dùng bản cũ khỏi phải chờ các bước chậm bên dưới);
+    // phép so sánh CÓ THẨM QUYỀN được lặp lại trong transaction trên dòng đã khoá (bước 6).
     const expectedPackageVersion = data.expectedPackageVersion;
     if (expectedPackageVersion !== undefined && expectedPackageVersion !== null) {
       if (!Number.isInteger(expectedPackageVersion) || expectedPackageVersion < 1)
         throw err("expectedPackageVersion phải là số nguyên >= 1", 400);
       if (expectedPackageVersion !== pkg.version) throw packageChangedError(pkg);
     } else if (!agent) {
-      // An app that predates the listing flow does not send the version: it still gets its contract (at the price
-      // the row has right now, snapshotted atomically below) - but every such request is counted, so the
-      // compatibility behaviour can be retired with evidence rather than on a guess.
+      // App cũ (trước luồng listing) không gửi version: vẫn có hợp đồng (với giá của dòng ở thời điểm này, được chụp nguyên tử bên dưới),
+      // nhưng mỗi request như vậy đều được đếm để về sau gỡ chế độ tương thích dựa trên bằng chứng chứ không đoán.
       await recordClientCompatEvent({
         route: "POST /contracts/request",
         actorUserId: clientUserId,
@@ -644,32 +627,32 @@ export const contractService = {
       });
     }
 
-    // 2. Check PT business status
-    // A restricted PT (temporarily suspended OR banned) takes no new business. The restriction record
-    // decides (pt-restriction.service.ts); the profile flag is only its mirror and fails closed there.
+    // 2. Kiểm tra trạng thái kinh doanh của PT
+    // PT bị hạn chế (tạm đình chỉ HOẶC bị cấm) không nhận khách mới. Bản ghi hạn chế là nơi quyết định (pt-restriction.service.ts);
+    // cờ trên profile chỉ là bản phản chiếu và ở đó fail-closed.
     await assertPtAcceptsNewBusiness(data.ptUserId, "REQUEST_CONTRACT");
     if (!(ptProfile as any).isAcceptingClients)
       throw codedError("PT hiện đang tạm ngưng nhận khách mới", 422, PT_NOT_ACCEPTING_CLIENTS);
 
-    // 2b. N15M-14: a venue outside Gymini needs the client's explicit acknowledgement. Refused before any slow check and
-    //     before anything is written; re-checked on the locked package row inside the transaction below.
+    // 2b. Địa điểm tập ngoài Gymini cần client xác nhận rõ ràng. Từ chối trước mọi bước chậm và trước khi ghi gì;
+    //     kiểm lại trên dòng gói đã khoá trong transaction bên dưới.
     await assertIndependentVenueAcknowledged(pkg.sessionMode, data, clientUserId, ctx);
 
-    // 3. Slot availability warning (L3 from plan)
-    //    Count available slots; if fewer than package.sessionCount, require acknowledgement.
+    // 3. Cảnh báo ít lịch trống
+    //    Đếm slot còn trống; ít hơn package.sessionCount thì bắt buộc client xác nhận đã biết.
     const availableSlots = await availabilityService.countAvailableSlotsForPT(
       data.ptUserId,
       pkg.sessionDurationMinutes,
     );
     if (availableSlots < pkg.sessionCount && !data.acknowledgedLowAvailability) {
-      // Nearest opening, so the warning has a next step instead of just a number. Only
-      // computed on this already-slow-path — the happy path above never pays for it.
+      // Kèm slot trống gần nhất để cảnh báo có bước tiếp theo thay vì chỉ một con số. Chỉ tính ở nhánh vốn đã chậm này;
+      // luồng bình thường ở trên không tốn phần này.
       const nearestAvailableSlot = await availabilityService.findEarliestAvailableSlot(
         data.ptUserId,
         pkg.sessionDurationMinutes,
       );
-      // Return 409 with machine-readable code — NOT a successful contract creation.
-      // The client UI shows a warning dialog and re-submits with acknowledgedLowAvailability=true.
+      // Trả 409 kèm mã máy đọc được, KHÔNG phải tạo hợp đồng thành công.
+      // UI hiện hộp cảnh báo và gửi lại với acknowledgedLowAvailability=true.
       throw Object.assign(
         new Error("LOW_AVAILABILITY"),
         {
@@ -682,11 +665,10 @@ export const contractService = {
       );
     }
 
-    // 4. Resolve revenue split BEFORE any DB write — money-flow plan §1.4/B1.
+    // 4. Xác định tỷ lệ chia doanh thu TRƯỚC mọi thao tác ghi DB.
     let rates: { platformRate: string; ptRate: string; gymRate: string };
     let source: ContractSource = ContractSource.INDEPENDENT;
-    // Phase 3 / P3.2 — which agreement the rates came from, snapshotted beside them. All null for an
-    // independent contract, and for any field gym-service did not send (never guessed).
+    // Tỷ lệ lấy từ thoả thuận nào, được chụp cạnh các tỷ lệ. Toàn bộ null với hợp đồng độc lập, và với mọi trường gym-service không gửi (không bao giờ đoán).
     let gymSnapshot: {
       gymBrandId: string | null;
       gymAgreementId: string | null;
@@ -713,7 +695,7 @@ export const contractService = {
         throw e;
       }
       if (!collab) {
-        // B44: also the answer while the PT-brand agreement is being terminated (gym-service reports no active collaboration).
+        // Cũng là câu trả lời khi thoả thuận PT-thương hiệu đang bị chấm dứt (gym-service báo không có hợp tác còn hiệu lực).
         throw codedError(
           "Huấn luyện viên hiện không có thoả thuận hợp tác còn hiệu lực với phòng gym này (chưa có hoặc đang được chấm dứt) nên chưa thể tạo hợp đồng qua phòng gym. Bạn có thể chọn hợp đồng không gắn phòng gym hoặc chọn phòng gym khác.",
           400,
@@ -727,10 +709,9 @@ export const contractService = {
         gymAgreementScope: collab.agreementScope ?? null,
         gymMembershipId: null, // set just below, once the membership check passes
       };
-      // Phase 3 / P3.3 (D18, D67): the client must hold an active membership at this gym's brand that
-      // lasts at least as long as the contract would. Nothing has been written yet - a refusal here
-      // (422 MEMBERSHIP_REQUIRED / MEMBERSHIP_DOES_NOT_COVER_CONTRACT, 503 if gym-service is down)
-      // leaves no contract row. Contracts without a gym (online / independent) never reach this.
+      // Client phải có gói thành viên còn hiệu lực ở thương hiệu của gym này, kéo dài ít nhất bằng hợp đồng. Chưa ghi gì: từ chối ở đây
+      // (422 MEMBERSHIP_REQUIRED / MEMBERSHIP_DOES_NOT_COVER_CONTRACT, 503 nếu gym-service sập) không để lại dòng hợp đồng nào.
+      // Hợp đồng không gắn gym (online / độc lập) không bao giờ vào đây.
       const membership = await assertClientMayRequestGymContract({
         clientUserId,
         gymId: data.gymId,
@@ -743,39 +724,36 @@ export const contractService = {
       rates = { platformRate: "0.10", ptRate: "0.90", gymRate: "0" };
     }
 
-    // 5. No duplicate active/pending contract with same PT (BR-27)
+    // 5. Không có hợp đồng đang chạy/chờ trùng với cùng PT (mỗi cặp PT-client chỉ một hợp đồng còn sống)
     const existing = await contractRepository.findActiveByPair(data.ptUserId, clientUserId);
     if (existing) {
       throw err("Bạn đang có hợp đồng hoặc yêu cầu hợp đồng còn hiệu lực với huấn luyện viên này", 409);
     }
-    // 5b. At most MAX_LIVE_PTS_PER_CLIENT different PTs at once (fast refusal; re-checked under lock below).
+    // 5b. Tối đa MAX_LIVE_PTS_PER_CLIENT PT khác nhau cùng lúc (từ chối nhanh; kiểm lại dưới khoá bên dưới).
     if ((await contractRepository.findOtherLivePtsForClient(clientUserId, data.ptUserId)).length >= MAX_LIVE_PTS_PER_CLIENT) {
       throw clientPtLimitError();
     }
 
-    // 6. Create contract — price/sessions/mode come from the PACKAGE SNAPSHOT, not from
-    //    the client request. This is the security-critical step.
+    // 6. Tạo hợp đồng: price/số buổi/hình thức lấy từ BẢN CHỤP CỦA GÓI, không lấy từ request của client. Đây là bước then chốt về bảo mật.
     //
-    //    ATOMIC with the package: the package row is read, checked and snapshotted inside ONE transaction that holds
-    //    `SELECT ... FOR SHARE` on it. The listing-apply transaction takes FOR UPDATE on the package rows, so the
-    //    two serialise: a contract created before the apply carries the OLD price and version, one created after it
-    //    carries the NEW ones - never new terms with an old version (or the reverse). The slow checks above
-    //    (availability, gym collaboration, membership) deliberately stay outside; only the version check and the
-    //    snapshot live in here.
-    // Codex #4: both accounts must be active, and auth-service must actually have said so. Nothing has been written yet.
+    //    NGUYÊN TỬ với gói: dòng gói được đọc, kiểm và chụp trong MỘT transaction giữ `SELECT ... FOR SHARE` trên nó. Transaction áp dụng
+    //    listing lấy FOR UPDATE trên các dòng gói, nên hai bên tuần tự hoá: hợp đồng tạo trước khi áp dụng mang giá và version CŨ, tạo sau thì mang
+    //    cái MỚI, không bao giờ điều khoản mới đi với version cũ (hoặc ngược lại). Các bước chậm ở trên (lịch trống, hợp tác gym, thành viên)
+    //    cố ý nằm ngoài; chỉ phần kiểm version và chụp snapshot nằm trong này.
+    // Cả hai tài khoản phải đang hoạt động, và auth-service phải thật sự xác nhận như vậy. Chưa ghi gì.
     await assertContractPartiesActive([clientUserId, data.ptUserId]);
 
     const ptHoldbackRate = await resolvePtHoldbackRate(data.ptUserId);
     const contract = await prisma.$transaction(async (tx) => {
-      // BR-27 race guard. The pre-check at step 5 is a fast refusal, not a guarantee: two concurrent requests
-      // for the same PT-client pair both pass it. Serialise on the pair here and look again - the loser waits for
-      // the winner's commit, sees its row and is refused (the partial unique index is the last-resort backstop).
+      // Chặn cuộc đua theo quy tắc mỗi cặp một hợp đồng. Bước kiểm ở bước 5 chỉ là từ chối nhanh chứ không bảo đảm: hai request đồng thời cho cùng
+      // cặp PT-client đều qua được. Tuần tự hoá theo cặp ở đây rồi kiểm lại: bên thua chờ bên thắng commit, thấy dòng của nó và bị từ chối
+      // (partial unique index là lớp chặn cuối cùng).
       await contractRepository.lockPtClientPair(tx, data.ptUserId, clientUserId);
       if (await contractRepository.findActiveByPair(data.ptUserId, clientUserId, tx)) {
         throw err("Bạn đang có hợp đồng hoặc yêu cầu hợp đồng còn hiệu lực với huấn luyện viên này", 409);
       }
-      // Per-client PT cap race guard: two concurrent requests to two DIFFERENT PTs hold different pair locks, so
-      // serialise on the client too (always after the pair lock) and count again.
+      // Chặn cuộc đua của giới hạn số PT mỗi client: hai request đồng thời tới hai PT KHÁC NHAU giữ hai khoá cặp khác nhau, nên tuần tự hoá
+      // thêm theo client (luôn lấy SAU khoá cặp) rồi đếm lại.
       await contractRepository.lockClientPtSlots(tx, clientUserId);
       if ((await contractRepository.findOtherLivePtsForClient(clientUserId, data.ptUserId, tx)).length >= MAX_LIVE_PTS_PER_CLIENT) {
         throw clientPtLimitError();
@@ -788,7 +766,7 @@ export const contractService = {
         throw packageChangedError(locked);
       }
       if (data.gymId && locked.sessionMode === SessionMode.ONLINE) {
-        // The package may have been switched to ONLINE after the pre-check above.
+        // Gói có thể đã bị chuyển sang ONLINE sau lần kiểm trước ở trên.
         throw err(
           "Buổi tập trực tuyến không thể gắn với phòng gym cụ thể — chọn hình thức Offline hoặc bỏ chọn phòng gym",
           400,
@@ -796,8 +774,8 @@ export const contractService = {
       }
 
       if (data.gymId) {
-        // Codex #6 on the LOCKED row (the pre-check above read the package earlier): a package edited to "no duration" in between, or to a
-        // longer one than the membership was checked against, must not slip into a gym contract. Nothing has been written yet.
+        // Kiểm trên dòng ĐÃ KHOÁ (lần kiểm trước đọc gói sớm hơn): gói bị sửa thành "không thời hạn" giữa chừng, hoặc dài hơn thời hạn mà gói thành viên
+        // đã được kiểm, không được lọt vào hợp đồng gắn gym. Chưa ghi gì.
         if (!hasFixedDuration(locked.validityDays)) {
           throw Object.assign(
             new Error("Hợp đồng PT tại phòng gym phải có thời hạn cố định, nhưng gói PT này chưa có thời hạn. Hãy chọn gói PT có thời hạn cụ thể, hoặc tập không qua phòng gym."),
@@ -807,7 +785,7 @@ export const contractService = {
         if (pkg.validityDays != null && locked.validityDays > pkg.validityDays) throw packageChangedError(locked);
       }
 
-      // The package may have been switched to offline since the pre-check above: judge the LOCKED row.
+      // Gói có thể đã chuyển sang offline kể từ lần kiểm trước: xét theo dòng ĐÃ KHOÁ.
       const venueConsent = await assertIndependentVenueAcknowledged(locked.sessionMode, data, clientUserId, ctx);
 
       const snapshot = buildPackageSnapshot(locked);
@@ -818,8 +796,8 @@ export const contractService = {
           clientUserId,
           status: ContractStatus.PENDING_REVIEW,
           packageType: PackageType.PACKAGE,
-          // Snapshot fields — same principle as the revenue split above. Note what is NOT here:
-          // anything out of `data`. Price and session count come from the package alone.
+          // Các trường snapshot, cùng nguyên tắc với phần chia doanh thu ở trên. Chú ý cái KHÔNG có ở đây:
+          // bất cứ thứ gì lấy từ `data`. Giá và số buổi chỉ đến từ gói.
           packageName: snapshot.packageName,
           totalSessions: snapshot.totalSessions,
           price: snapshot.price,
@@ -831,10 +809,9 @@ export const contractService = {
           ptRate: rates.ptRate,
           gymRate: rates.gymRate,
           ...gymSnapshot,
-          // PT holdback — a snapshot like the rates above, from the one place that decides it
-          // (today always "0": the rule is built but switched off).
+          // Tỷ lệ giữ lại của PT (holdback): cũng là snapshot như các tỷ lệ trên, lấy từ nơi duy nhất quyết định (hiện luôn là "0": quy tắc đã dựng nhưng đang tắt).
           ptHoldbackRate,
-          // Package audit trail + slot warning evidence
+          // Dấu vết của gói + bằng chứng về cảnh báo ít lịch trống
           ...({
             packageId: snapshot.packageId,
             packageSourceName: snapshot.packageSourceName,
@@ -847,7 +824,7 @@ export const contractService = {
         tx,
       );
       if (venueConsent === "LEGACY_GRACE") {
-        // An app that predates the consent step: accepted (owner decision), but auditable - no text was shown or accepted.
+        // App cũ chưa có bước xác nhận: được nhận (quyết định của chủ sản phẩm) nhưng có audit, vì không có nội dung nào được hiển thị hay đồng ý.
         await tx.auditLog.create({
           data: {
             actorUserId: clientUserId,
@@ -876,8 +853,8 @@ export const contractService = {
         });
       }
       if (venueConsent === "ACKNOWLEDGED") {
-        // Consent evidence, in the SAME transaction as the contract: who (actor), when (createdAt + acknowledgedAt),
-        // which text (version + sha256). Never read by product logic.
+        // Bằng chứng đồng ý, ghi trong CÙNG transaction với hợp đồng: ai (actor), khi nào (createdAt + acknowledgedAt), văn bản nào (version + sha256).
+        // Logic sản phẩm không bao giờ đọc.
         await tx.auditLog.create({
           data: {
             actorUserId: clientUserId,
@@ -898,7 +875,7 @@ export const contractService = {
       return created;
     });
 
-    // 7. Notify PT
+    // 7. Báo cho PT
     await notificationService
       .create({
         userId: data.ptUserId,
@@ -914,18 +891,12 @@ export const contractService = {
   },
 
   /**
-   * Internal-only — called by ai-service right after a Marketplace
-   * Personalized PT Service purchase is paid (wallet-transfer already
-   * succeeded there), NOT by any end-user-facing route. Unlike
-   * requestContract above, this skips PENDING_REVIEW/PENDING_SIGNATURE/
-   * PENDING_PAYMENT entirely and creates the Contract already ACTIVE —
-   * payment happened before this call, and a marketplace listing purchase
-   * is not a PT-negotiated session package that needs PT review. This is
-   * the ONLY reason Contract.status===ACTIVE (the authorization condition
-   * every PT/coach endpoint already checks — coach.service.ts,
-   * computeChatEligibility, isActivePtClientRelationship) becomes true for
-   * a marketplace-originated relationship — no parallel authorization
-   * surface, see ContractSource.MARKETPLACE's schema comment.
+   * Chỉ dùng nội bộ: ai-service gọi ngay sau khi một đơn mua dịch vụ PT cá nhân hoá trên Marketplace đã thanh toán (chuyển ví đã thành công ở đó),
+   * KHÔNG do route nào hướng tới người dùng cuối gọi. Khác requestContract ở trên, hàm này bỏ qua hẳn PENDING_REVIEW/PENDING_SIGNATURE/
+   * PENDING_PAYMENT và tạo hợp đồng ở trạng thái ACTIVE ngay: tiền đã trả trước lời gọi này, và mua một listing marketplace không phải là
+   * gói buổi do PT thương lượng cần PT duyệt. Đây là lý do DUY NHẤT để Contract.status===ACTIVE (điều kiện phân quyền mà mọi endpoint PT/coach
+   * đã kiểm: coach.service.ts, computeChatEligibility, isActivePtClientRelationship) đúng cho một quan hệ sinh từ marketplace, không có bề mặt phân quyền
+   * song song nào (xem chú thích schema của ContractSource.MARKETPLACE).
    */
   async createMarketplaceContract(data: {
     ptUserId: string;
@@ -941,10 +912,9 @@ export const contractService = {
     ]);
     assertAllNotSynthetic([ptProfile, clientProfile]);
 
-    // The order is ALREADY PAID when this runs, so a conflicting PT contract is never refused here (that would strand
-    // the money): the conflict check lives before payment (ai-service purchaseService -> hasStandingPtContract).
-    // What this does guarantee, under the pair lock: a retry of the same paid order returns its contract instead of
-    // creating a second one.
+    // Đơn ĐÃ THANH TOÁN khi hàm này chạy, nên không bao giờ từ chối vì xung đột hợp đồng PT ở đây (sẽ làm kẹt tiền): việc kiểm xung đột nằm trước
+    // khi thanh toán (ai-service purchaseService -> hasStandingPtContract). Hàm này bảo đảm, dưới khoá của cặp: gọi lại cho cùng đơn đã trả tiền
+    // trả về hợp đồng cũ thay vì tạo cái thứ hai.
     return prisma.$transaction(async (tx) => {
       await contractRepository.lockPtClientPair(tx, data.ptUserId, data.clientUserId);
       if (data.paymentTransactionId) {
@@ -971,38 +941,36 @@ export const contractService = {
   },
 
   /**
-   * Internal-only - ai-service asks this BEFORE it starts a personalized-service checkout. True when the pair already
-   * has a live PT contract (any non-terminal status, PENDING_PAYMENT included) that is not itself a marketplace one.
+   * Chỉ dùng nội bộ: ai-service hỏi TRƯỚC khi bắt đầu checkout dịch vụ cá nhân hoá. True khi cặp này đã có hợp đồng PT còn sống
+   * (mọi trạng thái chưa kết thúc, kể cả PENDING_PAYMENT) mà bản thân nó không phải hợp đồng marketplace.
    */
   async hasStandingPtContract(ptUserId: string, clientUserId: string): Promise<boolean> {
     return !!(await contractRepository.findNonMarketplaceActiveByPair(ptUserId, clientUserId));
   },
 
-  // ── PT accepts a pending contract ─────────────────────────────────
+  // ── PT chấp nhận hợp đồng đang chờ ─────────────────────────────────
   async acceptContract(contractId: string, ptUserId: string) {
     const contract = await contractRepository.findById(contractId);
     if (!contract) throw err("Không tìm thấy hợp đồng", 404);
     if (contract.ptUserId !== ptUserId) throw err("Bạn không có quyền thực hiện thao tác này", 403);
     assertNotSynthetic(contract);
-    // Restricted mode: a suspended PT cannot take on a new contract (the request waits, the client may cancel it).
+    // Chế độ hạn chế: PT đang bị tạm đình chỉ không nhận hợp đồng mới (yêu cầu cứ chờ, client có thể huỷ).
     await assertPtMayAct(ptUserId);
     if (contract.status !== ContractStatus.PENDING_REVIEW) {
       throw err("Không thể chấp nhận hợp đồng ở trạng thái hiện tại", 400);
     }
 
-    // D25: a PT takes a NEW contract only after confirming the CURRENT PT terms. Refused here, before the claim,
-    // the PDF, any notification or any money step - nothing is written. Contracts already accepted/active are never
-    // read by this check (they are past PENDING_REVIEW), so they keep running on the terms they were accepted under.
+    // PT chỉ nhận hợp đồng MỚI sau khi xác nhận điều khoản PT HIỆN HÀNH. Từ chối ở đây, trước bước claim, PDF, mọi thông báo và mọi bước tiền:
+    // không ghi gì. Hợp đồng đã nhận/đang chạy không bao giờ bị kiểm (đã qua PENDING_REVIEW) nên tiếp tục chạy theo điều khoản lúc chúng được nhận.
     await assertPtTermsForNewContract(contract);
 
-    // 0. Gym-tied: the partnership may have been closed/terminated since the request was made, and the client's membership
-    //    may have ended or been cancelled (Codex #6: a gym contract needs a fixed duration the membership covers).
+    // Hợp đồng gắn gym: thoả thuận có thể đã đóng/chấm dứt kể từ lúc yêu cầu, và gói thành viên của client có thể đã hết hoặc bị huỷ
+    //    (hợp đồng gym cần thời hạn cố định mà gói thành viên bao phủ).
     await assertGymStillAcceptsContract(contract);
     await assertGymContractStillCovered(contract, "PT");
 
-    // 1. Fetch real emails + names (fail-fast: both parties need real accounts/emails)
-    //    Codex #4: the same lookup tells us whether either account is deactivated; an auth-service outage is a 503 and
-    //    nothing has been claimed or written yet.
+    // 1. Lấy email + tên thật (fail-fast: cả hai bên cần tài khoản/email thật)
+    //    Cùng lần tra cứu cho biết có bên nào bị khoá không; auth-service sập là 503 và chưa claim hay ghi gì.
     const [ptInfo, clientInfo] = await Promise.all([
       getUserInfoStrict(ptUserId),
       getUserInfoStrict(contract.clientUserId),
@@ -1016,8 +984,8 @@ export const contractService = {
     const ptName = fullName(ptInfo, "Personal Trainer");
     const clientName = fullName(clientInfo, "Client");
 
-    // 2. Atomic claim: PENDING_REVIEW → PENDING_PAYMENT (BEFORE generating PDF). Prevents double PDF
-    // generation on concurrent requests. No startDate — not ACTIVE yet.
+    // 2. Claim nguyên tử: PENDING_REVIEW -> PENDING_PAYMENT (TRƯỚC khi sinh PDF). Tránh sinh PDF hai lần khi có request đồng thời.
+    // Chưa có startDate vì chưa ACTIVE.
     const claimTarget = ContractStatus.PENDING_PAYMENT;
     const affected = await contractRepository.updateWhereStatus(
       contractId,
@@ -1031,14 +999,14 @@ export const contractService = {
       throw err("Hợp đồng đang được xử lý bởi một yêu cầu khác. Vui lòng thử lại sau ít giây", 409);
     }
 
-    // 3. Generate PDF (after claim — only 1 request reaches here)
+    // 3. Sinh PDF (sau claim: chỉ một request tới được đây)
     let relativePdfPath: string;
     try {
       relativePdfPath = await generateContractPdf({
         contractId,
         packageName: contract.packageName,
         totalSessions: contract.totalSessions,
-        // The PDF generator formats numbers; money is Decimal in the DB.
+        // Bộ sinh PDF định dạng số; trong DB tiền là Decimal.
         price: contract.price != null ? Number(contract.price) : null,
         pricePerSession: contract.pricePerSession != null ? Number(contract.pricePerSession) : null,
         startDate: contract.startDate ?? null,
@@ -1067,7 +1035,7 @@ export const contractService = {
 
     await auditContractStatus(ptUserId, contractId, contract.status, claimTarget, { ptTermsVersion: PT_TERMS_VERSION });
 
-    // 5. Notify client
+    // 5. Báo cho client
     await notificationService
       .create({
         userId: contract.clientUserId,
@@ -1075,8 +1043,7 @@ export const contractService = {
         eventType: "CONTRACT_ACCEPTED",
         entityType: "CONTRACT",
         entityId: contractId,
-        // Where the client pays. "/client/schedule" was never a route on web — the bell opened
-        // a blank page (mobile happened to map it).
+        // Nơi client trả tiền. "/client/schedule" chưa từng là route của web: chuông mở ra trang trắng (mobile thì tình cờ có ánh xạ).
         link: "/client/contracts",
       })
       .catch(() => {});
@@ -1084,7 +1051,7 @@ export const contractService = {
     return contractRepository.findById(contractId);
   },
 
-  // ── PT rejects a pending contract ─────────────────────────────────
+  // ── PT từ chối hợp đồng đang chờ ─────────────────────────────────
   async rejectContract(contractId: string, ptUserId: string, reason: string) {
     if (!reason?.trim()) throw err("Cần nhập lý do từ chối", 400);
 
@@ -1123,12 +1090,10 @@ export const contractService = {
     return updated;
   },
 
-  // ── Cancel contract (either party) — PRE-MONEY only ────────────────
-  // Money-flow plan 2.3: this is a plain status flip, nothing more — it never calls
-  // terminateContractMoney. It used to also accept ACTIVE, which meant a paid contract
-  // cancelled through this path left its escrowed money in PENDING forever, unreleased and
-  // unrefunded. An ACTIVE contract has money in escrow and MUST go through
-  // POST /:id/terminate instead, which settles it per the termination reason's formula.
+  // ── Huỷ hợp đồng (một trong hai bên): CHỈ TRƯỚC KHI CÓ TIỀN ────────────────
+  // Chỉ là đổi trạng thái, không gọi terminateContractMoney. Trước đây còn nhận cả ACTIVE, khiến hợp đồng đã trả tiền mà huỷ qua đường này
+  // để tiền ký quỹ nằm ở PENDING mãi, không giải ngân cũng không hoàn. Hợp đồng ACTIVE có tiền ký quỹ và PHẢI đi qua
+  // POST /:id/terminate, nơi tất toán theo công thức của lý do chấm dứt.
   async cancelContract(contractId: string, userId: string, reason: string) {
     if (!reason?.trim()) throw err("Cần nhập lý do huỷ", 400);
 
@@ -1138,11 +1103,10 @@ export const contractService = {
       throw err("Bạn không có quyền thực hiện thao tác này", 403);
     }
     assertNotSynthetic(contract);
-    // Restricted mode applies to the PT acting for themselves; the CLIENT may always withdraw their own unpaid contract.
+    // Chế độ hạn chế áp dụng khi PT tự hành động; CLIENT luôn được rút hợp đồng chưa thanh toán của chính mình.
     if (contract.ptUserId === userId) await assertPtMayAct(userId);
-    // CONTRACT-02: e-signing no longer exists, so nothing can ever sign a legacy PENDING_SIGNATURE row (created before the feature
-    // was removed) — left alone it would be stuck forever and, via ACTIVE_CONTRACT_EXISTS, block the client-PT pair. It is still
-    // pre-money (payment comes after signing), so cancelling is the same safe status flip.
+    // Không còn ký điện tử nên không gì ký được một dòng PENDING_SIGNATURE cũ (tạo trước khi bỏ tính năng): để yên thì kẹt mãi và, qua
+    // ACTIVE_CONTRACT_EXISTS, chặn cả cặp client-PT. Vẫn là trước khi có tiền (thanh toán sau bước ký), nên huỷ là cùng một cách đổi trạng thái an toàn.
     const cancellableLegacyPendingSignature = contract.status === ContractStatus.PENDING_SIGNATURE;
     if (
       contract.status !== ContractStatus.PENDING_REVIEW &&
@@ -1178,7 +1142,7 @@ export const contractService = {
       cancelledBy: userId === contract.ptUserId ? "PT" : "CLIENT",
     });
 
-    // Notify the other party
+    // Báo cho bên còn lại
     const otherUserId =
       userId === contract.ptUserId ? contract.clientUserId : contract.ptUserId;
     const isClient = userId === contract.clientUserId;
@@ -1198,20 +1162,15 @@ export const contractService = {
     return updated;
   },
 
-  // ── Auto-complete when sessions exhausted ──────────────────────────
+  // ── Tự hoàn thành khi hết buổi ──────────────────────────
   /**
-   * Money-flow plan 1.2: a contract that simply runs out of sessions — the ordinary,
-   * happy-path way a PT contract ends — must settle its money exactly like an explicit
-   * `terminate` call. Before this fix, this function only flipped `status`; nothing here
-   * ever called `terminateContractMoney`, so the escrow behind a naturally-completed
-   * contract stayed in the pending buckets forever.
+   * Hợp đồng chỉ đơn giản hết buổi (cách kết thúc bình thường, êm đẹp của hợp đồng PT) phải tất toán tiền y như gọi `terminate` tường minh.
+   * Trước khi sửa, hàm này chỉ đổi `status`; không nơi nào gọi `terminateContractMoney`, nên tiền ký quỹ của hợp đồng kết thúc tự nhiên
+   * nằm mãi trong các bucket pending.
    *
-   * Best-effort on the money side: the session lifecycle has already moved on (`status`
-   * flips to COMPLETED first, in the same transaction that records the durable CONTRACT_TERMINATION
-   * intent - FH-3b), so a payment-service outage here must not leave the contract
-   * stuck ACTIVE — it is retried safely later, since `terminateContractMoney` carries the
-   * `CONTRACT_TERMINATE:<id>` idempotency key (plan 1.1) and the reconciliation sweep (plan
-   * 1.6) picks up anything a first attempt missed.
+   * Phía tiền là best-effort: vòng đời buổi tập đã đi tiếp (`status` đổi sang COMPLETED trước, trong cùng transaction ghi ý định
+   * CONTRACT_TERMINATION bền vững), nên payment-service sập ở đây không được để hợp đồng kẹt ACTIVE; sẽ thử lại an toàn sau, vì
+   * `terminateContractMoney` mang khoá idempotency `CONTRACT_TERMINATE:<id>` và sweep đối soát nhặt mọi thứ lần đầu bỏ sót.
    */
   async checkAndCompleteContract(
     contractId: string,
@@ -1233,13 +1192,9 @@ export const contractService = {
           message: (e as Error).message,
         });
       }
-      // ClientJourney population (docs/ai-agent-system-feasibility-audit.md
-      // §2.4, docs/adr-client-journey-attribution.md) — best-effort, same
-      // isolation principle as the money settlement above: this is an
-      // analytics derivation, never allowed to affect the contract
-      // completion that already happened. deriveForCompletedContract()
-      // itself never throws (internal try/catch), this outer one is belt-
-      // and-braces only.
+      // Điền ClientJourney (best-effort, cùng nguyên tắc cô lập với phần tất toán tiền ở trên): đây chỉ là dữ liệu suy ra để phân tích,
+      // không bao giờ được ảnh hưởng việc hoàn thành hợp đồng đã xảy ra. deriveForCompletedContract() tự không ném lỗi
+      // (có try/catch bên trong); try/catch ngoài này chỉ là lớp dự phòng.
       try {
         await deps.deriveClientJourney(contractId);
       } catch (e) {
@@ -1254,7 +1209,7 @@ export const contractService = {
     return null;
   },
 
-  // ── Existing CRUD methods (kept for backward compat) ───────────────
+  // ── Các hàm CRUD có sẵn (giữ để tương thích ngược) ───────────────
 
   async create(
     ptUserId: string,
@@ -1288,28 +1243,28 @@ export const contractService = {
     const s = status ? (status as ContractStatus) : undefined;
     const rawContracts = await contractRepository.findByPT(ptUserId, s);
     if (rawContracts.length === 0) return rawContracts;
-    // `effectiveStatus` (ACTIVE vs PAUSED_BY_ADMIN) rides along; `status` keeps its stored value.
+    // `effectiveStatus` (ACTIVE hay PAUSED_BY_ADMIN) đi kèm; `status` giữ giá trị đã lưu.
     const contracts = await getEffectiveContractStatuses(rawContracts);
 
     const clientIds = contracts.map((c) => c.clientUserId);
     const [profileMap, ratingMap] = await Promise.all([
       counterpartyProfiles(clientIds),
-      // Lets a PT reviewing a PENDING_REVIEW request see how this client behaved with OTHER
-      // PTs before — the counterpart to a client already seeing a PT's rating up front.
+      // Cho PT đang xét một yêu cầu PENDING_REVIEW biết client này đã cư xử thế nào với các PT KHÁC trước đây,
+      // tương ứng với việc client đã thấy đánh giá của PT ngay từ đầu.
       clientReviewRepository.aggregateForClients(clientIds),
     ]);
 
-    // Where the sessions run (the branch the client chose): name + address from gym-service, one lookup per distinct branch.
+    // Nơi các buổi diễn ra (chi nhánh client đã chọn): tên + địa chỉ từ gym-service, mỗi chi nhánh khác nhau tra một lần.
     const gymIds = [...new Set(contracts.map((c) => c.gymId).filter((g): g is string => !!g))];
     const gymInfoMap = new Map(await Promise.all(gymIds.map(async (g) => [g, await fetchContractGymInfo(g)] as const)));
 
     return contracts.map((c) => ({
       ...c,
       gymInfo: c.gymId ? (gymInfoMap.get(c.gymId) ?? null) : null,
-      // The PT sees the client's name / avatar / goal, never their e-mail.
+      // PT thấy tên / ảnh / mục tiêu của client, không bao giờ thấy email.
       clientProfile: toPtVisibleClientProfile(profileMap.get(c.clientUserId) ?? null),
       clientAvatarUrl: clientAvatarOf(profileMap.get(c.clientUserId)),
-      // The legacy signer copy of the client's e-mail on old contract rows is not the PT's to see either (undefined drops it from the JSON).
+      // Bản sao email của client dùng cho người ký trên các dòng hợp đồng cũ cũng không phải để PT thấy (undefined làm nó rơi khỏi JSON).
       clientSignerEmail: undefined,
       clientRating: ratingMap.get(c.clientUserId) ?? {
         avgRating: null,
@@ -1342,28 +1297,19 @@ export const contractService = {
   },
 
   /**
-   * Vòng 4 / Phase E2 — how close a contract is to the client's own right to terminate for
-   * repeated PT no-shows. Extracted out of contract.controller.ts's terminate() so the count
-   * check that actually GATES the money-moving action is unit-testable on its own (the rest of
-   * terminate() is plain HTTP/authorization glue, same as the other five termination reasons,
-   * none of which have dedicated unit tests either).
+   * Hợp đồng còn cách bao xa tới quyền tự chấm dứt của client vì PT vắng mặt nhiều lần. Tách ra khỏi terminate() của
+   * contract.controller.ts để phép đếm thực sự CHẶN hành động di chuyển tiền này test được riêng (phần còn lại của terminate() chỉ là
+   * keo nối HTTP/phân quyền, giống năm lý do chấm dứt khác, không lý do nào có unit test riêng).
    */
   async repeatedNoShowEligibility(contractId: string) {
     const count = await sessionRepository.countPtAtFaultByContract(contractId);
     return { count, threshold: PT_REPEATED_NO_SHOW_THRESHOLD, eligible: count >= PT_REPEATED_NO_SHOW_THRESHOLD };
   },
 
-  // Roadmap P4.1 "Notifications/reminders" (§27) — "PT feedback" is one
-  // of §27's own listed notification types, but no PT-sends-feedback
-  // mechanism existed anywhere in this codebase before this pass (real
-  // audit finding, not assumed). Scoped minimally and deliberately: a
-  // single free-text message a PT sends about a specific ACTIVE
-  // contract, delivered as a real, listable Notification — not a new
-  // threaded conversation/reply feature (that already exists separately,
-  // via chat). Anchored to Contract (not a specific workout) since that
-  // is the one relationship this service already has a real, verified
-  // trust boundary for — no cross-service call into fitness-service
-  // needed at all.
+  // PT gửi nhận xét: một dạng thông báo, nhưng trước đây không có cơ chế PT gửi nhận xét ở đâu trong codebase. Phạm vi cố ý hẹp: một tin nhắn
+  // văn bản tự do PT gửi về một hợp đồng ACTIVE cụ thể, đi qua như một Notification thật, liệt kê được; không phải luồng hội thoại/trả lời mới
+  // (việc đó đã có riêng qua chat). Neo vào Contract (không phải một bài tập cụ thể) vì đó là quan hệ duy nhất mà service này đã có ranh giới
+  // tin cậy được xác minh, nên không cần gọi sang fitness-service.
   async sendFeedback(contractId: string, ptUserId: string, text: string) {
     const trimmed = text?.trim();
     if (!trimmed) throw err("Cần nhập nội dung nhận xét", 400);
@@ -1409,16 +1355,15 @@ export const contractService = {
     }
     assertNotSynthetic(contract);
 
-    // Admin fail-safe: force a legacy PENDING_SIGNATURE row (or a PENDING_REVIEW one) →
-    // PENDING_PAYMENT, NOT ACTIVE — payment is still required. Emit audit log so the manual
-    // override is traceable.
+    // Failsafe của admin: ép một dòng PENDING_SIGNATURE cũ (hoặc PENDING_REVIEW) sang PENDING_PAYMENT, KHÔNG phải ACTIVE: vẫn phải thanh toán.
+    // Có ghi audit để việc ghi đè thủ công này truy vết được.
     if (
       isAdmin &&
       newStatus === "ACTIVE" &&
       (contract.status === ContractStatus.PENDING_SIGNATURE ||
         contract.status === ContractStatus.PENDING_REVIEW)
     ) {
-      // D74: forcing the contract forward is the admin's power; accepting the PT terms for the PT is not. Same gate as acceptContract.
+      // Ép hợp đồng đi tiếp là quyền của admin; đồng ý điều khoản PT thay cho PT thì không. Cùng cổng với acceptContract.
       await assertPtTermsForNewContract(contract);
       logger.warn(
         {
@@ -1436,7 +1381,7 @@ export const contractService = {
       );
     }
 
-    // PT accepts a PENDING_REVIEW contract → ACTIVE
+    // PT chấp nhận hợp đồng PENDING_REVIEW
     if (
       newStatus === "ACTIVE" &&
       contract.status === ContractStatus.PENDING_REVIEW &&
@@ -1445,7 +1390,7 @@ export const contractService = {
       return this.acceptContract(id, userId);
     }
 
-    // Either party can cancel; admin can also force-cancel.
+    // Một trong hai bên huỷ được; admin cũng ép huỷ được.
     if (newStatus === "CANCELLED") {
       return this.cancelContract(id, userId, "Status changed to cancelled");
     }
@@ -1466,12 +1411,10 @@ export const contractService = {
   },
 
   /**
-   * Money-flow plan 2.2: `data` used to go straight to the repository with no field
-   * allowlist — a PT who genuinely owns the contract could rewrite `price`, `totalSessions`,
-   * or any of the three revenue-split rates on a contract the client already accepted (or
-   * paid for). Only the descriptive fields below are ever editable, and only while the
-   * contract is still PENDING_REVIEW — once the client has accepted/signed/paid, they are
-   * relying on exactly what they saw, and it must not shift under them afterward.
+   * Trước đây `data` đi thẳng vào repository không qua danh sách trường cho phép, nên một PT thật sự sở hữu hợp đồng có thể viết lại `price`,
+   * `totalSessions` hay một trong ba tỷ lệ chia doanh thu của hợp đồng mà client đã chấp nhận (hoặc đã trả tiền). Giờ chỉ các trường mô tả
+   * bên dưới mới sửa được, và chỉ khi hợp đồng còn PENDING_REVIEW: khi client đã chấp nhận/ký/trả tiền, họ dựa vào đúng thứ họ đã thấy
+   * và nó không được đổi sau lưng họ.
    */
   async update(id: string, ptUserId: string, data: Record<string, unknown>) {
     const contract = await contractRepository.findById(id);
@@ -1506,43 +1449,34 @@ export const contractService = {
     return updated;
   },
 
-  // ── Expire overdue contracts ───────────────────────────────────────
+  // ── Hết hạn các hợp đồng quá hạn ───────────────────────────────────────
   /**
-   * P0 cluster A3: a contract past its endDate used to just flip to EXPIRED with zero money
-   * movement — whatever was still sitting in the three parties' pending buckets for
-   * never-booked sessions stayed there forever, and the reconciliation invariant kept holding
-   * (escrow still equalled the sum of claims) but nobody could actually withdraw that value:
-   * the PT/gym's claim was real yet unreachable, since nothing had released it out of pending.
+   * Hợp đồng quá endDate trước đây chỉ đổi sang EXPIRED mà không có dòng tiền nào: phần còn nằm trong ba bucket pending của các bên cho các
+   * buổi chưa từng đặt cứ nằm đó mãi, và bất biến đối soát vẫn giữ (ký quỹ vẫn bằng tổng các quyền đòi) nhưng không ai rút được giá trị đó:
+   * quyền đòi của PT/gym có thật nhưng không với tới được, vì không gì giải ngân nó ra khỏi pending.
    *
-   * Policy decision (confirmed with the user rather than invented): natural expiry ALWAYS
-   * settles as 'EXPIRED' (zero refund to the client) — a PT-caused no-show is already
-   * compensated in cash the moment it happens via compensateNoShowMoney/compensatedSessions,
-   * not deferred to whenever the contract eventually lapses, so there is no separate
-   * "PT-caused expiry" case left to distinguish here.
+   * Quyết định chính sách (đã xác nhận với chủ sản phẩm, không tự nghĩ ra): hết hạn tự nhiên LUÔN tất toán kiểu 'EXPIRED' (không hoàn
+   * tiền cho client): PT vắng mặt đã được đền bằng tiền ngay lúc xảy ra qua compensateNoShowMoney/compensatedSessions, không để tới khi hợp đồng
+   * hết hạn, nên không còn trường hợp "hết hạn do lỗi PT" riêng nào phải phân biệt ở đây.
    *
-   * Each contract is settled independently, same discipline as ptDeactivationService — one
-   * failure (payment-service unreachable, bad data) must not stop the rest of the sweep from
-   * expiring the contracts that ARE settleable.
+   * Mỗi hợp đồng được tất toán độc lập, cùng kỷ luật với ptDeactivationService: một lỗi (payment-service không tới được, dữ liệu xấu) không được
+   * chặn phần còn lại của sweep khỏi việc hết hạn những hợp đồng tất toán được.
    *
-   * Deliberately NOT wrapped in settleTracked (unlike the sweep-retried session-level
-   * settlements): findExpiredContracts() re-queries "still ACTIVE, endDate already passed"
-   * fresh on every tick, so a contract whose termination fails this tick is simply
-   * rediscovered and retried the next tick — no separate tracking row is needed, and
-   * terminateContractMoney's own stable `CONTRACT_TERMINATE:<contractId>` key already makes a
-   * retry safe against double settlement.
+   * Cố ý KHÔNG bọc settleTracked (khác các tất toán cấp buổi do sweep thử lại): findExpiredContracts() truy vấn lại "vẫn ACTIVE, endDate đã qua"
+   * ở mỗi tick, nên hợp đồng thất bại tick này sẽ được tìm lại và thử lại ở tick sau, không cần dòng theo dõi riêng, và khoá ổn định
+   * `CONTRACT_TERMINATE:<contractId>` của terminateContractMoney đã khiến thử lại an toàn trước nguy cơ tất toán hai lần.
    */
   async expireContracts() {
-    // A contract whose PT is restricted is PAUSED_BY_ADMIN (getEffectiveContractStatus): its clock is
-    // stopped, so it must never be ended as EXPIRED — that settles with a zero refund and hands the
-    // whole unused value to the PT/gym/platform, i.e. it would make the client pay for the pause.
-    // The end date is moved forward by the blocked time when the restriction is lifted.
-    // A contract paused on its own (CONTRACT-scope restriction) has the same stopped clock, for that contract only.
+    // Hợp đồng có PT bị hạn chế là PAUSED_BY_ADMIN (getEffectiveContractStatus): đồng hồ của nó dừng, nên không bao giờ được kết thúc thành EXPIRED,
+    // vì sẽ tất toán với hoàn tiền bằng 0 và giao toàn bộ giá trị chưa dùng cho PT/gym/nền tảng, tức bắt client trả tiền cho thời gian bị tạm dừng.
+    // Ngày kết thúc được dời về sau theo thời gian bị chặn khi hạn chế được gỡ.
+    // Hợp đồng bị tạm dừng riêng (hạn chế phạm vi CONTRACT) cũng dừng đồng hồ như vậy, chỉ riêng hợp đồng đó.
     const restricted = await activeRestrictedPtUserIds();
     const expired = await contractRepository.findExpiredContracts(restricted, await activeRestrictedContractIds());
     let count = 0;
     for (const c of expired) {
       try {
-        // Re-check right before the money call: a suspension may have begun since the list was read.
+        // Kiểm lại ngay trước lệnh tiền: một đợt đình chỉ có thể đã bắt đầu từ lúc danh sách được đọc.
         if (await isContractRestricted(c)) continue;
         await terminateContractMoney(c.id, "EXPIRED");
         count++;
@@ -1622,18 +1556,16 @@ export const contractService = {
   },
 
   /**
-   * FH-9: the sweep that picks up the PT holdback of ENDED contracts. A running contract's holdback is never released here (there is
-   * no idle clock any more): the ending itself returns everything that is not related to an unreconciled item of the contract, inside
-   * payment-service's TERMINATE operation, and this sweep releases what that left held (an OPEN obligation of the contract, an
-   * undecided session) as soon as the contract is reconciled - and finds the contracts whose ending reached payment-service later
-   * than the status (natural completion) so none is ever stuck.
+   * Sweep nhặt phần PT holdback của các hợp đồng ĐÃ KẾT THÚC. Holdback của hợp đồng đang chạy không bao giờ được giải phóng ở đây (không còn đồng hồ
+   * nhàn rỗi): bản thân việc kết thúc trả lại mọi thứ không liên quan tới một mục chưa đối soát của hợp đồng, trong thao tác TERMINATE của
+   * payment-service, và sweep này giải phóng phần còn giữ lại (một nghĩa vụ MỞ của hợp đồng, một buổi chưa quyết định) ngay khi hợp đồng đã
+   * được đối soát, và tìm các hợp đồng mà việc kết thúc tới payment-service muộn hơn trạng thái (hoàn thành tự nhiên) để không cái nào kẹt.
    *
-   * Per contract: payment-service is asked to release. It decides - from its own ledger - whether the release is due (the ending is
-   * recorded, nothing of the contract is unreconciled), moves the money in the same transaction that empties the contract's HOLDBACK
-   * (so a repeated or concurrent call finds nothing), and answers what is still held. Only when nothing is held any more AND the
-   * contract is reconciled is the contract marked (a flag so the sweep stops asking; the ledger stays the authority for amounts).
-   * Z4: the mark does not depend on the contract's status, and no amount is copied to this service - nothing can be released but not
-   * recorded. Errors are caught per contract so one bad contract does not block the batch. Returns how many contracts THIS run closed.
+   * Với mỗi hợp đồng: hỏi payment-service giải phóng. Nó quyết định, dựa trên sổ cái của nó, việc giải phóng đã tới hạn chưa (đã ghi nhận việc kết thúc,
+   * không còn gì của hợp đồng chưa đối soát), chuyển tiền trong cùng transaction làm rỗng HOLDBACK của hợp đồng (nên gọi lặp hay đồng thời đều không thấy gì),
+   * và trả lời còn giữ bao nhiêu. Chỉ khi không còn gì bị giữ VÀ hợp đồng đã đối soát thì hợp đồng mới được đánh dấu (một cờ để sweep thôi hỏi; sổ cái vẫn
+   * là nguồn quyết định số tiền). Z4: dấu đánh không phụ thuộc trạng thái hợp đồng, và không sao chép số tiền nào sang service này: không thể có
+   * thứ được giải phóng mà không được ghi lại. Lỗi được bắt theo từng hợp đồng để một hợp đồng xấu không chặn cả lô. Trả về số hợp đồng lần chạy NÀY đã đóng.
    */
   async releaseDueHoldbacks(now: Date = new Date()): Promise<number> {
     const candidates = await contractRepository.findEndedHoldbackCandidates();
@@ -1658,9 +1590,9 @@ export const contractService = {
     return count;
   },
 
-  // ── Check relationship (for call permission) ─────────────────────
+  // ── Kiểm tra quan hệ (cho quyền gọi) ─────────────────────
   async checkRelationship(userAId: string, userBId: string) {
-    // Calls no longer require a contract — only block if either account is deactivated.
+    // Gọi không còn cần hợp đồng, chỉ chặn nếu một trong hai tài khoản bị khoá.
     const [aActive, bActive] = await Promise.all([
       isUserActive(userAId),
       isUserActive(userBId),
@@ -1669,21 +1601,18 @@ export const contractService = {
     return { blocked };
   },
 
-  // Phase 6 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — INTERNAL, called
-  // by fitness-service to authorize every PT/coach client-data or
-  // plan-assignment request. Strictly ACTIVE + PT->client direction, unlike
-  // checkRelationship above (which is direction-agnostic and includes
-  // PENDING_SIGNATURE/COMPLETED — fine for chat eligibility, not fine for
-  // "can this PT write training data for this client").
-  /** Authoritative roster of a PT (ACTIVE contracts only). The only source fitness-service may build a cross-client view from. */
+  // NỘI BỘ, fitness-service gọi để cấp quyền cho mọi yêu cầu PT/coach đọc dữ liệu client hoặc gán kế hoạch. Chặt chẽ: chỉ ACTIVE và chiều PT->client,
+  // khác checkRelationship ở trên (không phân biệt chiều, gồm cả PENDING_SIGNATURE/COMPLETED: ổn cho điều kiện chat, không ổn cho
+  // "PT này có được ghi dữ liệu tập luyện cho client này không").
+  /** Danh sách học viên có thẩm quyền của một PT (chỉ hợp đồng ACTIVE). Nguồn duy nhất để fitness-service dựng cái nhìn xuyên nhiều client. */
   async listActiveClientIdsForPt(ptUserId: string) {
     return { clientUserIds: await contractRepository.findActiveClientIdsOfPt(ptUserId) };
   },
 
   async checkActivePtClientRelationship(ptUserId: string, clientUserId: string) {
     const contract = await contractRepository.findActivePtClientPair(ptUserId, clientUserId);
-    // A PAUSED_BY_ADMIN contract is not a working coaching relationship: fitness-service (which asks
-    // this before every PT client-data / plan-assignment request) must refuse a restricted PT.
+    // Hợp đồng PAUSED_BY_ADMIN không phải quan hệ huấn luyện đang hoạt động: fitness-service (hỏi trước mọi yêu cầu PT đọc dữ liệu / gán kế hoạch)
+    // phải từ chối PT đang bị hạn chế.
     if (contract && (await getBlockingRestriction({ id: contract.id, ptUserId }))) {
       return { active: false, contractId: null, reason: "PT_RESTRICTED" as const };
     }
@@ -1691,10 +1620,8 @@ export const contractService = {
   },
 
   /**
-   * BR-29 (loosened): a CUSTOMER may chat with an APPROVED PT even before signing
-   * a contract (discovery / pre-sale consultation). Returns a structured verdict so
-   * the caller (chat-service) can show a clear reason but cannot deduce private
-   * state when denied.
+   * Một CUSTOMER được chat với PT đã APPROVED kể cả trước khi có hợp đồng (tìm hiểu / tư vấn trước khi mua). Trả một kết luận có cấu trúc
+   * để bên gọi (chat-service) hiện được lý do rõ ràng nhưng không suy ra được trạng thái riêng tư khi bị từ chối.
    */
   async computeChatEligibility(
     fromUserId: string,
@@ -1707,15 +1634,14 @@ export const contractService = {
       | "INACTIVE_USER"
       | "NO_RELATIONSHIP_OR_NOT_APPROVED_PT";
   }> {
-    // 1) Any existing contract relationship between the two parties is always allowed.
-    //    findRelationshipByPair matches both directions and any non-terminal status.
+    // 1) Đã có quan hệ hợp đồng nào giữa hai bên thì luôn được phép.
+    //    findRelationshipByPair khớp cả hai chiều và mọi trạng thái chưa kết thúc.
     const contract = await contractRepository.findRelationshipByPair(
       fromUserId,
       toUserId,
     );
     if (contract) {
-      // Honor isActive on both sides if known. We import the auth helper lazily to
-      // avoid a circular module load at startup.
+      // Tôn trọng isActive của cả hai phía nếu biết. Import helper auth theo kiểu lazy để tránh vòng phụ thuộc module lúc khởi động.
       const [fromActive, toActive] = await Promise.all([
         isUserActive(fromUserId),
         isUserActive(toUserId),
@@ -1726,7 +1652,7 @@ export const contractService = {
       return { allowed: true, reason: "ACTIVE_CONTRACT" };
     }
 
-    // 2) No contract — only allow if toUser is an APPROVED PT and both users are active.
+    // 2) Chưa có hợp đồng: chỉ cho phép nếu toUser là PT đã APPROVED và cả hai user đang hoạt động.
     const toApp = await profileRepository.findPTApplicationByUserId(toUserId);
     const toProfile = await profileRepository.findByUserId(toUserId);
     const isApprovedPT = !!toProfile?.isPT && toApp?.status === "APPROVED";
@@ -1744,13 +1670,13 @@ export const contractService = {
     return { allowed: true, reason: "APPROVED_PT_DISCOVERY" };
   },
 
-  // ── PT earnings aggregate ──────────────────────────────────────────
+  // ── Tổng hợp thu nhập của PT ──────────────────────────────────
   async getEarnings(ptUserId: string) {
     const contracts = (await contractRepository.findByPT(ptUserId)).filter((c) => !isSynthetic(c));
     const active = contracts.filter((c) => c.status === "ACTIVE");
     const completed = contracts.filter((c) => c.status === "COMPLETED");
 
-    // Summed as Decimal — these are money totals shown to a PT, and floats drift.
+    // Cộng bằng Decimal: đây là tổng tiền hiển thị cho PT, và số float bị trôi.
     const sumPrice = (list: typeof contracts) =>
       list.reduce((sum, c) => sum.plus(c.price ?? 0), new Prisma.Decimal(0));
     const totalEarned = Number(sumPrice(completed));
@@ -1765,16 +1691,15 @@ export const contractService = {
     };
   },
 
-  // ── Payment gate (Phase 4) ──────────────────────────────────────────
+  // ── Cổng thanh toán ──────────────────────────────────────────
 
-  /** Client pays a PENDING_PAYMENT contract via wallet-transfer (client -> PT wallet). */
+  /** Client trả hợp đồng PENDING_PAYMENT bằng chuyển ví (client -> ví PT). */
   /**
-   * Start payment for a contract at the payer's chosen gateway.
+   * Bắt đầu thanh toán cho một hợp đồng ở cổng người trả chọn.
    *
-   * Returns a redirect rather than a completed payment: the client settles with the gateway,
-   * and the contract only goes ACTIVE once payment-service receives the signed webhook and
-   * has split the price into escrow and the parties' pending buckets. Nothing here touches
-   * money — that would mean trusting the browser's word for it.
+   * Trả về một URL chuyển hướng chứ không phải khoản thanh toán đã xong: client thanh toán với cổng, và hợp đồng chỉ thành ACTIVE khi payment-service
+   * nhận webhook có chữ ký và đã chia giá vào ký quỹ và các bucket pending của các bên. Ở đây không đụng vào tiền: nếu đụng tức là
+   * tin lời trình duyệt về chuyện tiền.
    */
   async pay(
     contractId: string, clientUserId: string, provider?: string, platform?: "web" | "mobile", returnBaseUrl?: string,
@@ -1795,9 +1720,8 @@ export const contractService = {
     }
     if (!contract.price) throw err("Hợp đồng chưa có giá", 400);
 
-    // No new business with a restricted PT: payment is refused BEFORE any checkout exists, so the
-    // client is never charged. The contract itself is left exactly as it is — its payment deadline
-    // keeps running and the deadline sweep may cancel it.
+    // Không nhận khách mới với PT bị hạn chế: từ chối thanh toán TRƯỚC khi có checkout nào, nên client không bao giờ bị trừ tiền.
+    // Hợp đồng giữ nguyên: hạn thanh toán vẫn chạy và sweep hạn có thể huỷ nó.
     await assertPtAcceptsNewBusiness(contract.ptUserId, "PAY_CONTRACT");
 
     // Quá hạn thanh toán thì từ chối ngay, không đợi sweep kịp huỷ.
@@ -1809,14 +1733,12 @@ export const contractService = {
       );
     }
 
-    // Gym-tied: re-check the partnership BEFORE any money can move (the checkout below is the
-    // first point at which the client's money is touched).
+    // Hợp đồng gắn gym: kiểm lại thoả thuận TRƯỚC khi tiền có thể di chuyển (checkout bên dưới là điểm đầu tiên chạm vào tiền của client).
     await assertGymStillAcceptsContract(contract);
-    // Codex #6: and the membership must still cover the whole fixed-duration contract (nothing is charged on a refusal).
+    // Codex #6: và gói thành viên vẫn phải bao phủ cả hợp đồng có thời hạn cố định (từ chối thì không trừ gì).
     await assertGymContractStillCovered(contract, "CLIENT");
 
-    // Each attempt gets its own key: an abandoned checkout must not block a fresh one, and
-    // the gateway itself dedupes a genuine double-submit by transaction id.
+    // Mỗi lần thử có khoá riêng: một checkout bị bỏ dở không được chặn checkout mới, còn cổng tự chống bấm hai lần theo mã giao dịch.
     const attemptId = randomUUID();
     const idempotencyKey = `pt-contract:${contract.id}:attempt:${attemptId}`;
 
@@ -1875,7 +1797,7 @@ export const contractService = {
     };
   },
 
-  /** Called by the internal /activate-after-payment endpoint — verifies the transaction first. */
+  /** Endpoint nội bộ /activate-after-payment gọi: kiểm giao dịch với payment-service trước khi làm gì. */
   async activateAfterPayment(contractId: string, transactionId: string) {
     const txn = await paymentClient.getTransaction(transactionId);
     if (

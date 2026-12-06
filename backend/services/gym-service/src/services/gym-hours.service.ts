@@ -16,16 +16,15 @@ export interface DayInput {
 }
 
 /**
- * GYM_BRANCH_FORM_SPEC.md, Phase 2 — Step 3 "Opening Hours". §74 lists opening hours as
- * FREE EDIT even after a branch is approved (unlike name/address), so this is deliberately
- * NOT gated to DRAFT-only the way gym-draft.service.ts's other fields are — one function
- * serves both the wizard and the post-approval branch workspace, same ownership check
- * (`gymService.getOwnedGym`) either way.
+ * GYM_BRANCH_FORM_SPEC.md, Phase 2 — Bước 3 "Giờ mở cửa". §74 liệt kê giờ mở cửa là SỬA TỰ DO kể cả sau khi chi nhánh
+ * được duyệt (khác tên/địa chỉ), nên cố ý KHÔNG chỉ cho DRAFT như các trường khác của gym-draft.service.ts — một hàm
+ * phục vụ cả wizard lẫn workspace chi nhánh sau duyệt, cùng phép kiểm quyền sở hữu (`gymService.getOwnedGym`) ở cả hai.
  */
 export const gymHoursService = {
-  /** §18 — "always return all 7 rows, kể cả chưa từng đụng tới" (mirrors
-   * partnerDiligenceService.listDocuments's own doc comment for the identical reason: the
-   * caller shouldn't have to infer "missing row = CLOSED"). */
+  /**
+   * §18 — "luôn trả đủ 7 dòng, kể cả chưa từng đụng tới" (phản chiếu doc của partnerDiligenceService.listDocuments,
+   * cùng lý do: caller không phải tự suy ra "thiếu dòng = ĐÓNG CỬA").
+   */
   async getHours(gymId: string) {
     const rows = await gymHoursRepository.findByGym(gymId);
     const byDay = new Map(rows.map((r) => [r.day, r]));
@@ -35,10 +34,11 @@ export const gymHoursService = {
     );
   },
 
-  /** §21 — open < close per day; §20 — single interval only (no split hours). Deliberately
-   * does NOT enforce "at least one day open" here — that's a submit-time-only rule (§21
-   * says "before submission"), an owner mid-edit is allowed to have every day closed for a
-   * moment while rearranging. */
+  /**
+   * §21 — mở < đóng mỗi ngày; §20 — chỉ một khoảng (không chia ca). Cố ý KHÔNG ép "ít nhất một ngày mở" ở đây — đó là
+   * quy tắc chỉ lúc nộp (§21 nói "trước khi nộp"), chủ gym đang sửa được phép để mọi ngày đóng một lúc trong khi sắp
+   * xếp lại.
+   */
   validate(days: DayInput[]) {
     if (days.length !== 7) throw err('Cần đủ 7 ngày trong tuần', 400);
     const seen = new Set<string>();
@@ -74,7 +74,7 @@ export const gymHoursService = {
     return this.getHours(gymId);
   },
 
-  /** §21 — the one rule that's submit-time only, called from gymDraftService.submitForReview. */
+  /** §21 — quy tắc duy nhất chỉ lúc nộp, gọi từ gymDraftService.submitForReview. */
   async assertReadyForSubmit(gymId: string) {
     const hours = await this.getHours(gymId);
     const hasAnyOpenDay = hours.some((h) => h.type === 'OPEN' || h.type === 'ALL_DAY');

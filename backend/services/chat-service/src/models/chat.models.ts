@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-/** Longest chat message accepted, in characters. The web composer mirrors this number. */
+/** Độ dài tối đa của một tin nhắn, tính bằng ký tự. Ô soạn tin trên web dùng cùng con số này. */
 export const CHAT_MESSAGE_MAX_LENGTH = 5000;
 
 export const createDirectConversationSchema = z.object({
@@ -9,8 +9,8 @@ export const createDirectConversationSchema = z.object({
     .uuid("Người nhận không hợp lệ"),
 });
 
-// `.trim()` runs before the length checks: a message of only spaces/newlines is "empty", and the
-// stored text never carries leading/trailing blanks (the socket path already trimmed; REST did not).
+// `.trim()` chạy trước các kiểm tra độ dài: tin chỉ gồm khoảng trắng/xuống dòng coi là rỗng, và nội dung lưu
+// không bao giờ có khoảng trắng đầu/cuối (đường socket vốn đã trim, REST thì trước đây chưa).
 export const sendMessageSchema = z.object({
   content: z
     .string({
@@ -25,9 +25,9 @@ export const sendMessageSchema = z.object({
     ),
 });
 
-// Thread paging. Page 1 is the NEWEST `limit` messages, page 2 the `limit` before those, and so on;
-// every page is returned oldest-first. `before` (a message id) is a cursor that stays correct while
-// new messages arrive: it returns the `limit` messages older than that one and ignores `page`.
+// Phân trang tin nhắn. Trang 1 là `limit` tin MỚI NHẤT, trang 2 là `limit` tin trước đó, và cứ thế; mỗi trang
+// trả về theo thứ tự cũ nhất trước. `before` (id một tin nhắn) là con trỏ vẫn đúng khi tin mới đến: nó trả `limit`
+// tin cũ hơn tin đó và bỏ qua `page`. Mỗi lần lấy tối đa 100 tin (mặc định 20).
 export const paginationSchema = z.object({
   page: z.coerce.number().int().positive().default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),

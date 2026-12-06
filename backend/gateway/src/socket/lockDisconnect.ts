@@ -4,13 +4,14 @@ import { logger } from "@gym-coach/shared";
 import { disconnectUserSockets, getSocketServer } from "./index";
 import { INTERNAL_SERVICE_SECRET_DEFAULT } from "../utils/internal-secret";
 
-// Both ways an account lock reaches auth-service through the gateway: the admin route and the raw /auth passthrough.
+// Hai đường để lệnh khoá tài khoản đến auth-service qua gateway: route admin và route /auth chuyển thẳng.
 const DISABLE_PATH = /^\/(?:admin|auth)\/users\/([^/?#]+)\/disable\/?(?:[?#].*)?$/;
 
 /**
- * Chat-service keeps its OWN Socket.IO server (chat + calls, proxied at /chat-socket.io) that the gateway's
- * disconnect cannot reach, so the lock is relayed to it too (N11F-03). Best effort: chat-service accepts either
- * shared secret, so each one this process knows is tried until one is accepted.
+ * Chat-service có Socket.IO riêng (chat + call, proxy ở /chat-socket.io) mà việc ngắt socket của gateway
+ * không với tới, nên lệnh khoá được chuyển tiếp sang đó. Làm hết sức, không bảo đảm: chat-service chấp nhận
+ * một trong hai secret dùng chung, nên thử lần lượt từng secret tiến trình này biết cho đến khi được nhận
+ * (chỉ thử secret kế tiếp khi bị 401, lỗi khác thì dừng).
  */
 export async function disconnectChatServiceSockets(userId: string): Promise<boolean> {
   const base = (process.env.CHAT_SERVICE_URL || "http://localhost:3005").replace(/\/+$/, "");
@@ -40,7 +41,7 @@ export async function disconnectChatServiceSockets(userId: string): Promise<bool
   return false;
 }
 
-/** The user an admin lock request is aimed at, or null when this request is not one. */
+/** Trả về id user mà request khoá tài khoản của admin nhắm tới, hoặc null nếu request này không phải lệnh khoá. */
 export function lockedUserIdFromRequest(method: string | undefined, url: string | undefined): string | null {
   if (method !== "PATCH" || !url) return null;
   const match = DISABLE_PATH.exec(url);
@@ -48,10 +49,10 @@ export function lockedUserIdFromRequest(method: string | undefined, url: string 
 }
 
 /**
- * When the admin "lock account" call finishes successfully, cut the locked user's open gateway
- * sockets. A socket authenticates only at the handshake, so without this an already-open connection
- * keeps receiving chat messages and notifications until it drops by itself. It only listens to the
- * response status; the route itself (auth, role check, auth-service call) is untouched.
+ * Khi lời gọi admin "khoá tài khoản" kết thúc thành công (status 2xx), ngắt các socket gateway đang mở
+ * của user bị khoá. Socket chỉ xác thực lúc handshake, nếu không ngắt thì kết nối đang mở vẫn nhận tin
+ * nhắn/thông báo cho đến khi tự rớt. Middleware chỉ nghe status của response; route (xác thực, kiểm tra
+ * role, gọi auth-service) không bị đụng tới.
  */
 export function disconnectSocketsOfLockedUser(req: Request, res: Response, next: NextFunction) {
   const userId = lockedUserIdFromRequest(req.method, req.originalUrl);

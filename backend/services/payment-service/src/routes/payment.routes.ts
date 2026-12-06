@@ -9,25 +9,20 @@ import { logger } from '@gym-coach/shared';
 const router = Router();
 router.use(extractUser, requireAuth);
 
-// GET /me/payments — the caller's own payment/transaction history. Was
-// previously an unauthenticated stub that always returned an empty array
-// regardless of who asked or what actually happened — real history now
-// comes from transactionRepository, scoped to the authenticated caller.
+// GET /me/payments: lịch sử thanh toán/giao dịch của chính người gọi. Trước đây là stub không xác thực, luôn trả mảng rỗng bất kể ai hỏi hay đã xảy ra gì; giờ lịch sử thật đến từ
+// transactionRepository, khoanh theo người gọi đã xác thực.
 router.get('/', async (req: Request, res: Response) => {
   const transactions = await transactionRepository.findByPayerId(req.user!.userId);
   res.json({ success: true, data: transactions });
 });
 
 /**
- * GET /me/payments/methods — the gateways a payer may actually choose right now.
+ * GET /me/payments/methods: các cổng mà người trả thực sự được chọn ngay lúc này.
  *
- * The server decides, not the bundle. Which gateways work depends on which credentials this
- * deployment holds, and a hard-coded list in the UI drifts the moment an operator adds or
- * removes one — offering a payment method that cannot complete is worse than not offering it,
- * because the user finds out only after committing to buy.
+ * Server quyết định, không phải bundle. Cổng nào chạy được phụ thuộc deployment này đang giữ thông tin xác thực nào, và danh sách viết cứng trong UI sẽ lệch ngay khi vận hành thêm hoặc bớt một cổng; đưa ra một
+ * phương thức không hoàn tất được còn tệ hơn không đưa, vì người dùng chỉ biết sau khi đã quyết định mua.
  *
- * Unusable gateways are still listed, with `configured: false` and the reason, so the picker
- * can grey them out honestly rather than pretending they do not exist.
+ * Cổng không dùng được vẫn được liệt kê, kèm `configured: false` và lý do, để bộ chọn làm mờ chúng một cách trung thực thay vì giả vờ chúng không tồn tại.
  */
 router.get('/methods', async (_req: Request, res: Response) => {
   const catalogue: { provider: string; label: string; description: string }[] = [
@@ -40,13 +35,13 @@ router.get('/methods', async (_req: Request, res: Response) => {
     return {
       ...m,
       configured: status.configured,
-      // Shown to the customer under a greyed-out method. The missing env-var names / "set X=true" are operator detail (same rule as the
-      // checkout refusal, W12), so the customer gets a plain sentence; the operator reads the cause in the checkout refusal log.
+      // Hiện cho khách dưới phương thức bị làm mờ. Tên biến env thiếu / "đặt X=true" là chi tiết vận hành (cùng luật với việc từ chối checkout), nên khách nhận một câu thường;
+      // vận hành đọc nguyên nhân trong log từ chối checkout.
       unavailableReason: status.configured ? null : 'Phương thức này tạm thời chưa dùng được',
     };
   });
 
-  // Default to the first usable one so the picker never opens pre-selected on a dead gateway.
+  // Mặc định chọn cái dùng được đầu tiên để bộ chọn không bao giờ mở ra với một cổng chết được chọn sẵn.
   const preferred = (process.env.PAYMENT_PROVIDER ?? DEFAULT_PROVIDER).toUpperCase();
   const defaultProvider =
     methods.find((m) => m.provider === preferred && m.configured)?.provider ??
@@ -56,9 +51,8 @@ router.get('/methods', async (_req: Request, res: Response) => {
   return res.json({ success: true, data: { methods, defaultProvider } });
 });
 
-// GET /me/payments/:id — a single transaction, owner-only. Returns 404 (not
-// 403) for a transaction that exists but belongs to someone else, so this
-// endpoint never confirms/denies another user's transaction IDs exist.
+// GET /me/payments/:id: một giao dịch, chỉ chủ sở hữu. Trả 404 (không phải 403) với giao dịch có tồn tại nhưng thuộc người khác, để endpoint này không bao giờ xác nhận/phủ nhận
+// id giao dịch của người dùng khác có tồn tại.
 router.get('/:id', async (req: Request, res: Response) => {
   const txn = await transactionRepository.findById(req.params.id);
   if (!txn || txn.payerId !== req.user!.userId) {
@@ -68,13 +62,9 @@ router.get('/:id', async (req: Request, res: Response) => {
   res.json({ success: true, data: txn });
 });
 
-// POST /me/payments/:id/sync — actively check this transaction at its own gateway instead
-// of waiting for the 5-minute reconciliation sweep or an IPN that cannot reach this
-// deployment (ZaloPay). Owner-only, same 404-not-403 rule as GET above.
-// pollAndSettle itself is the one no-op guard for anything already terminal (PAID/FAILED/
-// CANCELLED/REFUNDED) — it must NOT be duplicated here as a PROCESSING-only check: a
-// checkout is created PENDING and never moves to PROCESSING, so that used to skip every
-// real purchase without ever asking the gateway.
+// POST /me/payments/:id/sync: chủ động kiểm tra giao dịch này ở chính cổng của nó thay vì chờ sweep đối soát 5 phút hay một IPN không tới được deployment này (ZaloPay). Chỉ chủ sở hữu, cùng luật
+// 404-không-403 như GET ở trên. Chính pollAndSettle là chốt no-op duy nhất cho thứ đã ở trạng thái cuối (PAID/FAILED/CANCELLED/REFUNDED): KHÔNG được lặp lại ở đây dưới dạng kiểm tra riêng PROCESSING,
+// vì checkout được tạo PENDING và không bao giờ sang PROCESSING, nên kiểm tra đó từng bỏ qua mọi khoản mua thật mà không hỏi cổng.
 router.post('/:id/sync', async (req: Request, res: Response) => {
   const txn = await transactionRepository.findById(req.params.id);
   if (!txn || txn.payerId !== req.user!.userId) {
@@ -84,9 +74,8 @@ router.post('/:id/sync', async (req: Request, res: Response) => {
   try {
     const result = await pollAndSettle(txn);
     const fresh = result === 'PAID' ? await transactionRepository.findById(txn.id) : txn;
-    // purpose/relatedEntityType let the result page say what actually got activated
-    // (membership, PT contract, ...) instead of generic wallet-topup wording, and link
-    // to the right place instead of a wallet that no purchase ever touches any more.
+    // purpose/relatedEntityType để trang kết quả nói đúng cái gì đã được kích hoạt (membership, hợp đồng PT, ...) thay vì câu chữ nạp ví chung chung, và dẫn tới đúng chỗ thay vì một ví mà
+    // không khoản mua nào còn chạm tới.
     res.json({
       success: true,
       data: {

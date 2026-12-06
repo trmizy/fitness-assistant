@@ -2,8 +2,9 @@ import { z } from 'zod';
 import { CASE_CLASSES, CASE_STATUSES } from './rules';
 
 /**
- * Request bodies of the complaint-case endpoints. Every schema is `.strict()`: a field nobody declared (an `outcome`, an `amount`, a `userId`, a
- * `reason`) is refused instead of ignored, so a client cannot believe it set something the server computes or takes from the token.
+ * Body request của các endpoint case khiếu nại. Mọi schema đều `.strict()`: trường không ai khai báo (`outcome`,
+ * `amount`, `userId`, `reason`) bị từ chối thay vì bỏ qua, để client không tin mình đã đặt thứ mà server tự tính hoặc
+ * lấy từ token.
  */
 const text = (max: number) => z.string().trim().min(1).max(max);
 const uuid = z.string().uuid();
@@ -11,7 +12,7 @@ const uuid = z.string().uuid();
 export const openCaseBody = z
   .object({
     caseClass: z.enum(CASE_CLASSES as [string, ...string[]]),
-    /** MEM_* only. The server checks it belongs to the complaint's reporter and to the complaint's gym. */
+    /** Chỉ MEM_*. Server kiểm nó thuộc người báo cáo của khiếu nại và thuộc gym của khiếu nại. */
     membershipId: z.string().trim().min(1).max(64).optional(),
   })
   .strict();
@@ -26,7 +27,7 @@ export const requestMoreBody = z
   .object({
     to: z.enum(['COLLECTING', 'AWAITING_PARTIES']).default('AWAITING_PARTIES'),
     note: text(2000),
-    /** A1: who is asked (and gets a response clock from a delivered notice). The Gym is asked for evidence / an explanation only (C10). */
+    /** A1: ai được hỏi (và nhận đồng hồ phản hồi từ thông báo đã giao). Gym chỉ được hỏi bằng chứng / giải trình (C10). */
     parties: z.array(z.enum(['MEMBER', 'GYM'])).min(1).max(2).default(['MEMBER']),
   })
   .strict();
@@ -52,7 +53,7 @@ export const assessmentBody = z
 
 export const findingBody = z.object({ finding: z.enum(['ESTABLISHED', 'NOT_ESTABLISHED']), reasoning: text(8000) }).strict();
 
-/** No outcome, no amount, no reason: the outcome is computed from (class, finding) and the amount by the existing refund quote. */
+/** Không outcome, không số tiền, không lý do: outcome được tính từ (loại, finding) và số tiền bởi báo giá hoàn tiền có sẵn. */
 export const proposalBody = z.object({ note: text(2000).optional(), appealResult: z.enum(['UPHOLD', 'OVERTURN_MEMBER', 'OVERTURN_GYM']).optional() }).strict();
 
 export const decisionBody = z
@@ -73,7 +74,7 @@ export const shareBody = z
 
 export const statementBody = z.object({ text: text(5000), supplementReason: text(2000).optional() }).strict();
 
-/** EXTERNAL_DOCUMENT metadata only: no file is stored by this layer. sha256 is the party's declaration (a claim, not a verification). */
+/** Chỉ metadata EXTERNAL_DOCUMENT: lớp này không lưu tệp nào. sha256 là lời khai của bên đó (một khẳng định, không phải xác minh). */
 export const evidenceBody = z
   .object({
     description: text(2000),
@@ -98,7 +99,7 @@ export const listQuery = z
   })
   .strict();
 
-/** F7: the old complaint routes validate their enums here (400, never a Prisma 500). */
+/** F7: các route khiếu nại cũ kiểm enum của chúng ở đây (400, không bao giờ là 500 từ Prisma). */
 export const COMPLAINT_STATUSES = ['OPEN', 'IN_PROGRESS', 'RESOLVED'] as const;
 export const COMPLAINT_SOURCES = ['SELF_DETECTED', 'MEMBER_REPORT', 'PT_REPORT', 'PARTNER_DISCLOSED'] as const;
 export const COMPLAINT_ISSUE_TYPES = ['CLEANLINESS', 'STAFF_BEHAVIOR', 'EQUIPMENT_CONDITION', 'FALSE_ADVERTISING', 'BILLING', 'SAFETY', 'OTHER'] as const;

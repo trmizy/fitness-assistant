@@ -3,23 +3,20 @@ import * as SecureStore from "expo-secure-store";
 import { Preferences } from "./storage";
 
 /**
- * Storage for the refresh token — the one credential worth protecting at rest.
+ * Nơi lưu refresh token, thông tin xác thực duy nhất cần bảo vệ khi lưu trên máy.
  *
- * Ported from web's services/secureStorage.ts, same reasoning: AsyncStorage (like Capacitor
- * Preferences before it) is durable but NOT an encrypted secret store — on Android it is plain
- * files in the app's data directory, readable on a rooted device, from a debug build, or via an
- * ADB backup. The refresh token is long-lived and mints access tokens, so it belongs in the OS
- * keystore (`expo-secure-store` → Android Keystore / iOS Keychain) instead.
+ * Port từ services/secureStorage.ts của web, cùng lý do: AsyncStorage bền nhưng KHÔNG mã hoá. Trên
+ * Android nó là file thường trong thư mục dữ liệu của app, đọc được trên máy root, bản debug hoặc qua
+ * ADB backup. Refresh token sống lâu và dùng để cấp access token mới, nên đặt trong keystore của hệ điều
+ * hành (`expo-secure-store` -> Android Keystore / iOS Keychain).
  *
- * The access token deliberately stays in plain storage: it is short-lived, it is sent on every
- * request anyway, and keeping it there avoids a keystore round-trip on the hot path.
+ * Access token cố ý để ở storage thường: sống ngắn, vốn đã được gửi trong mọi request, và để ngoài
+ * keystore tránh một lượt gọi keystore trên đường đi nóng.
  *
- * The web version branched on `Capacitor.isNativePlatform()` to keep browsers on Preferences;
- * that branch is gone here because this app only ever runs native. What IS kept is the failure
- * fallback: a keystore that is unavailable or throws (device policy, corrupted entry) degrades
- * to plain storage rather than throwing, because a storage problem must never be able to lock a
- * user out. Reads therefore still have to consult both locations, and a logout still has to
- * clear both.
+ * Bản web rẽ nhánh theo `Capacitor.isNativePlatform()`; nhánh đó đã bỏ vì app này chỉ chạy native. Phần
+ * giữ lại là đường lùi khi lỗi: keystore không dùng được hoặc ném lỗi (chính sách thiết bị, entry hỏng) thì
+ * lưu tạm vào storage thường thay vì ném lỗi, vì lỗi lưu trữ không được phép khoá người dùng ngoài app.
+ * Vì vậy lúc đọc phải xét cả hai nơi, và lúc đăng xuất phải xoá cả hai.
  */
 
 const KEY = "refreshToken";
@@ -41,12 +38,11 @@ export async function readRefreshToken(): Promise<string | null> {
     // Keystore unreadable — fall through to the fallback location below.
   }
 
-  // Only ever populated when a previous write hit the keystore fallback path.
+  // Chỉ có giá trị khi lần ghi trước đó đã rơi vào đường lùi do keystore lỗi.
   const plain = await fromPlainStorage();
   if (!plain) return null;
 
-  // Try to promote it back into the keystore now that we are reading it again; if the keystore
-  // is still broken, keep the plain copy so the session survives either way.
+  // Thử chuyển nó về lại keystore; nếu keystore vẫn hỏng thì giữ bản ở storage thường để phiên không mất.
   try {
     await SecureStore.setItemAsync(KEY, plain);
     await Preferences.remove({ key: KEY });

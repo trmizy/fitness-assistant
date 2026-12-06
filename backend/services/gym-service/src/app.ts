@@ -19,14 +19,14 @@ import { legacyCompatRefusalGuard } from './services/legacy-compat.service';
 import { localizeErrors } from './middleware/localize-errors.middleware';
 import { installViZodErrorMap } from './config/zod-vi';
 
-// N09C-02: zod's default English messages ("Required", ...) become Vietnamese for every schema that gives none of its own.
+// N09C-02: message mặc định tiếng Anh của zod ("Required", ...) thành tiếng Việt cho mọi schema không tự đặt message.
 installViZodErrorMap();
 
 const app = express();
 
-// On AWS every API Gateway route is ANY, so CORS preflight (OPTIONS) reaches this Lambda, where router-level auth
-// (e.g. /admin) answers 401 — browsers reject a non-2xx preflight and the page shows "Network Error". API Gateway's own
-// CORS config supplies the Access-Control-* headers; this only has to answer 2xx before any auth runs.
+// Trên AWS mọi route của API Gateway là ANY, nên preflight CORS (OPTIONS) tới tận Lambda này, nơi auth cấp router (vd
+// /admin) trả 401 — trình duyệt từ chối preflight không phải 2xx và trang hiện "Network Error". Cấu hình CORS của chính
+// API Gateway cung cấp các header Access-Control-*; ở đây chỉ cần trả 2xx trước khi auth chạy.
 app.use((req, res, next) => {
   if (req.method === "OPTIONS") {
     res.sendStatus(204);
@@ -35,11 +35,11 @@ app.use((req, res, next) => {
   next();
 });
 
-// Listing Management B3: a refused old-client request on a compat route leaves a REJECTED_OTHER event BEFORE the response goes out.
-// Mounted ahead of the body parser so a malformed JSON body (400) is seen too.
+// Listing Management B3: request của client cũ bị từ chối trên route compat để lại một sự kiện REJECTED_OTHER TRƯỚC khi
+// response ra đi. Mount trước body parser để body JSON sai (400) cũng được thấy.
 app.use(legacyCompatRefusalGuard);
 app.use(express.json());
-// Catch malformed JSON early with 400 INVALID_JSON so body-parser messages/snippets never reach logger.error.
+// Bắt sớm JSON sai bằng 400 INVALID_JSON để message / đoạn trích của body-parser không bao giờ tới logger.error.
 app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
   if (err instanceof SyntaxError && (err as any).status === 400 && 'body' in err) {
     res.status(400).json({
@@ -50,17 +50,17 @@ app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
   }
   next(err);
 });
-// N09C-02 / N-A-01: Vietnamese error messages (codes kept) and no Prisma text / file paths in any 5xx - see utils/error-messages.vi.ts.
+// N09C-02 / N-A-01: thông điệp lỗi tiếng Việt (giữ nguyên code) và không có văn bản Prisma / đường dẫn tệp trong mọi
+// lỗi 5xx — xem utils/error-messages.vi.ts.
 app.use(localizeErrors);
 // Địa chỉ công khai người gọi đang dùng — cho link tệp ký theo đúng cửa họ đi vào (partner-s3.service.ts).
 app.use(requestContextMiddleware);
 app.use(metricsMiddleware());
 
-// GYM_BRANCH_FORM_SPEC.md, Phase 3 — Step 5 "Photos". complaint-photos and branch-documents are
-// legal/evidence material and stay behind their own authenticated `serve` routes. Branch photos are
-// public - but only the PUBLISHED ones of publicly visible branches (Listing Management B1).
-// There is deliberately NO express.static here any more: a static mount serves every file in the
-// directory, so a withdrawn (RETIRED) or never-approved (STAGED) photo stayed reachable by URL.
+// GYM_BRANCH_FORM_SPEC.md, Phase 3 — Bước 5 "Ảnh". complaint-photos và branch-documents là tư liệu pháp lý / bằng chứng
+// và nằm sau các route `serve` có xác thực riêng. Ảnh chi nhánh là công khai — nhưng chỉ ảnh PUBLISHED của chi nhánh
+// hiển thị công khai (Listing Management B1). Cố ý KHÔNG còn express.static ở đây: mount tĩnh phục vụ mọi tệp trong thư
+// mục, nên ảnh đã rút (RETIRED) hoặc chưa duyệt (STAGED) từng vẫn truy cập được bằng URL.
 if (!isLambdaRuntime()) {
   const dir = path.join(process.cwd(), 'uploads/gym-photos');
   try {
@@ -69,9 +69,10 @@ if (!isLambdaRuntime()) {
     logger.warn({ dir, err: (err as Error).message }, 'Could not create upload directory');
   }
 }
-// Old URLs (`/uploads/gym-photos/<fileName>`, built by apps from the bare file name) keep working — checked per request.
+// URL cũ (`/uploads/gym-photos/<fileName>`, do app dựng từ tên tệp trần) vẫn chạy — được kiểm ở mỗi request.
 app.get('/uploads/gym-photos/:file', asyncHandler(extractUser), asyncHandler(gymMediaController.serveLegacyFile));
-// Stable public photo URL: /media/gym-photos/:photoId (redirect to a short presigned link, or stream a disk photo).
+// URL ảnh công khai ổn định: /media/gym-photos/:photoId (redirect tới link presigned ngắn hạn, hoặc stream ảnh trên
+// đĩa).
 app.use('/media', mediaRoutes);
 
 app.get('/health', (_req, res) => {
@@ -91,11 +92,9 @@ app.use('/', ptRoutes);
 app.use('/admin', adminRoutes);
 app.use('/internal', internalRoutes);
 
-// Last-resort safety net: catches anything forwarded via next(err) (every
-// route handler is now wrapped in asyncHandler, so a rejected promise ends
-// up here instead of crashing the process as an unhandled rejection) and
-// any synchronous throw Express 4 already catches on its own. Never leaks
-// an internal stack trace/error message to the client.
+// Lưới an toàn cuối cùng: bắt mọi thứ chuyển qua next(err) (mọi route handler nay được bọc trong asyncHandler, nên
+// promise bị reject rơi vào đây thay vì làm sập process như unhandled rejection) và mọi lỗi đồng bộ mà Express 4 vốn tự
+// bắt. Không bao giờ để lộ stack trace / message lỗi nội bộ cho client.
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
   logger.error({ err: err?.message, path: sanitizeUrlForLog(req.path) }, 'Unhandled error in gym-service');

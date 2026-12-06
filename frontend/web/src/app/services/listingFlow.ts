@@ -1,26 +1,26 @@
 /**
- * Listing Management (Phase D2) — the "I am a new client" headers, and exactly which requests carry them.
+ * Listing Management (Phase D2) — các header "tôi là client mới" và chính xác những request nào mang chúng.
  *
- * gym-service (legacy-compat.service.ts) reads two headers:
- *  - `X-Gymini-Listing-Flow: <integer >= 2>` — a NEW client (one that knows the amenity step). Without it the server treats
- *    the request as an old app: it accepts a branch / application with no amenities (while LISTING_LEGACY_CLIENT_COMPAT is on),
- *    records a legacy-compat event, and `GET /owner/application` does not list AMENITIES in `missing`.
- *  - `X-Gymini-Client: web/<version>` — measured only (client_header), never decides behaviour.
+ * gym-service (legacy-compat.service.ts) đọc hai header:
+ *  - `X-Gymini-Listing-Flow: <số nguyên >= 2>` — client MỚI (biết bước chọn tiện ích). Thiếu header này, server coi request
+ *    là từ app cũ: chấp nhận chi nhánh / hồ sơ không có tiện ích (khi LISTING_LEGACY_CLIENT_COMPAT đang bật), ghi một sự kiện
+ *    legacy-compat, và `GET /owner/application` không liệt kê AMENITIES trong `missing`.
+ *  - `X-Gymini-Client: web/<version>` — chỉ để đo đếm (client_header), không quyết định hành vi.
  *
- * The axios instance sets no header globally (only Content-Type + the token). The headers are attached by a request
- * interceptor (services/listingFlowHeaders.ts) to the routes the server treats differently for a new client — the application
- * wizard and the branch create / draft / submit routes — and to nothing else, so every other request stays exactly as before.
+ * Axios instance không đặt header nào toàn cục (chỉ Content-Type + token). Header được gắn bởi một request interceptor
+ * (services/listingFlowHeaders.ts) cho các route mà server xử lý khác với client mới — wizard đăng ký đối tác và các route
+ * tạo / nháp / nộp chi nhánh — và không gắn cho gì khác, nên mọi request còn lại giữ nguyên.
  *
- * Pure: no axios, no browser API — runs under `npx tsx --test`.
+ * Hàm thuần: không axios, không API trình duyệt — chạy được bằng `npx tsx --test`.
  */
 export const LISTING_FLOW_HEADER = "X-Gymini-Listing-Flow";
 export const CLIENT_HEADER = "X-Gymini-Client";
-/** The first flow version of a new client (the amenity step). */
+/** Phiên bản flow đầu tiên của client mới (có bước tiện ích). */
 export const LISTING_FLOW_VERSION = "2";
-/** Mirrors package.json `version` (the app has no shared constant; HelpAboutSection hard-codes the same string). */
+/** Khớp `version` trong package.json (app không có hằng số dùng chung; HelpAboutSection hard-code cùng chuỗi này). */
 export const WEB_CLIENT_VERSION = "0.0.1";
 
-/** `web/<version>` — what gym-service stores as client_header (max 120 chars server side). */
+/** `web/<version>` — giá trị gym-service lưu vào client_header (tối đa 120 ký tự phía server). */
 export function clientHeaderValue(version: string | null | undefined = WEB_CLIENT_VERSION): string {
   const v = String(version ?? "").trim() || "0";
   return `web/${v}`.slice(0, 120);
@@ -29,15 +29,15 @@ export function clientHeaderValue(version: string | null | undefined = WEB_CLIEN
 function pathOf(url: string | null | undefined): string {
   const raw = String(url ?? "");
   const noOrigin = raw.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]+/i, "");
-  // The shared axios instance has baseURL "/api" and passes the relative path; an absolute URL carries the prefix too.
+  // Axios instance dùng chung có baseURL "/api" và truyền path tương đối; URL tuyệt đối thì cũng mang prefix này.
   return noOrigin.split("?")[0].replace(/^\/api(?=\/)/, "").replace(/\/+$/, "") || "/";
 }
 
 /**
- * Whether a request is one the server decides differently for a new client:
- *  - every call under /owner/application (the read lists AMENITIES in `missing` only for a new client; the writes record the flow),
- *  - POST /owner/gyms (the quick-create dialog of MyGymsPage, which has an amenity step — 422 AMENITIES_REQUIRED without one),
- *  - POST /owner/gyms/draft, PATCH /owner/gyms/:id/draft, POST /owner/gyms/:id/submit (the add-branch wizard).
+ * Request này có thuộc loại server xử lý khác với client mới hay không:
+ *  - mọi lời gọi dưới /owner/application (lệnh đọc chỉ liệt kê AMENITIES trong `missing` cho client mới; lệnh ghi lưu lại flow),
+ *  - POST /owner/gyms (dialog tạo nhanh của MyGymsPage, có bước tiện ích — thiếu thì 422 AMENITIES_REQUIRED),
+ *  - POST /owner/gyms/draft, PATCH /owner/gyms/:id/draft, POST /owner/gyms/:id/submit (wizard thêm chi nhánh).
  */
 export function isListingFlowRequest(method: string | null | undefined, url: string | null | undefined): boolean {
   const m = String(method ?? "get").toUpperCase();
@@ -49,7 +49,7 @@ export function isListingFlowRequest(method: string | null | undefined, url: str
   return false;
 }
 
-/** The headers to add, or null when the request is not a listing-flow request. */
+/** Các header cần thêm, hoặc null nếu request không thuộc listing flow. */
 export function listingFlowHeaders(
   method: string | null | undefined,
   url: string | null | undefined,

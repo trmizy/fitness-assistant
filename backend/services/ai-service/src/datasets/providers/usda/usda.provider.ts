@@ -13,13 +13,13 @@ interface UsdaSearchResponse {
 }
 
 /**
- * USDA FoodData Central provider.
+ * Provider USDA FoodData Central.
  *
- * This is the AUTHORITATIVE source for all macro totals (calories, protein,
- * carbs, fats). Results from this provider must never be overridden by
- * supplementary sources.
+ * Đây là nguồn CÓ THẨM QUYỀN cho mọi tổng macro (calo, protein,
+ * carb, chất béo). Kết quả từ provider này không bao giờ được
+ * nguồn bổ sung ghi đè.
  *
- * Docs: https://fdc.nal.usda.gov/api-guide.html
+ * Tài liệu: https://fdc.nal.usda.gov/api-guide.html
  */
 export const usdaProvider = {
   /**

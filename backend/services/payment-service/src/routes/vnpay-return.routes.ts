@@ -14,13 +14,13 @@ import {
 
 const router = Router();
 
-// Single source of truth for "is the demo checkout on": VNPAY_SIMULATE=true AND not NODE_ENV=production
-// (see vnpay.provider.ts — in production the flag is ignored and logged as an error).
+// Nguồn duy nhất cho "checkout demo có bật không": VNPAY_SIMULATE=true VÀ không phải NODE_ENV=production
+// (xem vnpay.provider.ts: ở production cờ này bị bỏ qua và log lỗi).
 const SIMULATE = isVnpaySimulateEnabled();
 
-// GET /payments/vnpay/sim?txnId=... — DEMO checkout page (only when VNPAY_SIMULATE=true).
-// Replaces VNPay's hosted page for a graduation demo with no real money / no live merchant.
-// The two buttons link to the REAL return handler with a query signed by our HASH_SECRET.
+// GET /payments/vnpay/sim?txnId=...: trang checkout DEMO (chỉ khi VNPAY_SIMULATE=true).
+// Thay trang của VNPay cho buổi demo không có tiền thật / không có merchant thật.
+// Hai nút trỏ tới handler return THẬT với query ký bằng HASH_SECRET của mình.
 router.get('/vnpay/sim', async (req: Request, res: Response) => {
   if (!SIMULATE) return res.status(404).send('Not found');
   const txnId = typeof req.query.txnId === 'string' ? req.query.txnId : '';
@@ -63,14 +63,14 @@ router.get('/vnpay/sim', async (req: Request, res: Response) => {
 </div></body></html>`);
 });
 
-// GET /payments/vnpay/return — where VNPay redirects the payer's browser after checkout.
-// The query string is signed (vnp_SecureHash), so a valid PAID result may credit here — but only after
-// the SAME checks the IPN gets (signature, merchant, order exists, EXACT amount, not already confirmed;
-// see handleVnpayCallback), and through the SAME idempotent handleEvent as IPN/sync, which guarantees
-// single credit whichever of IPN / return / poll arrives first. A browser-supplied query is never a
-// weaker door than the server-to-server IPN.
-// The UI must still confirm via POST /me/wallet/topup/:id/sync; the redirect status is
-// display-only and never trusted by the frontend.
+// GET /payments/vnpay/return: nơi VNPay redirect trình duyệt người trả sau checkout.
+// Query string có chữ ký (vnp_SecureHash) nên kết quả PAID hợp lệ được phép cộng tiền ở đây, nhưng chỉ sau
+// ĐÚNG các kiểm tra mà IPN phải qua (chữ ký, merchant, đơn tồn tại, số tiền CHÍNH XÁC, chưa xác nhận;
+// xem handleVnpayCallback), và qua cùng handleEvent idempotent như IPN/sync, nên dù IPN / return / poll cái nào
+// đến trước thì cũng chỉ cộng tiền một lần. Query do trình duyệt mang tới không bao giờ là cửa yếu hơn IPN
+// server-to-server.
+// UI vẫn phải xác nhận lại qua POST /me/payments/:id/sync; status trong redirect chỉ để hiển thị và
+// frontend không tin nó.
 router.get('/vnpay/return', async (req: Request, res: Response) => {
   const rawQuery = req.originalUrl.split('?')[1] ?? '';
   const txnRef = typeof req.query.vnp_TxnRef === 'string' ? req.query.vnp_TxnRef : '';
@@ -83,23 +83,22 @@ router.get('/vnpay/return', async (req: Request, res: Response) => {
     logger.error({ error: '[VNPayReturn] processing failed', txnRef, message: (err as Error).message });
   }
 
-  // Send the payer's browser to the right home: the app's own deep link if this checkout
-  // started on mobile (see checkoutSchema's `platform` in internal.routes.ts — persisted on
-  // the transaction at create time, since by now the original request is long gone), the web
-  // result page otherwise. Never trust `uiStatus` here either way — both destinations re-ask
-  // the server via POST /me/payments/:id/sync before showing anything.
-  // (BUG FIX 2026-09-06: the web base is the payer's real origin persisted on the transaction as
-  // `returnBaseUrl`, not the static .env FRONTEND_URL — see payment-return-redirect.ts.)
+  // Đưa trình duyệt người trả về đúng nơi: deep link của app nếu checkout bắt đầu từ mobile (xem `platform`
+  // trong checkoutSchema ở internal.routes.ts, được lưu trên giao dịch lúc tạo vì đến đây request gốc đã mất), còn
+  // lại là trang kết quả web. Cả hai trường hợp đều không tin `uiStatus`: cả hai đích đều hỏi lại server qua
+  // POST /me/payments/:id/sync trước khi hiển thị gì.
+  // Base của web là origin thật của người trả đã lưu trên giao dịch ở `returnBaseUrl`, không phải FRONTEND_URL
+  // tĩnh trong .env (xem payment-return-redirect.ts).
   return res.redirect(302, await buildResultRedirect(txnRef, uiStatus));
 });
 
-// GET /payments/zalopay/return — ZaloPay's gateway page does NOT navigate to a custom scheme
-// (`fitnessassistant://`), so a mobile checkout stayed on "THANH TOÁN THÀNH CÔNG" forever. Like VNPay,
-// ZaloPay now returns to this https route, which 302s on to the app's deep link (mobile) or the web
-// result page. NOTHING is marked paid here: ZaloPay's appended query (status, apptransid, checksum...)
-// is unsigned from our side, money is only ever settled by the signed server-to-server callback /
-// sync. The status shown is derived from OUR stored transaction (pending until that lands) and the
-// result screen re-asks POST /me/payments/:id/sync anyway. Unknown/missing txnId never errors.
+// GET /payments/zalopay/return: trang gateway của ZaloPay KHÔNG điều hướng sang scheme tuỳ biến
+// (`fitnessassistant://`), nên checkout mobile từng kẹt mãi ở "THANH TOÁN THÀNH CÔNG". Giống VNPay, ZaloPay
+// giờ quay về route https này, route 302 tiếp sang deep link của app (mobile) hoặc trang kết quả web.
+// Ở đây KHÔNG đánh dấu gì là đã trả: query ZaloPay nối thêm (status, apptransid, checksum...) mình không
+// kiểm chữ ký được, tiền chỉ được settle bằng callback server-to-server có chữ ký / sync. Status hiển thị suy
+// từ giao dịch đã lưu của mình (pending cho đến khi callback đến) và màn kết quả vẫn hỏi lại
+// POST /me/payments/:id/sync. txnId lạ/thiếu thì không báo lỗi.
 router.get('/zalopay/return', async (req: Request, res: Response) => {
   const txnId = typeof req.query.txnId === 'string' ? req.query.txnId : '';
   let uiStatus: ReturnUiStatus = 'pending';
@@ -111,8 +110,8 @@ router.get('/zalopay/return', async (req: Request, res: Response) => {
   }
   const target = await buildResultRedirect(txnId, uiStatus);
   if (target.startsWith(MOBILE_DEEP_LINK_PREFIX)) {
-    // Mobile: a 302 to the custom scheme is blocked by Chrome Custom Tabs when no user gesture precedes it
-    // (ZaloPay auto-redirects), leaving a white tab. Serve a tap-to-return page instead (REAL DEVICE 20/11).
+    // Mobile: 302 sang custom scheme bị Chrome Custom Tabs chặn khi không có thao tác người dùng ngay trước đó
+    // (ZaloPay tự redirect), để lại tab trắng. Nên trả trang bấm-để-quay-lại (đã gặp trên thiết bị thật).
     const nonce = randomBytes(16).toString('base64');
     return res
       .status(200)

@@ -27,18 +27,16 @@ function err(message: string, status: number, code?: string) {
   return Object.assign(new Error(message), { status, ...(code ? { code } : {}) });
 }
 
-// BR-07: max one InBody entry per user per calendar day. The `dateOnly` field
-// (added in migration inbody_unique_per_day) is the unique key. Catch Prisma's
-// P2002 violation and re-throw as a clean 409 rather than letting the controller
-// see a raw Prisma error and return 500.
+// Mỗi user chỉ có tối đa một bản ghi InBody mỗi ngày: cột `dateOnly` (migration inbody_unique_per_day) là khoá duy nhất.
+// Nhận diện lỗi P2002 của Prisma để service ném lại thành 409 gọn, thay vì để controller nhận lỗi Prisma thô rồi trả 500.
 function isUniqueViolation(e: any): boolean {
   return (
     e?.code === "P2002" || /unique constraint/i.test(String(e?.message || ""))
   );
 }
 
-/** After any InBody upsert/update, propagate the newest physical metrics to UserProfile
- *  so that profile.currentWeight always reflects the latest InBody measurement.
+/** Sau mỗi lần ghi/sửa/xoá InBody, đẩy chỉ số mới nhất sang UserProfile để
+ *  profile.currentWeight luôn bằng cân nặng của lần đo InBody gần nhất.
  */
 async function syncLatestInBodyToProfile(userId: string): Promise<void> {
   const latest = await inbodyRepository.findLatestByUserId(userId);
@@ -46,16 +44,15 @@ async function syncLatestInBodyToProfile(userId: string): Promise<void> {
   const patch: Record<string, unknown> = {};
   if (typeof latest.weight === "number") patch.currentWeight = latest.weight;
   if (Object.keys(patch).length > 0) {
-    // source: "INBODY" — only takes effect if this happens to be the very
-    // first weight this profile has ever had (see profileRepository.upsert);
-    // on every subsequent sync it's a no-op since startingWeight is already set.
+    // source: "INBODY" chỉ có tác dụng khi đây là lần đầu profile có cân nặng (xem profileRepository.upsert);
+    // các lần sync sau không đổi gì vì startingWeight đã được đặt.
     await profileRepository.upsert(userId, patch, { source: "INBODY" });
   }
 }
 
 /**
- * Visceral fat level (Float) and BMR (Int) are optional. The confirm form sends parseFloat() of whatever is typed, so an emptied
- * field arrives as NaN and a BMR like 1650.5 would be rejected by the Int column — drop non-finite values, round BMR.
+ * Mỡ nội tạng (Float) và BMR (Int) là tuỳ chọn. Form xác nhận gửi parseFloat() của chuỗi người dùng gõ, nên ô bị xoá trống sẽ thành NaN
+ * và BMR kiểu 1650.5 sẽ bị cột Int từ chối: bỏ giá trị không hữu hạn hoặc <= 0, làm tròn BMR về số nguyên, mỡ nội tạng về 1 chữ số thập phân.
  */
 export function sanitizeOptionalMetrics<T extends Record<string, any>>(data: T): T {
   const out: Record<string, any> = { ...data };
@@ -71,9 +68,9 @@ export function sanitizeOptionalMetrics<T extends Record<string, any>>(data: T):
 }
 
 /**
- * InBody prints the test date day-first ("07. 08. 2026"); a vision model occasionally reads it month-first. A measurement can
- * never be in the future, so a future date whose day/month swap is a valid past date is swapped back (vision test 2026-11-11:
- * "08.12.2026" read as 2026-12-08 for a report from August). Anything else is returned unchanged for the user to confirm.
+ * Phiếu InBody in ngày theo kiểu ngày-trước ("07. 08. 2026"), model vision đôi khi đọc thành tháng-trước. Ngày đo không thể ở
+ * tương lai, nên nếu ngày đọc được nằm ở tương lai mà đổi chỗ ngày/tháng ra một ngày quá khứ hợp lệ thì đổi lại (ví dụ phiếu
+ * tháng 8 "08.12.2026" bị đọc thành 2026-12-08). Trường hợp khác giữ nguyên để người dùng tự xác nhận.
  */
 export function fixDayMonthSwap(isoDate: string, now: Date = new Date()): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
@@ -87,7 +84,7 @@ export function fixDayMonthSwap(isoDate: string, now: Date = new Date()): string
   return !isNaN(check.getTime()) && check.toISOString().slice(0, 10) === swapped && swapped <= today ? swapped : isoDate;
 }
 
-/** True when the vision result carries at least one real core metric (weight, muscle mass or fat mass > 0). */
+/** True khi kết quả vision có ít nhất một chỉ số lõi thật (cân nặng, khối cơ hoặc khối mỡ > 0). */
 export function hasReadableInBodyMetrics(result: any): boolean {
   const positive = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v > 0;
   return (
@@ -97,23 +94,24 @@ export function hasReadableInBodyMetrics(result: any): boolean {
   );
 }
 
+// Dữ liệu InBody thuộc về từng user: mọi hàm đọc/sửa/xoá đều đối chiếu userId từ token, không tin userId trong body.
 export const inbodyService = {
   async getHistory(userId: string) {
     return inbodyRepository.findByUserId(userId);
   },
 
-  // BR-32 as tightened by audit finding #9 (owner decision, final): a PT reads a client's InBody history ONLY while a contract between
-  // them is ACTIVE. Unconditional - there is no flag and no fallback to COMPLETED. COMPLETED / CANCELLED / EXPIRED / REJECTED / never-paid
-  // contracts, another PT and "no relationship" are all 403. The client's own read (getHistory) is untouched and no InBody row is ever
-  // deleted by this rule. There is no client-granted access model; none exists to consult.
+  // PT chỉ đọc được lịch sử InBody của client KHI giữa hai bên có hợp đồng đang ACTIVE. Không có cờ cấu hình và không có phương án
+  // dự phòng cho COMPLETED: hợp đồng COMPLETED / CANCELLED / EXPIRED / REJECTED / chưa thanh toán, PT khác, hay không có quan hệ
+  // đều trả 403. Client tự đọc dữ liệu của mình (getHistory) không bị ảnh hưởng và quy tắc này không xoá bản ghi nào.
+  // Hệ thống không có cơ chế client cấp quyền riêng cho PT.
   async getClientHistory(ptUserId: string, clientUserId: string) {
-    // A restricted PT does not read clients' body data (coaching access is paused with the contract).
+    // PT đang bị hạn chế thì không đọc được dữ liệu cơ thể của client (quyền huấn luyện bị tạm dừng cùng hợp đồng).
     await assertPtMayAct(ptUserId);
     const contract = await contractRepository.findActivePtClientPair(ptUserId, clientUserId);
     if (!contract) {
       throw err("No active coaching relationship with this client", 403);
     }
-    // A contract paused on its own (CONTRACT scope) closes the PT's access to THAT client's body data too.
+    // Hợp đồng bị tạm dừng riêng (phạm vi CONTRACT) cũng đóng quyền xem dữ liệu cơ thể của chính client đó.
     await assertPtMayActOnContract(ptUserId, contract.id);
     return inbodyRepository.findByUserId(clientUserId);
   },
@@ -122,18 +120,15 @@ export const inbodyService = {
     return inbodyRepository.findLatestByUserId(userId);
   },
 
-  // Gymini Adaptive Roadmap Production Closure — bounded server-side
-  // lookup for fitness-service's forecast-reconciliation reads (which
-  // need "the latest measurement at/before this specific historical
-  // date", not the user's whole history). See
-  // docs/GYMINI_ADAPTIVE_ROADMAP_PRODUCTION_CLOSURE_DESIGN.md §6/§7.
+  // Tra cứu gọn phía server cho fitness-service khi đối chiếu dự báo: chỉ cần "lần đo gần nhất tại/trước một ngày cụ thể
+  // trong quá khứ", không cần tải cả lịch sử của user.
   async getLatestOnOrBefore(userId: string, cutoff: Date) {
     return inbodyRepository.findLatestByUserIdOnOrBefore(userId, cutoff);
   },
 
   async createEntry(userId: string, raw: unknown) {
-    // Whitelist + range validation (N13G-01/02/03): userId/id/createdAt/unknown keys never get past here,
-    // and bad types/ranges are a 400 with a Vietnamese message, never a 500.
+    // Chỉ nhận các trường nằm trong whitelist và kiểm tra khoảng giá trị: userId/id/createdAt và key lạ không lọt qua đây;
+    // sai kiểu hoặc ngoài khoảng thì trả 400 kèm message tiếng Việt, không bao giờ là 500.
     const data = parseInBodyInput(raw, "create");
     if (data.weight === undefined) {
       throw inbodyError("Cần nhập Cân nặng", 400, INBODY_INVALID_INPUT, "weight");
@@ -142,14 +137,10 @@ export const inbodyService = {
     const measuredDate = data.date ?? new Date();
     const dateOnly = startOfUtcDay(measuredDate);
 
-    // The manual-entry form only marks "Cân nặng" (weight) and "Ngày kiểm tra" (date) as
-    // required (*) — every other field, including "Mỡ cơ thể (kg)" (bodyFat), is presented as
-    // optional. But bodyFat is a non-nullable column, so a perfectly reasonable submission
-    // (weight + bodyFatPct, skipping the kg field many people don't know off-hand) used to hit
-    // an uncaught Prisma validation error and a raw 500 the frontend couldn't even show a
-    // message for — found live via TC-AI-001 in the E2E suite. Derive it from weight ×
-    // bodyFatPct/100 when it's missing but derivable; only reject (with a real 400, not a raw
-    // 500) when there's truly no way to know it.
+    // Form nhập tay chỉ bắt buộc "Cân nặng" và "Ngày kiểm tra"; các trường khác, kể cả "Mỡ cơ thể (kg)" (bodyFat), đều hiển
+    // thị là tuỳ chọn. Nhưng bodyFat là cột không cho null, nên một lần gửi hợp lý (cân nặng + % mỡ, bỏ qua ô kg mà nhiều
+    // người không biết) từng dính lỗi validation của Prisma và trả 500 thô, frontend không có message để hiển thị.
+    // Vì vậy tính bodyFat = cân nặng x bodyFatPct/100 khi thiếu mà tính được; chỉ trả 400 khi thật sự không có cách nào biết.
     let bodyFat = data.bodyFat;
     if (bodyFat === undefined && data.bodyFatPct != null) {
       bodyFat = Math.round(data.weight * (data.bodyFatPct / 100) * 10) / 10;
@@ -158,24 +149,21 @@ export const inbodyService = {
       throw err("Cần nhập Mỡ cơ thể (kg) hoặc % Mỡ cơ thể để tính ra được", 400, INBODY_INVALID_INPUT);
     }
 
-    // Same class of bug as bodyFat above (Gymini Cross-System Fitness Journey
-    // Integration phase): "Cơ bắp (kg)" (muscleMass) is presented as optional
-    // in the manual-entry form but is a non-nullable column with no
-    // derivation path (unlike bodyFat, skeletal muscle mass cannot be
-    // reasonably computed from weight/bodyFat alone) — a real, reachable
-    // submission with it left blank used to hit an uncaught Prisma
-    // validation error and a raw 500. Reject cleanly instead.
+    // Cùng loại lỗi với bodyFat: "Cơ bắp (kg)" (muscleMass) hiển thị là tuỳ chọn trên form nhưng là cột không cho null và
+    // không có cách suy ra (khối cơ xương không tính được hợp lý từ cân nặng/mỡ), nên để trống từng gây lỗi Prisma và 500 thô.
+    // Giờ từ chối rõ ràng bằng 400.
     if (data.muscleMass === undefined) {
       throw err("Cần nhập Cơ bắp (kg)", 400, INBODY_INVALID_INPUT);
     }
     assertInBodyConsistent({ weight: data.weight, muscleMass: data.muscleMass, bodyFat });
 
-    // The reverse direction too: fat mass without a percentage left bodyFatPct null, shown as "null%" on the InBody page.
+    // Chiều ngược lại: có khối mỡ mà thiếu % thì bodyFatPct bị null và trang InBody hiện "null%", nên tính % từ bodyFat / cân nặng.
     const pctMissing = data.bodyFatPct === undefined || data.bodyFatPct === null || Number.isNaN(Number(data.bodyFatPct));
     const bodyFatPct = pctMissing && Number(data.weight) > 0 && Number(bodyFat) > 0
       ? Math.round((Number(bodyFat) / Number(data.weight)) * 1000) / 10
       : data.bodyFatPct;
-    // `data` is already whitelisted by parseInBodyInput (no userId / id / createdAt), so nothing needs stripping but dateOnly.
+    // `data` đã qua whitelist của parseInBodyInput (không có userId / id / createdAt), nên chỉ cần bỏ dateOnly khỏi phần update
+    // (khoá ngày của bản ghi đã có không đổi). Upsert theo (userId, ngày): đo lại cùng ngày thì ghi đè bản ghi hôm đó.
     const payload = { ...sanitizeOptionalMetrics(data), bodyFat, ...(bodyFatPct != null && !Number.isNaN(Number(bodyFatPct)) ? { bodyFatPct } : {}), date: measuredDate, dateOnly };
     const { dateOnly: _d, ...updatePayload } = payload;
     const entry = await inbodyRepository.upsertByUserAndDate(
@@ -184,22 +172,18 @@ export const inbodyService = {
       payload,
       updatePayload,
     );
-    // Sync latest InBody metrics to the profile so AI always reads fresh data
+    // Đồng bộ chỉ số InBody mới nhất sang profile để AI luôn đọc dữ liệu mới (lỗi sync bị nuốt, không làm hỏng việc lưu).
     await syncLatestInBodyToProfile(userId).catch(() => {});
-    // AI Nutrition Cycle Engine (Gymini) Phase 3 — best-effort, non-blocking:
-    // ask fitness-service whether this new measurement warrants an
-    // automatic cycle reassessment (see inbody-reassessment.service.ts for
-    // the cooldown/no-spam gating). triggerInBodyReassessmentSafe never
-    // throws (short timeout, resolves to null on any failure), and never
-    // affects whether this InBody entry itself was saved successfully.
+    // Hỏi fitness-service xem lần đo mới có đáng kích hoạt đánh giá lại chu kỳ tự động không (best-effort, không chặn; việc
+    // chống spam/cooldown nằm ở inbody-reassessment.service.ts bên fitness-service). triggerInBodyReassessmentSafe không
+    // bao giờ throw (timeout ngắn, lỗi thì trả null) và không ảnh hưởng việc bản ghi InBody đã lưu thành công hay chưa.
     await triggerInBodyReassessmentSafe(userId);
     return entry;
   },
 
-  // BR-06: client may edit an InBody entry (e.g. tweak OCR results before confirming).
-  // Only the owner can update. If `date` is changed, `dateOnly` is recomputed so the
-  // unique-per-day constraint keeps making sense. Only whitelisted measurement fields are
-  // editable (N13G-01): never userId / id / createdAt / dateOnly.
+  // Client sửa bản ghi InBody (vd chỉnh kết quả OCR trước khi xác nhận). Chỉ chủ bản ghi được sửa; không phải chủ hoặc id
+  // không tồn tại đều trả 404 giống nhau. Nếu đổi `date` thì tính lại `dateOnly` để ràng buộc một bản ghi/ngày vẫn đúng.
+  // Chỉ các trường đo lường trong whitelist được sửa, không bao giờ sửa userId / id / createdAt / dateOnly.
   async updateEntry(userId: string, id: string, raw: unknown) {
     const existing = await inbodyRepository.findById(id);
     if (!existing || existing.userId !== userId) {
@@ -220,12 +204,13 @@ export const inbodyService = {
     }
     try {
       const updated = await inbodyRepository.update(id, patch);
-      // Re-sync: the edit might have changed weight on the latest entry
+      // Đồng bộ lại vì bản sửa có thể đổi cân nặng của bản ghi mới nhất.
       await syncLatestInBodyToProfile(userId).catch(() => {});
-      // See createEntry above — same best-effort reassessment-check call.
+      // Giống createEntry: gọi kiểm tra đánh giá lại theo kiểu best-effort.
       await triggerInBodyReassessmentSafe(userId);
       return updated;
     } catch (e: any) {
+      // Đổi ngày trùng với một bản ghi khác của cùng user thì vi phạm khoá duy nhất: trả 409.
       if (isUniqueViolation(e)) {
         throw err("Bản ghi InBody trong ngày đã tồn tại", 409, "INBODY_DUPLICATE_DAY");
       }
@@ -233,8 +218,8 @@ export const inbodyService = {
     }
   },
 
-  // N13G-04: the owner can delete a wrong entry; anyone else gets the same 404 as for a missing id
-  // (no existence oracle). The profile weight is re-derived from whatever is now the latest entry.
+  // Chủ bản ghi được xoá bản ghi sai; người khác nhận đúng 404 như khi id không tồn tại (không để lộ bản ghi có tồn tại hay
+  // không). Cân nặng trong profile được tính lại từ bản ghi mới nhất còn lại.
   async deleteEntry(userId: string, id: string) {
     const existing = await inbodyRepository.findById(id);
     if (!existing || existing.userId !== userId) {
@@ -250,8 +235,8 @@ export const inbodyService = {
     try {
       const result = await extractInBodyVision(imagePath, uploadMimeType);
 
-      // N13G-06: a photo that is not an InBody sheet comes back with every metric 0/empty. Never hand
-      // that to the review form (it would save zeros as a real measurement) - tell the user instead.
+      // Ảnh không phải phiếu InBody sẽ trả về mọi chỉ số bằng 0/rỗng. Không đưa kết quả đó cho form xem lại (sẽ lưu toàn số 0
+      // thành một lần đo thật) mà báo lỗi 422 cho người dùng.
       if (!hasReadableInBodyMetrics(result)) {
         ocrExtractionsTotal.inc({ status: "unreadable" });
         ocrExtractionDuration.observe((Date.now() - startTime) / 1000);
@@ -279,24 +264,24 @@ export const inbodyService = {
           ? Math.round((bodyFat / weight) * 1000) / 10
           : undefined;
 
-      // Parse measurement_date from OCR. If Claude returned a valid date string,
-      // use it as the measurement date. Otherwise fall back to today.
+      // Đọc measurement_date từ kết quả OCR. Nếu là chuỗi ngày hợp lệ thì dùng làm ngày đo; nếu không thì để null
+      // (frontend hiện ô chọn ngày, mặc định hôm nay).
       let measurementDate: string | null = null;
       if (
         result.measurement_date &&
         typeof result.measurement_date === "string"
       ) {
         const cleaned = result.measurement_date.trim();
-        // Validate it parses as a real date
+        // Phải parse ra ngày thật và đủ dài (>= 8 ký tự) mới dùng.
         const parsed = new Date(cleaned);
         if (!isNaN(parsed.getTime()) && cleaned.length >= 8) {
-          // Return as YYYY-MM-DD
+          // Trả về dạng YYYY-MM-DD, đã sửa nếu model đọc nhầm ngày/tháng.
           measurementDate = fixDayMonthSwap(parsed.toISOString().slice(0, 10));
         }
       }
 
       const entryData = {
-        // date will be the measurement date from OCR, or null (frontend will show date picker defaulting to today)
+        // date là ngày đo đọc từ OCR, hoặc null.
         date: measurementDate,
         weight,
         height: heightCm,
@@ -304,7 +289,7 @@ export const inbodyService = {
         bodyFat,
         bmi,
         bodyFatPct,
-        // Already columns on InBodyEntry; previously never filled from a scan.
+        // Đây đã là cột của InBodyEntry, nhưng trước đây không bao giờ được điền từ ảnh quét.
         ...(result.visceral_fat_level != null ? { visceralFat: result.visceral_fat_level } : {}),
         ...(result.bmr != null ? { bmr: Math.round(result.bmr) } : {}),
 
@@ -326,7 +311,7 @@ export const inbodyService = {
 
       return { result, entryData };
     } catch (error: any) {
-      if (error?.code === "INBODY_SCAN_UNREADABLE") throw error; // already counted as "unreadable"
+      if (error?.code === "INBODY_SCAN_UNREADABLE") throw error; // đã đếm metric "unreadable" ở trên
       const durationSec = (Date.now() - startTime) / 1000;
       ocrExtractionsTotal.inc({ status: "failure" });
       ocrExtractionDuration.observe(durationSec);

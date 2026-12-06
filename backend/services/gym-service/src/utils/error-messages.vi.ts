@@ -1,22 +1,21 @@
 /**
- * N09C-02 / N-A-01: what a gym-service error looks like to a USER.
+ * N09C-02 / N-A-01: một lỗi của gym-service trông thế nào với NGƯỜI DÙNG.
  *
- * Many services throw an English sentence ("Cannot cancel membership in ACTIVE status", "Not authorized — you do not own this gym") or a bare
- * code as the message ("VALIDATION_ERROR", "ALREADY_PAID"), and the controllers copy `e.message` into the response. Rewriting 100+ throw sites
- * (and the tests, and every client that may match on them) is not the smallest correction; instead every error RESPONSE passes through
- * `localizeErrorBody` (middleware/localize-errors.middleware.ts), which
- *   - keeps the error `code` untouched (a missing code is taken from the bare-code message or a stable one is added; an English sentence that an
- *     old route uses AS the code is NOT rewritten: the admin web matches on it, see useAdminError.ts),
- *   - replaces an English / bare-code `message` by a Vietnamese one,
- *   - never lets an unknown English message out of a 5xx (Prisma text, file paths, stack lines): it becomes a generic Vietnamese sentence.
- * A message that is already Vietnamese is never touched (except a 5xx that carries a Prisma / path marker).
+ * Nhiều service ném một câu tiếng Anh ("Cannot cancel membership in ACTIVE status", "Not authorized — you do not own
+ * this gym") hoặc một mã trần làm message ("VALIDATION_ERROR", "ALREADY_PAID"), và controller chép `e.message` vào
+ * response. Viết lại hơn 100 chỗ ném (cùng test, và mọi client có thể khớp theo chúng) không phải sửa nhỏ nhất; thay
+ * vào đó mọi RESPONSE lỗi đi qua `localizeErrorBody` (middleware/localize-errors.middleware.ts), nó:
+ *   - giữ nguyên `code` của lỗi (thiếu code thì lấy từ message dạng mã trần hoặc thêm một code ổn định; câu tiếng Anh mà route cũ dùng LÀM code thì KHÔNG bị viết lại: admin web khớp theo nó, xem useAdminError.ts),
+ *   - thay `message` tiếng Anh / mã trần bằng tiếng Việt,
+ *   - không bao giờ để lọt một message tiếng Anh lạ ra khỏi lỗi 5xx (văn bản Prisma, đường dẫn tệp, dòng stack): nó thành một câu tiếng Việt chung.
+ * Message vốn đã là tiếng Việt thì không bao giờ bị đụng (trừ lỗi 5xx mang dấu hiệu Prisma / đường dẫn).
  */
 const VIETNAMESE = /[àáâãăạảấầẩẫậắằẳẵặèéêẹẻẽếềểễệìíĩỉịòóôõơọỏốồổỗộớờởỡợùúũưụủứừửữựỳỵỷỹđ]/i;
 export const hasVietnamese = (text: string): boolean => VIETNAMESE.test(text);
 
 export const GENERIC_SERVER_ERROR_VI = 'Hệ thống đang gặp lỗi. Vui lòng thử lại sau.';
 
-/** Marks of an internal message: Prisma client text, source paths, stack frames. */
+/** Dấu hiệu của message nội bộ: văn bản client Prisma, đường dẫn mã nguồn, stack frame. */
 const INTERNAL_MARKERS = /Invalid `|prisma|PrismaClient|\bat .*\(.*:\d+:\d+\)|[/\\](?:app|src|node_modules)[/\\]|\.(?:ts|js):\d+|ECONNREFUSED|ETIMEDOUT/i;
 export const looksInternal = (text: string): boolean => INTERNAL_MARKERS.test(text);
 
@@ -36,7 +35,7 @@ const statusVi = (s: string): string => STATUS_VI[s] ?? 'hiện tại';
 
 export interface Localized {
   message: string;
-  /** a stable code to add when the response had none */
+  /** code ổn định để thêm khi response chưa có */
   code?: string;
 }
 
@@ -73,13 +72,13 @@ const PATTERNS: Array<[RegExp, (m: RegExpMatchArray) => Localized]> = [
   [/^reason must be one of:/, () => ({ message: 'Lý do hoàn tiền không hợp lệ.', code: 'INVALID_REFUND_REASON' })],
 ];
 
-/** Bare business codes (as `code`, or used as the message). */
+/** Mã nghiệp vụ trần (làm `code`, hoặc dùng làm message). */
 export const CODE_MESSAGES_VI: Record<string, string> = {
   VALIDATION_ERROR: 'Dữ liệu gửi lên chưa hợp lệ. Vui lòng kiểm tra lại các ô đã nhập.',
   UNAUTHORIZED: 'Bạn cần đăng nhập để thực hiện thao tác này.',
   FORBIDDEN: 'Bạn không có quyền thực hiện thao tác này.',
   INTERNAL_ERROR: GENERIC_SERVER_ERROR_VI,
-  // memberships
+  // membership
   ALREADY_PAID: 'Gói hội viên này đã được thanh toán.',
   ALREADY_HAS_PENDING_MEMBERSHIP: 'Bạn đang có một gói chờ thanh toán tại phòng gym này. Hãy thanh toán hoặc huỷ gói đó trước.',
   ALREADY_HAS_OPEN_MEMBERSHIP: 'Bạn đang có một gói hội viên còn hiệu lực tại phòng gym này.',
@@ -103,7 +102,7 @@ export const CODE_MESSAGES_VI: Record<string, string> = {
   NOT_ACTIVE: 'Gói hội viên không còn hiệu lực để check-in.',
   TOO_SOON: 'Bạn vừa check-in xong. Vui lòng thử lại sau ít phút.',
   VISIT_LIMIT_REACHED: 'Gói hội viên đã dùng hết số lượt tập.',
-  // front desk / assisted check-in
+  // quầy lễ tân / check-in hộ
   SEARCH_RATE_LIMITED: 'Tra cứu quá nhiều lần. Vui lòng thử lại sau ít phút.',
   MEMBER_NOT_FOUND: 'Không tìm thấy hội viên.',
   MEMBER_SEARCH_FORBIDDEN: 'Vai trò của bạn không được tìm hội viên theo tên.',
@@ -136,7 +135,7 @@ export const CODE_MESSAGES_VI: Record<string, string> = {
   REASON_REQUIRED: 'Cần nhập lý do.',
 };
 
-/** The Vietnamese rendering of an error, or null when nothing here knows it. */
+/** Bản tiếng Việt của một lỗi, hoặc null khi ở đây không ai biết nó. */
 export function localizeMessage(message: string | undefined, code: string | undefined): Localized | null {
   if (message) {
     const exact = EXACT[message];
@@ -154,8 +153,8 @@ export function localizeMessage(message: string | undefined, code: string | unde
 type Body = { success?: unknown; message?: unknown; error?: unknown } & Record<string, unknown>;
 
 /**
- * Pure: returns the body to send. Only `{ success:false, error:{...} }` bodies with status >= 400 are looked at; everything else is returned
- * as is. `onInternal` receives the original text when a 5xx message was withheld (so the server log keeps it).
+ * Hàm thuần: trả về body sẽ gửi. Chỉ body dạng `{ success:false, error:{...} }` với status >= 400 được xét; mọi thứ
+ * khác trả nguyên. `onInternal` nhận văn bản gốc khi một message 5xx bị giữ lại (để log server vẫn còn nó).
  */
 export function localizeErrorBody(status: number, body: unknown, onInternal?: (original: string) => void): unknown {
   if (status < 400 || !body || typeof body !== 'object' || Array.isArray(body)) return body;
@@ -165,7 +164,7 @@ export function localizeErrorBody(status: number, body: unknown, onInternal?: (o
   const message = typeof error.message === 'string' ? error.message : undefined;
   const code = typeof error.code === 'string' ? error.code : undefined;
 
-  // An English sentence that an old route uses AS the code is left exactly as it is (the admin web matches on it); here it only serves as a lookup key.
+  // Câu tiếng Anh mà route cũ dùng LÀM code được giữ nguyên (admin web khớp theo nó); ở đây nó chỉ làm khóa tra cứu.
   const codeIsSentence = !!code && /\s/.test(code);
   const vietnameseAlready = !!message && hasVietnamese(message) && !(status >= 500 && looksInternal(message));
 
@@ -184,7 +183,7 @@ export function localizeErrorBody(status: number, body: unknown, onInternal?: (o
   if (vietnameseAlready) return b;
 
   if (status >= 500) {
-    // unknown English / internal text must not leave a 5xx
+    // văn bản tiếng Anh lạ / nội bộ không được rời khỏi lỗi 5xx
     const original = message ?? (typeof b.message === 'string' ? b.message : undefined);
     if (original) onInternal?.(original);
     error.message = GENERIC_SERVER_ERROR_VI;
@@ -193,6 +192,6 @@ export function localizeErrorBody(status: number, body: unknown, onInternal?: (o
     return b;
   }
 
-  // a 4xx nobody here knows stays as it is
+  // lỗi 4xx mà ở đây không ai biết thì giữ nguyên
   return b;
 }

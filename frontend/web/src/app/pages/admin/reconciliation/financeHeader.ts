@@ -1,5 +1,5 @@
 /**
- * Header of the Tài chính workspace (approved by Ngài 28/10): the page title follows the active level-2 tab and the
+ * Header of the Tài chính workspace (approved 28/10): the page title follows the active level-2 tab and the
  * header "Làm mới" re-reads exactly that tab's queries. Pure — runs under `npx tsx --test`.
  */
 import type { QueryKey } from "@tanstack/react-query";

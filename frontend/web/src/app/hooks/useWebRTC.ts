@@ -1,9 +1,9 @@
 import { useRef, useCallback, useEffect, useState } from "react";
 
 export interface WebRTCHandle {
-  /** Acquire mic/camera — call from user gesture (click handler) */
+  /** Lấy mic/camera — phải gọi từ thao tác của người dùng (click handler) */
   acquireMedia: (callType: "VOICE" | "VIDEO") => Promise<MediaStream>;
-  /** Create RTCPeerConnection with ICE servers + previously acquired stream */
+  /** Tạo RTCPeerConnection với ICE servers + stream đã lấy trước đó */
   createConnection: (iceServers: RTCIceServer[]) => RTCPeerConnection;
   createOffer: () => Promise<RTCSessionDescriptionInit>;
   createAnswer: (
@@ -13,8 +13,8 @@ export interface WebRTCHandle {
   addIceCandidate: (candidate: RTCIceCandidateInit) => Promise<void>;
   toggleMute: () => boolean;
   toggleVideo: () => boolean;
-  /** Open-room sessions: tears down just the peer connection (a peer who left/dropped),
-   * keeping local media running — see the doc comment on the implementation. */
+  /** Phòng mở (SESSION): chỉ đóng peer connection (khi bên kia rời/rớt mạng), giữ media cục bộ
+   * chạy tiếp — xem doc comment ở phần cài đặt. */
   closePeerConnection: () => void;
   cleanup: () => void;
   localStream: MediaStream | null;
@@ -38,21 +38,18 @@ export function useWebRTC(
   onConnStateRef.current = onConnectionStateChange;
 
   /**
-   * Step 1: Acquire media — MUST be called from a user gesture (click).
+   * Bước 1: lấy media — PHẢI gọi từ thao tác của người dùng (click).
    *
-   * BUG FIX: a VIDEO call used to ask for {audio: true, video: true} in one getUserMedia
-   * call — if the camera is missing/broken/in-use (NotFoundError, NotReadableError,
-   * OverconstrainedError, ...), the browser rejects the WHOLE request, including the mic
-   * that was perfectly fine, and the caller (CallContext) refused to let the user into the
-   * room at all. Reported live: a PT whose webcam had failed could not join their own
-   * coaching session. Camera-off is already a fully supported mid-call state (toggleVideo,
-   * broadcast via call:media_toggled) — the fix is just to reach that same state when the
-   * camera never worked in the first place, instead of failing the join outright. Only a
-   * genuinely broken microphone (the one thing an online session can't work without) should
-   * still block joining.
+   * BUG FIX: cuộc gọi VIDEO từng xin {audio: true, video: true} trong một lần getUserMedia —
+   * nếu camera thiếu/hỏng/đang bị dùng (NotFoundError, NotReadableError, OverconstrainedError, ...),
+   * trình duyệt từ chối CẢ yêu cầu, kể cả mic vẫn tốt, và nơi gọi (CallContext) không cho người dùng
+   * vào phòng. Báo cáo thực tế: PT có webcam hỏng không vào được buổi tập của chính mình. Tắt camera
+   * vốn là trạng thái được hỗ trợ đầy đủ giữa cuộc gọi (toggleVideo, phát qua call:media_toggled) —
+   * cách sửa chỉ là đi tới đúng trạng thái đó khi camera chưa từng chạy, thay vì làm hỏng việc vào
+   * phòng. Chỉ mic hỏng thật (thứ buổi online không thể thiếu) mới vẫn chặn việc vào.
    */
   const acquireMedia = useCallback(async (callType: "VOICE" | "VIDEO") => {
-    // Stop any existing tracks
+    // Dừng các track đang có
     localStreamRef.current?.getTracks().forEach((t) => t.stop());
 
     let stream: MediaStream;
@@ -60,8 +57,8 @@ export function useWebRTC(
       try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
       } catch {
-        // Camera failed — retry audio-only rather than failing the whole join. If the mic
-        // ALSO fails, this second call throws for real and the caller's own catch handles it.
+        // Camera lỗi — thử lại chỉ âm thanh thay vì làm hỏng cả việc vào phòng. Nếu mic CŨNG lỗi
+        // thì lần gọi thứ hai này ném lỗi thật và catch của nơi gọi sẽ xử lý.
         stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
       }
     } else {
@@ -72,14 +69,14 @@ export function useWebRTC(
     return stream;
   }, []);
 
-  /** Step 2: Create PeerConnection — can be called from socket handler */
+  /** Bước 2: tạo PeerConnection — có thể gọi từ handler của socket */
   const createConnection = useCallback((iceServers: RTCIceServer[]) => {
     pcRef.current?.close();
 
-    // Open-room reconnects call this a second (or third...) time on the SAME hook instance.
-    // Any tracks left in the shared remoteStream belonged to the now-closed connection above
-    // and will never receive more frames — without clearing them, the old frame would freeze
-    // in place forever alongside the new track once the fresh connection comes up.
+    // Nối lại phòng mở gọi hàm này lần thứ hai (thứ ba...) trên CÙNG một instance hook.
+    // Các track còn trong remoteStream dùng chung thuộc về connection đã đóng ở trên và sẽ không
+    // nhận thêm frame nào — nếu không xoá, khung hình cũ sẽ đứng yên mãi cạnh track mới khi
+    // connection mới lên.
     remoteStreamRef.current.getTracks().forEach((t) => {
       remoteStreamRef.current.removeTrack(t);
       t.stop();
@@ -88,7 +85,7 @@ export function useWebRTC(
     const pc = new RTCPeerConnection({ iceServers });
     pcRef.current = pc;
 
-    // Add local tracks (already acquired via acquireMedia)
+    // Thêm track cục bộ (đã lấy qua acquireMedia)
     const stream = localStreamRef.current;
     if (stream) {
       for (const track of stream.getTracks()) {
@@ -179,12 +176,11 @@ export function useWebRTC(
   }, []);
 
   /**
-   * Open-room sessions: tears down ONLY the peer connection to someone who just left —
-   * local media (camera/mic preview) stays running so this side's own UI stays exactly as
-   * it was. Closing here deliberately fires connectionState "closed", never "failed" — the
-   * caller (CallContext's onPeerLeftRoom/onPeerDisconnected) uses this specifically so the
-   * peer leaving doesn't get misread, a few seconds later, as THIS side's own connection
-   * having failed (which would otherwise wrongly end the call on the side that stayed).
+   * Phòng mở (SESSION): CHỈ đóng peer connection tới người vừa rời — media cục bộ (xem trước
+   * camera/mic) vẫn chạy nên giao diện phía này giữ nguyên. Đóng ở đây cố ý bắn connectionState
+   * "closed", không bao giờ "failed" — nơi gọi (onPeerLeftRoom/onPeerDisconnected của CallContext)
+   * dùng đúng mục đích này để việc bên kia rời không bị hiểu nhầm, vài giây sau, là kết nối của
+   * CHÍNH phía này hỏng (sẽ làm kết thúc sai cuộc gọi ở phía còn ở lại).
    */
   const closePeerConnection = useCallback(() => {
     pcRef.current?.close();

@@ -6,17 +6,17 @@ import { classifyProgressReviewQuestion } from "./progress-review";
 import { classifyInterpretationQuestion } from "./personalized-interpretation";
 
 /**
- * GLOBAL semantic routing: what does this turn WANT, inside or outside a workflow?
+ * Định tuyến ngữ nghĩa GLOBAL: lượt này MUỐN gì, trong hay ngoài một workflow?
  *
- *   READ_STATE            "Tôi đang có PT chưa?"          → Enterprise Data read (authoritative), never a search
- *   RECOMMEND             "Tôi nên cut hay bulk?"         → deterministic recommendation from the user's own data
- *   WRITE_ACTION          "Thuê PT này", "Đổi mục tiêu…"  → only ever a PROPOSAL behind the existing confirmation
- *   START_WORKFLOW        "Tìm PT cho tôi"                → the existing workflow
- *   KNOWLEDGE_QA          "RIR là gì?"                    → RAG chat
- *   SLOT_ANSWER / CORRECTION / CANCEL / SWITCH_WORKFLOW     (only while a workflow waits for a slot)
+ *   READ_STATE            "Tôi đang có PT chưa?"          -> đọc Enterprise Data (có thẩm quyền), không bao giờ là một lần tìm kiếm
+ *   RECOMMEND             "Tôi nên cut hay bulk?"         -> đề xuất xác định từ dữ liệu của chính người dùng
+ *   WRITE_ACTION          "Thuê PT này", "Đổi mục tiêu…"  -> chỉ là một ĐỀ XUẤT đứng sau bước xác nhận có sẵn
+ *   START_WORKFLOW        "Tìm PT cho tôi"                -> workflow có sẵn
+ *   KNOWLEDGE_QA          "RIR là gì?"                    -> chat RAG
+ *   SLOT_ANSWER / CORRECTION / CANCEL / SWITCH_WORKFLOW     (chỉ khi một workflow đang chờ slot)
  *   REFERENCE / EXPLAIN_AND_PROPOSE / NEGATE_ACTION / MULTI
  *
- * This module only CLASSIFIES. It executes nothing and selects no tool; the policy layer maps a route to an allow-listed action.
+ * Module này chỉ PHÂN LOẠI. Nó không thực thi gì và không chọn tool nào; tầng policy ánh xạ một route sang một action trong danh sách cho phép.
  */
 
 export type GlobalRoute =
@@ -24,11 +24,11 @@ export type GlobalRoute =
   | "CANCEL" | "SWITCH_WORKFLOW" | "REFERENCE" | "EXPLAIN_AND_PROPOSE" | "NEGATE_ACTION" | "MULTI" | "UNKNOWN";
 
 export type ReadTopic = "ROADMAP_STATUS" | "PT_STATUS" | "CONTRACT_STATUS" | "PROGRAM_STATUS" | "SCHEDULE" | "NUTRITION_TARGET" | "NUTRITION_PROGRAM" | "GOAL" | "PROFILE_FACT"
-  /** Phase 4.2 — rolling-window training analytics readback (CoachStateV0.training). Router-level only; never in the LLM routing prompt. */
+  /** Phase 4.2: đọc lại phân tích tập luyện theo cửa sổ trượt (CoachStateV0.training). Chỉ ở mức router; không bao giờ ở trong prompt định tuyến LLM. */
   | "TRAINING_PROGRESS"
-  /** Phase 4.5 — composed personal progress review (body+goal / training / nutrition slices). Router-level only; never in the LLM routing prompt. */
+  /** Phase 4.5: đánh giá tiến độ cá nhân tổng hợp (lát cơ thể+mục tiêu / tập luyện / dinh dưỡng). Chỉ ở mức router; không bao giờ ở trong prompt định tuyến LLM. */
   | "PROGRESS_REVIEW"
-  /** Phase 4.7 — personal facts + retrieved knowledge interpretation. Router-level only; never in the LLM routing prompt. */
+  /** Phase 4.7: diễn giải kết hợp dữ kiện cá nhân + tri thức đã truy xuất. Chỉ ở mức router; không bao giờ ở trong prompt định tuyến LLM. */
   | "PERSONAL_INTERPRETATION";
 export type RecommendTopic = "GOAL" | "TARGET_WEIGHT" | "SESSIONS" | "MEALS" | "HIRE_PT" | "PT" | "PROGRAM";
 
@@ -36,11 +36,11 @@ export interface GlobalRouteResult {
   route: GlobalRoute;
   topic?: ReadTopic | RecommendTopic | "GOAL_CHANGE";
   workflow?: string;
-  /** for MULTI: the per-clause routes, in order */
+  /** cho MULTI: các route theo từng mệnh đề, theo thứ tự */
   multi?: GlobalRoute[];
-  /** for MULTI: the full per-clause classification (topics/workflows), in order */
+  /** cho MULTI: phân loại đầy đủ theo từng mệnh đề (chủ đề/workflow), theo thứ tự */
   parts?: GlobalRouteResult[];
-  /** a workflow is waiting and this turn is NOT an answer to it (answer, then leave the workflow untouched) */
+  /** một workflow đang chờ và lượt này KHÔNG phải câu trả lời cho nó (trả lời, rồi để workflow nguyên) */
   interrupts?: boolean;
   confidence: number;
   reason: string;
@@ -49,11 +49,11 @@ export interface GlobalRouteResult {
 export interface GlobalContext {
   active?: { wf: string; slot?: string | null } | null;
   proposal?: boolean;
-  /** a workout/nutrition/roadmap DRAFT is pending confirmation for this session (it owns revision/confirmation turns, like a waiting workflow) */
+  /** một bản NHÁP workout/nutrition/roadmap đang chờ xác nhận trong session này (nó sở hữu các lượt sửa/xác nhận, như workflow đang chờ) */
   draft?: boolean;
-  /** Phase 4.2 — GYMINI_UNIFIED_AI_COACH=on: training-progress questions may route to READ_STATE/TRAINING_PROGRESS. Absent/false = legacy routing, byte-identical. */
+  /** Phase 4.2: GYMINI_UNIFIED_AI_COACH=on: câu hỏi tiến độ tập luyện có thể định tuyến sang READ_STATE/TRAINING_PROGRESS. Vắng/false = định tuyến cũ, giống từng byte. */
   trainingCoach?: boolean;
-  /** Phase 4.7 — requires trainingCoach AND RAG_RETRIEVAL_V2=on. Absent/false = legacy routing. */
+  /** Phase 4.7: đòi trainingCoach VÀ RAG_RETRIEVAL_V2=on. Vắng/false = định tuyến cũ. */
   personalInterpretation?: boolean;
 }
 
@@ -62,7 +62,7 @@ const WF_BY_KIND: Record<string, string> = {
   PT: "FIND_PT", PROGRAM: "FIND_TRAINING_PROGRAM",
 };
 
-// ── vocabulary (diacritic-stripped) ──
+// từ vựng (đã bỏ dấu)
 const N = {
   pt: /\b(pt|hlv|huan luyen vien|personal trainer|\btrainer\b|\bcoach\b)\b/,
   contract: /hop dong/,
@@ -141,7 +141,7 @@ function workflowOf(text: string): string | undefined {
   return undefined;
 }
 
-/** classify ONE clause (no multi-intent splitting, no workflow context) */
+/** phân loại MỘT mệnh đề (không tách đa ý định, không ngữ cảnh workflow) */
 function classifyClause(text: string, sIn: string, ctx: GlobalContext): GlobalRouteResult {
   let s = sIn;
   s = s.replace(/^\s*(neu (chua|khong|chua co) thi|neu vay thi|vay thi)\s+/, "");
@@ -161,7 +161,7 @@ function classifyClause(text: string, sIn: string, ctx: GlobalContext): GlobalRo
     return { route: "NEGATE_ACTION", confidence: 0.85, reason: "negated action" };
   }
 
-  // explicit imperative business action → PROPOSE only
+  // hành động nghiệp vụ mệnh lệnh tường minh -> chỉ ĐỀ XUẤT
   const needsReferent = has(WRITE_VERB_NEEDS_REFERENT, s) && !has(REFERENT, s) && !ctx.proposal;
   if (has(WRITE_START, s) && !question && !needsReferent) {
     const goalChange = has(GOAL_WORDS, s) || has(N.goal, s) || has(N.targetWeight, s);
@@ -174,8 +174,7 @@ function classifyClause(text: string, sIn: string, ctx: GlobalContext): GlobalRo
     return { route: "READ_STATE", topic: "PERSONAL_INTERPRETATION", confidence: 0.8, reason: "personalized evidence-grounded interpretation" };
   }
 
-  // Phase 4.5: a personal PROGRESS REVIEW question (body/goal/nutrition/holistic). Checked before the single-domain training
-  // route; pure-training questions return null from the classifier and still reach Phase 4.2. Same flag as Phase 4.2.
+  // Phase 4.5: câu hỏi ĐÁNH GIÁ TIẾN ĐỘ cá nhân (cơ thể/mục tiêu/dinh dưỡng/tổng thể). Kiểm trước route tập luyện đơn miền; câu hỏi thuần tập luyện trả null từ bộ phân loại và vẫn tới Phase 4.2. Cùng flag với Phase 4.2.
   if (ctx.trainingCoach && !has(WRITE_START, s) && !has(COMMAND_START, s) && classifyProgressReviewQuestion(text)) {
     return { route: "READ_STATE", topic: "PROGRESS_REVIEW", confidence: 0.85, reason: "personal progress review (CoachStateV0 slices)" };
   }
@@ -232,7 +231,7 @@ export function classifyGlobal(text: string, ctx: GlobalContext = {}): GlobalRou
   const interp = interpretDeterministic(text, { expectedSlot: ctx.active?.slot ?? null });
   const asserted = interp.entities.filter((e) => !e.negated);
 
-  // ── inside a waiting workflow: is this an answer to it, a correction, a cancel, a switch — or something else entirely? ──
+  // trong một workflow đang chờ: đây là câu trả lời cho nó, một lần sửa, một lệnh huỷ, một lần chuyển, hay một thứ hoàn toàn khác?
   if (ctx.active) {
     if (CANCEL_ONLY.test(s)) return { route: "CANCEL", confidence: 0.95, reason: "bare cancel" };
     const wf = workflowOf(text);
@@ -257,26 +256,24 @@ export function classifyGlobal(text: string, ctx: GlobalContext = {}): GlobalRou
     return { ...g, reason: `in-workflow fallthrough: ${g.reason}` };
   }
 
-  // ── a revision cue for a PENDING DRAFT ("sai rồi, phải là 5 buổi" while a workout preview awaits confirmation) ──
-  // A pending draft is conversation state exactly like a waiting workflow: it owns corrections/revisions. CI-V2 only recognises the
-  // shape and hands the turn back to the draft's own revision router — it must never be answered as a standalone recommendation.
+  // dấu hiệu sửa cho một BẢN NHÁP đang chờ ("sai rồi, phải là 5 buổi" khi bản xem trước workout đang chờ xác nhận): bản nháp đang chờ là trạng thái hội thoại y như workflow đang chờ: nó sở hữu các lần sửa. CI-V2 chỉ nhận ra dạng và trả lượt về cho router sửa riêng của bản nháp; không bao giờ được trả lời như một đề xuất độc lập.
   if (ctx.draft && hasCorrectionCue(s) && (asserted.length > 0 || interp.goalSignals.length > 0 || interp.corrections.length > 0)) {
     return { route: "CORRECTION", confidence: 0.8, reason: "correction cue with a new value for the pending draft" };
   }
 
-  // ── references to something the assistant offered ──
+  // tham chiếu tới thứ trợ lý đã đưa ra
   const refs = detectReferences(s);
   const hardWrite = /^\s*(thue|luu|chon|hire|save|ap dung)\b/.test(s);
   if (ctx.proposal && refs.length > 0 && !hardWrite) return { route: "REFERENCE", confidence: 0.8, reason: "reference to a proposal" };
   if (ctx.proposal && /^\s*(ok|oke|dong y|duoc)\b/.test(s) && /(de xuat|goi y|nhu vay|the)/.test(s)) return { route: "REFERENCE", confidence: 0.75, reason: "accepting the proposal" };
   if (ctx.proposal && has(/(khong luu|dung luu|khong can luu)/, s)) return { route: "NEGATE_ACTION", confidence: 0.85, reason: "declining a proposal" };
 
-  // ── explanation + action in one turn ──
+  // giải thích + hành động trong cùng một lượt
   if (detectWhy(s) && /(doi|cap nhat|chuyen) .*(muc tieu|giup)|doi (luon|giup)/.test(s)) {
     return { route: "EXPLAIN_AND_PROPOSE", topic: "GOAL_CHANGE", confidence: 0.85, reason: "why + change request" };
   }
 
-  // ── multi-intent ──
+  // đa ý định
   const clauses = splitClauses(text);
   if (clauses.length >= 2) {
     const parts = clauses.map((c) => classifyClause(c, normalizeAgentText(c), ctx)).filter((p) => p.route !== "UNKNOWN");

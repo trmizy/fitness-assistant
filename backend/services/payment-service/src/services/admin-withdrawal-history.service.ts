@@ -1,12 +1,10 @@
 /**
- * G-08 - admin withdrawal HISTORY (READ ONLY): the PAID and REJECTED WithdrawalRequest rows that
- * GET /admin/payments/withdrawals (open requests only) never returns.
+ * LỊCH SỬ rút tiền cho admin (CHỈ ĐỌC): các dòng WithdrawalRequest PAID và REJECTED mà GET /admin/payments/withdrawals (chỉ yêu cầu đang mở) không bao giờ trả.
  *
- * Every row goes through the explicit whitelist mapper below; a Prisma row is never spread.
- * NEVER returned: payoutInfo (the requester's bank / e-wallet details). bankReference is the admin-entered transfer
- * reference and is returned for PAID rows only; rejectionReason for REJECTED rows only.
+ * Mọi dòng qua mapper whitelist tường minh bên dưới; không bao giờ spread một dòng Prisma. KHÔNG BAO GIỜ trả: payoutInfo (thông tin ngân hàng / ví điện tử của người yêu cầu). bankReference là mã chuyển khoản do admin nhập và chỉ
+ * trả với dòng PAID; rejectionReason chỉ với dòng REJECTED.
  *
- * Money is a decimal STRING exactly as stored (Decimal.toFixed(2), never rounded).
+ * Tiền là chuỗi thập phân đúng như đã lưu (Decimal.toFixed(2), không bao giờ làm tròn).
  */
 import { z } from 'zod';
 import { Prisma, WalletOwnerType } from '../generated/prisma';
@@ -85,7 +83,7 @@ function buildWhere(q: AdminWithdrawalHistoryQuery): Prisma.WithdrawalRequestWhe
   const dateField = q.status === 'PAID' ? 'paidAt' : 'reviewedAt';
   const where: Prisma.WithdrawalRequestWhereInput = { status: q.status };
   if (q.ownerType) where.ownerType = q.ownerType;
-  // Exact match only (no LIKE scan): the withdrawal id or the wallet owner id.
+  // Chỉ khớp chính xác (không quét LIKE): id yêu cầu rút hoặc id chủ ví.
   if (q.q) where.OR = [{ id: q.q }, { ownerId: q.q }];
   if (q.from || q.to) {
     where[dateField] = { ...(q.from ? { gte: q.from } : {}), ...(q.to ? { lt: q.to } : {}) };
@@ -115,5 +113,5 @@ async function list(q: AdminWithdrawalHistoryQuery) {
   };
 }
 
-/** Object (not a bare function) so route tests can replace the method without touching the database. */
+/** Là object (không phải hàm rời) để test route thay được method mà không đụng database. */
 export const adminWithdrawalHistoryService = { list };

@@ -9,9 +9,9 @@ function weekIndexOf(date: Date, cycleStart: Date): number {
 export interface AdherenceMetric {
   completed: number;
   total: number;
-  /** null when there were no scheduled sessions to judge against — a 0/0
-   * cycle must never read as either 0% (no data mistaken for total failure)
-   * or 100% (no data mistaken for perfect adherence). */
+  /** null khi không có buổi nào được lên lịch để đánh giá — một cycle 0/0 không
+     * bao giờ được đọc là 0% (không có dữ liệu bị nhầm là thất bại hoàn toàn)
+     * hay 100% (không có dữ liệu bị nhầm là tuân thủ hoàn hảo). */
   percent: number | null;
 }
 
@@ -36,7 +36,7 @@ export interface RirTrend {
   trend: "stable" | "increasing" | "decreasing";
 }
 
-/** Adherence to date: completed sessions vs planned sessions in [startDate, asOf]. */
+/** Adherence tính đến nay: số buổi hoàn thành so với số buổi kế hoạch trong [startDate, asOf]. */
 export async function computeAdherence(
   userId: string,
   planId: string | null,
@@ -68,16 +68,15 @@ interface SetRow {
   completed: boolean;
   date: Date;
   exerciseName: string;
-  /** Canonical Exercise.id — optional so pre-existing SetRow fixtures stay valid. */
+  /** Exercise.id chuẩn — tùy chọn để các fixture SetRow có sẵn vẫn hợp lệ. */
   exerciseId?: string;
   muscleGroups: string[];
-  /** SET_TYPES from fitness.models.ts (WARMUP/WORKING/TOP/BACKOFF/FAILURE),
-   * null for pre-advanced-set-logging rows. Used to exclude warm-up sets
-   * from e1RM/PR/RPE/RIR (maximal-performance and effort signals a warm-up
-   * set, by definition, doesn't represent — industry convention per
-   * docs/OPENGYM_RESEARCH_SOURCES.md, not a scientific claim) — deliberately
-   * NOT excluded from volume (computeVolumeByWeek), since a warm-up set is
-   * still real performed work contributing to training load/fatigue. */
+  /** SET_TYPES từ fitness.models.ts (WARMUP/WORKING/TOP/BACKOFF/FAILURE),
+     * null với các dòng có trước khi có log set nâng cao. Dùng để loại set khởi động
+     * khỏi e1RM/PR/RPE/RIR (tín hiệu hiệu suất tối đa và nỗ lực mà một set khởi động,
+     * theo định nghĩa, không đại diện — quy ước ngành theo docs/OPENGYM_RESEARCH_SOURCES.md,
+     * không phải khẳng định khoa học) — cố ý KHÔNG loại khỏi volume (computeVolumeByWeek),
+     * vì set khởi động vẫn là công việc thật đã thực hiện, đóng góp vào tải/mệt mỏi. */
   setType: string | null;
 }
 
@@ -87,13 +86,11 @@ async function fetchCompletedSets(
   end: Date,
   sourcePlanId?: string | null,
 ): Promise<SetRow[]> {
-  // Workout has no direct sourcePlanId of its own — scope through its
-  // linked WorkoutSchedule when a plan is given, so a user with more than
-  // one plan/cycle overlapping the same date range (e.g. an old test cycle
-  // still sitting in the same calendar month) doesn't have its sets bleed
-  // into a DIFFERENT cycle's volume/e1RM/PR calculations. Optional and
-  // undefined-safe: omitting it reproduces the exact prior (unscoped)
-  // behavior for any caller that doesn't have a plan to scope by.
+  // Workout không có sourcePlanId trực tiếp — giới hạn qua WorkoutSchedule liên kết
+  // khi có plan, để người dùng có nhiều hơn một plan/cycle chồng cùng khoảng ngày
+  // (vd một cycle test cũ còn nằm trong cùng tháng) không bị các set của nó lọt vào
+  // phép tính volume/e1RM/PR của một cycle KHÁC. Tùy chọn và an toàn với undefined:
+  // bỏ qua thì tái hiện đúng hành vi cũ (không giới hạn) với mọi caller không có plan để giới hạn.
   const workouts = await prisma.workout.findMany({
     where: {
       userId,
@@ -136,7 +133,7 @@ async function fetchCompletedSets(
   return rows;
 }
 
-/** Training volume (Σ weight×reps) per week of the cycle, broken down by muscle group. */
+/** Volume tập (Σ tạ×rep) theo từng tuần của cycle, chia theo nhóm cơ. */
 export function computeVolumeByWeek(
   sets: SetRow[],
   cycleStart: Date,
@@ -158,7 +155,7 @@ export function computeVolumeByWeek(
   return [...weeks.values()].sort((a, b) => a.week - b.week);
 }
 
-/** % change in total volume: last week of data vs first week of the cycle. */
+/** % thay đổi tổng volume: tuần cuối có dữ liệu so với tuần đầu của cycle. */
 export function computeVolumeChangePct(weeks: VolumeWeek[]): number | null {
   if (weeks.length < 2) return null;
   const first = weeks[0].totalVolumeKg;
@@ -167,7 +164,7 @@ export function computeVolumeChangePct(weeks: VolumeWeek[]): number | null {
   return Math.round(((last - first) / first) * 1000) / 10;
 }
 
-/** Weekly top-set e1RM trend for the most-frequently-trained exercises (empirically the user's main lifts). */
+/** Xu hướng e1RM của set đỉnh theo tuần cho các bài được tập thường xuyên nhất (theo kinh nghiệm là các bài chính của người dùng). */
 export function computeE1rmTrend(
   sets: SetRow[],
   cycleStart: Date,
@@ -196,7 +193,7 @@ export function computeE1rmTrend(
   });
 }
 
-/** New PRs during the cycle: cycle-max weight per exercise exceeds the all-time-before-cycle max. */
+/** PR mới trong cycle: tạ tối đa của cycle cho mỗi bài vượt tạ tối đa mọi thời đại trước cycle. */
 export async function computeNewPRs(
   userId: string,
   cycleSets: SetRow[],
@@ -208,14 +205,12 @@ export async function computeNewPRs(
   const priorBest = await prisma.workoutSet.findMany({
     where: {
       completed: true,
-      // Prisma's `setType: { not: "WARMUP" }` alone would exclude every
-      // NULL-setType row too (standard SQL three-valued logic — verified
-      // empirically against the real dev DB before writing this: with all
-      // 485,741 existing rows at setType=null, that filter alone matched
-      // ZERO of them). The vast majority of real rows predate the advanced-
-      // set-logging UI and are null, so this OR is not optional polish —
-      // without it, PR detection would have silently gone dark for
-      // virtually every user.
+      // `setType: { not: "WARMUP" }` của Prisma một mình sẽ loại luôn mọi dòng
+      // setType NULL (logic ba trị chuẩn của SQL — đã kiểm chứng thực nghiệm trên DB dev
+      // thật trước khi viết: với toàn bộ 485,741 dòng sẵn có ở setType=null, riêng bộ lọc
+      // đó khớp KHÔNG dòng nào). Phần lớn dòng thật có trước UI log set nâng cao và là
+      // null, nên OR này không phải trang điểm tùy chọn — thiếu nó, việc phát hiện PR sẽ
+      // tắt âm thầm với gần như mọi người dùng.
       OR: [{ setType: null }, { setType: { not: "WARMUP" } }],
       workoutExercise: {
         exercise: { exerciseName: { in: exerciseNames } },
@@ -249,7 +244,7 @@ export async function computeNewPRs(
   return prs;
 }
 
-/** RPE trend across weeks of the cycle — used as a fatigue proxy. */
+/** Xu hướng RPE qua các tuần của cycle — dùng làm chỉ báo thay thế cho mệt mỏi. */
 export function computeRpeTrend(sets: SetRow[], cycleStart: Date): RpeTrend {
   const byWeek = new Map<number, number[]>();
   for (const s of sets) {
@@ -279,11 +274,10 @@ export function computeRpeTrend(sets: SetRow[], cycleStart: Date): RpeTrend {
   return { weeklyAvg, trend };
 }
 
-/** RIR (Reps in Reserve) trend across weeks of the cycle — mirrors
- * computeRpeTrend's shape exactly. Backed by WorkoutSet.rir, added in the
- * 20260728010000_workout_set_rir migration; before that migration this
- * schema had no RIR data source at all (see the averageRir doc comment in
- * cycle-metrics.engine.ts for that now-resolved history). */
+/** Xu hướng RIR (Reps in Reserve) qua các tuần của cycle — phản chiếu đúng hình dạng của
+ * computeRpeTrend. Dựa trên WorkoutSet.rir, thêm trong migration
+ * 20260728010000_workout_set_rir; trước migration đó schema này không có nguồn dữ liệu RIR
+ * nào (xem doc của averageRir trong cycle-metrics.engine.ts về lịch sử đã giải quyết đó). */
 export function computeRirTrend(sets: SetRow[], cycleStart: Date): RirTrend {
   const byWeek = new Map<number, number[]>();
   for (const s of sets) {

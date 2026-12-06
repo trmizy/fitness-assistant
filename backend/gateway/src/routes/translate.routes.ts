@@ -14,10 +14,9 @@ type TranslateRequest = {
 const router = Router();
 const supportedLanguages = new Set<SupportedLanguage>(["en", "vi"]);
 
-// Security review 2026-09-03 (H2) — this used to be a bare `new Map`, growing forever (one
-// entry per distinct text+language+provider combination ever translated) until the process
-// OOMs. A small in-process LRU is enough here: no new dependency, and losing entries just
-// means an occasional re-translate, never a correctness problem.
+// Cache bản dịch: trước đây là một `new Map` trần, tăng mãi (mỗi tổ hợp text+ngôn ngữ+provider một mục) cho tới khi
+// tiến trình hết bộ nhớ. Một LRU nhỏ trong tiến trình là đủ: không thêm thư viện, và mất mục chỉ khiến thỉnh thoảng
+// phải dịch lại, không sai kết quả. Giữ tối đa 2000 mục.
 const CACHE_MAX_ENTRIES = 2_000;
 class BoundedCache {
   private map = new Map<string, string>();
@@ -25,8 +24,8 @@ class BoundedCache {
   get(key: string): string | undefined {
     const value = this.map.get(key);
     if (value === undefined) return undefined;
-    // Re-insert to mark "most recently used" — Map iterates in insertion order, so the
-    // first key is always the least-recently-used one once every read does this.
+    // Chèn lại để đánh dấu "dùng gần nhất": Map duyệt theo thứ tự chèn, nên khi mọi lần đọc đều làm vậy
+    // thì khoá đầu tiên luôn là khoá lâu chưa dùng nhất.
     this.map.delete(key);
     this.map.set(key, value);
     return value;
@@ -43,11 +42,10 @@ class BoundedCache {
 }
 const cache = new BoundedCache();
 
-// Security review 2026-09-03 (L6) — the three provider calls below had no retry at all, so a
-// single transient network blip or provider 5xx fell straight through to the fallback
-// (returns the untranslated source text to the user). Bounded retries with a short backoff
-// only for the failure modes actually worth retrying — connection errors and 5xx/429, never
-// a 4xx like a bad request or missing API key, which will just fail identically again.
+// Ba lời gọi provider bên dưới trước đây không thử lại, nên một lỗi mạng thoáng qua hay 5xx của provider rơi thẳng
+// xuống nhánh dự phòng (trả nguyên văn chưa dịch cho người dùng). Giờ thử lại có giới hạn (tối đa 3 lần, chờ
+// 250ms x lần thử) chỉ với lỗi đáng thử lại: lỗi kết nối và 5xx/429, không bao giờ với 4xx như request sai hay thiếu API key
+// vì sẽ lỗi y hệt.
 async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
   let lastErr: unknown;
   for (let attempt = 1; attempt <= attempts; attempt++) {
@@ -86,9 +84,8 @@ function readProvider(): TranslationProvider {
   return "libretranslate";
 }
 
-// LibreTranslate has no built-in default endpoint: it is only called when the operator
-// configured TRANSLATE_API_URL. Without it the route never touches the network and returns
-// the source text (same shape as a provider failure: `{ translatedText, fallback: true }`).
+// LibreTranslate không có endpoint mặc định: chỉ được gọi khi người vận hành đã cấu hình TRANSLATE_API_URL.
+// Không có thì route không gọi ra mạng và trả nguyên văn (cùng dạng với khi provider lỗi: `{ translatedText, fallback: true }`).
 function libreTranslateUrl(): string | undefined {
   const url = process.env.TRANSLATE_API_URL?.trim();
   return url ? url : undefined;
@@ -171,6 +168,7 @@ async function translateWithDeepL(
   return String(data?.translations?.[0]?.text || text);
 }
 
+// Provider mặc định là libretranslate (đổi bằng TRANSLATE_PROVIDER: google | deepl | libretranslate)
 type TranslateOutcome = { translatedText: string; fallback?: true };
 
 async function translateText(
@@ -182,7 +180,7 @@ async function translateText(
 
   const provider = readProvider();
   if (provider === "libretranslate" && !libreTranslateUrl()) {
-    // Not configured: no outbound request, source text back (not cached).
+    // Chưa cấu hình: không gọi ra ngoài, trả nguyên văn (không cache).
     return { translatedText: text, fallback: true };
   }
   const cacheKey = `${provider}:${sourceLang}:${targetLang}:${text}`;
@@ -201,9 +199,9 @@ async function translateText(
   return { translatedText: translated };
 }
 
-// "/translate" is the canonical path (every other gateway route has no "/api" prefix; the web
-// client's baseURL already supplies it). "/api/translate" is kept as an alias for clients that
-// already call that literal path (mobile app builds in the field).
+// "/translate" là đường dẫn chính (mọi route khác của gateway không có tiền tố "/api"; baseURL của web client đã tự thêm).
+// "/api/translate" giữ làm bí danh cho các client đã gọi đúng đường dẫn đó (các bản app mobile đang lưu hành).
+// Route công khai (không cần đăng nhập); body tối đa 16kb, text tối đa 2000 ký tự. Provider lỗi thì trả nguyên văn kèm fallback: true.
 router.post(
   ["/translate", "/api/translate"],
   express.json({ limit: "16kb" }),

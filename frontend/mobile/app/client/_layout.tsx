@@ -17,20 +17,18 @@ import { AiCoachFab } from "../../src/features/coach/AiCoachFab";
 import { ResumePendingCheckout } from "../../src/features/payments/ResumePendingCheckout";
 
 /**
- * Client workspace — the app's largest actor.
+ * Workspace client, nhóm người dùng lớn nhất của app.
  *
- * These five tabs follow doc 08 §4.2, confirmed by Ngài on 2026-09-13 when it turned out the
- * design prototype disagreed with the brief: the prototype kept **Dinh dưỡng** as a tab and pushed
- * AI Coach onto a floating button, while the brief asks for **Trò chuyện** as a tab with nutrition
- * folded into a larger tab's sub-navigation. The brief won. Nutrition therefore lives under
- * Tập luyện (Phase 6).
+ * Năm tab này theo doc 08 §4.2, được chốt ngày 2026-09-13 khi bản thiết kế mẫu lệch so với brief: bản mẫu giữ
+ * **Dinh dưỡng** làm tab và đẩy AI Coach ra nút nổi, còn brief yêu cầu **Trò chuyện** là tab và gộp dinh dưỡng
+ * vào điều hướng con của một tab lớn hơn. Brief thắng, nên dinh dưỡng nằm trong Tập luyện (Phase 6).
  *
- * AI Coach (WB-12): on 2026-09-22 Ngài chose to follow web's later reversal — AI Coach is the
- * design's floating button (over the five tab roots) opening `client/ai-coach`, and "Trò chuyện"
- * holds only person-to-person threads.
+ * AI Coach (WB-12): ngày 2026-09-22 chốt theo hướng đảo lại của web về sau, AI Coach là nút nổi của thiết kế
+ * (phủ trên gốc năm tab) mở `client/ai-coach`, còn "Trò chuyện" chỉ chứa các hội thoại giữa người với người.
  *
- * Both guards sit outside the tabs so neither the tab bar nor any screen renders for the wrong
- * account: role first (is this even a client?), then onboarding (has this client finished setup?).
+ * Cả hai guard nằm ngoài các tab để cả tab bar lẫn màn nào cũng không render cho sai tài khoản: vai trò
+ * trước (có phải client không?), rồi tới onboarding (client đã thiết lập xong chưa?).
+ * `ResumePendingCheckout` mở lại giao dịch cổng thanh toán đang dở của tài khoản này.
  */
 const clientTabs: WorkspaceTab[] = [
   { name: "dashboard", label: "Trang chủ", icon: Home },
@@ -48,9 +46,9 @@ export default function ClientLayout() {
           <WorkspaceTabs
             workspace="client"
             tabs={clientTabs}
-            // Reachable but never a tab: onboarding (RequireOnboarding redirects here), and the
-            // screens the five tabs push to — every file under app/client/ becomes a Tabs.Screen,
-            // so anything not listed here would silently grow a sixth tab.
+            // Vào được nhưng không phải tab: onboarding (RequireOnboarding redirect tới đây) và các màn
+            // mà năm tab đẩy tới; mọi file dưới app/client/ đều thành một Tabs.Screen, nên thứ gì không
+            // liệt kê ở đây sẽ lặng lẽ mọc thêm tab thứ sáu.
             hiddenRoutes={[
               "onboarding",
               "notifications",

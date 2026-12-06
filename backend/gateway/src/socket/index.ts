@@ -10,6 +10,7 @@ import { registerDashboardHandlers } from "./handlers/dashboard.handlers";
 import { registerNotificationHandlers } from "./handlers/notification.handlers";
 import { isAllowedOrigin } from "../utils/corsOrigins";
 
+// Socket.IO của chính gateway (thông báo, presence, dashboard, AI job...). Chat/call có Socket.IO riêng ở chat-service.
 let io: Server | null = null;
 
 function emitPresence(userId: string, status: PresencePayload["status"]) {
@@ -31,15 +32,17 @@ export function initializeSocketServer(server: HttpServer): Server {
       },
       credentials: true,
     },
-    maxHttpBufferSize: 1_000_000,
+    maxHttpBufferSize: 1_000_000, // tối đa ~1MB mỗi message
     transports: ["websocket", "polling"],
   });
 
+  // Mọi kết nối phải qua xác thực token trước khi vào được "connection"
   io.use(socketAuthMiddleware);
 
   io.on("connection", async (socket) => {
     const user = getSocketUser(socket);
 
+    // Tự cho socket vào các room của user (theo id và role), client không tự chọn room
     await Promise.all(roomsForUser(user).map((room) => socket.join(room)));
 
     if (process.env.NODE_ENV !== "production") {
@@ -71,10 +74,10 @@ export function getSocketServer(): Server | null {
 }
 
 /**
- * Cuts every live gateway socket of one user (all tabs/devices). Used when an admin locks the account:
- * a socket authenticates only at the handshake, so without this the locked user's already-open
- * connection would keep receiving chat messages and notifications. A reconnect re-runs the handshake,
- * which auth-service now refuses. Returns whether a socket server was there to ask.
+ * Ngắt mọi socket gateway đang mở của một user (mọi tab/thiết bị). Dùng khi admin khoá tài khoản:
+ * socket chỉ xác thực lúc handshake, nên không ngắt thì kết nối đang mở của user bị khoá vẫn nhận
+ * tin nhắn và thông báo. Kết nối lại sẽ chạy lại handshake và bị auth-service từ chối.
+ * Trả về cho biết có socket server để gọi hay không.
  */
 export function disconnectUserSockets(
   server: Pick<Server, "in"> | null,

@@ -12,6 +12,8 @@ type DatabaseSecret = {
   database: string;
 };
 
+// Cấu hình lúc chạy trên Lambda: lấy thông tin DB từ AWS Secrets Manager và kiểm tra các biến bắt buộc.
+// Các biến cache dưới đây tồn tại suốt vòng đời của một container Lambda, để các lần gọi sau khỏi gọi lại Secrets Manager.
 let cachedDatabaseSecret: DatabaseSecret | null = null;
 let cachedDatabaseUrl: string | null = null;
 let secretsClient: SecretsManagerClient | null = null;
@@ -70,12 +72,15 @@ function parseDatabaseSecret(secretString: string | undefined): DatabaseSecret {
   };
 }
 
+// Username/password được encodeURIComponent để ký tự đặc biệt không làm vỡ URL kết nối
 function buildDatabaseUrl(secret: DatabaseSecret): string {
   const username = encodeURIComponent(secret.username);
   const password = encodeURIComponent(secret.password);
   return `postgresql://${username}:${password}@${secret.host}:${secret.port}/${secret.database}`;
 }
 
+// Đã có DATABASE_URL thì dùng luôn; không thì đọc secret có id trong DATABASE_SECRET_ID rồi dựng URL.
+// Log chỉ ghi host/port/database, không ghi username hay mật khẩu.
 export async function ensureDatabaseUrlConfigured(): Promise<void> {
   if (process.env.DATABASE_URL) return;
   if (cachedDatabaseUrl) {
@@ -121,6 +126,8 @@ export async function ensureDatabaseUrlConfigured(): Promise<void> {
   }
 }
 
+// Thiếu cấu hình bắt buộc thì ném lỗi để Lambda không khởi động. INTERNAL_SERVICE_SECRET luôn bắt buộc;
+// ở production JWT_SECRET và JWT_REFRESH_SECRET còn không được là giá trị mặc định hoặc ngắn hơn 32 ký tự.
 export function validateRequiredRuntimeConfig(): void {
   const problems: string[] = [];
 

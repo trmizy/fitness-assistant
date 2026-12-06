@@ -19,7 +19,8 @@ let stopGymListingSweep: (() => void) | null = null;
 async function startServer() {
   try {
     assertPartnerS3ProductionSafe();
-    // Invite / reset links are built from FRONTEND_URL - production refuses to start without a public one (config/frontend-url.ts).
+    // Link mời / đặt lại mật khẩu được dựng từ FRONTEND_URL — production từ chối khởi động nếu không có một địa chỉ
+    // công khai (config/frontend-url.ts).
     assertFrontendUrlForProduction();
     app.listen(PORT, () => {
       logger.info(`Gym Service running on port ${PORT}`);
@@ -27,10 +28,10 @@ async function startServer() {
       logger.info(`[dispute-runtime-gate] gym-service mode=${gate.mode} open=${gate.open} db=${gate.database || '?'}${gate.refusedBecause ? ` refused=${gate.refusedBecause}` : ''} GYM_COMPLAINT_CASE_ENABLED=${process.env.GYM_COMPLAINT_CASE_ENABLED === 'true' ? (flagVerdict().refusedBecause ?? 'ON') : 'off'}`);
       startMembershipPayoutSweep();
       startCaseSweeps(); // A1: SLA + response deadlines; every tick is a no-op while the fail-closed case flag is not effective
-      // P0 cluster E4 — retries a referral commission settlement that failed on its first
-      // attempt after activation. See referral-settlement-sweep.service.ts.
+      // P0 cluster E4 — thử lại việc chốt hoa hồng giới thiệu đã lỗi ở lần đầu sau khi kích hoạt. Xem
+      // referral-settlement-sweep.service.ts.
       startReferralSettlementSweepJob();
-      // Listing Management B1 — proves this instance writes with the compat-writer protocol (startup + every 10 min).
+      // Listing Management B1 — chứng minh instance này ghi bằng giao thức compat-writer (lúc khởi động + mỗi 10 phút).
       startCompatWriterHeartbeat();
       // Listing Management B2 - dead upload intents, orphaned STAGED photos (7 days), RETIRED photos (90 days).
       stopGymListingSweep = startGymListingSweepJob();

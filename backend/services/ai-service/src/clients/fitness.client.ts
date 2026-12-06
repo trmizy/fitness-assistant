@@ -1,7 +1,7 @@
 /**
- * Calls fitness-service to check whether a user actually finished a training
- * cycle built on a given plan — the gate for leaving a marketplace review.
- * Mirrors worker-user-context.ts's internalHeaders(userId) pattern.
+ * Gọi fitness-service: kiểm tra người dùng đã thật sự hoàn thành training cycle xây trên một plan hay chưa (điều kiện để được để lại review marketplace),
+ * kiểm tra listing có map được vào catalog bài tập, và commit plan cá nhân hoá. Cùng mẫu internalHeaders(userId) của worker-user-context.ts
+ * (x-internal-token + x-user-id).
  */
 import { logger } from "@gym-coach/shared";
 import { requestService } from "./service-lambda.client";
@@ -37,16 +37,12 @@ export async function hasCompletedCycleForPlan(
 }
 
 /**
- * Batch-checks whether each listing's exercises actually resolve against fitness-service's
- * real exercise catalog — used by marketplace.service.ts's browse() to filter out listings
- * whose content can't be applied (often leftover E2E-fixture data — "Fixture Exercise 1"
- * etc. — found live while testing the marketplace flow). One network call per browse()
- * request regardless of pool size, not one per listing.
+ * Kiểm hàng loạt xem bài tập của từng listing có resolve được với catalog bài tập thật của fitness-service không; browse() của marketplace.service.ts dùng
+ * để lọc listing có nội dung không áp dụng được (thường là dữ liệu fixture E2E còn sót: "Fixture Exercise 1"... tìm thấy khi test luồng marketplace trực tiếp).
+ * Một lời gọi mạng cho mỗi request browse() bất kể kích cỡ pool, không phải mỗi listing một lời gọi.
  *
- * Fails OPEN (returns every listingId as mappable) on any network/service error — this is
- * a UX-quality filter, not a security boundary, and hiding the whole marketplace because
- * fitness-service hiccuped would be a worse outcome than occasionally letting an unmappable
- * listing back through (which importAiPlanToSchedule still rejects safely at apply-time).
+ * Fail OPEN (trả mọi listingId là map được) khi lỗi mạng/service: đây là bộ lọc chất lượng UX, không phải ranh giới bảo mật, và ẩn cả marketplace vì
+ * fitness-service trục trặc còn tệ hơn việc thỉnh thoảng cho lọt một listing không map được (importAiPlanToSchedule vẫn từ chối an toàn lúc apply).
  */
 export async function validateMarketplaceSchedulesMappable(
   schedules: Array<{ listingId: string; weeklySchedule: unknown }>,
@@ -83,14 +79,12 @@ export interface CommittedProgramResult {
   createdScheduleCount: number;
 }
 
-/** Called when a Personalized PT Service order is ACCEPTED — commits the
- * PT's delivered draft (already in createManualProgramSchema shape) into
- * the BUYER's real WorkoutProgram + WorkoutSchedule, via the same
- * workoutService.createManualProgram path coach.service.ts's
- * createAndAssignPlan already uses for Contract-based PT coaching. Throws
- * on failure — unlike the read-only checks above, a failed commit here must
- * surface as a real error to the caller (an order can't silently sit
- * ACCEPTED with nothing actually assigned). */
+/**
+ * Gọi khi đơn Personalized PT Service được ACCEPTED: commit draft PT đã giao (đã đúng dạng createManualProgramSchema) vào WorkoutProgram + WorkoutSchedule thật
+ * của NGƯỜI MUA, qua đúng đường workoutService.createManualProgram mà createAndAssignPlan của coach.service.ts đã dùng cho PT coaching theo Contract.
+ * Ném lỗi khi thất bại: khác các kiểm tra chỉ đọc ở trên, một lần commit lỗi phải hiện thành lỗi thật cho người gọi (đơn không thể lặng lẽ ở trạng thái
+ * ACCEPTED mà không có gì thực sự được gán).
+ */
 export async function commitPersonalizedPlan(
   buyerUserId: string,
   draftContent: unknown,

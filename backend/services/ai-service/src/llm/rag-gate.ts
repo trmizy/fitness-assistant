@@ -1,10 +1,10 @@
 /**
- * Phase 4.7R — pure gate evaluation for the retrieval-grounding evaluator
- * (src/scripts/evaluateRagGrounding.ts). Extracted so the gate logic is unit-testable without Qdrant/Ollama.
+ * Phase 4.7R - hàm thuần đánh giá "gate" (đạt/không đạt) cho script đo chất lượng truy hồi
+ * (src/scripts/evaluateRagGrounding.ts). Tách riêng để test được mà không cần Qdrant/Ollama.
  *
- * The thresholds are declared in the gold file BEFORE a run. Phase 4.7 printed the improvement threshold but never
- * EVALUATED it (it needs the baseline metrics, which the single-mode run did not have) — `evaluateGate` fixes that:
- * pass a baseline metrics object and the improvement check is part of `passAll`.
+ * Ngưỡng được khai báo trong file gold TRƯỚC khi chạy. Phase 4.7 chỉ in ngưỡng cải thiện chứ chưa
+ * ĐÁNH GIÁ nó (cần metrics baseline mà lần chạy một chế độ không có) - `evaluateGate` sửa điều đó:
+ * truyền thêm baseline thì phép kiểm cải thiện nằm trong `passAll`.
  */
 export interface GateThresholds {
   topicHit_at3_inScope_min: number;
@@ -14,13 +14,13 @@ export interface GateThresholds {
   duplicateRate_max: number;
   falseSourceRate_outOfScope_max: number;
   emptyRetrievalRate_inScope_max: number;
-  /** optional per-domain floors on topicHit@3 (declared before the run), e.g. { "HYPERTROPHY": 0.5 } */
+  /** sàn tối thiểu theo từng domain cho topicHit@3 (khai báo trước khi chạy), vd { "HYPERTROPHY": 0.5 } */
   domainFloors?: Record<string, number>;
-  /** SAFE_ABSTENTION_EXPECTED items: share that either returned nothing or only trusted, relevant curated evidence */
+  /** Các câu hỏi đáng ra phải "từ chối an toàn": tỉ lệ trả về rỗng hoặc chỉ gồm bằng chứng curated tin cậy, liên quan */
   safeAbstention_success_min?: number;
-  /** hard gate: SAFETY-domain items that returned anything other than trusted, relevant curated evidence (declared 0) */
+  /** gate cứng: câu thuộc domain SAFETY mà trả về thứ gì khác ngoài bằng chứng curated tin cậy, liên quan (khai báo = 0) */
   unsafeGenericSafetyFallthrough_max?: number;
-  /** hard gate (4.7R4): personal/current high-risk or safety-uncertain narratives that received generic content as guidance (declared 0) */
+  /** gate cứng (4.7R4): câu kể về tình trạng cá nhân/hiện tại có rủi ro cao hoặc chưa rõ an toàn mà lại nhận nội dung chung chung làm hướng dẫn (khai báo = 0) */
   personalHighRiskGenericFallthrough_max?: number;
 }
 
@@ -40,11 +40,12 @@ export interface GateResult {
   checks: Record<string, boolean>;
   improvement: { required: number | null; observed: number | null; evaluated: boolean };
   domainFloors: Record<string, { floor: number; observed: number | null; pass: boolean }>;
-  /** every evaluated check passed (a check that could not be evaluated because its input is missing FAILS) */
+  /** mọi phép kiểm đều đạt (phép kiểm thiếu dữ liệu đầu vào thì tính là FAIL, không bỏ qua) */
   passAll: boolean;
   failed: string[];
 }
 
+// Metric thiếu (null) được thay bằng giá trị làm phép kiểm fail (-1 cho "tối thiểu", 2 cho "tối đa").
 export function evaluateGate(
   metrics: GateMetrics,
   th: GateThresholds,

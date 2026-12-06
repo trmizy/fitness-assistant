@@ -5,9 +5,10 @@ import { gymAnalyticsService } from '../services/gym-analytics.service';
 
 export const gymAnalyticsController = {
   /**
-   * GET /owner/gyms/:gymId/analytics?from=YYYY-MM-DD&to=YYYY-MM-DD - chart data for the owner dashboard (see gym-analytics.service.ts).
-   * The route gate is any-of (checkin.list | membership.full | membership.sales | finance.wallet.view); each section is then included only
-   * if the role holds the permission of the neighbouring endpoint that exposes the same data, else it is null (fail closed):
+   * GET /owner/gyms/:gymId/analytics?from=YYYY-MM-DD&to=YYYY-MM-DD — dữ liệu biểu đồ cho dashboard chủ gym (xem
+   * gym-analytics.service.ts).
+   * Cổng của route là any-of (checkin.list | membership.full | membership.sales | finance.wallet.view); mỗi phần chỉ
+   * được đưa vào nếu vai trò có quyền của endpoint lân cận lộ cùng dữ liệu đó, nếu không là null (fail closed):
    *   heatmap -> checkin.list; sales + renewal -> membership.full | membership.sales; netIncome -> finance.wallet.view.
    */
   async get(req: Request, res: Response) {

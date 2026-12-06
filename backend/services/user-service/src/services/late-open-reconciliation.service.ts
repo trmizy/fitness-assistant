@@ -1,16 +1,16 @@
 /**
- * LATE-OPEN RECONCILIATION (final safety gate, 01/11/2026) - the person-driven, four-eyes way out for a session of an ORDINARY contract whose late-arrival compensation L is still OPEN at the ledger.
+ * ĐỐI SOÁT LATE-OPEN (cổng an toàn cuối): lối ra do con người điều khiển, bốn mắt, cho một buổi của hợp đồng THƯỜNG mà khoản đền đến muộn L còn MỞ ở sổ cái.
  *
- * The problem: the ledger refuses the session's money step (LATE_OPEN_FLAG_REQUIRED) unless the caller confirms the late arrival is verified; for a session that was never disputed there is no Case and so
- * no D-NEW-12 policy review to give that confirmation. The step is parked NEEDS_HUMAN (or HELD, UNCONFIRMED, once the contract ended) and nothing could move it.
+ * Vấn đề: sổ cái từ chối bước tiền của buổi (LATE_OPEN_FLAG_REQUIRED) trừ khi bên gọi xác nhận việc đến muộn đã được xác minh; với buổi chưa từng tranh chấp thì không có Case, nên không có review chính sách D-NEW-12 để đưa xác nhận đó.
+ * Bước bị đặt NEEDS_HUMAN (hoặc bị GIỮ, UNCONFIRMED, khi hợp đồng đã kết thúc) và không gì di chuyển được nó.
  *
- * What this module is: queue (read) -> claim -> propose -> approve by a SECOND admin -> execute -> (retry, bounded) | reject. Every action leaves an append-only event in the same transaction.
- * What it is NOT:
- *   - not a Case: it never opens, edits or concludes a dispute case, and refuses (409) any session that has one;
- *   - not a policy review: it never writes dispute_case_policy_eligibility_reviews and never makes assertPolicyEligibility pass (the dispute ruling stays blocked until a Case review exists);
- *   - not a payout: there is no amount anywhere. The approved proposal only lets the EXISTING money step (SESSION_RELEASE / PT_NO_SHOW_COMPENSATION / UNRESOLVED_SESSION_RESOLUTION, same idempotency key) run
- *     again with settleLateOpen, which the ledger computes and books (obligation PAID_VIA_LEDGER). Quota is booked by the step's own bookkeeping, once.
- * Identity comes from the token only; the flag is read from the stored approval (contract-payout lateOpenGate), never from a request.
+ * Module này là: hàng đợi (đọc) -> claim -> đề xuất -> duyệt bởi admin THỨ HAI -> thực thi -> (thử lại có giới hạn) | từ chối. Mỗi hành động để lại một event chỉ ghi thêm trong cùng transaction.
+ * Nó KHÔNG phải:
+ *   - một Case: không bao giờ mở, sửa hay kết luận một dispute case, và từ chối (409) mọi buổi đã có Case;
+ *   - một review chính sách: không bao giờ ghi dispute_case_policy_eligibility_reviews và không bao giờ làm assertPolicyEligibility qua (phán quyết dispute vẫn bị chặn tới khi có review của Case);
+ *   - một khoản chi: không có số tiền nào ở đây. Đề xuất đã duyệt chỉ cho phép bước tiền SẴN CÓ (SESSION_RELEASE / PT_NO_SHOW_COMPENSATION / UNRESOLVED_SESSION_RESOLUTION, cùng khoá idempotency) chạy lại với settleLateOpen,
+ *     mà sổ cái tính và ghi (nghĩa vụ PAID_VIA_LEDGER). Hạn mức được đặt bởi phần ghi sổ của chính bước đó, một lần.
+ * Danh tính chỉ lấy từ token; cờ được đọc từ lần duyệt đã lưu (lateOpenGate trong contract-payout), không bao giờ từ request.
  */
 import { createHash } from "node:crypto";
 import { logger } from "@gym-coach/shared";
@@ -40,20 +40,20 @@ const STEP_KINDS: SessionSettlementKind[] = [
   SessionSettlementKind.UNRESOLVED_SESSION_RESOLUTION,
 ];
 const LATE_OPEN_ERROR = /LATE_OPEN_/; // LATE_OPEN_FLAG_REQUIRED | LATE_OPEN_NEEDS_RECONCILIATION | LATE_OPEN_RECONCILIATION_RETRY (our own park text)
-/** An approved reconciliation is executed at most this many times IN TOTAL (failures counted from the event log); then a person must look again. */
+/** Một lần đối soát đã duyệt được thực thi tối đa chừng này lần TỔNG CỘNG (đếm các lần thất bại từ nhật ký event); sau đó một người phải xem lại. */
 export const RECONCILIATION_MAX_EXECUTION_ATTEMPTS = 3;
-/** A recovery grants this many EXTRA executions (the same idempotency key); a proposal can have at most RECONCILIATION_MAX_RECOVERIES recoveries. */
+/** Một lần phục hồi cấp thêm chừng này lần thực thi (cùng khoá idempotency); một đề xuất có tối đa RECONCILIATION_MAX_RECOVERIES lần phục hồi. */
 export const RECONCILIATION_RECOVERY_EXTRA_ATTEMPTS = 2;
 export const RECONCILIATION_MAX_RECOVERIES = 2;
 const capForEpoch = (epoch: number) => (epoch === 0 ? RECONCILIATION_MAX_EXECUTION_ATTEMPTS : RECONCILIATION_RECOVERY_EXTRA_ATTEMPTS);
 const STATUS_SUFFIX = "OBLIGATION_";
 
-// ── errors ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── lỗi ──
 
 function err(status: number, code: string, message: string, details?: unknown): Error {
   return Object.assign(new Error(message), { status, code, ...(details === undefined ? {} : { details }) });
 }
-/** The path is BLOCKED: nothing is written except the event that says why, the row stays NEEDS_HUMAN / held. 409 with the specific code. */
+/** Đường này BỊ CHẶN: không ghi gì ngoài event nói vì sao, dòng vẫn NEEDS_HUMAN / bị giữ. 409 kèm mã cụ thể. */
 class Blocked extends Error {
   readonly status = 409;
   constructor(readonly code: string, message: string, readonly details: Record<string, unknown> = {}) {
@@ -68,7 +68,7 @@ const requireUuid = (id: string, code: string) => {
   if (!UUID_RE.test(id)) throw err(404, code, "Không tìm thấy");
 };
 
-// ── events and idempotency ──────────────────────────────────────────────────────────────────────────────────────────
+// ── event và idempotency ──
 
 interface EventInput {
   rowId: string;
@@ -112,7 +112,7 @@ async function findReplay<T>(key: string | null, requestHash: string): Promise<(
   return { ...(p.result as T), replayed: true };
 }
 
-/** Runs `run` under the contract lock in ONE transaction; the event it returns is written in the same transaction (with the idempotency key and the stored result for replay). */
+/** Chạy `run` dưới khoá hợp đồng trong MỘT transaction; event nó trả về được ghi trong cùng transaction (kèm khoá idempotency và kết quả đã lưu để phát lại). */
 async function mutate<T extends object>(o: {
   actor: Actor;
   action: string;
@@ -148,7 +148,7 @@ async function mutate<T extends object>(o: {
   }
 }
 
-// ── assessment: is this row one the path may act on? ────────────────────────────────────────────────────────────────
+// ── đánh giá: dòng này có phải thứ đường này được phép xử lý không? ──
 
 type RowRec = NonNullable<Awaited<ReturnType<typeof sessionSettlementRepository.findById>>>;
 interface Assessed {
@@ -162,7 +162,7 @@ interface Assessed {
   ptUserId: string;
 }
 
-/** The part of the assessment that reads only the user database (callable inside the contract-locked transaction). */
+/** Phần đánh giá chỉ đọc DB của user-service (gọi được trong transaction có khoá hợp đồng). */
 async function assessDb(db: Tx | typeof prisma, rowId: string): Promise<Assessed> {
   requireUuid(rowId, "SETTLEMENT_ROW_NOT_FOUND");
   const row = await db.sessionSettlement.findUnique({ where: { id: rowId } });
@@ -188,7 +188,7 @@ async function assessDb(db: Tx | typeof prisma, rowId: string): Promise<Assessed
   if (session.status !== SessionStatus.COMPLETED && session.status !== SessionStatus.NO_SHOW) {
     throw new Blocked("SESSION_NOT_TERMINAL", "Buổi tập chưa kết thúc theo đường thường", { status: session.status });
   }
-  // ruled by an admin or by a Case decision = it went through the dispute road (a client report that the PT simply AGREED to is an ordinary road: it has disputedAt but no ruling)
+  // được admin hoặc một quyết định Case phán = đã đi đường dispute (báo cáo của client mà PT chỉ ĐỒNG Ý là đường thường: nó có disputedAt nhưng không có phán quyết)
   if (session.resolvedBy || session.resolvedByCaseDecisionId) throw new Blocked("SESSION_WENT_THROUGH_DISPUTE", "Buổi tập đã được phán quyết qua khiếu nại: phải xử lý bằng hồ sơ khiếu nại");
 
   // step kind vs the session's real outcome
@@ -213,7 +213,7 @@ async function assessDb(db: Tx | typeof prisma, rowId: string): Promise<Assessed
   const late = await db.sessionSettlement.findUnique({ where: { idempotencyKey: `PT_LATE_ARRIVAL:${sessionId}` } });
   if (!late || late.status !== SessionSettlementStatus.SETTLED) throw new Blocked("LATE_STEP_NOT_SETTLED", "Bước bồi thường đi muộn của buổi này chưa hoàn tất");
 
-  // D-NEW-12: a CURRENT approved EXCEPTION_APPLIES review of the contract blocks this path (a historical exception is for a person to settle with a Case)
+  // D-NEW-12: một review EXCEPTION_APPLIES đã duyệt HIỆN HÀNH của hợp đồng chặn đường này (ngoại lệ lịch sử để một người giải quyết bằng một Case)
   const latestReview = await db.disputeCasePolicyEligibilityReview.findFirst({ where: { contractId: row.contractId, approvedAt: { not: null } }, orderBy: [{ approvedAt: "desc" }, { createdAt: "desc" }], select: { result: true } });
   if (latestReview?.result === "EXCEPTION_APPLIES") throw new Blocked("POLICY_EXCEPTION_APPLIES", "Hợp đồng có kết luận chính sách EXCEPTION_APPLIES: không dùng đường này");
 
@@ -222,7 +222,7 @@ async function assessDb(db: Tx | typeof prisma, rowId: string): Promise<Assessed
 
 type LedgerRead = NonNullable<Awaited<ReturnType<typeof readLateOpenLedgerState>>>;
 
-/** The part that reads the ledger (a network call: never inside the contract-locked transaction). Throws Blocked with the obligation state as the code. */
+/** Phần đọc sổ cái (lời gọi mạng: không bao giờ trong transaction có khoá hợp đồng). Ném Blocked với trạng thái nghĩa vụ làm mã. */
 async function assessLedger(a: Assessed, opts: { resume?: boolean } = {}): Promise<LedgerRead> {
   let read: LedgerRead | null;
   try {
@@ -234,8 +234,8 @@ async function assessLedger(a: Assessed, opts: { resume?: boolean } = {}): Promi
   const { state } = read;
   if (!state.lateOperation.exists) throw new Blocked("LATE_OPERATION_MISSING", "Sổ cái không có khoản bồi thường đi muộn của buổi này");
   const ob = state.obligation;
-  // RESUME of an approved execution that already started: if the ledger DID book the payment (a crash after its commit, before this side recorded it), the obligation is PAID_VIA_LEDGER and the
-  // right thing is to let the step replay (same key, the ledger answers from its stored result) so the row and the bookkeeping catch up - once. Never for a proposal or an approval.
+  // TIẾP TỤC một lần thực thi đã duyệt mà đã bắt đầu: nếu sổ cái ĐÃ ghi khoản thanh toán (sập sau commit của nó, trước khi phía này ghi nhận), nghĩa vụ là PAID_VIA_LEDGER và điều đúng là để bước phát lại
+  // (cùng khoá, sổ cái trả từ kết quả đã lưu) để dòng và phần ghi sổ bắt kịp, một lần. Không bao giờ với một đề xuất hay một lần duyệt.
   if (opts.resume && ob?.status === "PAID_VIA_LEDGER") return read;
   if (!ob) throw new Blocked("NO_OBLIGATION", "Sổ cái không có nghĩa vụ còn mở cho buổi này");
   if (ob.status !== "OPEN") throw new Blocked(`${STATUS_SUFFIX}${ob.status}`, `Nghĩa vụ ở trạng thái ${ob.status}: một người phải đối soát nó trước`, { status: ob.status });
@@ -251,7 +251,7 @@ async function assessLedger(a: Assessed, opts: { resume?: boolean } = {}): Promi
   return read;
 }
 
-/** Writes the BLOCKED event of a refused action (its own write: the refusal itself throws) and rethrows. */
+/** Ghi event BLOCKED của một hành động bị từ chối (một lần ghi riêng: bản thân việc từ chối ném lỗi) rồi ném lại. */
 async function recordBlocked<T>(actor: Actor, rowId: string, reconciliationId: string | null, fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
@@ -268,12 +268,12 @@ async function recordBlocked<T>(actor: Actor, rowId: string, reconciliationId: s
   }
 }
 
-// ── derived state ───────────────────────────────────────────────────────────────────────────────────────────────────
+// ── trạng thái suy ra ──
 
 type Proposal = Awaited<ReturnType<typeof prisma.lateOpenReconciliation.findMany>>[number];
 type EventRec = Awaited<ReturnType<typeof prisma.lateOpenReconciliationEvent.findMany>>[number];
 
-/** The current person in charge, derived from the append-only events (the `assignee` column of a proposal is immutable and only says who it started with): the latest claim / proposal / hand-over wins. */
+/** Người đang phụ trách hiện tại, suy từ các event chỉ ghi thêm (cột `assignee` của đề xuất là bất biến và chỉ nói ai bắt đầu): claim / đề xuất / bàn giao mới nhất thắng. */
 function assigneeOf(events: EventRec[], _proposals: Proposal[]): string | null {
   let current: string | null = null;
   for (const e of events) {
@@ -282,7 +282,7 @@ function assigneeOf(events: EventRec[], _proposals: Proposal[]): string | null {
   }
   return current;
 }
-/** How many recoveries have been approved for this proposal = the execution "epoch"; every epoch has its own failure budget. */
+/** Số lần phục hồi đã duyệt cho đề xuất này = "epoch" thực thi; mỗi epoch có ngân sách thất bại riêng. */
 const epochOf = (events: EventRec[], proposalId: string) => events.filter((e) => e.reconciliationId === proposalId && e.action === "RECOVERY_APPROVED").length;
 const failuresInEpoch = (events: EventRec[], proposalId: string, epoch: number) =>
   events.filter((e) => e.reconciliationId === proposalId && e.action === "EXECUTION_FAILED" && Number((e.payload as { epoch?: number } | null)?.epoch ?? 0) === epoch).length;
@@ -302,14 +302,14 @@ function statusOf(events: EventRec[], proposals: Proposal[]): string {
   return assigneeOf(events, proposals) ? "CLAIMED" : "UNCLAIMED";
 }
 
-// ── conflict of interest and identity ───────────────────────────────────────────────────────────────────────────────
+// ── xung đột lợi ích và danh tính ──
 
-/** The two parties of a contract, read from the database (never from a request). The code has no gym-owner data for a contract, so the gym owner is NOT checked (stated in the report). */
+/** Hai bên của một hợp đồng, đọc từ DB (không bao giờ từ request). Code không có dữ liệu chủ gym cho hợp đồng nên chủ gym KHÔNG được kiểm (đã nêu trong báo cáo). */
 async function assertNotParty(userId: string, contractId: string, who: string): Promise<void> {
   const c = await contractRepository.findById(contractId);
   if (c && (c.clientUserId === userId || c.ptUserId === userId)) throw err(403, "CONFLICT_OF_INTEREST", `${who} là một bên của hợp đồng nên không được thực hiện thao tác này`);
 }
-/** The person a row is handed to must be a REAL, active ADMIN account (auth-service says so; an outage fails closed). Role-based only: the system has no finer admin permissions and none is built here. */
+/** Người được giao dòng phải là tài khoản ADMIN THẬT, đang hoạt động (auth-service xác nhận; sự cố thì fail-closed). Chỉ theo vai trò: hệ thống không có quyền admin mịn hơn và ở đây không dựng. */
 async function assertRealAdmin(userId: string): Promise<void> {
   let user: { role?: string; isActive?: boolean } | undefined;
   try {
@@ -385,7 +385,7 @@ async function itemOf(row: RowRec) {
   };
 }
 
-// ── execution ───────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── thực thi ──
 
 export interface ExecutionResult {
   status: "EXECUTED" | "BLOCKED" | "FAILED" | "IN_FLIGHT";
@@ -412,7 +412,7 @@ async function finalizeExecuted(actor: Actor, p: Proposal, a: Assessed): Promise
   return { status: "EXECUTED", obligationAfter };
 }
 
-/** One confirmation to the client, only when the ledger really credited (the obligation moved) - and only once (the event key is unique). */
+/** Một thông báo cho client, chỉ khi sổ cái thật sự ghi có (nghĩa vụ đã đổi) và chỉ một lần (khoá event là duy nhất). */
 async function notifyOnce(p: Proposal, a: Assessed, ob: { status: string; paid: string; unpaid: string } | null): Promise<void> {
   if (!ob || !(Number(ob.paid) > 0)) return;
   const key = `LATE_OPEN_NOTIFY:${p.id}`;
@@ -436,9 +436,9 @@ async function notifyOnce(p: Proposal, a: Assessed, ob: { status: string; paid: 
     .catch((e) => logger.warn({ message: (e as Error).message }, "[LateOpenReconciliation] confirmation notice not stored"));
 }
 
-/** Runs the approved proposal's money step. Never throws for a business outcome: BLOCKED / FAILED / IN_FLIGHT / EXECUTED come back as the result. */
+/** Chạy bước tiền của đề xuất đã duyệt. Không ném lỗi cho một kết quả nghiệp vụ: BLOCKED / FAILED / IN_FLIGHT / EXECUTED trả về như kết quả. */
 async function executeApproved(actor: Actor, proposalId: string): Promise<ExecutionResult> {
-  // Fail-closed feature flag, defence in depth behind the route guard: a non-HTTP caller cannot execute while the flag is off.
+  // Cờ fail-closed, phòng thủ nhiều lớp phía sau chốt của route: bên gọi không qua HTTP không thực thi được khi cờ tắt.
   if (!lateOpenReconciliationEnabled()) throw err(409, "LATE_OPEN_RECONCILIATION_DISABLED", "Chức năng đối soát khoản bồi thường mở đang tắt");
   const p = await prisma.lateOpenReconciliation.findUnique({ where: { id: proposalId } });
   if (!p) throw err(404, "PROPOSAL_NOT_FOUND", "Không tìm thấy đề xuất");
@@ -449,7 +449,7 @@ async function executeApproved(actor: Actor, proposalId: string): Promise<Execut
   const failures = failuresInEpoch(allEvents, p.id, epoch);
   if (failures >= capForEpoch(epoch)) throw err(409, "EXECUTION_ATTEMPTS_EXHAUSTED", "Đã thử thực thi tối đa số lần cho phép: cần mở recovery (hai người) hoặc một người xem lại", { failures, epoch });
 
-  // 1. a fresh look, right before executing: user database under the contract lock, then the ledger
+  // 1. một lần nhìn mới, ngay trước khi thực thi: DB user dưới khoá hợp đồng, rồi sổ cái
   let a: Assessed;
   try {
     a = await withContractLock(p.contractId, (tx) => assessDb(tx, p.settlementRowId));
@@ -457,7 +457,7 @@ async function executeApproved(actor: Actor, proposalId: string): Promise<Execut
     await assessLedger(a, { resume: started > 0 });
   } catch (e) {
     if (e instanceof Blocked) {
-      // the row may have been settled meanwhile by the very same approved execution (a concurrent call): that is a success, not a block
+      // dòng có thể đã được chính lần thực thi đã duyệt đó tất toán trong lúc đó (một lời gọi đồng thời): đó là thành công, không phải bị chặn
       if (e.code === "ROW_ALREADY_SETTLED") {
         const row = await prisma.sessionSettlement.findUnique({ where: { id: p.settlementRowId } });
         if (row) {
@@ -477,11 +477,11 @@ async function executeApproved(actor: Actor, proposalId: string): Promise<Execut
 
   await writeEvent(prisma, { rowId: a.row.id, reconciliationId: p.id, sessionId: a.sessionId, contractId: a.contractId, action: "EXECUTION_STARTED", actor, note: `Lần thực thi ${failures + 1}/${capForEpoch(epoch)} (đợt ${epoch})`, payload: { epoch, path: a.ended ? "ENDED_CONTRACT_RESOLUTION" : "RUNNING_CONTRACT_STEP", outcome: a.outcome } });
 
-  // 2. reopen exactly the parked row (compare-and-set) and run the EXISTING step with the same idempotency key; lateOpenGate reads the stored approval
+  // 2. mở lại đúng dòng đang bị đặt chờ (compare-and-set) và chạy bước SẴN CÓ với cùng khoá idempotency; lateOpenGate đọc lần duyệt đã lưu
   const resolutionKey = `UNRESOLVED_SESSION:${a.sessionId}`;
   if (a.ended) {
-    // the contract ended: the session is HELD, its step is the resolution of the hold (UNRESOLVED_SESSION:<id>). Whatever the step row looked like (UNCONFIRMED held, or still NEEDS_HUMAN when the ending was
-    // the natural completion), the existing resolution runs and closes the step row in its own transaction.
+    // hợp đồng đã kết thúc: buổi bị GIỮ, bước của nó là việc giải quyết khoản giữ (UNRESOLVED_SESSION:<id>). Dòng bước trông thế nào (UNCONFIRMED bị giữ, hoặc vẫn NEEDS_HUMAN khi việc kết thúc là hoàn thành tự nhiên),
+    // việc giải quyết sẵn có chạy và đóng dòng bước trong transaction của chính nó.
     const resolution = await sessionSettlementRepository.findByKey(resolutionKey);
     if (resolution && resolution.status === SessionSettlementStatus.NEEDS_HUMAN) {
       if (!(await sessionSettlementRepository.reopenParkedForReconciliation(resolution.id))) return { status: "IN_FLIGHT", code: "REOPEN_LOST", message: "Một lần thực thi khác đang chạy dòng này" };
@@ -497,7 +497,7 @@ async function executeApproved(actor: Actor, proposalId: string): Promise<Execut
   // 3. what happened, from the rows (not from what we hoped)
   const stepAfter = await sessionSettlementRepository.findById(a.row.id);
   const resolutionAfter = await sessionSettlementRepository.findByKey(resolutionKey);
-  // ended contract: the resolution of the hold is the money (it also closes the held row in its own transaction); running contract: the step itself
+  // hợp đồng đã kết thúc: việc giải quyết khoản giữ là tiền (nó cũng đóng dòng bị giữ trong transaction của chính nó); hợp đồng đang chạy: chính bước đó
   const done = a.ended ? resolutionAfter?.status === SessionSettlementStatus.SETTLED : stepAfter?.status === SessionSettlementStatus.SETTLED;
   if (done) return finalizeExecuted(actor, p, a);
 
@@ -511,7 +511,7 @@ async function executeApproved(actor: Actor, proposalId: string): Promise<Execut
   return { status: "FAILED", code: "EXECUTION_DID_NOT_SETTLE", message: why };
 }
 
-/** A row that is already SETTLED by an execution of this same approval: rebuild the minimal context to finish the bookkeeping (outcome stamp, one notice). */
+/** Dòng đã SETTLED bởi một lần thực thi của chính lần duyệt này: dựng ngữ cảnh tối thiểu để hoàn tất phần ghi sổ (dấu kết quả, một thông báo). */
 async function assessedForSettled(row: RowRec): Promise<Assessed | null> {
   if (!row.sessionId) return null;
   const s = await prisma.session.findUnique({ where: { id: row.sessionId }, select: { status: true, clientUserId: true, ptUserId: true } });
@@ -521,7 +521,7 @@ async function assessedForSettled(row: RowRec): Promise<Assessed | null> {
   return { row, sessionId: row.sessionId, contractId: row.contractId, outcome, ended: !!contract && isContractEnded(contract), sessionStatus: s.status, clientUserId: s.clientUserId, ptUserId: s.ptUserId };
 }
 
-// ── recovery classification ─────────────────────────────────────────────────────────────────────────────────────────
+// ── phân loại phục hồi ──
 
 interface RecoveryClass {
   klass: "REPLAY" | "GRANT" | "HALT";
@@ -529,7 +529,7 @@ interface RecoveryClass {
   message: string;
   observation: Record<string, unknown>;
 }
-/** Reads the REAL ledger by the step's own keys and says what a recovery may do. Never writes. Unreadable / not clean / inconsistent => HALT with an explicit code. */
+/** Đọc sổ cái THẬT theo khoá riêng của bước và nói một lần phục hồi được làm gì. Không bao giờ ghi. Không đọc được / không sạch / không nhất quán => HALT kèm mã rõ ràng. */
 async function classifyForRecovery(p: Proposal): Promise<RecoveryClass> {
   const keys = [`SESSION_RELEASE:${p.sessionId}`, `PT_NO_SHOW:${p.sessionId}`, `UNRESOLVED_SESSION:${p.sessionId}`];
   const halt = (haltCode: string, message: string, observation: Record<string, unknown> = {}): RecoveryClass => ({ klass: "HALT", haltCode, message, observation: { ...observation, haltCode } });
@@ -567,10 +567,10 @@ async function classifyForRecovery(p: Proposal): Promise<RecoveryClass> {
   return { klass: "GRANT", message: "Sổ cái chưa ghi, nghĩa vụ OPEN sạch, đủ nguồn: cấp thêm số lần có giới hạn, cùng khóa", observation };
 }
 
-// ── the service ─────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── service ──
 
 export const lateOpenReconciliationService = {
-  /** The queue: parked / held money steps of ordinary sessions with a D77 step, with assignee, reason, status, history and the ledger observation. READ-ONLY. */
+  /** Hàng đợi: các bước tiền bị đặt chờ / giữ của buổi thường có bước D77, kèm người phụ trách, lý do, trạng thái, lịch sử và quan sát sổ cái. CHỈ ĐỌC. */
   async list(actor: Actor, opts: { limit?: number } = {}) {
     assertAdmin(actor);
     const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
@@ -628,7 +628,7 @@ export const lateOpenReconciliationService = {
     );
   },
 
-  /** A proposal: why the late arrival is verified, how it was verified, the policy basis, the evidence. NO amount, NO identity, NO flag in the body. */
+  /** Một đề xuất: vì sao việc đến muộn được xác minh, xác minh bằng cách nào, cơ sở chính sách, bằng chứng. KHÔNG số tiền, KHÔNG danh tính, KHÔNG cờ trong body. */
   async propose(actor: Actor, rowId: string, b: { reason: string; verificationNote: string; evidenceRefs: string[]; policyBasis: string }, idempotencyKey?: string) {
     assertAdmin(actor);
     requireUuid(rowId, "SETTLEMENT_ROW_NOT_FOUND");
@@ -678,7 +678,7 @@ export const lateOpenReconciliationService = {
     });
   },
 
-  /** The second pair of eyes. Re-checks everything, stamps the approval in ONE update, then executes. Approval and execution are separate facts: a failed execution leaves the approval standing (retry, bounded). */
+  /** Cặp mắt thứ hai. Kiểm lại mọi thứ, đóng dấu duyệt bằng MỘT update, rồi thực thi. Duyệt và thực thi là hai dữ kiện riêng: thực thi thất bại thì lần duyệt vẫn còn (thử lại có giới hạn). */
   async approve(actor: Actor, proposalId: string, b: { reason: string; conflictOfInterestDeclaredNone: boolean }, idempotencyKey?: string) {
     assertAdmin(actor);
     requireUuid(proposalId, "PROPOSAL_NOT_FOUND");
@@ -695,7 +695,7 @@ export const lateOpenReconciliationService = {
       conflictOfInterestDeclaredNone: b.conflictOfInterestDeclaredNone,
     });
     if (!verdict.ok) throw err(verdict.status, verdict.code, verdict.message);
-    // four eyes: the approver is neither the proposer (checked above) nor the CURRENT person in charge (a hand-over cannot be used to approve one's own file)
+    // bốn mắt: người duyệt không phải người đề xuất (đã kiểm ở trên) cũng không phải người đang phụ trách HIỆN TẠI (không dùng bàn giao để tự duyệt hồ sơ của mình)
     const approveEvents = await prisma.lateOpenReconciliationEvent.findMany({ where: { settlementRowId: p.settlementRowId }, orderBy: { createdAt: "asc" } });
     if (assigneeOf(approveEvents, []) === actor.id) throw err(403, "APPROVER_IS_ASSIGNEE", "Người đang phụ trách hồ sơ không được tự duyệt");
     const fk = keyOf(actor, "APPROVED", proposalId, idempotencyKey);
@@ -752,7 +752,7 @@ export const lateOpenReconciliationService = {
     });
   },
 
-  /** Run an approved, not yet executed proposal again (bounded by RECONCILIATION_MAX_EXECUTION_ATTEMPTS failures). */
+  /** Chạy lại một đề xuất đã duyệt nhưng chưa thực thi (giới hạn bởi RECONCILIATION_MAX_EXECUTION_ATTEMPTS lần thất bại). */
   async retry(actor: Actor, proposalId: string) {
     assertAdmin(actor);
     requireUuid(proposalId, "PROPOSAL_NOT_FOUND");
@@ -761,7 +761,7 @@ export const lateOpenReconciliationService = {
     return { reconciliationId: proposalId, execution: await executeApproved(actor, proposalId) };
   },
 
-  /** Hand the file to another ADMIN. Any ADMIN (not a party) may do it - the current person may be absent. One append-only event per hand-over: previous, new, reason. The proposal's `assignee` column never changes. */
+  /** Giao hồ sơ cho ADMIN khác. Admin nào (không phải một bên) cũng làm được, vì người hiện tại có thể vắng. Mỗi lần bàn giao một event chỉ ghi thêm: trước, sau, lý do. Cột `assignee` của đề xuất không bao giờ đổi. */
   async handover(actor: Actor, rowId: string, b: { newAssigneeId: string; reason: string }, idempotencyKey?: string) {
     assertAdmin(actor);
     requireUuid(rowId, "SETTLEMENT_ROW_NOT_FOUND");
@@ -791,7 +791,7 @@ export const lateOpenReconciliationService = {
     );
   },
 
-  /** RECOVERY (not "retry again"): after the execution attempts of an approved proposal are exhausted. An ADMIN opens it with a reason; the REAL ledger is read by the step's own keys and stored with a classification. */
+  /** PHỤC HỒI (không phải "thử lại"): khi các lần thực thi của một đề xuất đã duyệt cạn. Một ADMIN mở nó kèm lý do; sổ cái THẬT được đọc theo khoá riêng của bước và lưu kèm một phân loại. */
   async openRecovery(actor: Actor, proposalId: string, b: { reason: string }, idempotencyKey?: string) {
     assertAdmin(actor);
     requireUuid(proposalId, "PROPOSAL_NOT_FOUND");
@@ -828,7 +828,7 @@ export const lateOpenReconciliationService = {
     });
   },
 
-  /** The second admin approves a recovery. The ledger is read AGAIN and the action follows what it says NOW: REPLAY (same key, no new money), GRANT (bounded extra executions, same key), HALT (stop, nothing is run). */
+  /** Admin thứ hai duyệt một lần phục hồi. Sổ cái được đọc LẠI và hành động theo điều nó nói BÂY GIỜ: REPLAY (cùng khoá, không tiền mới), GRANT (cấp thêm số lần thực thi có giới hạn, cùng khoá), HALT (dừng, không chạy gì). */
   async approveRecovery(actor: Actor, recoveryId: string, b: { reason: string; conflictOfInterestDeclaredNone: boolean }, idempotencyKey?: string) {
     assertAdmin(actor);
     requireUuid(recoveryId, "RECOVERY_NOT_FOUND");

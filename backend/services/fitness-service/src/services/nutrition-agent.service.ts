@@ -8,38 +8,34 @@ import { localizeProgramFoods } from "../utils/localizeFood";
 import { nutritionService } from "./nutrition.service";
 
 /**
- * AI Coach nutrition actions (2026-09-07, docs/agentic-fitness/
- * 01_NUTRITION_AGENT_TOOLS_PLAN.md) — the concrete example: "tôi muốn ăn cá
- * hồi thay ức gà vào buổi nào đó". Resolves a spoken food name against the
- * user's ACTIVE NutritionProgram (never guesses which food catalog entry
- * the user meant against the whole 13k-row catalog — only against food
- * names actually present in their own current plan), then reuses
- * nutrition-food-substitution.engine.ts's calorie-equivalent math and
- * nutrition.service.ts's updateMealItem (now rollup-safe, see
- * recomputeMealAndDayTotals) to persist the swap.
+ * Hành động dinh dưỡng của AI Coach (2026-09-07, docs/agentic-fitness/
+ * 01_NUTRITION_AGENT_TOOLS_PLAN.md) — ví dụ cụ thể: "tôi muốn ăn cá hồi thay ức gà vào buổi
+ * nào đó". Xác định một tên món nói ra so với NutritionProgram ACTIVE của người dùng (không
+ * bao giờ đoán người dùng muốn mục catalog nào trong cả catalog 13k dòng — chỉ so với tên món
+ * thật sự có trong plan hiện tại của chính họ), rồi dùng lại phép tính tương đương calo của
+ * nutrition-food-substitution.engine.ts và updateMealItem của nutrition.service.ts (giờ đã an
+ * toàn về tổng, xem recomputeMealAndDayTotals) để lưu việc đổi.
  *
- * Deliberately does NOT go through the prepare()/confirm()/execute() agent-
- * action flow ai-service's fitness-agent.service.ts uses for PT/program
- * actions — confirmed with the product owner: this is LOW risk (free,
- * reversible, nutrient-equivalent by construction, never touches the
- * calorie/macro TARGET, only which food fills it), so it applies directly
- * in one turn. Ambiguity (which meal, which item) is never silently
- * guessed — always returns a disambiguation response instead (product
- * owner's explicit choice), which the caller must resolve into a second,
- * narrower call rather than this function picking for them.
+ * Cố ý KHÔNG đi qua luồng hành động agent prepare()/confirm()/execute() mà
+ * fitness-agent.service.ts của ai-service dùng cho hành động PT/program — đã xác nhận với
+ * chủ sản phẩm: đây là rủi ro THẤP (miễn phí, đảo ngược được, tương đương dinh dưỡng theo cách
+ * xây, không bao giờ đụng MỤC TIÊU calo/macro, chỉ đổi món nào lấp đầy nó), nên áp dụng trực
+ * tiếp trong một lượt. Sự mơ hồ (bữa nào, món nào) không bao giờ bị đoán lặng lẽ — luôn trả một
+ * phản hồi làm rõ (lựa chọn tường minh của chủ sản phẩm), mà caller phải giải quyết thành một
+ * lời gọi thứ hai hẹp hơn thay vì hàm này chọn thay họ.
  */
 
 export type SubstituteMealItemInput = {
   currentFoodMention: string;
   desiredFoodMention?: string | null;
   mode?: SubstituteMode;
-  /** Optional narrowing hint ("bữa trưa", "ngày 2") — filters candidate
-   * meals BEFORE the ambiguity check, but never bypasses it: if more than
-   * one meal still matches after filtering, still asks. */
+  /** Gợi ý thu hẹp tùy chọn ("bữa trưa", "ngày 2") — lọc các bữa ứng viên TRƯỚC
+     * bước kiểm tra mơ hồ, nhưng không bao giờ bỏ qua nó: nếu sau khi lọc vẫn khớp nhiều hơn
+     * một bữa thì vẫn hỏi lại. */
   mealHint?: string | null;
-  /** Set on the SECOND call, after the caller resolved an AMBIGUOUS
-   * response by picking one of its `candidates[].mealId` — skips
-   * resolution entirely and targets that exact meal. */
+  /** Đặt ở lần gọi THỨ HAI, sau khi caller giải quyết một phản hồi AMBIGUOUS bằng cách chọn
+     * một trong các `candidates[].mealId` của nó — bỏ qua hoàn toàn bước xác định và nhắm đúng
+     * bữa đó. */
   resolvedMealId?: string | null;
 };
 
@@ -112,10 +108,9 @@ export const nutritionAgentService = {
       return { status: "NOT_FOUND" as const, message: `Không tìm thấy món "${mention}" trong thực đơn hiện tại của bạn.` };
     }
 
-    // Exclude meals already locked by a COMPLETED/PARTIAL completion — same
-    // rule nutrition.service.ts's updateMealItem itself enforces; keeping
-    // candidates consistent with what's actually editable avoids offering
-    // a choice that would then 409 on the follow-up call.
+    // Loại các bữa đã bị khóa bởi một completion COMPLETED/PARTIAL — cùng quy tắc mà
+    // updateMealItem của nutrition.service.ts tự cưỡng chế; giữ các ứng viên nhất quán với
+    // những gì thật sự sửa được tránh đưa ra một lựa chọn mà lần gọi tiếp theo sẽ 409.
     const mealIds = [...new Set(matches.map((m) => m.meal.id))];
     const lockedMealIds = new Set(
       (

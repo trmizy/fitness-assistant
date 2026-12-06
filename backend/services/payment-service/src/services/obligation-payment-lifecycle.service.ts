@@ -1,25 +1,23 @@
 /**
- * FH-8 - verified manual payment of an unpaid obligation (owner decision: no automatic goodwill fund, automatic payout limit 0,
- * no automatic use of platform revenue; a payment made OUTSIDE the system is allowed, but an obligation counts as paid ONLY
- * after VERIFIED evidence, and a reference typed in by the same person is never proof).
+ * Trả thủ công có xác minh một nghĩa vụ chưa trả (quyết định của chủ dự án: không có quỹ thiện chí tự động, hạn mức chi tự động bằng 0, không tự dùng doanh thu nền tảng; khoản trả làm NGOÀI
+ * hệ thống được phép, nhưng nghĩa vụ chỉ tính là đã trả SAU KHI có bằng chứng ĐÃ XÁC MINH, và mã tham chiếu do chính người đó gõ không bao giờ là bằng chứng).
  *
  *   OPEN / UNDER_REVIEW
- *     --approvePayment-->  APPROVED_FOR_PAYMENT   authorised approver, exact amount <= unpaid, manual source, recipient from the ledger
- *     --submitEvidence-->  AWAITING_EVIDENCE      payment made outside; recorder submits amount / transfer ref / date / proof pointer
- *     --verifyPayment-->   PAID_VERIFIED (unpaid 0)   or back to OPEN with a smaller `unpaid` (partial)
- *                          a DIFFERENT person than the recorder re-types the amount + transfer reference from the real bank record
- *   APPROVED_FOR_PAYMENT / AWAITING_EVIDENCE --cancelApproval--> OPEN   (reason mandatory; unpaid untouched)
- *   OPEN / UNDER_REVIEW --adjustObligation(RESOLVE_OTHER)--> RESOLVED_OTHER   (reason mandatory; see adjustment-operations.service.ts)
+ *     --approvePayment-->  APPROVED_FOR_PAYMENT   người duyệt có thẩm quyền, đúng số tiền <= unpaid, nguồn thủ công, người nhận lấy từ sổ cái
+ *     --submitEvidence-->  AWAITING_EVIDENCE      đã trả bên ngoài; người ghi nộp số tiền / mã chuyển khoản / ngày / con trỏ chứng từ
+ *     --verifyPayment-->   PAID_VERIFIED (unpaid 0)   hoặc quay về OPEN với `unpaid` nhỏ hơn (một phần)
+ *                          một người KHÁC người ghi gõ lại số tiền + mã chuyển khoản từ bản ghi ngân hàng thật
+ *   APPROVED_FOR_PAYMENT / AWAITING_EVIDENCE --cancelApproval--> OPEN   (bắt buộc có lý do; unpaid không đổi)
+ *   OPEN / UNDER_REVIEW --adjustObligation(RESOLVE_OTHER)--> RESOLVED_OTHER   (bắt buộc có lý do; xem adjustment-operations.service.ts)
  *
- * Guards (asserted by fh8-obligation-payment-lifecycle.integration.test.ts):
- *  - `unpaid` / `verifiedPaid` change ONLY in verifyPayment, in the same transaction as the VERIFIED payment row and the event;
- *  - at most one payment in flight per obligation (status + a partial unique index), so verified payments never exceed what is owed;
- *  - compare-and-set on the unpaid amount and the payment transaction id the operator was shown; row lock on the obligation;
- *  - idempotent per approval reference (`<OP>:<obligationId>:<approvalRef>`): a retry replays, the same reference carrying different
- *    data is refused (APPROVAL_REF_REUSED); a reference is never reusable for a second payment, even after cancellation;
- *  - the recipient is read from the ledger (the obligation's party; for CLIENT the payer of the payment transaction) and re-checked
- *    at verification - there is no recipient input;
- *  - NO wallet / ledger_entries / ledger_operations / partner_receivables row is ever written; every transition appends an event.
+ * Các chốt (kiểm bởi fh8-obligation-payment-lifecycle.integration.test.ts):
+ *  - `unpaid` / `verifiedPaid` chỉ đổi trong verifyPayment, cùng transaction với dòng thanh toán VERIFIED và sự kiện;
+ *  - tối đa một khoản thanh toán đang chạy trên mỗi nghĩa vụ (status + partial unique index), nên các khoản đã xác minh không bao giờ vượt số còn nợ;
+ *  - compare-and-set trên số unpaid và id giao dịch thanh toán mà người vận hành đã xem; khoá dòng trên nghĩa vụ;
+ *  - idempotent theo mã tham chiếu duyệt (`<OP>:<obligationId>:<approvalRef>`): retry phát lại, cùng mã mà mang dữ liệu khác bị từ chối (APPROVAL_REF_REUSED); một mã không bao giờ dùng lại cho khoản
+ *    thanh toán thứ hai, kể cả sau khi huỷ;
+ *  - người nhận được đọc từ sổ cái (party của nghĩa vụ; với CLIENT là người trả của giao dịch thanh toán) và kiểm lại lúc xác minh, không có đầu vào người nhận;
+ *  - KHÔNG BAO GIỜ ghi dòng wallet / ledger_entries / ledger_operations / partner_receivables nào; mỗi chuyển trạng thái thêm một sự kiện.
  */
 import { Prisma } from '../generated/prisma';
 import { prisma } from '../repositories/prisma';
@@ -28,7 +26,7 @@ import { AdjustmentError, type AdjustmentResult, readObligationForCas, requireTe
 const D = (v: Prisma.Decimal.Value) => new Prisma.Decimal(v);
 const money = (v: Prisma.Decimal.Value) => D(v).toFixed(2);
 
-/** Manual sources only. Anything that would move money inside the system (wallet, ledger, revenue, escrow, goodwill fund) is NOT here. */
+/** Chỉ nguồn thủ công. Bất cứ gì di chuyển tiền trong hệ thống (ví, sổ cái, doanh thu, escrow, quỹ thiện chí) KHÔNG nằm ở đây. */
 export const PAYMENT_SOURCES = ['MANUAL_BANK_TRANSFER', 'MANUAL_E_WALLET_TRANSFER', 'MANUAL_CASH'] as const;
 export type PaymentSource = (typeof PAYMENT_SOURCES)[number];
 
@@ -36,9 +34,9 @@ type Db = Prisma.TransactionClient;
 
 export interface ObligationCas {
   obligationId: string;
-  /** CAS: the `unpaid` amount shown to the operator (unchanged while a payment is pending). */
+  /** CAS: số `unpaid` đã hiện cho người vận hành (không đổi khi có khoản đang chờ). */
   expectedUnpaid: string;
-  /** CAS: the payment transaction id of the obligation. */
+  /** CAS: id giao dịch thanh toán của nghĩa vụ. */
   expectedTransactionId: string;
 }
 
@@ -66,7 +64,7 @@ function parsePaidOn(raw: string, now: Date): Date {
 
 const recipientText = (party: string, id: string | null) => (id ? `${party}:${id}` : party);
 
-/** Everything the lifecycle reads about an obligation, inside the caller's (locked) transaction. */
+/** Mọi thứ vòng đời đọc về một nghĩa vụ, trong transaction (đã khoá) của caller. */
 async function loadContext(db: Db, input: ObligationCas, approvalRef: string | null) {
   const o = await readObligationForCas(db, input.obligationId, input.expectedUnpaid, input.expectedTransactionId);
   const txn = await db.paymentTransaction.findUnique({ where: { id: o.transactionId }, select: { payerId: true } });
@@ -81,12 +79,12 @@ interface Step<P> {
   key: string;
   obligationId: string;
   dryRun: boolean;
-  /** Existing event of this key -> REPLAYED (throws APPROVAL_REF_REUSED when it carries different data). */
+  /** Sự kiện đã có của khoá này -> REPLAYED (ném APPROVAL_REF_REUSED khi nó mang dữ liệu khác). */
   replay: (db: Db) => Promise<AdjustmentResult | null>;
-  /** Pure checks + the figures the write would use. Runs on the live row (dry-run) or the locked row (apply). */
+  /** Các kiểm tra thuần + các con số mà lần ghi sẽ dùng. Chạy trên dòng sống (dry-run) hoặc dòng đã khoá (áp dụng). */
   plan: (db: Db) => Promise<P>;
   describe: (p: P) => { before: Record<string, unknown>; after: Record<string, unknown> };
-  /** Writes (obligation CAS update, payment row, event) and returns the event id. */
+  /** Ghi (cập nhật CAS nghĩa vụ, dòng thanh toán, sự kiện) và trả id sự kiện. */
   write: (tx: Db, p: P) => Promise<string>;
 }
 
@@ -140,7 +138,7 @@ const snapshot = (o: { status: string; unpaid: Prisma.Decimal.Value; verifiedPai
   verifiedPaid: money(o.verifiedPaid),
 });
 
-/** Moves the obligation `from` -> `to` only if nobody changed it meanwhile (status, unpaid, verifiedPaid). */
+/** Chuyển nghĩa vụ `from` -> `to` chỉ khi trong lúc đó không ai đổi nó (status, unpaid, verifiedPaid). */
 async function casMove(
   tx: Db,
   o: { id: string; status: string; unpaid: Prisma.Decimal.Value; verifiedPaid: Prisma.Decimal.Value },
@@ -153,18 +151,18 @@ async function casMove(
   if (moved.count !== 1) throw new AdjustmentError('CONCURRENT_CHANGE', 'The obligation changed while adjusting. Nothing changed.');
 }
 
-// ───────────────────────────────────────────────────────────────────────── 1. approve ──
+// ───────────────────────────────────────────────────────────────────────── 1. duyệt ──
 
 export interface ApprovePaymentInput extends ObligationCas {
-  /** The exact amount approved for payment (0 < amount <= unpaid). */
+  /** Số tiền chính xác được duyệt chi (0 < amount <= unpaid). */
   approvedAmount: string;
-  /** One of PAYMENT_SOURCES. */
+  /** Một trong PAYMENT_SOURCES. */
   paymentSource: string;
   approvedBy: string;
-  /** Approval / minute number; the idempotency key of the payment. Never reusable. */
+  /** Số quyết định / biên bản duyệt; là khoá idempotency của khoản thanh toán. Không bao giờ dùng lại. */
   approvalRef: string;
   note: string;
-  /** When given, `approvedBy` must be one of these (case-insensitive). The CLI fills it from FH8_PAYOUT_APPROVERS. */
+  /** Khi có, `approvedBy` phải nằm trong danh sách này (không phân biệt hoa thường). CLI điền từ FH8_PAYOUT_APPROVERS. */
   authorisedApprovers?: string[];
   dryRun: boolean;
 }
@@ -264,20 +262,20 @@ export async function approveObligationPayment(input: ApprovePaymentInput, now: 
   });
 }
 
-// ───────────────────────────────────────────────────────────────────── 2. submit evidence ──
+// ───────────────────────────────────────────────────────────────────── 2. nộp bằng chứng ──
 
 export interface SubmitEvidenceInput extends ObligationCas {
   approvalRef: string;
-  /** What the evidence says was paid. Recorded as is; verification refuses it unless it equals the approved amount. */
+  /** Bằng chứng nói đã trả bao nhiêu. Ghi nguyên văn; bước xác minh từ chối nó trừ khi bằng số đã duyệt. */
   paidAmount: string;
   transferReference: string;
-  /** The day it was paid (YYYY-MM-DD), not in the future. */
+  /** Ngày đã trả (YYYY-MM-DD), không ở tương lai. */
   paidOn: string;
-  /** At least ONE pointer to the proof is required: evidence file reference, its sha256, or the bank statement line id. */
+  /** Cần ít nhất MỘT con trỏ tới chứng từ: tham chiếu file bằng chứng, sha256 của nó, hoặc id dòng sao kê ngân hàng. */
   evidenceRef?: string;
   evidenceHash?: string;
   bankStatementId?: string;
-  /** Who typed the evidence in. The verifier must be someone else. */
+  /** Ai gõ bằng chứng. Người xác minh phải là người khác. */
   recordedBy: string;
   note: string;
   dryRun: boolean;
@@ -371,13 +369,13 @@ export async function submitObligationEvidence(input: SubmitEvidenceInput, now: 
   });
 }
 
-// ───────────────────────────────────────────────────────────────────────── 3. verify ──
+// ───────────────────────────────────────────────────────────────────────── 3. xác minh ──
 
 export interface VerifyPaymentInput extends ObligationCas {
   approvalRef: string;
-  /** Must be a DIFFERENT person than the one who recorded the evidence. */
+  /** Phải là một người KHÁC người đã ghi bằng chứng. */
   verifiedBy: string;
-  /** What the verifier READ on the real bank record, typed independently: both must match what was approved and recorded. */
+  /** Những gì người xác minh ĐỌC trên bản ghi ngân hàng thật, gõ độc lập: cả hai phải khớp với số đã duyệt và đã ghi. */
   observedAmount: string;
   observedTransferReference: string;
   note: string;
@@ -491,17 +489,17 @@ export async function verifyObligationPayment(input: VerifyPaymentInput, now: Da
   });
 }
 
-// ───────────────────────────────────────────────────────────────────────── 4. cancel ──
+// ───────────────────────────────────────────────────────────────────────── 4. huỷ ──
 
 export interface CancelApprovalInput extends ObligationCas {
   approvalRef: string;
   cancelledBy: string;
-  /** Why the approved / unverified payment is withdrawn (mandatory). */
+  /** Vì sao khoản thanh toán đã duyệt / chưa xác minh bị rút lại (bắt buộc). */
   reason: string;
   dryRun: boolean;
 }
 
-/** APPROVED_FOR_PAYMENT / AWAITING_EVIDENCE -> OPEN. `unpaid` is untouched; the approval reference stays burned. */
+/** APPROVED_FOR_PAYMENT / AWAITING_EVIDENCE -> OPEN. `unpaid` không đổi; mã tham chiếu duyệt vẫn bị đốt. */
 export async function cancelObligationApproval(input: CancelApprovalInput, now: Date = new Date()): Promise<AdjustmentResult> {
   const reason = requireText('reason', input.reason, 10);
   const approvalRef = requireText('approvalRef', input.approvalRef, 2);

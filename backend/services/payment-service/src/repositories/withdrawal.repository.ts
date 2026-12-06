@@ -20,13 +20,9 @@ export const withdrawalRepository = {
     prisma.withdrawalRequest.findMany({ where: { walletId }, orderBy: { createdAt: 'desc' } }),
 
   /**
-   * Backs the admin resolution queue (GET /admin/payments/withdrawals) — everything still
-   * awaiting a real bank transfer. APPROVED must stay included: "Duyệt" is an optional
-   * lock-it-for-later step (see withdrawal.service.ts#approve), not a terminal state, and an
-   * admin who approves now to pay later needs to be able to find the request again afterward.
-   * Originally PENDING-only, which silently dropped every approved-but-unpaid request from the
-   * admin's own queue the moment they clicked "Duyệt" — found live via TC-WD-007 in the E2E
-   * suite: an admin could approve a request and then never see it again to mark it paid.
+   * Phục vụ hàng đợi xử lý của admin (GET /admin/payments/withdrawals): mọi thứ còn chờ chuyển khoản ngân hàng thật. APPROVED phải được giữ lại: "Duyệt" là bước khoá-để-chi-sau tuỳ chọn
+   * (xem withdrawal.service.ts#approve), không phải trạng thái cuối, và admin duyệt bây giờ để chi sau cần tìm lại được yêu cầu. Ban đầu chỉ có PENDING, lặng lẽ làm mất mọi yêu cầu đã duyệt
+   * nhưng chưa chi khỏi hàng đợi của chính admin ngay khi họ bấm "Duyệt" (phát hiện khi chạy thật qua TC-WD-007 trong bộ E2E: admin duyệt xong thì không bao giờ thấy lại để đánh dấu đã chi).
    */
   listPending: (limit = 100) =>
     prisma.withdrawalRequest.findMany({
@@ -39,16 +35,11 @@ export const withdrawalRepository = {
     prisma.withdrawalRequest.findMany({ where: { status }, orderBy: { createdAt: 'asc' }, take: limit }),
 
   /**
-   * Money-flow plan 5.3 — "số dư khả dụng trừ đi các yêu cầu đang chờ". Still needed for the
-   * CLIENT branch of requestWithdrawal, whose withdrawable amount is computed from summed
-   * ledger credits (refund/compensation-sourced), not from wallet.availableBalance directly —
-   * that formula has no other way to know about an APPROVED-but-unpaid request.
+   * "Số dư khả dụng trừ đi các yêu cầu đang chờ". Vẫn cần cho nhánh CLIENT của requestWithdrawal, vì số rút được của client tính từ tổng các khoản ghi có sổ cái (nguồn hoàn tiền/bồi thường),
+   * không phải từ wallet.availableBalance trực tiếp; công thức đó không có cách nào khác để biết một yêu cầu APPROVED chưa chi.
    *
-   * P0 cluster F: everywhere else, use sumPendingAmount instead. Since approve() now actually
-   * moves an APPROVED request's amount out of availableBalance into lockedBalance,
-   * wallet.availableBalance already reflects that reduction on its own — subtracting it again
-   * here would double-count it. Only a still-PENDING request (nothing moved yet) needs
-   * subtracting from a raw availableBalance read.
+   * Mọi chỗ khác dùng sumPendingAmount thay thế. Vì approve() giờ thật sự chuyển số tiền của yêu cầu APPROVED từ availableBalance sang lockedBalance, wallet.availableBalance đã tự phản ánh khoản giảm
+   * đó; trừ nó lần nữa ở đây sẽ đếm đôi. Chỉ yêu cầu còn PENDING (chưa có gì di chuyển) mới cần trừ khỏi availableBalance thô.
    */
   async sumOpenAmount(walletId: string): Promise<Prisma.Decimal> {
     const rows = await prisma.withdrawalRequest.aggregate({
@@ -58,8 +49,7 @@ export const withdrawalRepository = {
     return rows._sum.amount ?? ZERO;
   },
 
-  /** P0 cluster F — see sumOpenAmount's comment for why this is the one to use against
-   * wallet.availableBalance directly (the non-CLIENT branch of requestWithdrawal). */
+  /** Xem comment của sumOpenAmount về lý do đây là hàm dùng với wallet.availableBalance trực tiếp (nhánh không phải CLIENT của requestWithdrawal). */
   async sumPendingAmount(walletId: string): Promise<Prisma.Decimal> {
     const rows = await prisma.withdrawalRequest.aggregate({
       where: { walletId, status: 'PENDING' },
@@ -68,8 +58,7 @@ export const withdrawalRepository = {
     return rows._sum.amount ?? ZERO;
   },
 
-  /** Money already paid out via this flow — subtracted from a CLIENT wallet's
-   * refund-sourced-credits total so the same refund đồng cannot be withdrawn twice. */
+  /** Tiền đã chi qua luồng này: trừ khỏi tổng các khoản ghi có nguồn hoàn tiền của ví CLIENT để cùng một đồng hoàn không rút được hai lần. */
   async sumPaidAmount(walletId: string): Promise<Prisma.Decimal> {
     const rows = await prisma.withdrawalRequest.aggregate({
       where: { walletId, status: 'PAID' },
@@ -85,14 +74,9 @@ export const withdrawalRepository = {
   ) => prisma.withdrawalRequest.update({ where: { id }, data: { status, ...extra } }),
 
   /**
-   * Money-flow plan 5.3 — "Ví khách chỉ rút được phần tiền có nguồn gốc hoàn trả". No
-   * structured "reason" field exists on WalletLedgerEntry (a bigger schema change than this
-   * minimal flow's scope), so this matches on the description every refund/compensation
-   * credit call site already writes (contract-ledger.service.ts, membership-ledger.service.ts)
-   * — "refund" or "compensation". Documented as a known limitation: a future free-text
-   * description that happens not to contain either word would under-count, never over-count
-   * (the client loses withdrawable balance, never gains money they should not have) — the
-   * safer direction for a limitation to fail in.
+   * "Ví khách chỉ rút được phần tiền có nguồn gốc hoàn trả". WalletLedgerEntry không có field "reason" có cấu trúc (thay đổi schema lớn hơn phạm vi của luồng tối giản này), nên hàm này khớp theo mô tả mà mọi
+   * nơi ghi có hoàn tiền/bồi thường đã ghi (contract-ledger.service.ts, membership-ledger.service.ts): "refund" hoặc "compensation". Ghi nhận là hạn chế đã biết: một mô tả tự do sau này không chứa từ nào trong
+   * hai từ đó sẽ bị đếm thiếu, không bao giờ đếm thừa (client mất số rút được chứ không bao giờ nhận tiền không đáng có), tức là hướng an toàn hơn để một hạn chế hỏng.
    */
   async sumRefundSourcedCredits(walletId: string): Promise<Prisma.Decimal> {
     const rows = await prisma.walletLedgerEntry.findMany({

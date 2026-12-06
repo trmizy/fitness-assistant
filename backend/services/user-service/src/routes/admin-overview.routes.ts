@@ -13,10 +13,9 @@ import { gymClient } from "../clients/gym.client";
 import { systemMonitorService, buildMonitorSummary } from "../services/system-monitor.service";
 
 /**
- * GET /admin/dashboard and GET /admin/system-monitor on AWS — the gateway-side aggregations the admin
- * web UI calls, which cannot run there (no gateway; API Gateway routes /admin/* to this Lambda).
- * Same response envelope as the gateway. A source that cannot be read degrades to a visible warning
- * (see buildAdminDashboard), never to a made-up number.
+ * GET /admin/dashboard và GET /admin/system-monitor trên AWS: phần tổng hợp mà trước đây gateway làm cho UI admin web, không chạy được ở đó
+ * (không có gateway; API Gateway chuyển /admin/* vào Lambda này). Cùng dạng response với gateway. Nguồn nào không đọc được thì hạ thành
+ * một cảnh báo hiển thị (xem buildAdminDashboard), không bao giờ thành một con số bịa.
  */
 const router = Router();
 const adminOnly = [authMiddleware, roleMiddleware(["ADMIN"])];
@@ -34,18 +33,17 @@ router.get("/dashboard", ...adminOnly, async (req: AuthRequest, res: Response) =
     const authHeader = req.headers.authorization as string;
     const now = new Date();
     const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-    // Test/seed/eval accounts (reserved test email domains, or a profile marked SYNTHETIC) are left out of every number on
-    // the server dashboard (2026-11-08). Same switch as the sign-up block: on for the deployed server, off on local stacks
-    // where nearly every account is a test account.
+    // Tài khoản test/seed/eval (miền email test dành riêng, hoặc profile đánh dấu SYNTHETIC) bị loại khỏi mọi con số trên dashboard của server.
+    // Cùng công tắc với việc chặn đăng ký: bật trên server đã deploy, tắt ở stack local vì ở đó gần như tài khoản nào cũng là test.
     const excludeTest = testAccountsBlocked();
     const syntheticIds = excludeTest
       ? (await orNull("synthetic-profiles", prisma.userProfile.findMany({ where: { dataOrigin: "SYNTHETIC" }, select: { userId: true } })) ?? []).map((r) => r.userId)
       : [];
-    // auth-service owns the test-account rule; null = it could not be read (then only the SYNTHETIC ids are known, as before).
+    // auth-service giữ luật tài khoản test; null = không đọc được (khi đó chỉ biết các id SYNTHETIC, như trước).
     const authTestIds = excludeTest ? await getAuthTestAccountIds() : [];
     const testIds = [...new Set([...(authTestIds ?? []), ...syntheticIds])];
-    // auth-service applies the reserved-domain rule itself, so only the ids it cannot know (SYNTHETIC profiles on a normal domain) travel in
-    // the dashboard-summary body. Sending all ~37k test ids made it 1.5 MB and auth-service answered 413 (2026-11-18).
+    // auth-service tự áp luật miền email dành riêng, nên chỉ những id nó không thể biết (profile SYNTHETIC trên miền email bình thường) mới đi trong body của
+    // dashboard-summary. Gửi cả ~37k id test từng làm body nặng 1.5 MB và auth-service trả 413.
     const authKnowsTest = new Set(authTestIds ?? []);
     const extraExcludeIds = syntheticIds.filter((id) => !authKnowsTest.has(id));
     const ptUserIds = await orNull("pt-profiles", prisma.userProfile.findMany({ where: { isPT: true }, select: { userId: true } })

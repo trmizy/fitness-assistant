@@ -37,8 +37,8 @@ import {
 type Tx = Prisma.TransactionClient;
 
 async function lockPartner(tx: Tx, partnerId: string) {
-  // Every transaction here that writes gym_partners / gyms starts with this call, so it is also where it declares
-  // itself an event-aware writer (see repositories/compat-writer.ts).
+  // Mọi transaction ở đây có ghi gym_partners / gyms đều bắt đầu bằng lời gọi này, nên đây cũng là chỗ khai báo "writer
+  // có ghi sự kiện" (xem repositories/compat-writer.ts).
   await withCompatWriter(tx);
   await tx.$queryRaw`SELECT id FROM gym_partners WHERE id = ${partnerId} FOR UPDATE`;
 }
@@ -116,7 +116,7 @@ export const partnerApplicationReviewService = {
 
     const gym = gyms[0] ?? null;
     const photos = gym ? await prisma.gymPhoto.findMany({ where: { gymId: gym.id }, orderBy: { sortOrder: 'asc' } }) : [];
-    // Listing Management B3 (B12): what the applicant chose for the branch, and the custom proposals the admin decides in place
+    // Listing Management B3 (B12): ứng viên đã chọn gì cho chi nhánh, và các đề xuất tự đặt mà admin quyết ngay tại chỗ
     // (POST /admin/amenities/proposals/approve | reject | merge).
     const [amenityRows, proposalRows] = gym
       ? await Promise.all([
@@ -204,8 +204,8 @@ export const partnerApplicationReviewService = {
         rejectedAt: partner.rejectedAt,
         rejectionReason: partner.rejectionReason,
         termsAcceptedAt: partner.termsAcceptedAt,
-        // How the application was filed (B3): flow 2 = new client (amenities required); legacyNoAmenities = arrived from an old
-        // client without any amenity (the admin sees the label and may still approve).
+        // Hồ sơ được nộp theo cách nào (B3): flow 2 = client mới (bắt buộc tiện ích); legacyNoAmenities = đến từ client
+        // cũ không có tiện ích nào (admin thấy nhãn và vẫn duyệt được).
         applicationFlowVersion: partner.applicationFlowVersion,
         legacyNoAmenities: partner.legacyNoAmenities,
         legacyClientAt: partner.legacyClientAt,
@@ -510,8 +510,8 @@ export const partnerApplicationReviewService = {
       return { email: partner.contactEmail, applicantUserId: await ownerUserIdOf(tx, partnerId) };
     });
     void sendApplicantMail(email, applicantEmails.rejected(reason));
-    // B14: the in-app notification, after the commit; a failure is only logged (notifyUser never throws) and never undoes
-    // the rejection. Only the reason shown to the applicant goes in - never the internal adminNote.
+    // B14: thông báo trong app, gửi sau khi commit; lỗi chỉ được log (notifyUser không bao giờ ném) và không hoàn tác
+    // việc từ chối. Chỉ đưa lý do hiển thị cho ứng viên vào — không bao giờ đưa adminNote nội bộ.
     if (applicantUserId) {
       void userClient.notifyUser({
         userId: applicantUserId,

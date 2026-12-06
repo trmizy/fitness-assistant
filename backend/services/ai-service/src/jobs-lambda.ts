@@ -1,43 +1,32 @@
 /**
- * AWS Lambda scheduled-jobs entrypoint — one Lambda function, invoked by
- * separate Amazon EventBridge Scheduler / EventBridge Rule cron schedules,
- * each passing a different fixed JSON input (`{"job": "<name>"}`) to select
- * which job runs. This replaces two mechanisms that don't work on Lambda's
- * execution model (no long-lived process):
+ * Entrypoint Lambda cho job định kỳ: một function, được các lịch EventBridge Scheduler/Rule gọi
+ * riêng, mỗi lịch truyền JSON cố định `{"job": "<tên>"}` để chọn job cần chạy. Thay cho hai cơ chế
+ * không dùng được trên Lambda (không có tiến trình sống lâu):
  *
- *   1. server.ts's `setInterval(...)` personalized-service auto-accept sweep
- *      (personalized-service-autoaccept-sweep.service.ts) — runAutoAcceptSweep()
- *      is already a plain, standalone async function with no setInterval
- *      dependency of its own, so it is called here unchanged.
- *   2. knowledge-pipeline/queue.ts's BullMQ *repeatable* jobs
- *      (scheduleKnowledgeRefreshes()) — those still require a running BullMQ
- *      Worker (knowledge-pipeline/worker.ts, started by
- *      scripts/startKnowledgePipelineWorker.ts) to ever execute, which is a
- *      long-lived Redis consumer, same problem as ai.worker.ts. The
- *      individual pipeline runners themselves
- *      (runLocalEvidencePipeline/runPubMedPipeline/runRssPipeline/
- *      runWebPipeline, from knowledge-pipeline/service.ts) are plain
- *      functions with no BullMQ dependency — already proven by
- *      internal.routes.ts's synchronous (non-"/async") admin endpoints,
- *      which call them directly — so they are called here directly too,
- *      bypassing BullMQ/Redis entirely for the AWS-scheduled path.
+ *   1. `setInterval` quét auto-accept của personalized-service trong server.ts
+ *      (personalized-service-autoaccept-sweep.service.ts). runAutoAcceptSweep() là hàm async độc
+ *      lập, không phụ thuộc setInterval nên được gọi nguyên trạng ở đây.
+ *   2. Job lặp của BullMQ trong knowledge-pipeline/queue.ts (scheduleKnowledgeRefreshes()). Các job
+ *      đó cần Worker BullMQ chạy liên tục mới thực thi được (cùng vấn đề với ai.worker.ts). Các runner
+ *      pipeline (runLocalEvidencePipeline/runPubMedPipeline/runRssPipeline/runWebPipeline, trong
+ *      knowledge-pipeline/service.ts) là hàm thường, không phụ thuộc BullMQ (các endpoint admin đồng
+ *      bộ trong internal.routes.ts cũng gọi trực tiếp), nên ở đường chạy theo lịch AWS ta gọi thẳng,
+ *      bỏ qua BullMQ/Redis.
  *
  * Handler: dist/jobs-lambda.handler
  *
- * Recommended EventBridge schedules (cadences taken from this repo's own
- * defaults in knowledge-pipeline/queue.ts's scheduleKnowledgeRefreshes(),
- * NOT invented — see the AWS deployment audit, section 16):
- *   {"job":"local-evidence-refresh"}  cron(0 2 * * ? *)   — KNOWLEDGE_LOCAL_CRON default "0 2 * * *"
- *   {"job":"pubmed-refresh"}          cron(30 2 * * ? *)  — KNOWLEDGE_PUBMED_CRON default "30 2 * * *"
- *   {"job":"rss-refresh"}             cron(0 3 * * ? *)   — KNOWLEDGE_RSS_CRON default "0 3 * * *"
- *   {"job":"web-refresh"}             cron(30 3 * * ? *)  — KNOWLEDGE_WEB_CRON default "30 3 * * *"
+ * Lịch EventBridge đề xuất (lấy theo giá trị mặc định của scheduleKnowledgeRefreshes() trong
+ * knowledge-pipeline/queue.ts, không tự đặt; xem audit triển khai AWS mục 16):
+ *   {"job":"local-evidence-refresh"}  cron(0 2 * * ? *)   — KNOWLEDGE_LOCAL_CRON mặc định "0 2 * * *"
+ *   {"job":"pubmed-refresh"}          cron(30 2 * * ? *)  — KNOWLEDGE_PUBMED_CRON mặc định "30 2 * * *"
+ *   {"job":"rss-refresh"}             cron(0 3 * * ? *)   — KNOWLEDGE_RSS_CRON mặc định "0 3 * * *"
+ *   {"job":"web-refresh"}             cron(30 3 * * ? *)  — KNOWLEDGE_WEB_CRON mặc định "30 3 * * *"
  *   {"job":"personalized-service-autoaccept-sweep"} rate(15 minutes) —
- *     PERSONALIZED_SERVICE_AUTOACCEPT_INTERVAL_MS default 900000ms (15 min)
+ *     PERSONALIZED_SERVICE_AUTOACCEPT_INTERVAL_MS mặc định 900000ms (15 phút)
  *
- * Each of these can run well past API Gateway's 30s ceiling (RSS/web/PubMed
- * crawling and embedding are I/O- and LLM-heavy) — that is fine here because
- * this Lambda is invoked directly by EventBridge, never through API Gateway;
- * size its own Lambda timeout generously (recommend 5-10 minutes) instead.
+ * Mỗi job có thể chạy lâu hơn hẳn mốc 30s của API Gateway (crawl RSS/web/PubMed và embedding nặng I/O
+ * và LLM). Không sao vì Lambda này do EventBridge gọi trực tiếp, không qua API Gateway; hãy đặt
+ * timeout cho chính Lambda này đủ rộng (đề xuất 5-10 phút).
  */
 import { logger } from "@gym-coach/shared";
 import { ensureDatabaseUrlConfigured } from "./config/lambda-runtime";
@@ -50,8 +39,8 @@ export type JobsLambdaEvent = {
     | "web-refresh"
     | "personalized-service-autoaccept-sweep"
     | "ai-generation-recovery";
-  // Passed straight through to the pipeline function for local-evidence/rss —
-  // lets one EventBridge rule override defaults without a code change.
+  // Truyền thẳng vào hàm pipeline của local-evidence/rss, để một rule EventBridge ghi đè mặc định
+  // mà không cần sửa code.
   limit?: number;
   sourceId?: string;
   force?: boolean;
@@ -60,9 +49,8 @@ export type JobsLambdaEvent = {
 export const handler = async (event: JobsLambdaEvent): Promise<unknown> => {
   logger.info({ job: event.job }, "jobs-lambda invocation started");
 
-  // Same lazy-import ordering as lambda.ts / worker-lambda.ts: both the
-  // knowledge pipeline and the auto-accept sweep reach Prisma, so
-  // DATABASE_URL must be resolved before those modules load.
+  // Import trễ cùng thứ tự với lambda.ts / worker-lambda.ts: knowledge pipeline và sweep
+  // auto-accept đều dùng Prisma nên DATABASE_URL phải có trước khi các module này được nạp.
   await ensureDatabaseUrlConfigured();
   const {
     runLocalEvidencePipeline,
@@ -103,8 +91,8 @@ export const handler = async (event: JobsLambdaEvent): Promise<unknown> => {
     case "personalized-service-autoaccept-sweep":
       return runAutoAcceptSweep();
     case "ai-generation-recovery": {
-      // Bounded, idempotent recovery of stranded AI generation executions (V-T012.2.1). Recommended schedule
-      // rate(5 minutes). NOT scheduled by this repository change; creating the EventBridge rule is a deployment step.
+      // Khôi phục có giới hạn và idempotent cho các lần chạy sinh plan AI bị kẹt (V-T012.2.1). Lịch đề xuất
+      // rate(5 minutes). Repo này CHƯA tạo lịch; tạo rule EventBridge là bước triển khai riêng.
       const { recoverPendingGenerations } = await import("./services/generation-operations");
       return recoverPendingGenerations({ limit: event.limit });
     }

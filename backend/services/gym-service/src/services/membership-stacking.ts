@@ -1,18 +1,19 @@
 /**
- * Membership stacking ("Gia hạn", owner rule 19/11/2026) - the ONE place the period of a bought membership is decided.
+ * Xếp chồng membership ("Gia hạn", quy tắc chủ dự án 19/11/2026) — nơi DUY NHẤT quyết định kỳ của một membership đã
+ * mua.
  *
- *   start = the end of the client's latest paid membership of the same brand, when that is still in the future; else now.
- *   end   = start + the plan's duration (snapshotted on the membership, whole 24 h days - Vietnam has no DST).
+ *   start = thời điểm kết thúc của membership đã trả muộn nhất của client trong cùng brand, nếu nó còn ở tương lai; nếu không thì bây giờ.
+ *   end   = start + thời hạn của gói (chụp trên membership, tính theo ngày 24 giờ nguyên — Việt Nam không có giờ mùa hè).
  *
- * So a renewal bought while a membership still runs begins the instant the old one ends: no overlap, no lost day.
- * Used by `membershipRepository.activateIfPending` (the real, locked decision at the moment payment lands) and by
- * `membershipService.purchase` (the projection returned to the buyer before they pay - the real one can only be
- * identical or later if the old membership changes in between).
+ * Nên bản gia hạn mua khi một membership còn chạy bắt đầu đúng lúc cái cũ kết thúc: không chồng, không mất ngày. Dùng
+ * bởi `membershipRepository.activateIfPending` (quyết định thật, có khóa, tại lúc khoản thanh toán tới) và bởi
+ * `membershipService.purchase` (bản dự kiến trả cho người mua trước khi thanh toán — bản thật chỉ có thể giống hệt hoặc
+ * muộn hơn nếu membership cũ đổi trong lúc đó).
  *
- * MONEY: nothing here moves money. The price of a stacked membership sits in escrow / the gym's and platform's PENDING
- * bucket from the payment, exactly like a first purchase, and is released by the payout sweep only after THIS row's own
- * endDate (status EXPIRED) - so a stacked membership is paid out at the end of ITS OWN period, never at the end of the
- * one it queues behind and never at purchase.
+ * TIỀN: không gì ở đây chuyển tiền. Giá của một membership xếp chồng nằm trong escrow / bucket PENDING của gym và nền
+ * tảng từ khoản thanh toán, y như lần mua đầu, và chỉ được sweep chi trả giải phóng sau endDate CỦA CHÍNH dòng này
+ * (status EXPIRED) — nên membership xếp chồng được trả khi hết kỳ CỦA NÓ, không bao giờ khi cái nó xếp sau kết thúc và
+ * không bao giờ lúc mua.
  */
 export const MEMBERSHIP_DAY_MS = 24 * 60 * 60 * 1000;
 

@@ -7,11 +7,10 @@ import { profileService } from "../services/api";
 const ONBOARDING_PATH = "/client/onboarding";
 
 /**
- * Route-level guard for the client workspace, same shape as RequireRole:
- * redirects to the onboarding wizard when a client's profile hasn't
- * completed it yet. Only applies to the "client" role — PT/gym-owner/admin
- * workspaces have their own separate profile concerns and are not gated
- * here. Exempts the onboarding route itself so the redirect can't loop.
+ * Guard cấp route cho workspace client, cùng dạng với RequireRole: đẩy sang wizard onboarding khi
+ * hồ sơ của client chưa hoàn tất. Chỉ áp dụng cho role "client" — workspace PT/chủ gym/admin có
+ * mối quan tâm hồ sơ riêng và không bị chặn ở đây. Miễn cho chính route onboarding để không bị
+ * redirect lặp vô hạn. Khoá query gắn user.id nên đổi tài khoản không dùng lại hồ sơ của người trước.
  */
 export function RequireOnboarding({ children }: { children: ReactNode }) {
   const { role, isAuthenticated, user } = useApp();
@@ -27,16 +26,14 @@ export function RequireOnboarding({ children }: { children: ReactNode }) {
   if (!isAuthenticated || role !== "client") return <>{children}</>;
   if (location.pathname.startsWith(ONBOARDING_PATH)) return <>{children}</>;
 
-  // Avoid a flash of the redirect (or of dashboard content) while the very
-  // first profile fetch is in flight — render nothing rather than guess.
+  // Tránh nháy redirect (hoặc nháy nội dung dashboard) khi lần fetch hồ sơ đầu tiên còn đang chạy —
+  // không render gì thay vì đoán.
   if (profileQuery.isLoading) return null;
 
-  // A failed profile fetch is not evidence that onboarding is incomplete.
-  // In the E2E harness this showed up under gateway rate limiting: the
-  // backend profile was already complete, but a transient failed guard query
-  // redirected the user into the wizard anyway. Onboarding is a UX gate, not
-  // an authorization boundary, so fail open and let the page's own API calls
-  // surface any real auth/server error.
+  // Fetch hồ sơ thất bại không phải bằng chứng onboarding chưa xong. Trong bộ E2E, lỗi này xuất hiện
+  // khi gateway rate-limit: hồ sơ phía backend đã hoàn tất nhưng một query guard lỗi thoáng qua vẫn
+  // đẩy người dùng vào wizard. Onboarding chỉ là cổng UX, không phải ranh giới phân quyền, nên fail
+  // open (cho qua) và để chính các lời gọi API của trang báo lỗi auth/server thật nếu có.
   if (profileQuery.isError) return <>{children}</>;
 
   const profile = profileQuery.data;

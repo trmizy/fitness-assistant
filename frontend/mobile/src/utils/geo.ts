@@ -1,8 +1,8 @@
 /**
- * Vietnam's bounding box, islands included (Trường Sa to the south-east, Hoàng Sa to the east, Cà Mau tip,
- * Lũng Cú). Used to refuse drawing a map pin for coordinates that cannot be a Vietnamese branch (a swapped
- * pair, a 0,0, a typo) - N15M-13: markers appeared outside Vietnam. The gym stays in every list; only the
- * marker is not drawn and the map is not centred on it.
+ * Hộp bao của Việt Nam, gồm cả các đảo (Trường Sa ở đông nam, Hoàng Sa ở phía đông, mũi Cà Mau, Lũng Cú).
+ * Dùng để không vẽ ghim bản đồ cho toạ độ không thể là chi nhánh ở Việt Nam (đảo lat/lng, 0,0, gõ nhầm);
+ * N15M-13: từng có marker xuất hiện ngoài Việt Nam. Phòng gym vẫn có trong mọi danh sách; chỉ marker không được
+ * vẽ và bản đồ không căn giữa vào đó.
  */
 export const VIETNAM_BOUNDS = { minLat: 8.0, maxLat: 23.5, minLng: 102.0, maxLng: 117.5 } as const;
 

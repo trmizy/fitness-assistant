@@ -2,17 +2,14 @@ import { createHash, timingSafeEqual } from "crypto";
 import { Request, Response, NextFunction } from "express";
 import { logger } from "@gym-coach/shared";
 
-// Different services historically use different env-var names for the same shared
-// secret (auth/user use INTERNAL_SERVICE_SECRET, chat uses INTERNAL_API_SECRET).
-// Accept either env value, and also the well-known dev defaults so existing dev
-// containers (with split naming) interoperate without a docker-compose change.
-// Production deployments should set both env vars to the SAME long random value.
+// Các service từng đặt tên biến env khác nhau cho cùng một secret dùng chung (auth/user dùng INTERNAL_SERVICE_SECRET,
+// chat dùng INTERNAL_API_SECRET). Chấp nhận cả hai giá trị, kèm các giá trị mặc định của dev, để container dev hiện có
+// (đặt tên lệch nhau) vẫn gọi được nhau mà không phải sửa docker-compose.
+// Production nên đặt cả hai biến thành CÙNG một chuỗi ngẫu nhiên dài.
 //
-// Dev defaults are gated to non-production only — this file previously
-// accepted them unconditionally, which meant anyone who knew this public
-// string (it's right here in source control) could forge internal service
-// requests in production regardless of what INTERNAL_SERVICE_SECRET was
-// actually set to.
+// Giá trị mặc định của dev chỉ được chấp nhận ngoài production: trước đây file này nhận chúng vô điều kiện, nghĩa là ai biết
+// chuỗi công khai đó (nằm ngay trong source control) cũng giả được request nội bộ trên production, bất kể
+// INTERNAL_SERVICE_SECRET thật là gì.
 const IS_PRODUCTION = process.env.NODE_ENV === "production";
 const PRIMARY = process.env.INTERNAL_SERVICE_SECRET;
 const SECONDARY = process.env.INTERNAL_API_SECRET;
@@ -28,6 +25,7 @@ const ACCEPTED = [
   ),
 ];
 
+// Production: nếu cả hai secret đều thiếu, là giá trị mặc định dev, hoặc ngắn hơn 32 ký tự thì từ chối khởi động.
 if (IS_PRODUCTION) {
   const isWeak = (v?: string) =>
     !v || DEV_DEFAULTS.includes(v) || v.length < 32;
@@ -46,8 +44,8 @@ if (ACCEPTED.length === 0) {
 }
 
 /**
- * True when `value` is one of the accepted shared secrets (constant-time). Used by the client-IP middleware to tell a request that
- * came through the gateway (which stamps x-gateway-secret) from one that did not. Never true for an empty value.
+ * True khi `value` là một trong các secret dùng chung được chấp nhận (so sánh theo thời gian không đổi). Middleware client-IP dùng
+ * hàm này để phân biệt request đi qua gateway (gateway gắn x-gateway-secret) với request không qua gateway. Giá trị rỗng luôn false.
  */
 export function isAcceptedServiceSecret(value: string | undefined | null): boolean {
   if (!value) return false;
@@ -61,8 +59,8 @@ export function isAcceptedServiceSecret(value: string | undefined | null): boole
 }
 
 /**
- * Protect /internal/* endpoints — only callable by other services that share at
- * least one of the recognised internal secrets. Fail-closed if both are missing.
+ * Bảo vệ các endpoint /internal/*: chỉ service khác có chung ít nhất một secret nội bộ hợp lệ mới gọi được (header
+ * x-service-secret). Fail-closed: nếu chưa cấu hình secret nào thì trả 503, không cho qua.
  */
 export function serviceSecretMiddleware(
   req: Request,
@@ -74,6 +72,7 @@ export function serviceSecretMiddleware(
       error: "Internal endpoint disabled: no internal secret configured",
     });
   }
+  // Chỉ nhận secret qua header x-service-secret; giá trị không nằm trong danh sách chấp nhận thì 401.
   const provided = req.headers["x-service-secret"];
   const value = Array.isArray(provided) ? provided[0] : provided;
   if (!value || !ACCEPTED.includes(value)) {

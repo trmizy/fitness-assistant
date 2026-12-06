@@ -23,13 +23,13 @@ import { unregisterPushToken } from "../features/push/pushDevice";
 import { darkColors } from "../theme/colors";
 import { normalizeEmail } from "../lib/email";
 
-/** Tells the user why they were signed out (e.g. another phone logged in), once. No-op when nothing is pending. */
+/** Báo cho người dùng lý do bị đăng xuất (vd máy khác vừa đăng nhập), đúng một lần. Không làm gì nếu không có thông báo chờ. */
 function announceSessionNotice(): void {
   const notice = takeSessionNotice();
   if (notice) Alert.alert("Đã đăng xuất", notice);
 }
 
-// Money-flow plan 5.1: "gym_staff" removed — see the `role` assignment below.
+// Money-flow plan 5.1: đã bỏ "gym_staff", xem phần gán `role` bên dưới.
 export type UserRole = "client" | "pt" | "gym_owner" | "admin";
 export type WorkspaceView = "client" | "pt";
 
@@ -41,9 +41,8 @@ interface AppContextType {
   activeView: WorkspaceView;
   setActiveView: (view: WorkspaceView) => void;
   isAuthenticated: boolean;
-  // Resolves `false` only for a real wrong-email/password (401). Any other failure — rate
-  // limit, network, server error — rejects instead, so the caller can show what actually
-  // happened rather than a blanket "wrong password".
+  // Chỉ resolve `false` khi sai email/mật khẩu thật (401). Mọi lỗi khác (rate limit, mạng, lỗi server)
+  // đều reject, để nơi gọi hiện đúng chuyện đã xảy ra thay vì báo chung chung "sai mật khẩu".
   login: (email: string, password: string) => Promise<boolean>;
   logout: () => void;
   setUser: (user: User | null) => void;
@@ -60,12 +59,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [activeView, setActiveView] = useState<WorkspaceView>("client");
   const [user, setUser] = useState<User | null>(null);
 
-  // `sidebarOpen` from web is deliberately not ported: it drove a desktop sidebar that has no
-  // counterpart in the mobile design (tab bar + sheets instead).
+  // `sidebarOpen` của web cố ý không port: nó điều khiển sidebar desktop, thiết kế mobile không có
+  // (dùng tab bar và sheet).
 
-  // Restore the session BEFORE anything renders. Nothing below this point sees a half-known
-  // auth state, which is what used to flash the login screen on every cold start on web
-  // (see services/session.ts for the full reasoning).
+  // Khôi phục phiên TRƯỚC khi render bất cứ thứ gì. Phần bên dưới không bao giờ thấy trạng thái auth
+  // nửa vời, vốn là nguyên nhân làm màn đăng nhập chớp ở mỗi lần cold start trên web
+  // (xem services/session.ts).
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -87,10 +86,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // services/api.ts sits outside the React tree, so when it decides a session is over it emits
-  // instead of navigating. Clearing the auth state here is the half that works today; the
-  // matching "send them to the login screen" navigation arrives in Phase 4, which is what
-  // creates the (auth) route group and the role guards that read this state.
+  // services/api.ts nằm ngoài cây React nên khi quyết định phiên đã hết, nó phát sự kiện chứ không điều hướng.
+  // Ở đây xoá trạng thái đăng nhập và toàn bộ cache React Query (để dữ liệu của người dùng cũ không còn hiện).
+  // Việc đưa người dùng về màn đăng nhập do các guard theo vai trò (RequireRole) làm khi thấy
+  // `isAuthenticated` thành false.
   useEffect(() => {
     return onSessionExpired(() => {
       setIsAuth(false);
@@ -101,9 +100,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   }, [queryClient]);
 
-  // An app resumed after hours in the background must not wait for its first request to fail
-  // before noticing the access token died. Refresh up front, on the way back in. Web used
-  // Capacitor's appStateChange; RN's own AppState is the direct equivalent.
+  // App resume sau nhiều giờ ở nền không nên đợi request đầu tiên thất bại mới biết access token đã chết.
+  // Refresh ngay khi quay lại foreground, dùng AppState của RN.
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {
       if (state !== "active" || !isAuthenticated) return;
@@ -111,8 +109,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const generation = sessionGuard.current();
         const stillValid = await ensureFreshAccessToken();
         if (generation !== sessionGuard.current()) return;
-        // Only false when the server actively rejected the refresh token — an unreachable
-        // server returns true, so a bad connection never logs anyone out.
+        // Chỉ false khi server chủ động từ chối refresh token; server không với tới thì trả true,
+        // nên mạng yếu không bao giờ đăng xuất ai.
         if (!stillValid) {
           setIsAuth(false);
           setUser(null);
@@ -124,7 +122,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => subscription.remove();
   }, [isAuthenticated, queryClient]);
 
-  // Money-flow plan 5.1: GYM_STAFF removed — gym owners operate everything themselves now.
+  // Vai trò suy ra từ `user.role` (và `isPT`). Money-flow plan 5.1: đã bỏ GYM_STAFF, chủ gym tự vận hành mọi thứ.
+  // Đây chỉ để chọn giao diện; quyền thật do backend kiểm tra.
   const role: UserRole =
     user?.role === "ADMIN"
       ? "admin"
@@ -136,9 +135,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const isPT = role === "pt";
   const isAdmin = role === "admin";
 
-  // Set the default view from the role ONLY on first load, not on every user change: on web,
-  // re-running this reset a PT back to the "pt" view even while they were browsing the client
-  // workspace. After this, the route layout owns activeView.
+  // Chỉ đặt view mặc định theo vai trò ở lần nạp đầu, không đặt lại mỗi khi user đổi: trên web, chạy lại
+  // đoạn này làm PT bị đưa về view "pt" ngay cả khi đang xem workspace client. Sau lần đầu, route layout
+  // mới là nơi quyết định activeView.
   const viewInitializedRef = useRef(false);
   useEffect(() => {
     if (user && !viewInitializedRef.current) {
@@ -153,11 +152,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const login = async (email: string, password: string) => {
     try {
-      // C1-01: whichever screen calls this (login, partner invite/verify auto-login), the address
-      // leaves the app trimmed and lowercased.
+      // C1-01: dù màn nào gọi (login, auto-login của luồng mời/xác minh đối tác), email gửi đi
+      // luôn đã được trim và chuyển chữ thường.
       const res = await authService.login(normalizeEmail(email), password);
       if (res.success && res.user) {
         if (res.sessionGeneration !== undefined) sessionGuard.assertCurrent(res.sessionGeneration);
+        // Xoá cache của tài khoản trước để dữ liệu người dùng cũ không lộ sang tài khoản vừa đăng nhập.
         queryClient.clear();
         clearSignedOutOnPurpose();
         setUser(res.user);
@@ -167,40 +167,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return false;
     } catch (err: any) {
       console.error("Login failed:", err);
-      // Only a real 401 (wrong email/password) collapses to `false`. Anything else (429
-      // rate-limit, network failure, 5xx) is rethrown so the caller can say what actually
-      // happened instead of falsely blaming the credentials — found during web's mobile QA,
-      // where a rate-limited PT login showed the same "wrong password" message as a real one.
+      // Chỉ 401 thật (sai email/mật khẩu) mới thành `false`. Lỗi khác (429 rate limit, mất mạng, 5xx) được ném
+      // lại để nơi gọi nói đúng chuyện đã xảy ra thay vì đổ oan cho thông tin đăng nhập; lỗi này từng gặp ở
+      // QA mobile của web, khi PT bị rate limit lại thấy cùng thông báo "sai mật khẩu" như sai thật.
       if (err?.response?.status === 401) return false;
       throw err;
     }
   };
 
   const logout = async () => {
-    // Phase 14.2 — take this phone off the account while the session still authorizes the call,
-    // and clear the shade so the next account never sees the previous one's notifications.
+    // Phase 14.2: gỡ máy này khỏi tài khoản (huỷ đăng ký push token) khi phiên còn đủ quyền gọi,
+    // và xoá thông báo trên thanh trạng thái để tài khoản kế tiếp không thấy thông báo của người trước.
     await unregisterPushToken();
     void Notifications.dismissAllNotificationsAsync().catch(() => undefined);
-    // Web also cleared its pending-AI-task store here; that store belongs to the AI Coach
-    // screens and arrives with them in Phase 8.
+    // Web còn xoá cả store các tác vụ AI đang chờ ở bước này; store đó thuộc các màn AI Coach, không nằm ở đây.
     queryClient.clear();
-    // A remembered cold-start link belongs to whoever opened it — never to the next account.
+    // Link cold start đã nhớ thuộc về người đã mở nó, không bao giờ thuộc tài khoản kế tiếp.
     clearReturnPath();
-    // AWS-MOB-ISO-01 — signing out must not carry the screen being left over to the next login, and
-    // a gateway checkout still waiting to be resumed belongs to this account only.
+    // AWS-MOB-ISO-01: đăng xuất không được mang màn hình đang rời đi sang lần đăng nhập kế tiếp, và một
+    // checkout cổng thanh toán đang chờ được tiếp tục chỉ thuộc về tài khoản này.
     markSignedOutOnPurpose();
     await clearPendingCheckout().catch(() => undefined);
-    // Revokes the refresh token server-side, clears local storage, then emits "session expired".
+    // Thu hồi refresh token ở server, xoá storage cục bộ, rồi phát sự kiện "session expired".
     await authService.logout();
     setIsAuth(false);
     setUser(null);
     setActiveView("client");
   };
 
-  // A user handed over from outside this file — registration's OTP step, which has just stored
-  // that account's tokens — IS a signed-in session. Exposing the bare state setter left
-  // `isAuthenticated` false, so the role guard bounced a freshly verified account from onboarding
-  // back to the login screen (real phone, 6/10). Same cache hygiene as login().
+  // User được đưa vào từ bên ngoài file này (bước OTP của đăng ký, vừa lưu token của tài khoản đó) LÀ một
+  // phiên đã đăng nhập. Trước đây xuất thẳng setter trạng thái khiến `isAuthenticated` vẫn false, nên guard
+  // đá tài khoản vừa xác minh từ onboarding về màn đăng nhập (máy thật, 6/10). Xoá cache giống như login().
   const adoptUser = useCallback(
     (next: User | null) => {
       if (next) {

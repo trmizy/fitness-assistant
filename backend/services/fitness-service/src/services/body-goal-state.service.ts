@@ -1,16 +1,16 @@
 /**
- * Phase 4.4 — observed BODY STATE + GOAL GAP / TRAJECTORY foundation
+ * Phase 4.4 — nền tảng TRẠNG THÁI CƠ THỂ quan sát được + KHOẢNG CÁCH TỚI MỤC TIÊU / QUỸ ĐẠO
  * (docs/ai-product/phase4-4-body-goal-trajectory.md).
  *
- * Not a new analytics engine. It reuses the cycle engine's own pure functions:
- *   evaluateInBodyQuality        (outlier / interval / mixed-source flags — never deletes)
- *   computeBodyCompositionTrends (least-squares trend over the comparable points)
- * and only adds: a lookback, explicit data-quality states, provenance for the
- * weight sources, typed (validated) goal/roadmap facts and descriptive gap /
- * observed-trajectory numbers.
+ * Không phải engine phân tích mới. Dùng lại các hàm thuần của chính cycle engine:
+ *   evaluateInBodyQuality        (cờ ngoại lai / khoảng cách / lẫn nguồn — không bao giờ xóa)
+ *   computeBodyCompositionTrends (xu hướng bình phương tối thiểu trên các điểm so sánh được)
+ * và chỉ thêm: khoảng nhìn lại, các trạng thái chất lượng dữ liệu tường minh, nguồn gốc của
+ * các nguồn cân nặng, dữ kiện mục tiêu/roadmap có kiểu (đã validate) và các con số khoảng cách /
+ * quỹ đạo quan sát mô tả. Số đo InBody vẫn là sự thật về cơ thể; mục tiêu/roadmap chỉ là ngữ cảnh.
  *
- * Deliberately NOT here: any good/bad/on-track classification, any
- * nutrition/training causal explanation, any extrapolation, any LLM.
+ * Cố ý KHÔNG có ở đây: mọi phân loại tốt/xấu/đúng-nhịp, mọi giải thích nhân quả dinh
+ * dưỡng/tập luyện, mọi ngoại suy, mọi LLM.
  */
 import { prisma } from "../repositories/prisma";
 import { cycleThresholds } from "../config/cycle-thresholds.config";
@@ -24,10 +24,11 @@ import { computeBodyCompositionTrends } from "./cycle-metrics.engine";
 
 export type BodyDataQuality = "SUFFICIENT" | "PARTIAL" | "INSUFFICIENT_HISTORY" | "NO_DATA" | "STALE";
 
-/** Product lookback for body trends. InBody cadence is user-driven (the quality evaluator itself treats <3 days
- * apart as non-independent) and far sparser than workouts, so the training window's 28 days is not reused.
- * Default = 3 × the default cycle length (TrainingCycle.durationDays default 30) so a monthly measurer still
- * yields ≥2 comparable points. PRODUCT_HEURISTIC, not a scientific constant. */
+/** Khoảng nhìn lại của sản phẩm cho xu hướng cơ thể. Nhịp InBody do người dùng quyết định (chính bộ
+ * đánh giá chất lượng coi hai lần cách nhau <3 ngày là không độc lập) và thưa hơn nhiều so với
+ * workout, nên không dùng lại cửa sổ 28 ngày của training. Mặc định = 3 × độ dài cycle mặc định
+ * (TrainingCycle.durationDays mặc định 30) để người đo hằng tháng vẫn có >=2 điểm so sánh được.
+ * PRODUCT_HEURISTIC, không phải hằng số khoa học. */
 export const BODY_LOOKBACK_DEFAULT_DAYS = 90;
 export const BODY_LOOKBACK_MIN_DAYS = 14;
 export const BODY_LOOKBACK_MAX_DAYS = 365;
@@ -41,21 +42,21 @@ export function normalizeBodyLookbackDays(days: number | undefined): number {
 }
 
 export interface BodyObservation {
-  /** ISO timestamp of the measurement (InBodyEntry.date) */
+  /** mốc thời gian của lần đo (InBodyEntry.date) */
   measuredAt: string;
   weightKg: number;
   bodyFatPct: number | null;
-  /** NEUTRAL name on purpose — see muscleMassSemantics. null when absent or recorded as 0 (OCR fallback). */
+  /** Tên TRUNG TÍNH có chủ ý — xem muscleMassSemantics. null khi vắng hoặc được ghi là 0 (dự phòng OCR). */
   muscleMassKg: number | null;
-  /** how the row was created: OCR extraction or manual form entry (InBodyEntry.status) */
+  /** cách dòng được tạo: trích xuất OCR hay nhập tay (InBodyEntry.status) */
   source: "EXTRACTED" | "MANUAL" | "UNKNOWN";
-  /** true when the existing evaluator flagged this point as a change-rate outlier: kept visible, excluded from trends */
+  /** true khi bộ đánh giá hiện có gắn cờ điểm này là ngoại lai về tốc độ đổi: vẫn hiện, nhưng bị loại khỏi xu hướng */
   excludedFromTrend: boolean;
 }
 
 export interface BodyTrend {
   status: "AVAILABLE" | "INSUFFICIENT_HISTORY";
-  /** engine vocabulary: up | flat | down. Neutral — never "improving". Absent when INSUFFICIENT_HISTORY. */
+  /** từ vựng của engine: up | flat | down. Trung tính — không bao giờ "improving". Vắng khi INSUFFICIENT_HISTORY. */
   direction?: "UP" | "FLAT" | "DOWN";
   changePerWeek?: number | null;
   dataPoints: number;
@@ -82,7 +83,7 @@ export interface BodyGoalState {
       latestAt: string | null;
     };
     latest: BodyObservation | null;
-    /** the observation immediately before `latest` in the lookback (same kind of row), if any */
+    /** lần quan sát ngay trước `latest` trong khoảng nhìn lại (cùng loại dòng), nếu có */
     previous: BodyObservation | null;
     latestAgeDays: number | null;
     trends: { weight: BodyTrend; bodyFat: BodyTrend; muscleMass: BodyTrend };
@@ -93,12 +94,12 @@ export interface BodyGoalState {
       confidenceMultiplier: number;
       flags: string[];
     };
-    /** InBodyEntry.muscleMass is OCR `skeletal_muscle_mass` for EXTRACTED rows but a generic "Cơ bắp (kg)" field for
-     * MANUAL rows; the two cannot be proven identical. UNRESOLVED ⇒ never narrated as skeletal muscle mass. */
+    /** InBodyEntry.muscleMass là `skeletal_muscle_mass` của OCR với dòng EXTRACTED nhưng là một trường "Cơ bắp (kg)"
+         * chung với dòng MANUAL; không chứng minh được hai thứ giống nhau. UNRESOLVED ⇒ không bao giờ được kể là khối cơ xương. */
     muscleMassSemantics: "UNRESOLVED";
     muscleMassProvenance: { extracted: number; manual: number; unknown: number };
-    /** UserProfile.currentWeight: written by manual profile edits AND auto-synced from the newest InBody, with no
-     * timestamp or provenance column — so it is kept as a separate, undated "reported" value. */
+    /** UserProfile.currentWeight: được ghi bởi việc sửa profile thủ công VÀ tự đồng bộ từ InBody mới nhất, không có
+         * cột thời gian hay nguồn gốc — nên giữ như một giá trị "tự khai" riêng, không có ngày. */
     profileReportedWeight: { kg: number; matchesLatestMeasurement: boolean | null; differenceFromLatestKg: number | null } | null;
   };
   goal: {
@@ -115,12 +116,12 @@ export interface BodyGoalState {
           state: "AVAILABLE";
           currentKg: number;
           targetKg: number;
-          /** currentKg − targetKg (positive: current is above target; negative: below) */
+          /** currentKg − targetKg (dương: hiện cao hơn mục tiêu; âm: thấp hơn) */
           differenceKg: number;
           absoluteKg: number;
           currentSource: "MEASURED_INBODY" | "PROFILE_REPORTED";
           currentAsOf: string | null;
-          /** the other weight source when it exists and differs — never silently dropped */
+          /** nguồn cân nặng còn lại khi có và khác — không bao giờ bị bỏ lặng lẽ */
           alternateCurrent: { source: "PROFILE_REPORTED"; kg: number; differenceKg: number } | null;
         }
       | { state: "NOT_AVAILABLE"; reason: "NO_TARGET" | "NO_CURRENT_WEIGHT" };
@@ -134,7 +135,7 @@ export interface BodyGoalState {
             latestWeightKg: number;
             observedChangeKg: number;
             observedRateKgPerWeek: number | null;
-            /** pure geometry between the observed weight direction and the sign of the gap — not a judgement */
+            /** hình học thuần giữa hướng cân nặng quan sát và dấu của khoảng cách — không phải một phán xét */
             directionRelativeToGap: "TOWARD_TARGET" | "AWAY_FROM_TARGET" | "FLAT" | "NOT_APPLICABLE";
           }
         | { state: "NOT_AVAILABLE"; reasons: TrajectoryReason[] };
@@ -148,7 +149,7 @@ export interface BodyGoalState {
           name: string;
           goalType: string;
           plannedStartAt: string;
-          /** end of the plan — NOT a deadline asserted for the weight target */
+          /** kết thúc của plan — KHÔNG phải hạn chót được khẳng định cho mục tiêu cân nặng */
           plannedEndAt: string | null;
           currentPhase: { id: string; name: string; phaseType: string; plannedStartAt: string; plannedEndAt: string } | null;
         };
@@ -156,7 +157,7 @@ export interface BodyGoalState {
   };
 }
 
-// ── pure assembly ─────────────────────────────────────────────────────────
+// ── lắp ráp thuần ─────────────────────────────────────────────────────────
 
 const DAY_MS = 86_400_000;
 const sourceOf = (s?: string | null): BodyObservation["source"] => (s === "extracted" ? "EXTRACTED" : s === "manual" ? "MANUAL" : "UNKNOWN");
@@ -175,7 +176,7 @@ export interface BodyGoalInputs {
   } | null;
 }
 
-/** Narrow validation of the cycle's typed baseline snapshot (cycle-baseline-snapshot.util.ts); anything else is ignored. */
+/** Validate hẹp snapshot baseline có kiểu của cycle (cycle-baseline-snapshot.util.ts); thứ khác bị bỏ qua. */
 function validBaseline(raw: unknown): { weightKg: number; source: "INBODY" | "PROFILE_FALLBACK"; measuredAt: string | null } | null {
   const b = raw as { source?: unknown; weight?: unknown; measuredAt?: unknown } | null;
   if (!b || typeof b !== "object" || !finite(b.weight) || (b.weight as number) <= 0) return null;
@@ -196,7 +197,7 @@ export function buildBodyGoalState(input: BodyGoalInputs): BodyGoalState {
     .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
   const inWindow = all.filter((e) => new Date(e.date).getTime() >= cutoff);
 
-  // Existing quality logic, applied to the lookback entries (flags + exclusions preserved, nothing deleted).
+  // Logic chất lượng sẵn có, áp lên các bản ghi trong khoảng nhìn lại (cờ + loại trừ được giữ, không xóa gì).
   const quality = evaluateInBodyQuality(inWindow);
   const excluded = new Set(quality.outlierFlags.map((f) => f.entryId));
   const toObs = (e: InBodyEntrySnapshot): BodyObservation => ({
@@ -214,7 +215,7 @@ export function buildBodyGoalState(input: BodyGoalInputs): BodyGoalState {
   const previous = latestInWindowIdx >= 1 && inWindow[latestInWindowIdx].id === latestEntry?.id ? toObs(inWindow[latestInWindowIdx - 1]) : null;
   const latestAgeDays = latestEntry ? Math.max(0, Math.floor((asOf.getTime() - new Date(latestEntry.date).getTime()) / DAY_MS)) : null;
 
-  // Trends: reuse the engine; a single point is NEVER a trend (the engine returns "flat" for n=1).
+  // Xu hướng: dùng lại engine; một điểm đơn lẻ KHÔNG BAO GIỜ là xu hướng (engine trả "flat" cho n=1).
   const comparable = quality.comparablePoints;
   const trends = computeBodyCompositionTrends(comparable);
   const muscleTrends = computeBodyCompositionTrends(comparable.filter((p) => finite(p.muscleMass) && p.muscleMass > 0));
@@ -226,7 +227,7 @@ export function buildBodyGoalState(input: BodyGoalInputs): BodyGoalState {
   const bodyFatTrend = toTrend(trends.bodyFatTrend);
   const muscleTrend = toTrend(muscleTrends.skeletalMuscleTrend);
 
-  // Window data quality
+  // Chất lượng dữ liệu của cửa sổ
   const statuses = { extracted: 0, manual: 0, unknown: 0 };
   for (const e of inWindow) (e.status === "extracted" ? statuses.extracted++ : e.status === "manual" ? statuses.manual++ : statuses.unknown++);
   let bodyQuality: BodyDataQuality;
@@ -236,7 +237,7 @@ export function buildBodyGoalState(input: BodyGoalInputs): BodyGoalState {
   else if (quality.outlierFlags.length > 0 || quality.deviceConsistencyWarning) bodyQuality = "PARTIAL";
   else bodyQuality = "SUFFICIENT";
 
-  // Weight sources (explicit provenance; no silent precedence)
+  // Các nguồn cân nặng (nguồn gốc tường minh; không có ưu tiên ngầm)
   const profileKg = finite(input.profile?.currentWeight) && (input.profile!.currentWeight as number) > 0 ? (input.profile!.currentWeight as number) : null;
   const profileReportedWeight = profileKg == null
     ? null
@@ -246,7 +247,7 @@ export function buildBodyGoalState(input: BodyGoalInputs): BodyGoalState {
         differenceFromLatestKg: latest ? r2(profileKg - latest.weightKg) : null,
       };
 
-  // Goal
+  // Mục tiêu
   const targetKg = finite(input.profile?.targetWeight) && (input.profile!.targetWeight as number) > 0 ? (input.profile!.targetWeight as number) : null;
   const currentTarget: BodyGoalState["goal"]["currentTarget"] = targetKg == null
     ? { state: "NO_TARGET" }
@@ -272,7 +273,7 @@ export function buildBodyGoalState(input: BodyGoalInputs): BodyGoalState {
     }
   }
 
-  // Starting state: the ACTIVE cycle's typed baseline snapshot only (never "latest" substituted).
+  // Trạng thái xuất phát: chỉ snapshot baseline có kiểu của cycle ACTIVE (không bao giờ thay bằng "mới nhất").
   let startingState: BodyGoalState["goal"]["startingState"];
   if (!input.activeCycle) startingState = { state: "NOT_AVAILABLE", reason: "NO_ACTIVE_CYCLE" };
   else {
@@ -282,7 +283,7 @@ export function buildBodyGoalState(input: BodyGoalInputs): BodyGoalState {
       : { state: "NOT_AVAILABLE", reason: "NO_VALID_BASELINE_SNAPSHOT" };
   }
 
-  // Observed trajectory (descriptive) — comparable weight points in the lookback
+  // Quỹ đạo quan sát (mô tả) — các điểm cân nặng so sánh được trong khoảng nhìn lại
   const reasonsObserved: TrajectoryReason[] = [];
   if (all.length > 0 && inWindow.length === 0) reasonsObserved.push("STALE_BODY_DATA");
   else if (comparable.length < 2) reasonsObserved.push("INSUFFICIENT_BODY_HISTORY");
@@ -308,8 +309,8 @@ export function buildBodyGoalState(input: BodyGoalInputs): BodyGoalState {
     };
   }
 
-  // On-track needs ALL of: target, target date, starting state, enough history. No typed target date exists for the
-  // weight target (roadmap.plannedEndAt is the end of a plan; goalIntent is free-form Json) ⇒ never evaluable today.
+  // "Đúng nhịp" cần TẤT CẢ: mục tiêu, ngày mục tiêu, trạng thái xuất phát, đủ lịch sử. Không có ngày mục tiêu có kiểu cho
+  // mục tiêu cân nặng (roadmap.plannedEndAt là kết thúc của một plan; goalIntent là Json tự do) ⇒ hiện không bao giờ đánh giá được.
   const onTrackReasons: TrajectoryReason[] = [];
   if (targetKg == null) onTrackReasons.push("NO_TARGET");
   onTrackReasons.push("NO_TARGET_DATE");
@@ -317,7 +318,7 @@ export function buildBodyGoalState(input: BodyGoalInputs): BodyGoalState {
   if (all.length > 0 && inWindow.length === 0) onTrackReasons.push("STALE_BODY_DATA");
   else if (comparable.length < 2) onTrackReasons.push("INSUFFICIENT_BODY_HISTORY");
 
-  // Roadmap: typed columns only; the free-form targetMetrics/configuration/objective Json is never read.
+  // Roadmap: chỉ các cột có kiểu; Json tự do targetMetrics/configuration/objective không bao giờ được đọc.
   const phase = input.roadmap?.phases.find((p) => p.status === "ACTIVE") ?? null;
   const roadmap: BodyGoalState["goal"]["roadmap"] = input.roadmap
     ? {
@@ -327,7 +328,7 @@ export function buildBodyGoalState(input: BodyGoalInputs): BodyGoalState {
       }
     : { state: "NONE" };
 
-  // goal quality: what the goal facts can support
+  // chất lượng mục tiêu: những gì dữ kiện mục tiêu có thể hỗ trợ
   const goalQuality: BodyDataQuality =
     targetKg == null && !input.profile?.goal ? "NO_DATA"
       : gap.state === "AVAILABLE" ? (bodyQuality === "STALE" ? "STALE" : "PARTIAL")

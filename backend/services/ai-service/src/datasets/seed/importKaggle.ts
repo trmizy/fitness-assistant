@@ -1,35 +1,35 @@
 /**
- * Kaggle fitness datasets import helper.
+ * Hàm hỗ trợ import dataset fitness Kaggle.
  *
- * ⚠️  ANALYTICS / DEMO USE ONLY ⚠️
+ * ⚠️  CHỈ DÙNG CHO PHÂN TÍCH / DEMO ⚠️
  *
- * Kaggle datasets have varying licenses — verify each one before use.
- * This script validates that datasets are present and previews their structure.
+ * Các dataset Kaggle có giấy phép khác nhau - kiểm tra từng cái trước khi dùng.
+ * Script này kiểm tra dataset có mặt và xem trước cấu trúc của chúng.
  *
- * Recommended datasets for this project:
+ * Các dataset khuyến nghị cho dự án này:
  *
  *   1. Nutrition Dataset (ashwinik123/nutritional-facts-for-most-common-foods)
- *      Useful for: food demo data, testing food search
- *      License: Check Kaggle listing
+ *      Dùng cho: dữ liệu demo thực phẩm, test tìm kiếm thực phẩm
+ *      Giấy phép: xem trang Kaggle
  *      kaggle datasets download ashwinik123/nutritional-facts-for-most-common-foods
  *
  *   2. Gym Exercise Dataset (trolukovich/11000-fitness-club-members)
- *      Useful for: member analytics, demo visualizations
- *      License: Check Kaggle listing
+ *      Dùng cho: phân tích hội viên, trực quan hoá demo
+ *      Giấy phép: xem trang Kaggle
  *
  *   3. Fitness Exercises (nickh2/top-200-fitness-exercises-with-muscle-groups)
- *      Useful for: exercise metadata, fallback exercise data
- *      License: Check Kaggle listing
+ *      Dùng cho: metadata bài tập, dữ liệu bài tập dự phòng
+ *      Giấy phép: xem trang Kaggle
  *
- * Setup:
- *   1. Install Kaggle CLI: pip install kaggle
- *   2. Configure API key: ~/.kaggle/kaggle.json
- *   3. Run: kaggle datasets download <owner/name> -p data/datasets/kaggle/<name>
- *   4. Unzip the downloaded files
- *   5. Run: npm run import:kaggle
- *
- * Usage:
- *   npm run import:kaggle
+ * Thiết lập:
+  *   1. Cài Kaggle CLI: pip install kaggle
+  *   2. Cấu hình API key: ~/.kaggle/kaggle.json
+  *   3. Chạy: kaggle datasets download <owner/name> -p data/datasets/kaggle/<name>
+  *   4. Giải nén các file đã tải
+  *   5. Chạy: npm run import:kaggle
+  *
+  * Cách dùng:
+  *   npm run import:kaggle
  */
 
 import dotenv from "dotenv";

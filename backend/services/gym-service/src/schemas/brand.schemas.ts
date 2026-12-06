@@ -2,10 +2,9 @@ import { z } from 'zod';
 import { socialLinksSchema } from './application.schemas';
 
 /**
- * Vòng 4 / Phase B — brand.service.ts's updateBrand (and createBrand's minimal
- * `if (!data.name?.trim())` check) let req.body reach Prisma with no length limit and no
- * validation on description at all. These schemas run at the route layer (owner.routes.ts)
- * before the controller/service ever sees the body.
+ * Vòng 4 / Phase B — updateBrand của brand.service.ts (và phép kiểm tối thiểu `if (!data.name?.trim())` của
+ * createBrand) từng để req.body tới Prisma mà không giới hạn độ dài và không kiểm description gì. Các schema này chạy ở
+ * tầng route (owner.routes.ts) trước khi controller/service thấy body.
  */
 
 const brandName = z

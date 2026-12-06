@@ -4,13 +4,9 @@ const FINAL_STATUSES: ContractStatus[] = [ContractStatus.COMPLETED, ContractStat
 import { prisma } from "./profile.repository";
 
 /**
- * P0 cluster B2: every query below that participates in the booking race (quota count, PT
- * time-conflict check, session create) can be called either against the plain client (its
- * normal, unlocked use everywhere else — e.g. confirmSession's BR-31 check) or against a
- * `Prisma.TransactionClient` opened under an advisory lock (booking.service.ts's
- * withPtScheduleLock). Threading an optional db param through, defaulting to the singleton
- * client, means there is exactly one implementation of each query either way — the lock is
- * purely about WHICH connection runs it, never a second copy of the query itself.
+ * Mọi truy vấn bên dưới tham gia cuộc đua đặt lịch (đếm hạn mức, kiểm xung đột thời gian của PT, tạo buổi) có thể được gọi trên client thường (cách dùng bình thường không khoá ở nơi khác, vd kiểm BR-31 của confirmSession)
+ * hoặc trên một `Prisma.TransactionClient` mở dưới advisory lock (withPtScheduleLock trong booking.service.ts). Truyền thêm tham số db tuỳ chọn, mặc định là client dùng chung, nghĩa là mỗi truy vấn chỉ có một bản cài đặt
+ * dù ở cách nào: khoá chỉ quyết định connection NÀO chạy nó, không bao giờ là bản sao thứ hai của truy vấn.
  */
 type Db = typeof prisma | Prisma.TransactionClient;
 
@@ -36,10 +32,8 @@ export const sessionRepository = {
     }),
 
   /**
-   * Open-room online sessions — records this side's FIRST arrival in the room. Guarded
-   * (`WHERE room<Side>JoinedAt IS NULL`) so re-entering later (leave-and-rejoin inside the
-   * open window is allowed) never overwrites the original timestamp, and two near-simultaneous
-   * join requests from the same side can't race each other into writing two different times.
+   * Buổi online dạng phòng mở: ghi lần ĐẦU TIÊN bên này vào phòng. Có điều kiện (`WHERE room<Side>JoinedAt IS NULL`) nên vào lại sau đó (rời và vào lại trong cửa sổ mở là được phép) không bao giờ ghi đè mốc ban đầu,
+   * và hai request vào gần như đồng thời của cùng một bên không đua nhau ghi hai giờ khác nhau.
    */
   recordRoomJoin: (id: string, side: "pt" | "client") => {
     const field = side === "pt" ? "roomPtJoinedAt" : "roomClientJoinedAt";
@@ -49,23 +43,18 @@ export const sessionRepository = {
     });
   },
 
-  /** Open-room online sessions whose window has just closed, still CONFIRMED (never entered
-   *  via the room at all, or entered but nobody ever called completeSession/markNoShow by
-   *  hand) — exactly what the room-close resolution sweep polls for. */
+  /** Buổi online dạng phòng mở mà cửa sổ vừa đóng, vẫn CONFIRMED (chưa từng vào phòng, hoặc đã vào nhưng không ai gọi completeSession/markNoShow thủ công): đúng thứ sweep xử lý khi đóng phòng quét tới. */
   findConfirmedOnlineSessionsPastEnd: (before: Date, limit: number, excludePtUserIds: string[] = [], excludeContractIds: string[] = []) =>
     prisma.session.findMany({
       where: {
         status: SessionStatus.CONFIRMED,
         sessionMode: "ONLINE",
         scheduledEndAt: { lte: before },
-        // D45 / L2: only sessions of a RUNNING contract. A session left on an ended contract must never reach the
-        // no-show / late-arrival compensation this sweep triggers (the ending calls such sessions off; this is the
-        // guard for legacy leftovers and for the instant before the call-off).
+        // Chỉ các buổi của hợp đồng ĐANG CHẠY. Buổi bị bỏ lại trên hợp đồng đã kết thúc không bao giờ được tới khoản đền no-show / đến muộn mà sweep này kích hoạt (việc kết thúc huỷ các buổi như vậy; đây là chốt cho phần sót lại cũ và cho khoảng trước khi huỷ).
         contract: { status: ContractStatus.ACTIVE },
-        // A restricted PT's sessions are never resolved by the automation (no no-show, no case 1-5
-        // outcome) — nothing is decided against either side while the PT is paused; they resume at lift.
+        // Buổi của PT đang bị hạn chế không bao giờ được tự động giải quyết (không no-show, không kết quả tự động): không gì được quyết chống lại bên nào khi PT bị tạm dừng; chúng tiếp tục khi gỡ.
         ...(excludePtUserIds.length > 0 ? { ptUserId: { notIn: excludePtUserIds } } : {}),
-        // Same for a contract paused on its own (CONTRACT-scope restriction): only that contract's sessions.
+        // Tương tự với hợp đồng bị tạm dừng riêng (hạn chế phạm vi CONTRACT): chỉ các buổi của hợp đồng đó.
         ...(excludeContractIds.length > 0 ? { contractId: { notIn: excludeContractIds } } : {}),
       },
       take: limit,
@@ -79,7 +68,7 @@ export const sessionRepository = {
       include: { review: true, clientReview: true },
     }),
 
-  /** A contract's sessions that are still in one of `statuses` (what the PT-lock unwind has left to call off). */
+  /** Các buổi của một hợp đồng còn ở một trong `statuses` (phần luồng gỡ khi khoá PT còn phải huỷ). */
   findByContractInStatuses: (contractId: string, statuses: SessionStatus[]) =>
     prisma.session.findMany({
       where: { contractId, status: { in: statuses } },
@@ -87,8 +76,7 @@ export const sessionRepository = {
       orderBy: { scheduledStartAt: "asc" },
     }),
 
-  /** Upcoming sessions for a user. `as` splits the two calendars of a PT who also trains as a client:
-   *  "pt" = only sessions the user TEACHES, "client" = only sessions the user ATTENDS; omitted = both (legacy shape). */
+  /** Các buổi sắp tới của một user. `as` tách hai lịch của một PT cũng tập như client: "pt" = chỉ buổi user DẠY, "client" = chỉ buổi user THAM GIA; bỏ trống = cả hai (dạng cũ). */
   findUpcomingByUser: (userId: string, as?: "pt" | "client") =>
     prisma.session.findMany({
       where: {
@@ -97,11 +85,8 @@ export const sessionRepository = {
           : as === "client"
             ? { clientUserId: userId }
             : { OR: [{ clientUserId: userId }, { ptUserId: userId }] }),
-        // Filtering on scheduledStartAt used to mean a session vanished from "My
-        // Schedule"/"upcoming" the instant its start time arrived — even while it was
-        // still running (an ONLINE session's join window stays open well past its start,
-        // see call.policy.ts). Filtering on the END time instead keeps a session in this
-        // list for its whole duration, only dropping off once it's actually over.
+        // Lọc theo scheduledStartAt từng khiến buổi biến mất khỏi "Lịch của tôi"/"sắp tới" ngay khi tới giờ bắt đầu, dù buổi vẫn đang chạy (cửa sổ tham gia của buổi ONLINE còn mở lâu sau giờ bắt đầu,
+        // xem call.policy.ts). Lọc theo giờ KẾT THÚC thì buổi ở trong danh sách suốt thời lượng, chỉ rơi ra khi thật sự đã qua.
         scheduledEndAt: { gte: new Date() },
         status: { in: [SessionStatus.REQUESTED, SessionStatus.CONFIRMED] },
       },
@@ -144,10 +129,8 @@ export const sessionRepository = {
     }),
 
   /**
-   * Compare-and-swap on `sessionDeducted`: flips false → true and reports whether THIS
-   * call was the one that flipped it. The filter is what makes quota deduction safe under
-   * concurrency — a second confirm (or the auto-confirm sweep racing a manual confirm)
-   * matches zero rows and must not touch the contract counter.
+   * Compare-and-swap trên `sessionDeducted`: chuyển false -> true và báo lần gọi NÀY có phải bên đã chuyển không. Bộ lọc là thứ làm việc trừ hạn mức an toàn khi đồng thời: lần xác nhận thứ hai
+   * (hoặc sweep auto-confirm đua với xác nhận thủ công) khớp 0 dòng và không được đụng bộ đếm hợp đồng.
    */
   claimDeduction: async (id: string): Promise<boolean> => {
     const { count } = await prisma.session.updateMany({
@@ -158,16 +141,12 @@ export const sessionRepository = {
   },
 
   /**
-   * The claim of a delivered session, as ONE step on a contract whose lock the caller holds (`tx`, see
-   * withContractLock): it reads whether the contract has already ended, flips `sessionDeducted` false -> true and, when
-   * `transition` is given, moves the session's STATUS to COMPLETED in the same UPDATE - only from one of
-   * `transition.from` (F3: a session that was cancelled / disputed / settled meanwhile matches zero rows and is never
-   * overwritten). `endedAtClaim` tells the caller whether the session's value is one the ending HELD (the contract
-   * ended before this claim) or an ordinary release.
+   * Việc claim một buổi đã giao, như MỘT bước trên hợp đồng mà bên gọi đang giữ khoá (`tx`, xem withContractLock): đọc hợp đồng đã kết thúc chưa, chuyển `sessionDeducted` false -> true và, khi có `transition`, đưa TRẠNG THÁI buổi
+   * sang COMPLETED trong cùng UPDATE, chỉ từ một trong `transition.from` (buổi đã huỷ / tranh chấp / tất toán trong lúc đó khớp 0 dòng và không bao giờ bị ghi đè). `endedAtClaim` cho bên gọi biết giá trị của buổi
+   * là thứ việc kết thúc đã GIỮ (hợp đồng kết thúc trước lần claim này) hay giải ngân thường.
    *
-   * Phase 0 / D58: the caller counts the session on the contract (incrementSession, on the SAME `tx`) and records the money step's
-   * intent row in that transaction too, then commits and releases the lock BEFORE calling payment-service - so the claim, the count and
-   * the intent are one atomic decision.
+   * Bên gọi đếm buổi trên hợp đồng (incrementSession, trên CÙNG `tx`) và ghi dòng ý định của bước tiền trong transaction đó, rồi commit và nhả khoá TRƯỚC khi gọi payment-service: nên việc claim,
+   * phép đếm và ý định là một quyết định nguyên tử.
    */
   claimDelivery: async (
     tx: Prisma.TransactionClient,
@@ -227,11 +206,9 @@ export const sessionRepository = {
       where: {
         status: SessionStatus.PENDING_CLIENT_CONFIRMATION,
         clientConfirmDeadline: { lte: now },
-        // A restricted PT's sessions do not auto-confirm: the client's window is frozen while the PT is
-        // paused and given back at lift (pt-restriction.service.ts closeEpisode). Excluded IN the query
-        // so suspended rows cannot fill the batch and starve everyone else.
+        // Buổi của PT đang bị hạn chế không tự xác nhận: cửa sổ của client bị đóng băng khi PT bị tạm dừng và trả lại khi gỡ (closeEpisode trong pt-restriction.service.ts). Loại NGAY TRONG truy vấn để các dòng bị đình chỉ không làm đầy lô và bỏ đói mọi người khác.
         ...(excludePtUserIds.length > 0 ? { ptUserId: { notIn: excludePtUserIds } } : {}),
-        // A contract paused on its own (CONTRACT-scope restriction) freezes the same way, for that contract only.
+        // Hợp đồng bị tạm dừng riêng (hạn chế phạm vi CONTRACT) cũng bị đóng băng như vậy, chỉ cho hợp đồng đó.
         ...(excludeContractIds.length > 0 ? { contractId: { notIn: excludeContractIds } } : {}),
       },
       orderBy: { clientConfirmDeadline: "asc" },
@@ -245,9 +222,7 @@ export const sessionRepository = {
       include: { contract: true },
     }),
 
-  /** Money-flow plan 4.3: the PT-side equivalent of findByStatusForUser — a session waiting
-   * on the PT's response (e.g. PT_NO_SHOW_REPORTED) does not show in findUpcomingByUser once
-   * its scheduledStartAt has passed, so this is a separate, time-unfiltered lookup. */
+  /** Tương đương phía PT của findByStatusForUser: buổi đang chờ PT phản hồi (vd PT_NO_SHOW_REPORTED) không hiện ở findUpcomingByUser khi scheduledStartAt đã qua, nên đây là truy vấn riêng, không lọc theo thời gian. */
   findByStatusForPT: (ptUserId: string, statuses: SessionStatus[]) =>
     prisma.session.findMany({
       where: { ptUserId, status: { in: statuses } },
@@ -264,18 +239,12 @@ export const sessionRepository = {
     }),
 
   /**
-   * Count sessions that still hold an entitlement against a contract (to enforce the session
-   * limit). P0 cluster B1: used to only count REQUESTED/CONFIRMED — PENDING_CLIENT_CONFIRMATION,
-   * DISPUTED, and PT_NO_SHOW_REPORTED also still hold a claim on the contract's quota (nothing
-   * has released or refunded that slot yet), so a client could book past their purchased count
-   * while another of their sessions sat in one of those three states waiting on a response.
-   * COMPLETED/CANCELLED/NO_SHOW are excluded on purpose: each of those has already been
-   * accounted for elsewhere (usedSessions, compensatedSessions, or simply never happened).
+   * Đếm các buổi còn giữ quyền lợi trên một hợp đồng (để ép giới hạn số buổi). Trước đây chỉ đếm REQUESTED/CONFIRMED: PENDING_CLIENT_CONFIRMATION, DISPUTED và PT_NO_SHOW_REPORTED cũng vẫn giữ một phần hạn mức của hợp đồng
+   * (chưa gì giải phóng hay hoàn slot đó), nên client đặt vượt số đã mua được khi một buổi khác của họ nằm ở một trong ba trạng thái đó chờ phản hồi. COMPLETED/CANCELLED/NO_SHOW bị loại có chủ đích: mỗi cái đã được
+   * tính ở nơi khác (usedSessions, compensatedSessions, hoặc đơn giản là chưa từng xảy ra).
    */
   /**
-   * B30: how many sessions START in [from, to). A session counts once it is agreed (REQUESTED = still an unanswered
-   * request, CANCELLED = off); everything from CONFIRMED through COMPLETED / NO_SHOW / DISPUTED is a session that was
-   * on that day's timetable.
+   * Đếm bao nhiêu buổi BẮT ĐẦU trong [from, to). Buổi chỉ tính khi đã được đồng ý (REQUESTED = yêu cầu chưa trả lời, CANCELLED = đã huỷ); mọi thứ từ CONFIRMED tới COMPLETED / NO_SHOW / DISPUTED là buổi có trong lịch của ngày đó.
    */
   countScheduledBetween: (from: Date, to: Date, db: Db = prisma) =>
     db.session.count({
@@ -309,9 +278,7 @@ export const sessionRepository = {
   countPtAtFaultByContract: (contractId: string) =>
     prisma.session.count({ where: { contractId, ptAtFault: true } }),
 
-  /** Check for overlapping sessions for a PT at a given time range.
-   *  statuses defaults to [REQUESTED, CONFIRMED] for booking.
-   *  Pass [CONFIRMED] only when confirming a session (BR-31). */
+  /** Kiểm tra buổi trùng của một PT trong một khoảng thời gian. statuses mặc định [REQUESTED, CONFIRMED] cho đặt lịch. Chỉ truyền [CONFIRMED] khi xác nhận một buổi (BR-31). */
   findConflict: (
     ptUserId: string,
     startAt: Date,
@@ -332,15 +299,14 @@ export const sessionRepository = {
       },
     }),
 
-  /** The CLIENT-side twin of findConflict: a REQUESTED/CONFIRMED session of this client, with ANY PT, overlapping
-   *  [startAt, endAt). Touching ends (07:00–08:00 then 08:00–09:00) do not overlap. */
+  /** Bản phía CLIENT của findConflict: buổi REQUESTED/CONFIRMED của client này với PT BẤT KỲ, chồng [startAt, endAt). Hai đầu chạm nhau (07:00-08:00 rồi 08:00-09:00) không chồng. */
   findClientConflict: (
     clientUserId: string,
     startAt: Date,
     endAt: Date,
     excludeId?: string,
     db: Db = prisma,
-    /** Defaults to REQUESTED/CONFIRMED; the confirm path passes [CONFIRMED] only (BR-31, same as findConflict). */
+    /** Mặc định REQUESTED/CONFIRMED; đường xác nhận chỉ truyền [CONFIRMED] (BR-31, như findConflict). */
     statuses?: SessionStatus[],
   ) =>
     db.session.findFirst({
@@ -354,8 +320,7 @@ export const sessionRepository = {
       select: { id: true },
     }),
 
-  /** Slot display for a CLIENT: their REQUESTED/CONFIRMED sessions overlapping the day - as the client (any PT) AND as
-   *  a trainer (a PT who also trains as a client is one person: both roles share one clock) - mirrors the booking checks. */
+  /** Hiển thị slot cho CLIENT: buổi REQUESTED/CONFIRMED của họ chồng ngày đó, cả với tư cách client (PT bất kỳ) VÀ với tư cách trainer (PT cũng tập như client là một người: hai vai dùng chung một đồng hồ), phản chiếu các kiểm tra đặt lịch. */
   findClientBookingConflictsByDate: (clientUserId: string, dayStart: Date, dayEnd: Date) =>
     prisma.session.findMany({
       where: {
@@ -367,8 +332,7 @@ export const sessionRepository = {
       select: { scheduledStartAt: true, scheduledEndAt: true },
     }),
 
-  /** Start times of the client's LIVE sessions (any PT) starting in [from, to) - the rows the daily cap counts.
-   *  Live = REQUESTED / CONFIRMED / PENDING_CLIENT_CONFIRMATION / DISPUTED / PT_NO_SHOW_REPORTED (same set as the contract quota). */
+  /** Giờ bắt đầu các buổi CÒN SỐNG của client (PT bất kỳ) bắt đầu trong [from, to): các dòng mà giới hạn theo ngày đếm. Sống = REQUESTED / CONFIRMED / PENDING_CLIENT_CONFIRMATION / DISPUTED / PT_NO_SHOW_REPORTED (cùng tập với hạn mức hợp đồng). */
   findClientActiveStartsBetween: async (
     clientUserId: string,
     from: Date,
@@ -397,19 +361,14 @@ export const sessionRepository = {
     return rows.map((r) => r.scheduledStartAt);
   },
 
-  /** Serialises schedule writes of ONE person across BOTH of their roles (client with any PT, and trainer for their
-   *  own clients): the per-PT lock alone lets two bookings with two different PTs at the same hour both pass, and
-   *  does not cover the same person acting as a client. The key is per user id, not per role: this is the single
-   *  `user-schedule:<userId>` lock. Taken LAST, inside withPtScheduleLock, so the order is always
-   *  PT lock -> (contract lock) -> user-schedule lock(s). */
+  /** Tuần tự hoá việc ghi lịch của MỘT người qua CẢ HAI vai (client với PT bất kỳ, và trainer cho client của mình): khoá theo PT một mình để hai lần đặt với hai PT khác nhau cùng giờ cùng qua, và không
+   *  bao phủ chính người đó đóng vai client. Khoá theo user id, không theo vai: là khoá `user-schedule:<userId>` duy nhất. Lấy CUỐI CÙNG, trong withPtScheduleLock, nên thứ tự luôn là khoá PT -> (khoá hợp đồng) -> khoá user-schedule. */
   lockClientSchedule: async (tx: Prisma.TransactionClient, userId: string) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"user-schedule:" + userId}, 0))`;
   },
 
-  /** Takes the `user-schedule:<id>` lock of every given user, de-duplicated and in SORTED id order - two transactions
-   *  needing the same two people (A books B while B books A) queue instead of deadlocking. Advisory transaction locks
-   *  are re-entrant, so a later lockClientSchedule on the same id is a no-op. Call it BEFORE any single
-   *  lockClientSchedule in the same transaction (never take a higher id first). */
+  /** Lấy khoá `user-schedule:<id>` của từng user được cho, khử trùng và theo thứ tự id ĐÃ SẮP: hai transaction cần cùng hai người (A đặt B trong khi B đặt A) xếp hàng thay vì deadlock. Advisory lock theo transaction vào lại được,
+   *  nên lockClientSchedule sau đó trên cùng id là no-op. Gọi nó TRƯỚC mọi lockClientSchedule đơn lẻ trong cùng transaction (không bao giờ lấy id lớn hơn trước). */
   lockUserSchedules: async (tx: Prisma.TransactionClient, userIds: string[]) => {
     for (const id of [...new Set(userIds)].sort()) {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"user-schedule:" + id}, 0))`;
@@ -436,8 +395,7 @@ export const sessionRepository = {
     }),
 
   /**
-   * Find all non-terminal sessions for a PT on a given date range - of RUNNING contracts only (D45 / L2): a PT
-   * blocking a day must never cancel / compensate a session that belongs to a contract that has already ended.
+   * Mọi buổi chưa ở trạng thái cuối của một PT trong một khoảng ngày, CHỈ của hợp đồng ĐANG CHẠY: PT chặn một ngày không bao giờ được huỷ / đền một buổi thuộc hợp đồng đã kết thúc.
    */
   findConflictsByDate: (ptUserId: string, dayStart: Date, dayEnd: Date) =>
     prisma.session.findMany({
@@ -449,8 +407,7 @@ export const sessionRepository = {
       },
     }),
 
-  /** Slot display must mirror booking's overlap rule, including legacy sessions on ended contracts. The PT's own
-   *  sessions AS A CLIENT (with another PT) busy them as well: one person cannot be in two places at once. */
+  /** Hiển thị slot phải phản chiếu quy tắc chồng lấn của đặt lịch, kể cả buổi cũ trên hợp đồng đã kết thúc. Các buổi của chính PT với tư cách client (với PT khác) cũng làm họ bận: một người không ở hai nơi cùng lúc. */
   findBookingConflictsByDate: (ptUserId: string, dayStart: Date, dayEnd: Date) =>
     prisma.session.findMany({
       where: {
@@ -481,8 +438,7 @@ export const sessionRepository = {
   }) => prisma.clientReview.create({ data }),
 
   /**
-   * Batch: all booked sessions (REQUESTED|CONFIRMED) for multiple PTs within a date range.
-   * Used by countAvailableSlotsForPTs to avoid N+1 queries when rendering a PT list.
+   * Dạng gộp: mọi buổi đã đặt (REQUESTED|CONFIRMED) của nhiều PT trong một khoảng ngày. Dùng bởi countAvailableSlotsForPTs để tránh N+1 truy vấn khi dựng danh sách PT.
    */
   findBookedByPTsAndRange: (ptUserIds: string[], from: Date, to: Date) =>
     prisma.session.findMany({
@@ -496,10 +452,8 @@ export const sessionRepository = {
     }),
 
   /**
-   * PT QR check-in (Phase 2 / P2.1) - READ-ONLY. The PT's face-to-face sessions at ONE gym whose interval overlaps
-   * [from, to): `scheduledStartAt < to AND scheduledEndAt > from` (a session crossing midnight overlaps both days).
-   * `scheduledStartAt < to` is the indexed bound. Only the columns the check-in needs are selected: no client identity,
-   * no notes, no money columns. The contract's id / status / ptUserId come back for the restriction + ending filters.
+   * Check-in QR của PT, CHỈ ĐỌC. Các buổi trực tiếp của PT tại MỘT gym có khoảng thời gian chồng [from, to): `scheduledStartAt < to AND scheduledEndAt > from` (buổi qua nửa đêm chồng cả hai ngày). `scheduledStartAt < to` là cận có index.
+   * Chỉ chọn các cột mà check-in cần: không danh tính client, không ghi chú, không cột tiền. Id / trạng thái / ptUserId của hợp đồng trả về cho các bộ lọc hạn chế + kết thúc.
    */
   findOfflineForPtAtGymOverlapping: (ptUserId: string, gymId: string, statuses: SessionStatus[], from: Date, to: Date) =>
     prisma.session.findMany({

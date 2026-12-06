@@ -54,7 +54,8 @@ export async function assertEmailInvitable(
 const DEFAULT_TTL_DAYS = 7;
 
 /**
- * Q4 (14/11) - tìm tài khoản nhân sự ĐÃ BỊ THU HỒI của đối tác này ứng với một email. gym-service không lưu email của tài
+ * Q4 (14/11) - tìm tài khoản nhân sự ĐÃ BỊ THU HỒI của đối tác này ứng với một email. gym-service không lưu email của
+ * tài
  * khoản đăng nhập nên hỏi auth-service theo lô các tài khoản REVOKED của đối tác (số lượng nhỏ) rồi so email.
  * Không hỏi được auth-service => null (bảo thủ: vẫn coi là "đã là thành viên", không tự ý cho mời lại).
  */
@@ -139,8 +140,8 @@ export const partnerInvitationService = {
       createdBy: params.createdBy,
     };
     if (params.enforceUniqueEmail) {
-      // B10: an email that already belongs to a customer / PT / admin account can never accept a partner invitation.
-      // GYM_OWNER accounts are covered by assertEmailInvitable (partner membership). auth-service down => not blocked.
+      // B10: email đã thuộc tài khoản khách hàng / PT / admin thì không bao giờ nhận được lời mời partner. Tài khoản
+      // GYM_OWNER đã được assertEmailInvitable (thành viên partner) xử lý. auth-service lỗi => không chặn.
       const status = await authClient.emailStatus(email);
       if (status?.exists && status.role !== 'GYM_OWNER') {
         throw err('Email này đã được dùng cho một tài khoản Gymini khác — hãy mời bằng một email khác', 409, 'EMAIL_IN_USE');
@@ -269,10 +270,13 @@ export const partnerInvitationService = {
   },
 
   /**
-   * Q4 (14/11) - kích hoạt lại tài khoản nhân sự đã bị thu hồi bằng lời mời MỚI: cùng một hàng gym_partner_accounts (cùng
-   * userId, giữ onboarding), vai trò + phạm vi chi nhánh lấy theo lời mời mới. Lời mời ACCEPTED cũ giữ nguyên làm lịch sử;
+   * Q4 (14/11) - kích hoạt lại tài khoản nhân sự đã bị thu hồi bằng lời mời MỚI: cùng một hàng gym_partner_accounts
+   * (cùng
+   * userId, giữ onboarding), vai trò + phạm vi chi nhánh lấy theo lời mời mới. Lời mời ACCEPTED cũ giữ nguyên làm lịch
+   * sử;
    * thông tin thu hồi cũ (thời điểm/lý do/vai trò cũ) được ghi vào nhật ký kiểm toán trong CÙNG transaction.
-   * Một lời mời chỉ dùng được một lần: chuyển PENDING -> ACCEPTED có điều kiện, hai lần bấm đồng thời chỉ một lần thắng.
+   * Một lời mời chỉ dùng được một lần: chuyển PENDING -> ACCEPTED có điều kiện, hai lần bấm đồng thời chỉ một lần
+   * thắng.
    */
   async reactivateRevokedAccount(
     invitation: NonNullable<Awaited<ReturnType<typeof partnerRepository.findInvitationByTokenHash>>>,

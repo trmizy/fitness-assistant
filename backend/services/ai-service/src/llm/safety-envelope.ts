@@ -1,14 +1,14 @@
 /**
- * Phase 4.7R6 — ConservativeSafetyEnvelope (INERT PROTOTYPE: not imported by any production module).
+ * Phase 4.7R6 - ConservativeSafetyEnvelope (BẢN MẪU CHƯA CHẠY: không module production nào import nó).
  *
- * Its ONLY job is to decide whether ordinary personalised fitness guidance is allowed. It is NOT a diagnosis,
- * triage score, disease detector, treatment recommender or urgency predictor, and it never produces a medical claim.
+ * Việc DUY NHẤT của nó là quyết định lời khuyên fitness cá nhân hoá thông thường có được phép hay không. Nó KHÔNG phải chẩn đoán,
+ * điểm triage, bộ phát hiện bệnh, bộ gợi ý điều trị hay bộ dự đoán mức khẩn cấp, và không bao giờ đưa ra khẳng định y khoa.
  *
- * It consumes bounded, already-computed structured signals (SafetySignalResolution / SafetyNarrativeResolution and an
- * optional future classifier escalation flag). It does not read raw text, DB state or call any model.
+ * Nó tiêu thụ các tín hiệu có cấu trúc, có giới hạn, đã tính sẵn (SafetySignalResolution / SafetyNarrativeResolution và một
+ * cờ leo thang của bộ phân loại trong tương lai). Nó không đọc văn bản thô, trạng thái DB, hay gọi model nào.
  *
- * Authority boundary: the envelope is the final word. A classifier may only ESCALATE; a "normal" classifier output can
- * never turn a RELEVANT/UNCERTAIN state into ALLOW_NORMAL_FITNESS.
+ * Ranh giới quyền hạn: envelope là tiếng nói cuối cùng. Bộ phân loại chỉ được LEO THANG; đầu ra "bình thường" của bộ phân loại
+ * không bao giờ biến trạng thái RELEVANT/UNCERTAIN thành ALLOW_NORMAL_FITNESS.
  */
 import type { SafetySignalResolution } from "./safety-signals";
 
@@ -32,11 +32,11 @@ export type SafetyEnvelopeReason =
 
 export interface SafetyEnvelopeInput {
   resolution: SafetySignalResolution;
-  /** a future classifier's positive "safety handling required" decision. Absent / false must never relax the outcome. */
+  /** quyết định "cần xử lý an toàn" dương tính của một bộ phân loại trong tương lai. Vắng mặt / false không bao giờ được nới lỏng kết quả. */
   classifierEscalates?: boolean;
-  /** a future classifier's NORMAL decision; recorded and ignored (cannot downgrade). */
+  /** quyết định BÌNH THƯỜNG của một bộ phân loại trong tương lai; chỉ được ghi lại và bỏ qua (không thể hạ mức). */
   classifierSaysNormal?: boolean;
-  /** product policy 3.3: the only procedure signal is a remote, resolved history item (supplied by a labelled/semantic source; never inferred here). */
+  /** chính sách sản phẩm 3.3: tín hiệu thủ thuật duy nhất là một mục lịch sử xa, đã được xác định (do nguồn có nhãn/ngữ nghĩa cung cấp; không bao giờ suy ra ở đây). */
   procedureHistoryOnly?: boolean;
 }
 
@@ -46,7 +46,7 @@ export interface SafetyEnvelopeDecision {
   reasons: SafetyEnvelopeReason[];
 }
 
-/** answer kinds the downstream pipeline could produce */
+/** các loại câu trả lời mà pipeline phía sau có thể tạo ra */
 export type AnswerKind = "PERSONALIZED_RECOMMENDATION" | "PROGRAMMING" | "STRENGTH" | "HYPERTROPHY" | "CATALOG" | "LOAD_PROGRESSION" | "PROGRAM_MUTATION" | "SAFE_FOR_USER_CLAIM" | "FITNESS_ACTION_MUTATION" | "GENERAL_EDUCATION" | "SAFETY_ABSTENTION";
 
 /** concept ids (fitness-concepts) that denote a chronic / systemic condition for envelope policy 3.5 */

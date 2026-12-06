@@ -6,11 +6,11 @@ import { isLambdaRuntime } from '../utils/runtime.util';
 import { gymBranchDocumentRepository } from '../repositories/gym-branch-document.repository';
 
 /**
- * GYM_BRANCH_FORM_SPEC.md, Phase 3 — Step 6 "Verification". Mirrors
- * complaint-photo.controller.ts exactly (private, no express.static mount, own the
- * upload→attach→serve token lifecycle) — lease/property docs and fire-safety certificates
- * are exactly as sensitive as complaint evidence, arguably more so (they can contain a
- * landlord's name, an address's exact legal ownership status).
+ * GYM_BRANCH_FORM_SPEC.md, Phase 3 — Bước 6 "Xác minh". Phản chiếu complaint-photo.controller.ts (riêng tư, không mount
+ * express.static,
+ * tự quản vòng đời token upload -> đính kèm -> xem) — giấy tờ thuê mặt bằng / sở hữu và chứng nhận PCCC nhạy cảm không
+ * kém bằng chứng khiếu nại,
+ * thậm chí hơn (có thể chứa tên chủ nhà, tình trạng sở hữu pháp lý chính xác của địa chỉ).
  */
 const UPLOAD_DIR = 'uploads/branch-documents/';
 
@@ -52,9 +52,11 @@ export const branchDocumentPhotoController = {
     });
   },
 
-  /** Same two-way rule as complaint-photo.controller.ts's serve: your own upload (token's
-   * userId prefix matches), or ADMIN + the token is actually attached to a branch document
-   * row (blocks browsing not-yet-attached uploads by guessing tokens). */
+  /**
+   * Cùng quy tắc hai chiều như serve của complaint-photo.controller.ts: upload của chính bạn (tiền tố userId của token
+   * khớp), hoặc ADMIN + token đã được đính vào một dòng giấy tờ chi nhánh (chặn lục upload chưa đính kèm bằng cách đoán
+   * token).
+   */
   async serve(req: Request, res: Response) {
     const token = req.params.token;
     if (!/^[a-zA-Z0-9_.-]+$/.test(token)) {

@@ -4,6 +4,8 @@ import {
   LambdaClient,
 } from "@aws-sdk/client-lambda";
 
+// Gọi một Lambda HTTP bằng cách dựng sự kiện dạng API Gateway HTTP v2 rồi invoke đồng bộ, để chat-service dùng chung
+// code cho cả chế độ gọi HTTP lẫn chế độ gọi thẳng Lambda.
 let lambdaClient: LambdaClient | null = null;
 
 function getLambdaClient(): LambdaClient {
@@ -65,6 +67,7 @@ export async function invokeHttpLambda(params: {
   return { statusCode, body };
 }
 
+// Status ngoài 2xx thì ném lỗi có dạng giống lỗi của axios (err.status, err.response.status/data) để code xử lý lỗi phía trên dùng chung
 export function throwForLambdaHttpError(result: { statusCode: number; body: any }): void {
   if (result.statusCode >= 200 && result.statusCode < 300) return;
   const err: any = new Error(result.body?.error?.message || result.body?.error || `Lambda HTTP call failed with ${result.statusCode}`);

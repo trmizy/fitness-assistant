@@ -1,13 +1,13 @@
 import { foldVi } from "./speech_act";
 
 /**
- * Context-on-demand: which prompt blocks a turn needs, with a token budget per block and a ContextManifest for debugging.
+ * Ngữ cảnh theo nhu cầu: lượt chat cần những khối prompt nào, với ngân sách token cho từng khối và một ContextManifest để debug.
  *
- * Before (eval 2026-11-11, 175 LLM answers): every LLM turn carried InBody/workout/nutrition history, all memories, the
- * programs, the body-composition analysis, the full CoachContext JSON and a second evidence retrieval shaped by the PROFILE
- * (not the question) — p50 ≈ 5.750 input tokens even for "Plank nên giữ bao lâu?". Now the intent and a few question
- * signals decide. The rules block, the question, the stated constraints (TurnFacts) and the deterministic "nguồn sự thật"
- * notes (weight conflict, macro check, TDEE) are always kept: they are small and correctness-critical.
+ * Trước đây (eval 2026-11-11, 175 câu trả lời LLM): mọi lượt LLM đều mang lịch sử InBody/tập/dinh dưỡng, mọi bộ nhớ, các
+ * chương trình, phân tích thành phần cơ thể, toàn bộ CoachContext JSON và lần truy hồi bằng chứng thứ hai định hình theo PROFILE
+ * (không theo câu hỏi) - p50 ≈ 5.750 token đầu vào kể cả cho "Plank nên giữ bao lâu?". Nay intent và vài tín hiệu của câu hỏi quyết định.
+ * Khối quy tắc, câu hỏi, các ràng buộc đã nêu (TurnFacts) và các ghi chú tất định "nguồn sự thật"
+ * (xung đột cân nặng, kiểm tra macro, TDEE) luôn được giữ: chúng nhỏ và quyết định tính đúng.
  */
 export type ContextBlock =
   | "profile"
@@ -25,7 +25,7 @@ export type ContextBlock =
   | "retrieval"
   | "body_comp_evidence";
 
-/** Approximate token budget per block (Vietnamese ≈ 3.5 chars/token). A block over budget is cut at item boundaries. */
+/** Ngân sách token ước lượng cho từng khối (tiếng Việt ≈ 3.5 ký tự/token). Khối vượt ngân sách bị cắt ở ranh giới từng mục. */
 export const CONTEXT_TOKEN_BUDGET: Record<ContextBlock, number> = {
   profile: 150,
   turn_facts: 200,
@@ -66,6 +66,7 @@ const PROGRESS = /\b(tien do|tien bo|tien trien|so voi|xu huong|thay doi|da giam
 const MY_TRAINING = /\b(lich (tap )?cua (toi|em|minh)|chuong trinh (cua|hien tai)|buoi tap (cua|truoc|gan)|toi da tap|em da tap|bai toi dang tap)\b/;
 const MY_NUTRITION = /\b(toi da an|em da an|nhat ky an|an uong cua (toi|em|minh)|thuc don (cua|hien tai))\b/;
 
+// Quyết định khối nào vào prompt từ intent + tín hiệu của câu hỏi; trả kế hoạch kèm lý do từng khối (phục vụ manifest).
 export function planContext(input: ContextPlanInput): ContextPlan {
   const blocks = new Set<ContextBlock>(["profile", "turn_facts", "memories", "retrieval"]);
   const reasons: ContextPlan["reasons"] = {
@@ -116,7 +117,7 @@ export function planContext(input: ContextPlanInput): ContextPlan {
 
 export const estimateTokens = (text: string): number => Math.ceil((text ?? "").length / 3.5);
 
-/** Cuts a block to its budget at a line boundary (never mid-sentence); returns the text unchanged when within budget. */
+/** Cắt một khối theo ngân sách ở ranh giới dòng (không bao giờ giữa câu); trả nguyên văn nếu còn trong ngân sách. */
 export function fitToBudget(text: string, block: ContextBlock): string {
   const budget = CONTEXT_TOKEN_BUDGET[block];
   if (estimateTokens(text) <= budget) return text;
@@ -130,16 +131,16 @@ export function fitToBudget(text: string, block: ContextBlock): string {
 }
 
 /**
- * Whole-prompt budget (estimated tokens). Per-block budgets above cut lists at line boundaries; this one is a GUARD RAIL:
- * exceeding it is reported (manifest.overBudget + a warn log in the orchestrator), never fixed by cutting structured data
- * (CoachContext JSON is never truncated by string slicing — a cut JSON would silently drop fields).
+ * Ngân sách cả prompt (token ước lượng). Ngân sách từng khối ở trên cắt danh sách ở ranh giới dòng; cái này là LAN CAN AN TOÀN:
+ * vượt thì được báo cáo (manifest.overBudget + log warn ở orchestrator), không bao giờ sửa bằng cách cắt dữ liệu có cấu trúc
+ * (CoachContext JSON không bao giờ bị cắt bằng slice chuỗi - JSON bị cắt sẽ âm thầm mất trường).
  */
 export const PROMPT_TOKEN_BUDGET = 4500;
 
 export interface ContextManifestEntry { block: ContextBlock | "rules" | "question" | "notes"; tokens: number; reason: string }
 export interface ContextManifest { intent: string; entries: ContextManifestEntry[]; skipped: ContextBlock[]; totalTokens: number; promptTokens: number; budget: number; overBudget: boolean }
 
-/** Names and token counts only — never the text itself (safe to log). `fullPrompt` is only measured, not stored. */
+/** Chỉ tên và số token - không bao giờ chứa văn bản (an toàn để log). `fullPrompt` chỉ được đo, không lưu. */
 export function buildManifest(intent: string, plan: ContextPlan, sizes: Partial<Record<ContextManifestEntry["block"], string>>, fullPrompt?: string): ContextManifest {
   const entries: ContextManifestEntry[] = [];
   for (const [block, text] of Object.entries(sizes) as Array<[ContextManifestEntry["block"], string]>) {
@@ -153,7 +154,7 @@ export function buildManifest(intent: string, plan: ContextPlan, sizes: Partial<
   return {
     intent,
     entries,
-    // "skipped" = not selected by the plan, or selected but with nothing to show (e.g. no InBody history yet)
+    // "skipped" = không được kế hoạch chọn, hoặc được chọn nhưng không có gì để hiện (vd chưa có lịch sử InBody)
     skipped: all.filter((b) => !plan.blocks.has(b) || (!present.has(b) && b !== "memories" && b !== "turn_facts")),
     totalTokens,
     promptTokens,

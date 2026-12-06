@@ -1,9 +1,10 @@
+// Client gọi payment-service (nơi giữ sổ cái). user-service không tự tính số tiền nào: chỉ gửi bảng tỷ lệ và các bộ đếm, rồi ghi lại kết quả payment-service trả về. Mỗi lệnh tiền mang khoá idempotency để gọi lại không trả hai lần.
 import axios from 'axios';
 import { installLambdaAdapter, serviceBaseUrl } from "./lambda-http.client";
 import type { EntityOrigin } from '../services/synthetic-guard.util';
 
 installLambdaAdapter();
-// AWS: PAYMENT_LAMBDA_NAME -> lambda://<fn> (invoked directly); dev/compose/tests: PAYMENT_SERVICE_URL as before.
+// AWS: PAYMENT_LAMBDA_NAME -> lambda://<fn> (gọi Lambda trực tiếp); dev/compose/test: PAYMENT_SERVICE_URL như trước.
 const PAYMENT_SERVICE_URL = serviceBaseUrl('PAYMENT', 'http://localhost:3007');
 const INTERNAL_SERVICE_SECRET =
   process.env.INTERNAL_SERVICE_SECRET || 'dev_internal_service_secret_change_in_production';
@@ -29,9 +30,8 @@ export interface CheckoutResult {
 }
 
 /**
- * FH-1: what a PT-fault money step could actually pay out of the contract's OWN money. `owed` is what the formulas ask
- * for, `paid` what was credited to the client (and the only figure that may be reported as paid), `unpaid` the rest -
- * an OPEN obligation (`obligationId`), never a PT debt. Absent on results stored before FH-1 (treat as paid = owed).
+ * Một bước tiền do lỗi PT thực sự chi được bao nhiêu từ tiền CỦA CHÍNH hợp đồng. `owed` là số công thức đòi, `paid` là số đã ghi có cho client (và là con số DUY NHẤT được báo là đã trả), `unpaid` là phần còn lại,
+ * một nghĩa vụ MỞ (`obligationId`), không bao giờ là nợ của PT. Vắng ở kết quả lưu trước đây (coi như paid = owed).
  */
 export interface MoneyOutcomeFigures {
   owed?: string;
@@ -40,32 +40,28 @@ export interface MoneyOutcomeFigures {
   obligationId?: string;
 }
 
-/** FH-2a: one stored ledger operation, as `GET /internal/ledger-operations/:key` and `/lookup` return it. */
+/** Một thao tác sổ cái đã lưu, như `GET /internal/ledger-operations/:key` và `/lookup` trả về. */
 export interface LedgerOperationRecord {
   key: string;
-  /** RELEASE_SESSION | NO_SHOW | LATE_ARRIVAL | TERMINATE | RESOLVE_UNRESOLVED | RELEASE_HOLDBACK | ... (null if unknown). */
+  /** RELEASE_SESSION | NO_SHOW | LATE_ARRIVAL | TERMINATE | RESOLVE_UNRESOLVED | RELEASE_HOLDBACK | ... (null nếu không biết). */
   kind: string | null;
   transactionId: string | null;
-  /** The result payment-service stored and replays for this key. */
+  /** Kết quả mà payment-service đã lưu và phát lại cho khoá này. */
   result: Record<string, unknown>;
   createdAt: string;
-  /** false for rows written before request fingerprints existed. */
+  /** false với các dòng ghi trước khi có dấu vân tay của request. */
   fingerprinted: boolean;
   /**
-   * Present when `result.obligationId` names an unpaid obligation: its LIVE status. OPEN = still owed; RESOLVED = handled outside
-   * the ledger with a reference; WAIVED = the owner decided it is not pursued (the client was not paid).
+   * Có khi `result.obligationId` trỏ tới một nghĩa vụ chưa trả: trạng thái SỐNG của nó. OPEN = vẫn còn nợ; RESOLVED = đã xử lý ngoài sổ cái kèm tham chiếu; WAIVED = chủ quyết định không truy đòi (client không được trả).
    */
   obligation?: { id: string; status: 'OPEN' | 'RESOLVED' | 'WAIVED' | 'PAID_VIA_LEDGER' | string; owed: string; paid: string; unpaid: string };
 }
 
 export const paymentClient = {
   /**
-   * Start a gateway checkout for a contract. The client pays the gateway directly — no wallet
-   * pre-funding — and nothing moves in the ledger until payment-service receives the signed
-   * webhook, which then splits the price across escrow and the three pending buckets.
+   * Bắt đầu checkout ở một cổng thanh toán cho một hợp đồng. Client trả thẳng cho cổng, không nạp ví trước, và sổ cái không có gì di chuyển tới khi payment-service nhận webhook có chữ ký, khi đó mới chia giá vào ký quỹ và ba bucket pending.
    *
-   * The rate table travels with the request and is frozen into the transaction, so the split
-   * later uses the terms in force at signing rather than whatever is current at settlement.
+   * Bảng tỷ lệ đi cùng request và được đóng băng vào giao dịch, nên lần chia sau dùng điều khoản lúc ký chứ không phải điều khoản hiện hành lúc tất toán.
    */
   async checkout(params: {
     relatedEntityId: string;
@@ -111,7 +107,7 @@ export const paymentClient = {
     }
   },
 
-  /** Money movements for a contract, all owned by payment-service. */
+  /** Các dòng tiền của một hợp đồng, tất cả do payment-service sở hữu. */
   async releaseSession(body: Record<string, unknown>, opts?: { entityOrigin?: EntityOrigin }): Promise<any> {
     const { data } = await axios.post(`${PAYMENT_SERVICE_URL}/internal/contracts/release-session`, withEntityOrigin(body, opts), { headers, timeout: 15_000 });
     return data.data;
@@ -122,7 +118,7 @@ export const paymentClient = {
     return data.data;
   },
 
-  /** READ-ONLY (final safety gate): what the ledger holds for the late-arrival obligation `PT_LATE_ARRIVAL:<sessionId>` of a contract. Writes nothing. */
+  /** CHỈ ĐỌC: sổ cái đang giữ gì cho nghĩa vụ đến muộn `PT_LATE_ARRIVAL:<sessionId>` của một hợp đồng. Không ghi gì. */
   async readLateOpenState(body: { transactionId: string; lateKey: string; parties: Record<string, unknown> }, opts?: { entityOrigin?: EntityOrigin }): Promise<{
     contractEnded: boolean;
     lateOperation: { exists: boolean; chargedTotal: string | null };
@@ -133,17 +129,15 @@ export const paymentClient = {
     return data.data;
   },
 
-  /** Open-room online session — PT joined after the grace window (half a no-show's rate). */
+  /** Buổi online dạng phòng mở: PT vào sau khoảng ân hạn (bằng một nửa mức của một lần no-show). */
   async lateArrival(body: Record<string, unknown>, opts?: { entityOrigin?: EntityOrigin }): Promise<any> {
     const { data } = await axios.post(`${PAYMENT_SERVICE_URL}/internal/contracts/late-arrival`, withEntityOrigin(body, opts), { headers, timeout: 15_000 });
     return data.data;
   },
 
   /**
-   * D77, RECORD-ONLY: the late-arrival compensation of a session was never performed by the ledger and the contract is ending.
-   * payment-service writes it down as an OPEN unpaid obligation to the client under the ORIGINAL `PT_LATE_ARRIVAL:<sessionId>` key
-   * (owed = the late-arrival formula, paid = 0, `reason` in words). NO MONEY MOVES. Idempotent per key; if the compensation had in
-   * fact been performed the stored real result comes back instead (no `recordedOnly: true`).
+   * D77, CHỈ GHI NHẬN: khoản đền khi đến muộn của một buổi chưa từng được sổ cái thực hiện và hợp đồng đang kết thúc. payment-service ghi nó thành một nghĩa vụ chưa trả MỞ đối với client dưới khoá GỐC `PT_LATE_ARRIVAL:<sessionId>`
+   * (owed = công thức đến muộn, paid = 0, `reason` bằng lời). KHÔNG CÓ TIỀN DI CHUYỂN. Idempotent theo khoá; nếu khoản đền thực ra đã được thực hiện thì kết quả thật đã lưu được trả về (không có `recordedOnly: true`).
    */
   async recordLateArrivalObligation(body: Record<string, unknown>, opts?: { entityOrigin?: EntityOrigin }): Promise<any> {
     const { data } = await axios.post(`${PAYMENT_SERVICE_URL}/internal/contracts/late-arrival-obligation`, withEntityOrigin(body, opts), { headers, timeout: 15_000 });
@@ -151,9 +145,8 @@ export const paymentClient = {
   },
 
   /**
-   * RECORD-ONLY PT no-show compensation (same contract as {@link recordLateArrivalObligation}): the `PT_NO_SHOW:<sessionId>` step was never
-   * performed by the ledger and the contract has ended. One OPEN unpaid obligation of kind NO_SHOW (owed = one session's value, paid 0)
-   * under the ORIGINAL key; no money moves. Idempotent per key.
+   * Đền PT no-show CHỈ GHI NHẬN (cùng hợp đồng với {@link recordLateArrivalObligation}): bước `PT_NO_SHOW:<sessionId>` chưa từng được sổ cái thực hiện và hợp đồng đã kết thúc. Một nghĩa vụ chưa trả MỞ loại NO_SHOW (owed = giá trị một buổi, paid 0)
+   * dưới khoá GỐC; không tiền nào di chuyển. Idempotent theo khoá.
    */
   async recordNoShowObligation(body: Record<string, unknown>, opts?: { entityOrigin?: EntityOrigin }): Promise<any> {
     const { data } = await axios.post(`${PAYMENT_SERVICE_URL}/internal/contracts/no-show-obligation`, withEntityOrigin(body, opts), { headers, timeout: 15_000 });
@@ -161,9 +154,8 @@ export const paymentClient = {
   },
 
   /**
-   * A session whose value payment-service HELD at termination (`unresolvedSessions` on terminate) has been
-   * decided: DELIVERED releases it to PT/gym/platform like a completed session, NOT_DELIVERED refunds it to
-   * the client. Idempotent per `UNRESOLVED_SESSION:<sessionId>`; a session is never resolved twice or both ways.
+   * Một buổi mà payment-service GIỮ giá trị lúc kết thúc (`unresolvedSessions` trong lệnh terminate) đã được quyết định: DELIVERED giải ngân cho PT/gym/nền tảng như buổi đã hoàn thành, NOT_DELIVERED hoàn cho client.
+   * Idempotent theo `UNRESOLVED_SESSION:<sessionId>`; một buổi không bao giờ được giải quyết hai lần hoặc theo cả hai hướng.
    */
   async resolveUnresolvedSession(body: Record<string, unknown>, opts?: { entityOrigin?: EntityOrigin }): Promise<any> {
     const { data } = await axios.post(`${PAYMENT_SERVICE_URL}/internal/contracts/resolve-unresolved-session`, withEntityOrigin(body, opts), { headers, timeout: 15_000 });
@@ -171,14 +163,14 @@ export const paymentClient = {
   },
 
   /**
-   * E5: the FORMAL obligation after a won appeal whose approved finding ESTABLISHED an amount and a responsible party. Idempotent per consequence (APPEAL_OBLIGATION:<consequenceId>); moves no money.
+   * Nghĩa vụ CHÍNH THỨC sau một kháng cáo thắng mà phát hiện đã duyệt ĐÃ XÁC LẬP số tiền và bên chịu trách nhiệm. Idempotent theo hệ quả (APPEAL_OBLIGATION:<consequenceId>); không di chuyển tiền.
    */
   async createAppealObligation(body: Record<string, unknown>, opts?: { entityOrigin?: EntityOrigin }): Promise<any> {
     const { data } = await axios.post(`${PAYMENT_SERVICE_URL}/internal/contracts/appeal-obligation`, withEntityOrigin(body, opts), { headers, timeout: 15_000 });
     return data.data;
   },
 
-  /** E5, read-only: the live obligation created for a consequence ({found:false} when none). */
+  /** Chỉ đọc: nghĩa vụ sống đã tạo cho một hệ quả ({found:false} khi chưa có). */
   async readAppealObligation(consequenceId: string): Promise<any> {
     const { data } = await axios.get(`${PAYMENT_SERVICE_URL}/internal/contracts/appeal-obligation/${encodeURIComponent(consequenceId)}`, { headers, timeout: 10_000 });
     return data.data;
@@ -189,16 +181,15 @@ export const paymentClient = {
     return data.data;
   },
 
-  /** Idle contract: hand the PT the amount held back on it (payment-service reads the amount from its ledger). */
+  /** Hợp đồng nhàn rỗi: trả PT số tiền đã giữ lại trên nó (payment-service tự đọc số tiền từ sổ cái). */
   async releaseHoldback(body: Record<string, unknown>, opts?: { entityOrigin?: EntityOrigin }): Promise<any> {
     const { data } = await axios.post(`${PAYMENT_SERVICE_URL}/internal/contracts/release-holdback`, withEntityOrigin(body, opts), { headers, timeout: 15_000 });
     return data.data;
   },
 
   /**
-   * FH-2a, read-only: did payment-service already perform the operation with this idempotency key, and with what
-   * result? Returns null when it has not (404). Any other failure (payment-service unreachable, 5xx) throws -
-   * "unknown" must never be read as "not done".
+   * Chỉ đọc: payment-service đã thực hiện thao tác với khoá idempotency này chưa, và với kết quả gì? Trả null khi chưa (404). Mọi lỗi khác (payment-service không tới được, 5xx) ném lỗi:
+   * "không biết" không bao giờ được đọc là "chưa làm".
    */
   async lookupLedgerOperation(key: string): Promise<LedgerOperationRecord | null> {
     try {
@@ -210,7 +201,7 @@ export const paymentClient = {
     }
   },
 
-  /** FH-2a, read-only: up to 100 keys at once. `missing` are the keys payment-service has no record of. */
+  /** Chỉ đọc: tối đa 100 khoá một lần. `missing` là các khoá payment-service không có bản ghi. */
   async lookupLedgerOperations(keys: string[]): Promise<{ operations: LedgerOperationRecord[]; missing: string[] }> {
     if (keys.length === 0) return { operations: [], missing: [] };
     if (keys.length > 100) throw new Error('lookupLedgerOperations: at most 100 keys per call');
@@ -266,12 +257,9 @@ export const paymentClient = {
   },
 
   /**
-   * Prorated refund of a PT-contract payment. payment-service owns the ledger: it reverses
-   * the entries, claws the platform's commission back proportionally and flips the original
-   * transaction — none of that is reimplemented here.
+   * Hoàn tiền theo tỷ lệ cho một khoản thanh toán hợp đồng PT. payment-service sở hữu sổ cái: nó đảo các bút toán, thu hồi hoa hồng của nền tảng theo tỷ lệ và đổi trạng thái giao dịch gốc; không cái nào được cài lại ở đây.
    *
-   * Throws with a `code` so the caller can tell an unaffordable refund (the PT's wallet no
-   * longer holds the money) apart from a genuine failure.
+   * Ném lỗi kèm `code` để bên gọi phân biệt một khoản hoàn không đủ khả năng chi (ví của PT không còn đủ tiền) với một lỗi thật.
    */
   async refund(params: {
     originalTransactionId: string;

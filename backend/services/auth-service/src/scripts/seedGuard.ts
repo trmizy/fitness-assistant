@@ -1,47 +1,33 @@
 /**
- * This seed creates a fixed set of demo accounts sharing ONE well-known
- * plaintext password ("password123", hashed in seed.ts). That is fine for a
- * local/CI database nobody else can reach, and is intentionally idempotent
- * (`upsert` with `update: {}`) so re-running it never resets a password that
- * was since changed. It is NOT fine to run against any database a real
- * deployment's DATABASE_URL could point at — see
- * docs/deployment/AWS_DEV_AUTH_SECURITY_REMEDIATION_2026-09-29.md for the
- * incident this guards against (the admin@example.com/password123 seed
- * account was reachable on public AWS DEV infrastructure).
+ * Seed này tạo một bộ tài khoản demo cố định dùng CHUNG một mật khẩu thô ai cũng biết ("password123", được
+ * băm trong seed.ts). Chấp nhận được với database local/CI không ai khác truy cập, và cố ý idempotent
+ * (`upsert` với `update: {}`) nên chạy lại không đặt lại mật khẩu đã đổi. KHÔNG được chạy vào database mà
+ * DATABASE_URL của một môi trường triển khai thật có thể trỏ tới: guard này sinh ra sau sự cố tài khoản
+ * seed admin@example.com/password123 truy cập được trên hạ tầng AWS DEV công khai.
  *
- * Design notes (each one closes a real gap the first version of this file had):
- *  - Uses the real `URL` parser (`node:url`), never a substring/regex check
- *    against the whole connection string. A regex like `url.includes("_test")`
- *    would happily call `...rds.amazonaws.com/some_test_db` "safe" — a
- *    database NAME can never make a remote host safe, so only the parsed
- *    HOSTNAME is ever checked.
- *  - The allowlist is an exact-match hostname set, not NODE_ENV. NODE_ENV is
- *    routinely "production" or unset even for local scripts in this repo, and
- *    is trivial to leave stale — hostname is the one property of the actual
- *    connection target that is meaningful here.
- *  - A missing or unparseable DATABASE_URL fails closed (refused), it does
- *    not fail open.
- *  - The error message never includes the URL or any credential — only the
- *    (non-secret) hostname that was rejected, which is enough to debug a
- *    misconfigured local setup without ever echoing a password back out.
+ * Ghi chú thiết kế (mỗi điểm bịt một lỗ hổng của bản đầu tiên):
+ *  - Dùng parser `URL` thật (`node:url`), không kiểm chuỗi con/regex trên cả chuỗi kết nối. Kiểu
+ *    `url.includes("_test")` sẽ coi `...rds.amazonaws.com/some_test_db` là "an toàn", trong khi TÊN database không
+ *    bao giờ làm một host từ xa trở nên an toàn, nên chỉ kiểm HOSTNAME đã parse.
+ *  - Allowlist là tập hostname khớp chính xác, không dựa vào NODE_ENV. NODE_ENV thường là "production" hoặc
+ *    để trống ngay cả với script local trong repo này, và rất dễ để sót; hostname mới là thuộc tính có ý nghĩa của đích kết nối.
+ *  - DATABASE_URL thiếu hoặc không parse được thì từ chối (fail closed), không cho qua.
+ *  - Thông báo lỗi không bao giờ chứa URL hay credential, chỉ hostname (không bí mật) bị từ chối, đủ để gỡ lỗi
+ *    cấu hình local mà không lộ mật khẩu.
  *
- * Kept dependency-free (no Prisma import) so it can be unit-tested without a
- * database connection.
+ * Giữ không phụ thuộc gì (không import Prisma) để test được không cần kết nối database.
  */
 
-// Confirmed by grepping every committed .env and docker-compose*.yml in this
-// repo: `localhost` (local dev, backend/services/auth-service/.env) and
-// `postgres-test` (docker-compose.test.yml's dedicated, ephemeral CI database
-// service — never anything else) are the only two hostnames actually used.
-// `127.0.0.1` / `::1` / `host.docker.internal` are not currently used by any
-// committed config here, but are standard same-machine-loopback spellings of
-// the same thing as `localhost` — included so a developer's own manual local
-// invocation isn't refused on a technicality, without widening this to
-// accept anything that merely resembles a local name.
+// Đã grep mọi .env và docker-compose*.yml được commit trong repo: chỉ có hai hostname thực sự được dùng là
+// `localhost` (dev local, backend/services/auth-service/.env) và `postgres-test` (service database CI tạm
+// riêng của docker-compose.test.yml, không dùng cho gì khác). `127.0.0.1` / `::1` / `host.docker.internal`
+// hiện không cấu hình nào được commit dùng, nhưng là cách viết loopback cùng máy chuẩn của `localhost`,
+// đưa vào để lời gọi tay local của dev không bị từ chối vì lý do hình thức, mà không mở rộng ra cho thứ gì
+// chỉ trông giống tên local.
 const ALLOWED_HOSTNAMES = new Set([
   "localhost",
   "127.0.0.1",
-  "[::1]", // Node's URL parser keeps the brackets in .hostname for IPv6 literals — verified directly, not assumed.
+  "[::1]", // parser URL của Node giữ nguyên dấu ngoặc vuông trong .hostname với IPv6 (đã kiểm trực tiếp, không phỏng đoán).
   "host.docker.internal",
   "postgres-test",
 ]);
@@ -51,14 +37,11 @@ export function assertSeedAllowed(
   allowOverride: string | undefined,
 ): void {
   if (allowOverride === "true") {
-    // Privileged, explicit, per-invocation override. Deliberately NOT a
-    // config value that should ever live in a persisted environment (Lambda
-    // config, ECS task definition, Secrets Manager, a committed .env) — it
-    // must only ever be typed by hand, once, by someone who has just read
-    // this comment and is certain the target is a real throwaway database.
-    // (No deployed Lambda/ECS task runs this seed at all today — see the
-    // remediation report — so today this override only ever reaches a
-    // human's own shell, not a machine's persisted config.)
+    // Ghi đè có đặc quyền, tường minh, cho từng lần chạy. Cố ý KHÔNG phải giá trị cấu hình được để trong môi
+    // trường lưu lâu dài (cấu hình Lambda, task definition ECS, Secrets Manager, .env được commit): chỉ được
+    // gõ tay, một lần, bởi người đã đọc comment này và chắc chắn đích là database dùng-xong-bỏ. (Hiện không
+    // Lambda/ECS task nào đã triển khai chạy seed này, nên override này chỉ tới shell của một người, không
+    // tới cấu hình lưu lại của máy nào.)
     return;
   }
 

@@ -3,8 +3,8 @@ import { logger } from '@gym-coach/shared';
 import { extractUser, requireAuth, requireRoles } from '../middleware/auth.middleware';
 import { adminWithdrawalHistoryQuerySchema, adminWithdrawalHistoryService } from '../services/admin-withdrawal-history.service';
 
-// G-08 - read-only withdrawal history (PAID / REJECTED), mounted at /admin/payments/withdrawal-history in app.ts.
-// Error body: { error, code }. No write route; payoutInfo is never returned (see the service whitelist).
+// Lịch sử rút tiền chỉ đọc (PAID / REJECTED), mount ở /admin/payments/withdrawal-history trong app.ts.
+// Body lỗi: { error, code }. Không có route ghi; payoutInfo không bao giờ được trả (xem whitelist của service).
 const router = Router();
 router.use(extractUser, requireAuth, requireRoles('ADMIN'));
 

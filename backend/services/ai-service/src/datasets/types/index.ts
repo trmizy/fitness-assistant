@@ -1,12 +1,12 @@
 // ─── Authoritativeness levels ────────────────────────────────────────────────
 
 /**
- * authoritative  → USDA only. Macro totals (calories, protein, carbs, fat)
- *                  from this source override all others.
- * supplementary  → Open Food Facts, wger, free-exercise-db, ExerciseDB.
- *                  Used for enrichment (branding, barcodes, exercise metadata).
- * analytics_only → NHANES, Kaggle. Never used in live nutrition responses.
- *                  Restricted to offline analytics / demo / testing.
+ * authoritative  -> chỉ USDA. Tổng macro (calo, protein, carb, fat)
+ *                  từ nguồn này ghi đè mọi nguồn khác.
+ * supplementary  -> Open Food Facts, wger, free-exercise-db, ExerciseDB.
+ *                  Dùng để làm giàu (thương hiệu, mã vạch, metadata bài tập).
+ * analytics_only -> NHANES, Kaggle. Không bao giờ dùng trong câu trả lời dinh dưỡng chạy thật.
+ *                  Giới hạn ở phân tích offline / demo / kiểm thử.
  */
 export type AuthoritativenessLevel =
   | "authoritative"
@@ -32,9 +32,9 @@ export interface DatasetProviderMetadata {
 // ─── Food / Nutrition ────────────────────────────────────────────────────────
 
 /**
- * Canonical nutrition shape used throughout the app.
- * All provider mappers must produce this shape.
- * When USDA data is present, its four core macro fields are the only truth.
+ * Dạng dinh dưỡng chuẩn dùng trong toàn app.
+ * Mọi mapper của provider phải tạo ra dạng này.
+ * Khi có dữ liệu USDA, bốn trường macro cốt lõi của nó là sự thật duy nhất.
  */
 export interface NutritionFacts {
   calories: number | null; // kcal

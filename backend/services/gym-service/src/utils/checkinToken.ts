@@ -1,21 +1,22 @@
 import { createHmac, timingSafeEqual } from 'crypto';
 
-// Signs the check-in QR a gym displays at its front desk. The member scans it with their
-// phone; their app then calls the check-in endpoint with this token plus their own bearer
-// token, so the gym never has to operate a scanner and the member's identity comes from
-// their session rather than from anything encoded in the image.
+// Ký mã QR check-in mà gym hiển thị ở quầy lễ tân. Hội viên quét bằng điện thoại; app gọi endpoint check-in với token
+// này
+// cùng bearer token của chính họ, nên gym không cần vận hành máy quét và danh tính hội viên lấy từ phiên đăng nhập,
+// không phải từ thứ mã hóa trong ảnh QR.
 //
-// Construction mirrors user-service's session join-token: base64url(payload) + HMAC-SHA256.
-// The signature is what makes the code unforgeable — a stranger cannot mint one for a gym
-// they don't own. It stays valid for a long window because the poster on the wall is not
-// reprinted daily; entitlement is re-checked on every scan (membership ACTIVE, still in
-// date, visits remaining, cooldown), which is what actually protects the gym.
+// Cấu trúc giống join-token của phiên bên user-service: base64url(payload) + HMAC-SHA256. Chữ ký là thứ làm mã không
+// thể
+// giả — người lạ không tạo được mã cho gym không phải của họ. Mã sống rất lâu vì tấm poster treo tường không in lại mỗi
+// ngày;
+// quyền vào cổng được kiểm lại ở MỖI lần quét (membership ACTIVE, còn hạn, còn lượt, cooldown) — đó mới là thứ thật sự
+// bảo vệ gym.
 const SECRET =
   process.env.CHECKIN_TOKEN_SECRET ||
   process.env.INTERNAL_SERVICE_SECRET ||
   'dev_checkin_secret_change_in_production';
 
-/** How long a printed gym QR stays usable before the owner should regenerate it. */
+/** Thời hạn của mã QR đã in (mặc định 365 ngày, chỉnh bằng GYM_QR_TTL_DAYS); hết hạn thì chủ gym cần tạo mã mới. */
 const GYM_QR_TTL_MS = Number(process.env.GYM_QR_TTL_DAYS ?? '365') * 24 * 60 * 60 * 1000;
 
 export interface GymCheckinPayload {
@@ -42,6 +43,9 @@ export function signGymCheckinToken(gymId: string): {
   return { token: `${encoded}.${sig}`, expiresAt: payload.exp };
 }
 
+// Kiểm token: đúng 2 phần payload.chữ-ký, chữ ký khớp (so sánh hằng thời gian), payload đúng mục đích GYM_CHECKIN_QR và
+// chưa hết hạn.
+// Lỗi: INVALID_TOKEN / TOKEN_EXPIRED (HTTP 400).
 export function verifyGymCheckinToken(token: string): GymCheckinPayload {
   const [encoded, sig] = String(token || '').split('.');
   if (!encoded || !sig) throw tokenError('INVALID_TOKEN');

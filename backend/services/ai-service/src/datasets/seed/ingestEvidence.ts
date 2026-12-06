@@ -1,24 +1,24 @@
 /**
  * ingestEvidence.ts
  * ──────────────────
- * Ingests external research evidence into a dedicated Qdrant collection.
+ * Nạp bằng chứng nghiên cứu bên ngoài vào một collection Qdrant riêng.
  *
  * Collection: fitness_evidence
- * Sources:
- *   - data/processed/evidence/*.jsonl  (ESPEN, ISSN, HHS, WHO papers)
- *   - data/processed/nhanes/merged_2017.jsonl  (body composition norms summary)
+ * Nguồn:
+ *   - data/processed/evidence/*.jsonl  (bài báo ESPEN, ISSN, HHS, WHO)
+ *   - data/processed/nhanes/merged_2017.jsonl  (tóm tắt chuẩn thành phần cơ thể)
  *
- * Design decisions:
- *   - Uses UPSERT (not delete+recreate) so existing data is preserved.
- *   - Stable string IDs derived from chunk "id" field prevent duplicates.
- *   - Creates collection if not exists; never deletes existing collection.
- *   - NHANES rows ingested as aggregated summary statistics (not raw rows)
- *     to keep vector DB lean and semantically useful.
+ * Quyết định thiết kế:
+ *   - Dùng UPSERT (không xoá rồi tạo lại) để dữ liệu sẵn có được giữ nguyên.
+ *   - ID chuỗi ổn định suy ra từ trường "id" của chunk để tránh bản trùng.
+ *   - Tạo collection nếu chưa có; không bao giờ xoá collection hiện có.
+ *   - Dòng NHANES được nạp dưới dạng thống kê tổng hợp (không phải dòng thô)
+ *     để kho vector gọn và có ý nghĩa ngữ nghĩa.
  *
- * Usage:
+ * Cách dùng:
  *   npm run data:ingest
- *   npm run data:ingest -- --force          # re-embed all
- *   npm run data:ingest -- --nhanes         # include NHANES norms
+ *   npm run data:ingest -- --force          # embed lại tất cả
+ *   npm run data:ingest -- --nhanes         # kèm chuẩn NHANES
  *   npm run data:ingest -- --collection=fitness_evidence
  */
 

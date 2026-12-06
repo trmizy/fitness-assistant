@@ -1,7 +1,7 @@
 /**
- * FE2-FIX group B - an API error must read as an error (with a retry), never as "no data" / 0.
- * Extends the R1 pattern (`listDataState`, dashboardDataState.ts) to the Client/PT pages that still swallowed errors.
- * Pure helpers (no React) so they can be unit-tested with node:test.
+ * FE2-FIX group B - lỗi API phải hiển thị là lỗi (kèm nút thử lại), không bao giờ là "không có dữ liệu" / 0.
+ * Mở rộng mẫu R1 (`listDataState`, dashboardDataState.ts) sang các trang Client/PT còn nuốt lỗi.
+ * Helper thuần (không React) để test được bằng node:test.
  */
 import { listDataState, type QueryLike } from "./dashboardDataState";
 
@@ -11,25 +11,25 @@ export interface ErrorQueryLike {
   error?: unknown;
 }
 
-/** HTTP status of an axios-style error, if it has one. */
+/** HTTP status của lỗi kiểu axios, nếu có. */
 export function httpStatusOf(err: unknown): number | undefined {
   const status = (err as { response?: { status?: unknown } } | null | undefined)?.response?.status;
   return typeof status === "number" ? status : undefined;
 }
 
-/** The request failed and there is nothing previously loaded to keep showing (previous data wins over a failed refetch). */
+/** Request lỗi và không có dữ liệu đã tải trước đó để tiếp tục hiển thị (dữ liệu cũ thắng một lần refetch lỗi). */
 export function hasBlockingError(q: ErrorQueryLike): boolean {
   return q.isError && (q.data === undefined || q.data === null);
 }
 
-/** A list query is in the error state (same rule as `listDataState`: a failed list whose default is [] is still an error). */
+/** Query danh sách đang ở trạng thái lỗi (cùng quy tắc với `listDataState`: danh sách lỗi mà mặc định là [] vẫn là lỗi). */
 export function listFailed(q: QueryLike): boolean {
   return listDataState(q) === "error";
 }
 
 /**
- * "No active cycle" is a normal answer: GET /training-cycles/active answers 404 for a user who has no cycle running.
- * Only every OTHER failure (5xx, network, 403...) is an error state.
+ * "Không có chu kỳ đang chạy" là câu trả lời bình thường: GET /training-cycles/active trả 404 với người chưa có chu kỳ nào.
+ * Chỉ MỌI lỗi KHÁC (5xx, mạng, 403...) mới là trạng thái lỗi.
  */
 export function activeCycleFailed(q: ErrorQueryLike): boolean {
   return hasBlockingError(q) && httpStatusOf(q.error) !== 404;

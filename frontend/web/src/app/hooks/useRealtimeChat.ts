@@ -18,6 +18,11 @@ function normalizeMessage(message: RealtimeChatMessage) {
   };
 }
 
+/**
+ * Đẩy tin nhắn realtime vào cache React Query của chat. Mọi khoá cache gắn `userScopeId` (id người dùng)
+ * để tin của tài khoản trước không lẫn sang tài khoản sau. Phần nhận tin nhờ socket của gateway; phần
+ * gửi tin đi qua REST (xem sendMessage).
+ */
 export function useRealtimeChat(
   activeConversationId?: string | null,
   allConversationIds: string[] = [],
@@ -70,16 +75,15 @@ export function useRealtimeChat(
     };
   }, [queryClient, socket, userScopeId]);
 
-  // Which thread is open, read by the (re)connect handler without re-subscribing it.
+  // Cuộc hội thoại đang mở, để handler (re)connect đọc mà không phải đăng ký lại.
   const activeConversationRef = useRef<string | null | undefined>(activeConversationId);
   activeConversationRef.current = activeConversationId;
   const conversationIdsKey = JSON.stringify(allConversationIds);
 
-  // Join every conversation room, and do it AGAIN after every reconnect: a reconnect is a brand-new
-  // server-side socket that sits in no room, so without this nothing sent after the drop is pushed.
-  // Messages sent while the socket was down were never pushed to it either, so once the rooms are
-  // joined again (acknowledged by the gateway, so nothing can slip in between) the open thread and the
-  // conversation list are read again from the server.
+  // Vào mọi phòng hội thoại, và làm LẠI sau mỗi lần reconnect: reconnect là một socket mới tinh phía
+  // server chưa ở phòng nào, nên thiếu bước này thì tin gửi sau lúc rớt mạng sẽ không được đẩy tới.
+  // Tin gửi trong lúc socket mất cũng chưa từng được đẩy, nên khi đã vào lại các phòng (gateway xác nhận
+  // ack, nên không có tin nào lọt giữa chừng) thì thread đang mở và danh sách hội thoại được đọc lại từ server.
   useEffect(() => {
     if (!socket || allConversationIds.length === 0) return;
 
@@ -116,11 +120,11 @@ export function useRealtimeChat(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [socket, conversationIdsKey, queryClient, userScopeId]);
 
-  // The message is saved over REST so the answer is a real acknowledgement: this resolves only once the
-  // server has stored it, and REJECTS (the caller keeps the text and offers a retry) when it has not. The
-  // socket used to carry sends, but `socket.emit` returns at once whether or not the socket is really still
-  // up, so text typed in the seconds before a drop was noticed was cleared and lost with no error. The
-  // gateway relays a REST send to the conversation room, so the other side still receives it live.
+  // Tin được lưu qua REST nên câu trả lời là xác nhận thật: chỉ resolve khi server đã lưu, và REJECT
+  // (nơi gọi giữ lại văn bản và cho thử lại) khi chưa lưu. Trước đây socket gánh việc gửi, nhưng
+  // `socket.emit` trả về ngay dù socket còn sống hay không, nên chữ gõ trong vài giây trước lúc phát hiện
+  // rớt mạng bị xoá và mất mà không báo lỗi. Gateway chuyển tin gửi bằng REST vào phòng hội thoại,
+  // nên bên kia vẫn nhận được realtime.
   const sendMessage = useCallback(
     async (conversationId: string, content: string) => {
       const text = content.trim();

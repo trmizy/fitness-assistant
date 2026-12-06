@@ -6,24 +6,21 @@ import { membershipHolds } from './complaint-case/refund-guard';
 import { isSynthetic, originOf } from './synthetic-guard';
 
 /**
- * Money-flow plan §2.3①: a membership's gym/platform/referral share sits in the pending
- * bucket for the membership's whole life (A1's deliberate trade-off — see docs/money-flow.md).
- * Without this sweep, that money would never move to AVAILABLE: nothing else in the system
- * expires an ACTIVE membership or releases its payout on its own.
- *
- * Same overlap-guard shape as user-service's session-autoconfirm job.
+ * Money-flow plan §2.3①: phần của gym/nền tảng/PT giới thiệu trong một membership nằm ở bucket pending suốt đời
+ * membership (đánh đổi có chủ ý của A1 — xem docs/money-flow.md). Thiếu sweep này, tiền đó không bao giờ chuyển sang
+ * AVAILABLE: không gì khác trong hệ thống tự làm membership ACTIVE hết hạn hay tự giải phóng khoản chi trả của nó. Cùng
+ * dạng chặn chạy chồng với job session-autoconfirm của user-service.
  */
 const INTERVAL_MS = Number(process.env.MEMBERSHIP_PAYOUT_SWEEP_INTERVAL_MS ?? 10 * 60 * 1000);
 const BATCH_SIZE = 100;
-// P0 cluster E3 — same window payment-service's own NON_TOPUP_STALE_MINUTES already uses for
-// "how long do we wait for a gateway to confirm before treating a purchase as abandoned".
-// Generous enough for a real QR-scan payment (open banking app, scan, confirm) — adjustable
-// via env without a code change if that turns out too tight or too loose in practice.
+// P0 cluster E3 — cùng khoảng thời gian mà NON_TOPUP_STALE_MINUTES của payment-service dùng cho "chờ cổng xác nhận bao
+// lâu thì coi lần mua là bị bỏ". Đủ rộng cho một lần thanh toán QR thật (mở app ngân hàng, quét, xác nhận) — chỉnh được
+// bằng env mà không đổi code nếu thực tế thấy quá chặt hay quá lỏng.
 const PENDING_PAYMENT_STALE_MINUTES = Number(process.env.GYM_MEMBERSHIP_PENDING_PAYMENT_STALE_MINUTES ?? 10);
 
 let running = false;
 
-/** B1: the memberships a Gym Case holds right now (cheap pre-filter; the decision is re-made under the row lock before each release). */
+/** B1: các membership mà một Gym Case đang giữ lúc này (lọc sơ bộ rẻ tiền; quyết định được làm lại dưới khóa dòng trước mỗi lần giải phóng). */
 async function heldMembershipIds(): Promise<Set<string>> {
   const rows = await prisma.gymMembershipContract.findMany({ where: { status: 'EXPIRED', payoutReleasedAt: null, paymentTxnId: { not: null } }, select: { id: true }, take: 5000 });
   return new Set((await membershipHolds(prisma, rows.map((r) => r.id))).keys());
@@ -49,10 +46,9 @@ export async function runSweep(): Promise<{ cancelledStale: number; expired: num
   let held = 0;
   let failed = 0;
   try {
-    // Step 0 (P0 cluster E3): a PENDING_PAYMENT order nobody ever paid for and nobody
-    // explicitly cancelled either used to sit there forever — nothing expired it. Goes
-    // through the exact same cancelIfPending the client's own "cancel my pending order"
-    // button uses, so there is one implementation of what cancelling an unpaid order does.
+    // Bước 0 (P0 cluster E3): đơn PENDING_PAYMENT chưa ai trả và cũng chưa ai hủy từng nằm đó mãi — không gì làm nó hết
+    // hạn. Đi qua đúng cancelIfPending mà nút "hủy đơn đang chờ" của chính client dùng, nên chỉ có một cài đặt cho việc
+    // hủy một đơn chưa thanh toán.
     const cutoff = new Date(Date.now() - PENDING_PAYMENT_STALE_MINUTES * 60 * 1000);
     const stale = await membershipRepository.findStalePendingPayments(cutoff, BATCH_SIZE);
     for (const m of stale) {
@@ -60,8 +56,8 @@ export async function runSweep(): Promise<{ cancelledStale: number; expired: num
         await membershipRepository.cancelIfPending(m.id);
         cancelledStale++;
       } catch (err) {
-        // Per-row isolation — one bad row must not block the rest of the batch, and the next
-        // tick retries it (still PENDING_PAYMENT until this succeeds).
+        // Cô lập theo từng dòng — một dòng lỗi không được chặn phần còn lại của lô, và nhịp sau sẽ thử lại nó (vẫn
+        // PENDING_PAYMENT tới khi thành công).
         logger.error({
           error: '[MembershipPayoutSweep] cancelling one stale pending-payment order failed',
           membershipId: m.id,
@@ -73,21 +69,23 @@ export async function runSweep(): Promise<{ cancelledStale: number; expired: num
       logger.info(`[MembershipPayoutSweep] Cancelled ${cancelledStale} stale PENDING_PAYMENT order(s) (never paid, past ${PENDING_PAYMENT_STALE_MINUTES}min)`);
     }
 
-    // Step 1: catch memberships nobody has read since they lapsed (see repository comment).
+    // Bước 1: bắt các membership chưa ai đọc từ khi hết hạn (xem comment của repository).
     expired = await membershipRepository.expirePastEndDateBatch(BATCH_SIZE);
     if (expired > 0) {
       logger.info(`[MembershipPayoutSweep] Lazily expired ${expired} membership(s) past their endDate`);
     }
 
-    // Step 2: release the payout for every EXPIRED membership that still has one pending.
-    // B1: a membership with an unfinished Gym Case (or an approved, unexecuted refund) keeps ITS OWN unsettled money; every other membership releases as before.
+    // Bước 2: giải phóng khoản chi trả cho mọi membership EXPIRED còn khoản pending. B1: membership có Gym Case chưa
+    // xong (hoặc một khoản hoàn đã duyệt chưa thực thi) giữ lại tiền chưa chốt CỦA CHÍNH NÓ; mọi membership khác giải
+    // phóng như trước.
     const heldNow = await heldMembershipIds();
     held += heldNow.size;
     const due = await membershipRepository.findExpiredNotReleased(BATCH_SIZE, [...heldNow]);
     for (const m of due) {
       if (isSynthetic(m)) continue;
       try {
-        // Decide "hold or release" under the membership row lock: opening a case / an appeal takes the same lock, so none can slip between this check and the release.
+        // Quyết định "giữ hay giải phóng" dưới khóa dòng membership: mở case / kháng nghị cũng lấy cùng khóa, nên không
+        // gì lọt được vào giữa phép kiểm này và lần giải phóng.
         const skipped = await prisma.$transaction(
           async (tx) => {
             await tx.$queryRaw`SELECT id FROM gym_membership_contracts WHERE id = ${m.id} FOR UPDATE`;
@@ -100,10 +98,9 @@ export async function runSweep(): Promise<{ cancelledStale: number; expired: num
           ptUserId: m.referral?.referrerPtUserId ?? null,
           membershipStatus: 'EXPIRED',
           label: `Membership ${m.id} natural expiry`,
-          // Same MEMBERSHIP_RELEASE:<id> key as the admin-refund and self-cancel paths (plan
-          // 1.1) — this also makes a retried sweep tick safe: markPayoutReleased only stamps
-          // AFTER this call returns, so a crash between the two used to risk a second release
-          // on the next tick before this key existed.
+          // Cùng khóa MEMBERSHIP_RELEASE:<id> với đường admin hoàn tiền và tự hủy (plan 1.1) — điều này cũng làm một
+          // nhịp sweep retry an toàn: markPayoutReleased chỉ đóng dấu SAU khi lời gọi này trả về, nên crash giữa hai
+          // bước từng có nguy cơ giải phóng lần hai ở nhịp sau trước khi có khóa này.
           idempotencyKey: `MEMBERSHIP_RELEASE:${m.id}`,
           entityOrigin: originOf(m),
             });
@@ -119,8 +116,8 @@ export async function runSweep(): Promise<{ cancelledStale: number; expired: num
         released++;
       } catch (err) {
         failed++;
-        // Per-row isolation — one bad membership must not block the rest of the batch, and
-        // the next tick retries it (payoutReleasedAt is only stamped on success).
+        // Cô lập theo từng dòng — một membership lỗi không được chặn phần còn lại của lô, và nhịp sau sẽ thử lại
+        // (payoutReleasedAt chỉ được đóng dấu khi thành công).
         logger.error({
           error: '[MembershipPayoutSweep] release failed for one membership',
           membershipId: m.id,

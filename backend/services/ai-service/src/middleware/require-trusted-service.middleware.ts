@@ -3,16 +3,14 @@ import { logger } from "@gym-coach/shared";
 import { ApiError } from "../errors/api-error";
 
 /**
- * Restricts a route to genuine service-to-service callers (fitness-service).
+ * Giới hạn route chỉ cho caller service-to-service thật (fitness-service).
  *
- * MUST be mounted after `requireAuth`. The decision reads only `req.context.callerKind`, which
- * requireAuth derives from material a client cannot forge: a request is "service" only if it
- * proved INTERNAL_SERVICE_SECRET AND carries no end-user bearer. A header such as
- * `x-internal-token: <guess>` or `x-user-role: ADMIN` sent by a browser either fails the secret
- * comparison (then needs a valid JWT, making the caller "user") or, when it travels through the
- * Express gateway, arrives with the user's bearer attached ("gateway_user"). Neither is accepted
- * here. Comparing the secret alone would not work: the gateway stamps the same secret on every
- * /ai/* request it proxies for logged-in users.
+ * PHẢI mount SAU `requireAuth`. Quyết định chỉ đọc `req.context.callerKind`, do requireAuth suy ra từ
+ * thứ client không giả được: request là "service" chỉ khi chứng minh INTERNAL_SERVICE_SECRET VÀ không
+ * mang bearer của người dùng. Header như `x-internal-token: <đoán>` hay `x-user-role: ADMIN` từ trình duyệt
+ * hoặc sai secret (khi đó phải có JWT hợp lệ và thành caller "user") hoặc, đi qua Express gateway, tới nơi
+ * kèm bearer của người dùng ("gateway_user"). Cả hai đều không được nhận ở đây. Chỉ so secret là không đủ
+ * vì gateway gắn cùng secret đó vào mọi request /ai/* nó proxy cho người dùng đã đăng nhập.
  */
 export function requireTrustedService(req: Request, _res: Response, next: NextFunction): void {
   if (req.context?.callerKind === "service") {

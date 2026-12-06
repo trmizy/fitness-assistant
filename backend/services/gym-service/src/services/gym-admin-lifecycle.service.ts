@@ -7,21 +7,22 @@ import { MIN_ADMIN_REASON_LENGTH } from './gym-listing.schemas';
 import { sendLifecycleNotices } from './gym-lifecycle-notify';
 
 /**
- * FIX2-ADMIN Q5 (15/11/2026, Ngài approved): the admin's own "tạm khoá / mở khoá / tạm đóng cửa / mở cửa lại" of ONE branch.
+ * FIX2-ADMIN Q5 (15/11/2026, chủ dự án duyệt): hành động riêng của admin "tạm khóa / mở khóa / tạm đóng cửa / mở cửa
+ * lại" cho MỘT chi nhánh.
  *
- * Two independent switches (see the Gym model): `status` (moderation: is the branch allowed on the platform) and
- * `operationalStatus` (is it physically open). The admin gets one action on each, every one with a reason that lands on the
- * PartnerAuditLog row (action GYM_ADMIN_STATUS_CHANGED, metadata.axis says which switch):
+ * Hai công tắc độc lập (xem model Gym): `status` (kiểm duyệt: chi nhánh có được ở trên nền tảng không) và
+ * `operationalStatus` (có đang mở cửa thật không). Admin có một hành động cho mỗi công tắc, mỗi hành động kèm lý do ghi
+ * vào dòng PartnerAuditLog (action GYM_ADMIN_STATUS_CHANGED, metadata.axis cho biết công tắc nào):
  *
- *   SUSPEND            APPROVED  -> SUSPENDED   reason required. Hidden from search, no new purchase; members with a running membership still check in (owner decision 15/11). Existing memberships are
- *                                              NOT cancelled or refunded here (refund stays the separate, deliberate admin action).
- *   LIFT_SUSPENSION    SUSPENDED -> APPROVED    reason optional.
- *   CLOSE_TEMPORARILY  OPEN      -> TEMPORARILY_CLOSED  reason required (shown to the public + owner), optional expected reopen date.
- *   REOPEN             TEMPORARILY_CLOSED -> OPEN       reason optional.
+ *   SUSPEND            APPROVED  -> SUSPENDED   bắt buộc lý do. Ẩn khỏi tìm kiếm, không mua mới; hội viên có membership đang chạy vẫn check-in (quyết định chủ dự án 15/11). Membership hiện có KHÔNG bị hủy hay hoàn tiền ở đây (hoàn tiền vẫn là hành động admin riêng, có chủ đích).
+ *   LIFT_SUSPENSION    SUSPENDED -> APPROVED    lý do tùy chọn.
+ *   CLOSE_TEMPORARILY  OPEN      -> TEMPORARILY_CLOSED  bắt buộc lý do (hiện cho công chúng + chủ gym), ngày dự kiến mở lại tùy chọn.
+ *   REOPEN             TEMPORARILY_CLOSED -> OPEN       lý do tùy chọn.
  *
- * PERMANENTLY_CLOSED stays an OWNER-only, one-way decision (gymService.setOperationalStatus) and is not offered here.
- * FIX3-NOTIFY: after the change + audit row the owner and the managers scoped to the branch get one in-app notice each
- * (gym-lifecycle-notify.ts, best-effort - a notification failure never fails the action).
+ * PERMANENTLY_CLOSED vẫn là quyết định một chiều CHỈ của OWNER (gymService.setOperationalStatus) và không được đưa ra ở
+ * đây.
+ * FIX3-NOTIFY: sau thay đổi + dòng audit, chủ gym và các quản lý được gán chi nhánh mỗi người nhận một thông báo trong
+ * app (gym-lifecycle-notify.ts, cố gắng hết sức — lỗi thông báo không bao giờ làm hỏng hành động).
  */
 export const GYM_LIFECYCLE_ACTIONS = ['SUSPEND', 'LIFT_SUSPENSION', 'CLOSE_TEMPORARILY', 'REOPEN'] as const;
 export type GymLifecycleAction = (typeof GYM_LIFECYCLE_ACTIONS)[number];

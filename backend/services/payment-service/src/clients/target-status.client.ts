@@ -1,15 +1,12 @@
 /**
- * FH-4 - short-timeout, BATCHED, read-only client for the owning services' status facts:
+ * Client chỉ đọc, timeout ngắn, GOM LÔ, cho các dữ kiện trạng thái của service sở hữu:
  *   gym-service  POST /internal/gym-memberships/status                      { ids }  -> [{ id, status, paymentTxnId, validUntil }]
  *   ai-service   POST /internal/personalized-service/orders/status          { ids }  -> [{ id, status, paymentTransactionId, cumulativeRefundedAmount }]
- *                (PARTNER-OWNED service: the route does not exist yet, so this call is OFF unless AI_ORDER_STATUS_LOOKUP=true;
- *                 until then personalized orders stay in "pending verification". Spec for the partner: see the FH-4 handoff.)
+ *                (service do ĐỐI TÁC SỞ HỮU: route này chưa tồn tại, nên lời gọi này TẮT trừ khi AI_ORDER_STATUS_LOOKUP=true; đến lúc đó các đơn personalized ở lại "chờ xác minh".)
  *
- * Used as `lookupTargetStatus` by the admin reconciliation report (see activated-but-cancelled-target.query.ts):
- * `prime()` fetches every candidate in <= ceil(n/100) calls per service (in parallel), then the per-row lookup is a map
- * read. Anything that goes wrong (timeout, 5xx, 401, bad shape, id not found at the owner) leaves the row unresolved, and
- * the lookup then THROWS for it, which the classifier reports as "pending verification" - never as cancelled, never as OK.
- * No personal data is requested or kept: only status facts and the refunded amount.
+ * Dùng làm `lookupTargetStatus` cho báo cáo đối soát của admin (xem activated-but-cancelled-target.query.ts): `prime()` lấy mọi ứng viên trong <= ceil(n/100) lời gọi mỗi service (song song), rồi tra cứu từng dòng chỉ là
+ * đọc map. Bất cứ gì hỏng (timeout, 5xx, 401, sai dạng, id không có ở service sở hữu) để dòng chưa được giải quyết, và tra cứu khi đó NÉM LỖI cho nó, bộ phân loại báo là "chờ xác minh": không bao giờ là đã huỷ, không bao giờ là OK.
+ * Không yêu cầu hay giữ dữ liệu cá nhân: chỉ các dữ kiện trạng thái và số đã hoàn.
  */
 import { postServiceJson } from './service-lambda.client';
 import type { TargetRef, TargetStatusLookup } from '../services/activated-but-cancelled-target.query';
@@ -40,7 +37,7 @@ function secretHeaders(): Record<string, string> {
   return { 'x-service-secret': process.env.INTERNAL_SERVICE_SECRET || 'dev_internal_service_secret_change_in_production' };
 }
 
-/** Hard deadline around one batch call (the lambda transport has no timeout of its own). */
+/** Hạn cứng quanh một lời gọi theo lô (transport lambda không có timeout riêng). */
 function withDeadline<T>(p: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('target status lookup timed out')), ms);
@@ -77,7 +74,7 @@ export function createTargetStatusLookup(opts: { timeoutMs?: number } = {}): Tar
         facts.set(`${type}:${r.id}`, { status: r.status, refunded: type === 'PERSONALIZED_SERVICE_PURCHASE' ? refunded : null });
       }
     } catch {
-      // timeout / network / 4xx / 5xx: these ids stay unresolved -> pending verification
+      // timeout / mạng / 4xx / 5xx: các id này ở lại chưa giải quyết -> chờ xác minh
     }
   }
 

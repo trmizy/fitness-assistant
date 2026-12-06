@@ -48,7 +48,8 @@ export function membershipViewFor(role: PartnerAccountRole): MembershipView | nu
 
 export function membershipsFor(role: PartnerAccountRole, rows: Row[], names: ReadonlyMap<string, string> = new Map()): Row[] {
   const view = membershipViewFor(role);
-  // N13I-04: the owner / manager list (FULL view) also carries the member's display name when auth-service knows it; SALES (accountant) never gets identity.
+  // N13I-04: danh sách của chủ / quản lý (view ĐẦY ĐỦ) cũng mang tên hiển thị của hội viên khi auth-service biết; SALES
+  // (kế toán) không bao giờ có danh tính.
   if (view === 'FULL') return rows.map((r) => (names.has(r.clientId) ? { ...r, clientName: names.get(r.clientId) } : r));
   if (view === 'SALES') return rows.map((r) => pick(r, SALES_MEMBERSHIP_FIELDS));
   return [];
@@ -60,7 +61,8 @@ export function membershipsFor(role: PartnerAccountRole, rows: Row[], names: Rea
  * Mọi vai trò khác (kể cả kế toán) không có route này; ở đây trả [] làm lớp phòng thủ.
  */
 export function checkinsFor(role: PartnerAccountRole, rows: Row[], names: ReadonlyMap<string, string> = new Map()): Row[] {
-  // N13E-12: the owner / manager list showed only a truncated client id; the display name is added when auth-service knows it (nothing is removed from the row).
+  // N13E-12: danh sách của chủ / quản lý từng chỉ hiện client id bị cắt ngắn; tên hiển thị được thêm khi auth-service
+  // biết (không bỏ gì khỏi dòng).
   if (role === 'OWNER' || role === 'MANAGER') return rows.map((r) => (names.has(r.clientId) ? { ...r, clientName: names.get(r.clientId) } : r));
   if (role !== 'RECEPTIONIST') return [];
   return rows.map((r) => ({

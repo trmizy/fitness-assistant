@@ -24,20 +24,16 @@ const INTERNAL_SERVICE_SECRET =
   process.env.INTERNAL_SERVICE_SECRET || 'dev_internal_service_secret_change_in_production';
 
 const router = Router();
-// This router previously had NO auth of its own, relying entirely on the
-// gateway's requireRoles('ADMIN') gate for /admin/payments/*. Since
-// payment-service's port is published directly on the host in
-// docker-compose.dev.yml, that meant a caller who reached this service
-// directly — bypassing the gateway — could hit /admin/payments/:id/refund
-// (a REAL fund-reversing endpoint) with no authentication at all. Every
-// route in this file now requires a verified ADMIN token independently.
+// Router này trước đây KHÔNG có auth riêng, hoàn toàn dựa vào chốt requireRoles('ADMIN') của gateway cho /admin/payments/*. Vì cổng của payment-service được
+// publish thẳng ra host trong docker-compose.dev.yml, nên caller nào chạm thẳng vào service này (bỏ qua gateway) đều gọi được /admin/payments/:id/refund (endpoint đảo
+// tiền THẬT) mà không cần xác thực. Giờ mọi route trong file đều tự yêu cầu một token ADMIN đã xác minh.
 router.use(extractUser, requireAuth, requireRoles('ADMIN'));
 
-// FH-4 part 2 - read-only obligations report (must stay above the '/:id/...' routes below).
+// Báo cáo nghĩa vụ chỉ đọc (phải đặt trên các route '/:id/...' bên dưới).
 router.use('/obligations', adminObligationsRoutes);
 
-// BE-1 (G-04 / G-05 / G-14) - read-only finance transaction list + detail (whitelisted DTOs, see admin-transactions.service.ts).
-// Registered before every '/:id/...' route below so these static paths can never be shadowed. Error body: { error, code }.
+// Danh sách + chi tiết giao dịch tài chính chỉ đọc (DTO whitelist, xem admin-transactions.service.ts). Đăng ký trước mọi route '/:id/...' bên dưới để các đường tĩnh này
+// không bao giờ bị che. Body lỗi: { error, code }.
 router.get('/transactions', async (req: Request, res: Response) => {
   const parsed = adminTransactionsQuerySchema.safeParse(req.query);
   if (!parsed.success) {
@@ -65,32 +61,28 @@ router.get('/transactions/:id', async (req: Request, res: Response) => {
   }
 });
 
-// GET /admin/payments — real transaction list (was a hardcoded empty array
-// regardless of what data actually existed).
+// GET /admin/payments: danh sách giao dịch thật (trước đây là mảng rỗng cứng bất kể có dữ liệu gì).
 router.get('/', async (_req: Request, res: Response) => {
   const transactions = await transactionRepository.findRecent(200);
   res.json({ success: true, data: transactions });
 });
 
-// GET /admin/payments/gateway-discrepancies — gateway callbacks whose amount did not match the transaction's
-// price. Nothing was settled for these (no escrow credit, no activation); each needs a manual decision (refund the
-// payer at the gateway, or reconcile). metadata.gatewayDiscrepancy holds expected vs reported amount, the source
-// (IPN / RETURN / POLL), VNPay's transaction number and an occurrence count.
+// GET /admin/payments/gateway-discrepancies: các callback của cổng có số tiền không khớp giá giao dịch. Với chúng không có gì được settle (không ghi có escrow, không kích hoạt);
+// mỗi cái cần quyết định thủ công (hoàn tiền cho người trả ở cổng, hoặc đối soát). metadata.gatewayDiscrepancy chứa số tiền kỳ vọng so với số cổng báo, nguồn
+// (IPN / RETURN / POLL), số giao dịch của VNPay và số lần xuất hiện.
 router.get('/gateway-discrepancies', async (_req: Request, res: Response) => {
   const transactions = await transactionRepository.findWithGatewayDiscrepancy(200);
   res.json({ success: true, data: transactions });
 });
 
-// GET /admin/payments/commissions — real commission list (was a hardcoded
-// empty array).
+// GET /admin/payments/commissions: danh sách hoa hồng thật (trước đây là mảng rỗng cứng).
 /**
- * GET /admin/payments/reconciliation — does the money add up?
+ * GET /admin/payments/reconciliation: tiền có cộng khớp không?
  *
- * Reports escrow against the sum of every claim on it. `balanced: false` means the ledger has
- * created or destroyed money somewhere and needs investigating before anything else is
- * trusted; `negativeWallets` should always be empty.
- * READ ONLY and contract-stable (the gateway dashboard, mobile and the E2E suite read `body.data`): 200 when balanced,
- * 409 when not, body { success, data: report }. It writes nothing; recording a run is POST /reconciliation/runs below.
+ * Báo escrow so với tổng mọi quyền đòi trên nó. `balanced: false` nghĩa là sổ cái đã tạo ra hay làm mất tiền ở đâu đó và phải điều tra trước mọi thứ khác;
+ * `negativeWallets` luôn phải rỗng.
+ * CHỈ ĐỌC và hợp đồng ổn định (dashboard của gateway, mobile và bộ E2E đọc `body.data`): 200 khi cân, 409 khi không, body { success, data: report }. Không ghi gì;
+ * việc ghi một lần chạy là POST /reconciliation/runs bên dưới.
  */
 router.get('/reconciliation', async (_req: Request, res: Response) => {
   const report = await buildReconciliationReport();
@@ -98,8 +90,7 @@ router.get('/reconciliation', async (_req: Request, res: Response) => {
 });
 
 /**
- * GET /admin/payments/reconciliation/runs?limit&offset&status — history of the recorded checks (newest first).
- * Registered before every '/:id/...' route. Read-only; amounts are decimal strings.
+ * GET /admin/payments/reconciliation/runs?limit&offset&status: lịch sử các lần kiểm tra đã ghi (mới nhất trước). Đăng ký trước mọi route '/:id/...'. Chỉ đọc; số tiền là chuỗi thập phân.
  */
 router.get('/reconciliation/runs', async (req: Request, res: Response) => {
   const parsed = reconciliationRunsQuerySchema.safeParse(req.query);
@@ -115,10 +106,10 @@ router.get('/reconciliation/runs', async (req: Request, res: Response) => {
 });
 
 /**
- * POST /admin/payments/reconciliation/runs — "run the check and save it" (the only write of the reconciliation screen; it never
- * touches money). No body. Records ONE run, trigger ADMIN, triggeredBy = the verified token's user.
- * 201 { run } | 400 INVALID_BODY | 429 RECONCILIATION_RUN_TOO_SOON (same admin, < 30 s since their last run; nothing is run)
- * | 500 RECONCILIATION_FAILED (an ERROR run is recorded when possible).
+ * POST /admin/payments/reconciliation/runs: "chạy kiểm tra và lưu" (thao tác ghi duy nhất của màn đối soát; không bao giờ đụng tiền). Không có body. Ghi MỘT lần chạy,
+ * trigger ADMIN, triggeredBy = user của token đã xác minh.
+ * 201 { run } | 400 INVALID_BODY | 429 RECONCILIATION_RUN_TOO_SOON (cùng admin, < 30 giây kể từ lần chạy trước của họ; không chạy gì)
+ * | 500 RECONCILIATION_FAILED (ghi một lần chạy ERROR khi có thể).
  */
 router.post('/reconciliation/runs', async (req: Request, res: Response) => {
   const body = req.body as unknown;
@@ -142,9 +133,8 @@ router.post('/reconciliation/runs', async (req: Request, res: Response) => {
 /**
  * GET /admin/payments/finance-overview?groupBy=day|week|month|quarter|year&from=ISO&to=ISO
  *
- * Admin "Tài chính" → tab Tổng quan: thu/chi/doanh thu ròng theo khoảng thời gian, gộp theo
- * ngày/tuần/tháng/quý. `from`/`to` default to the last 30 days when omitted so the tab has a
- * sensible chart on first load.
+ * Admin "Tài chính" → tab Tổng quan: thu/chi/doanh thu ròng theo khoảng thời gian, gộp theo ngày/tuần/tháng/quý. `from`/`to` mặc định 30 ngày gần nhất khi bỏ trống
+ * để tab có biểu đồ hợp lý ngay lần tải đầu.
  */
 router.get('/finance-overview', async (req: Request, res: Response) => {
   const rawGroupBy = req.query.groupBy;
@@ -161,7 +151,7 @@ router.get('/finance-overview', async (req: Request, res: Response) => {
     return res.status(400).json({ success: false, error: { code: 'INVALID_RANGE', message: 'from phải trước to và cả hai phải là ngày hợp lệ' } });
   }
 
-  // Test/seed/eval accounts are left out on the server (null = filter off or auth unreadable -> unfiltered, flagged).
+  // Tài khoản test/seed/eval bị loại ở server (null = tắt lọc hoặc không đọc được auth -> không lọc, có gắn cờ).
   const excludeUserIds = testAccountsBlocked() ? await fetchTestAccountIds() : null;
   const report = await buildFinanceOverview({ from, to, groupBy, excludeUserIds });
   return res.json({ success: true, data: report });
@@ -172,14 +162,10 @@ router.get('/commissions', async (_req: Request, res: Response) => {
   res.json({ success: true, data: commissions });
 });
 
-// PATCH /admin/payments/commissions/:id/settle — retired (money-flow plan 5.3). This route
-// predates the withdrawal flow below and was never wired to any real settlement logic (no
-// state machine, no payout-transfer integration, no audit trail) — grep confirmed no live
-// caller ever POSTs/PATCHes this path. Commission money already lives in each partner's
-// AVAILABLE bucket the moment it is earned (see wallet.service.ts); "settling" it is just
-// requesting it out via GET/POST /admin/withdrawals below, which is the real, tested flow.
-// Kept as a 410 rather than deleted outright so a stale cached bundle gets an explanation
-// instead of a bare 404.
+// PATCH /admin/payments/commissions/:id/settle: đã ngừng. Route này có từ trước luồng rút tiền bên dưới và chưa từng nối với logic settle thật nào (không có state machine,
+// không tích hợp chuyển khoản chi, không có dấu vết kiểm toán); đã kiểm bằng grep không có caller nào còn POST/PATCH đường này. Tiền hoa hồng nằm sẵn trong bucket AVAILABLE
+// của từng đối tác ngay khi kiếm được (xem wallet.service.ts); "settle" nó chỉ là yêu cầu rút qua GET/POST /admin/withdrawals bên dưới, là luồng thật và có test. Giữ lại ở
+// dạng 410 thay vì xoá hẳn để bundle cũ còn cache nhận được lời giải thích thay vì 404 trơ trọi.
 router.patch('/commissions/:id/settle', (_req, res) => {
   res.status(410).json({
     success: false,
@@ -190,15 +176,14 @@ router.patch('/commissions/:id/settle', (_req, res) => {
   });
 });
 
-// Money-flow plan 5.3 — admin side of the manual withdrawal flow. approve/reject are optional
-// review steps before the money actually moves; markPaid is the only one that touches the
-// ledger, and only after an admin confirms a real bank/e-wallet transfer already happened.
+// Phía admin của luồng rút tiền thủ công. approve/reject là các bước xem xét tuỳ chọn trước khi tiền thật sự di chuyển; markPaid là bước duy nhất chạm sổ cái, và chỉ sau khi admin
+// xác nhận một lần chuyển khoản ngân hàng/ví điện tử thật đã xảy ra.
 router.get('/withdrawals', async (req: Request, res: Response) => {
   const parsed = parseWithdrawalStatusFilter(req.query.status);
   if (!parsed.ok) {
     return res.status(400).json({ success: false, error: { code: 'INVALID_STATUS_FILTER', message: 'Trạng thái lọc không hợp lệ — chỉ nhận PENDING, APPROVED, PAID hoặc REJECTED' } });
   }
-  // No status param keeps the original queue (PENDING + APPROVED).
+  // Không có tham số status thì giữ hàng đợi gốc (PENDING + APPROVED).
   const list = parsed.status ? await withdrawalService.listByStatus(parsed.status) : await withdrawalService.listPending();
   return res.json({ success: true, data: list });
 });
@@ -241,16 +226,14 @@ router.post('/withdrawals/:id/mark-paid', async (req: Request, res: Response) =>
   }
 });
 
-// E6 / F1: the acting admin is the VERIFIED TOKEN's user (req.user.userId), never a body field: a body `adminId` (or any other extra field) is refused 400.
+// Admin thực hiện là user của TOKEN ĐÃ XÁC MINH (req.user.userId), không bao giờ là field trong body: body có `adminId` (hay field thừa nào khác) bị từ chối 400.
 const refundSchema = z
   .object({
     reason: z.string().min(1),
   })
   .strict();
 
-// POST /admin/payments/:id/refund — payment-service is the single source of truth for
-// refund/ledger/commission logic; gym-service and user-service never reimplement this,
-// they only call this endpoint (see plan §5, §2.2).
+// POST /admin/payments/:id/refund: payment-service là nguồn sự thật duy nhất cho logic hoàn tiền/sổ cái/hoa hồng; gym-service và user-service không cài lại mà chỉ gọi endpoint này.
 router.post('/:id/refund', async (req: Request, res: Response) => {
   const parsed = refundSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -265,14 +248,13 @@ router.post('/:id/refund', async (req: Request, res: Response) => {
     return res.status(404).json({ success: false, error: { code: 'NOT_FOUND' } });
   }
 
-  // Only a PAID original can ever be refunded — blocks double-refunding an already-REFUNDED
-  // transaction, and blocks refunding anything that never actually completed.
+  // Chỉ giao dịch gốc PAID mới hoàn được: chặn hoàn hai lần giao dịch đã REFUNDED, và chặn hoàn thứ chưa từng hoàn tất.
   if (original.status !== 'PAID') {
     const code = original.status === 'REFUNDED' ? 'ALREADY_REFUNDED' : 'NOT_REFUNDABLE';
     return res.status(409).json({ success: false, error: { code } });
   }
 
-  // E6 / F2: a refund must not bypass a dispute Case. The owning service is asked (read-only) BEFORE anything is written; its 409 is returned as is, and an owner that does not answer REFUSES the refund.
+  // Hoàn tiền không được lách một Case tranh chấp. Service sở hữu được hỏi (chỉ đọc) TRƯỚC khi ghi bất cứ gì; 409 của nó được trả nguyên, và service sở hữu không trả lời thì TỪ CHỐI hoàn.
   try {
     await assertRefundNotBypassingCase(original);
   } catch (e) {
@@ -283,8 +265,8 @@ router.post('/:id/refund', async (req: Request, res: Response) => {
   }
 
   if (!original.payerWalletId || !original.receiverWalletId) {
-    // N13F-04: same status (400) and same refusal as before - only the code/message now say WHY, in Vietnamese. A purchase paid
-    // straight at a gateway (VNPay) never touched a wallet, so there is no ledger movement for this button to reverse.
+    // Cùng status (400) và cùng việc từ chối như trước, chỉ khác mã/thông điệp nay nói rõ LÝ DO bằng tiếng Việt. Khoản mua trả thẳng ở cổng (VNPay) chưa từng đụng ví nên
+    // không có bút toán sổ cái nào để nút này đảo.
     return res.status(400).json({ success: false, error: noWalletRefundRefusal(original) });
   }
 
@@ -305,8 +287,7 @@ router.post('/:id/refund', async (req: Request, res: Response) => {
     return res.status(409).json({ success: false, error: { code: 'IDEMPOTENCY_KEY_CONFLICT' } });
   }
 
-  // Balance check before touching anything — a wallet is never allowed to go negative,
-  // including for refunds. This system has no debt/negative-balance concept.
+  // Kiểm tra số dư trước khi đụng gì: ví không bao giờ được âm, kể cả với hoàn tiền. Hệ thống này không có khái niệm nợ/số dư âm.
   const affordable = await walletService.checkRefundAffordable(
     original.receiverWalletId,
     commission.partnerPayoutAmount,
@@ -361,10 +342,8 @@ router.post('/:id/refund', async (req: Request, res: Response) => {
     return res.status(500).json({ success: false, error: { code: 'REFUND_FAILED' }, data: { transactionId: refundTxn.id, status: 'FAILED' } });
   }
 
-  // Ledger reversal succeeded and both transactions have flipped (PAID / REFUNDED) — now
-  // synchronously call the matching cancel-after-refund endpoint. If this call fails, the
-  // money side is already correct and final; the refund-cancellation reconciliation poll
-  // (§1.4) will retry until the entity is actually cancelled.
+  // Đảo sổ cái thành công và cả hai giao dịch đã đổi trạng thái (PAID / REFUNDED); giờ gọi đồng bộ endpoint huỷ-sau-hoàn-tiền tương ứng. Nếu lời gọi này lỗi, phía tiền đã đúng và
+  // cuối cùng; vòng poll đối soát huỷ-sau-hoàn-tiền sẽ retry cho đến khi entity thật sự bị huỷ.
   try {
     const body = { originalTransactionId: original.id, refundTransactionId: refundTxn.id };
     const headers = { 'x-service-secret': INTERNAL_SERVICE_SECRET };
@@ -391,9 +370,8 @@ router.post('/:id/refund', async (req: Request, res: Response) => {
   return res.json({ success: true, data: { transactionId: refundTxn.id, status: 'PAID' } });
 });
 
-// POST /admin/payments/:transactionId/retry-activation — manual retry for a transaction
-// that exceeded the reconciliation job's automatic retry cap (§1.4). Reuses the same
-// idempotent activate / cancel-after-refund endpoints the reconciliation job itself calls.
+// POST /admin/payments/:transactionId/retry-activation: retry thủ công cho giao dịch đã vượt trần retry tự động của job đối soát. Dùng lại đúng các endpoint kích hoạt / huỷ-sau-hoàn-tiền
+// idempotent mà chính job đối soát gọi.
 router.post('/:transactionId/retry-activation', async (req: Request, res: Response) => {
   const txn = await transactionRepository.findById(req.params.transactionId);
   if (!txn) return res.status(404).json({ success: false, error: { code: 'NOT_FOUND' } });
@@ -430,9 +408,8 @@ router.post('/:transactionId/retry-activation', async (req: Request, res: Respon
           headers,
         });
       } else if (txn.relatedEntityType === 'PT_CONTRACT') {
-        // Same handling as the webhook and the reconcile sweep — user-service's definite
-        // "cannot be activated" answer refunds the client instead of being marked activated
-        // (activateOrRefund marks the transaction itself, in both outcomes).
+        // Xử lý giống webhook và sweep đối soát: câu trả lời "không thể kích hoạt" dứt khoát của user-service thì hoàn tiền cho client thay vì đánh dấu đã kích hoạt
+        // (activateOrRefund tự đánh dấu giao dịch ở cả hai kết quả).
         const { activateOrRefund } = await import('../services/reconciliation.service');
         const outcome = await activateOrRefund(txn);
         return res.json({ success: true, data: { outcome } });
@@ -449,7 +426,7 @@ router.post('/:transactionId/retry-activation', async (req: Request, res: Respon
     return res.json({ success: true });
   } catch (err) {
     logger.error({ error: 'Manual retry-activation failed', transactionId: txn.id, message: (err as Error).message });
-    // The raw message (an internal/English downstream error) stays in the log above only; the admin gets a fixed Vietnamese sentence.
+    // Thông điệp gốc (lỗi tiếng Anh nội bộ từ service phía sau) chỉ nằm trong log ở trên; admin nhận một câu tiếng Việt cố định.
     return res.status(502).json({ success: false, error: { code: 'RETRY_FAILED', message: 'Chưa thử lại được khoản hoàn tiền. Hãy tải lại và kiểm tra trạng thái trước khi thử lại.' } });
   }
 });

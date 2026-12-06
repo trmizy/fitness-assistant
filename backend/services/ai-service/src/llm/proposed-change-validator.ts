@@ -1,33 +1,28 @@
 /**
- * Semantic (not just type-enum) validation for AssessCycleOutput's
- * proposedChanges — the free-text fields (target/currentValue/proposedValue)
- * have no Zod-level plausibility check, only cycle-assessment.service.ts's
- * existing filter against `allowedChanges` (change TYPE, e.g. VOLUME/LOAD).
- * This module adds the missing check on the VALUES: a numeric jump the
- * Decision Engine's own recommendedActionScope would never actually call
- * for (e.g. an LLM proposing to double training load in one cycle when the
- * engine only authorized a "minor_adjustment"). See
+ * Kiểm tra NGỮ NGHĨA (không chỉ enum kiểu) cho proposedChanges của AssessCycleOutput -
+ * các trường text tự do (target/currentValue/proposedValue) không có kiểm tra hợp lý ở mức Zod, chỉ có bộ lọc sẵn có của
+ * cycle-assessment.service.ts theo `allowedChanges` (LOẠI thay đổi, vd VOLUME/LOAD).
+ * Module này thêm phần kiểm tra còn thiếu trên GIÁ TRỊ: bước nhảy số mà recommendedActionScope của chính
+ * Decision Engine sẽ không bao giờ yêu cầu (vd LLM đề xuất gấp đôi tải tập trong một chu kỳ trong khi
+ * engine chỉ cho phép "minor_adjustment"). Xem
  * docs/TRAINING_CYCLE_DECISION_ENGINE.md §5 / CLOUDCODE_IMPLEMENTATION_AUDIT.md.
  *
- * Same principle as meal-plan-validator.ts: the LLM is never trusted to
- * self-police its own numbers — code filters what actually reaches the user.
+ * Cùng nguyên tắc với meal-plan-validator.ts: không bao giờ tin LLM tự kiểm số của mình - code lọc những gì thực sự tới người dùng.
  */
 import type { z } from "zod";
 import type { ProposedChangeSchema } from "../schemas/cycle-assessment.schemas";
 
 export type ProposedChange = z.infer<typeof ProposedChangeSchema>;
 
-/** Change types where currentValue/proposedValue are expected to be
- * comparable numeric magnitudes (grams, kg, reps, sessions/week...).
- * EXERCISE swaps have no numeric meaning (target is an exercise name) and
- * are exempt from the magnitude check. */
+/** Các loại thay đổi mà currentValue/proposedValue được kỳ vọng là đại lượng số so sánh được
+ * (gram, kg, rep, buổi/tuần...). Việc đổi BÀI TẬP không có nghĩa số (target là tên bài)
+ * nên được miễn kiểm tra độ lớn. */
 const NUMERIC_CHANGE_TYPES = new Set(["VOLUME", "LOAD", "REPS", "FREQUENCY"]);
 
-/** Beyond this relative change, a single-cycle "minor adjustment" is not
- * plausible regardless of decision — even DELOAD (the largest legitimate
- * single-step change this engine authorizes) is a reduction, not a 2x+
- * swing. A product-safety rail against a garbled/hallucinated number, not
- * a personalized training-load limit. */
+/** Vượt tỉ lệ thay đổi này thì một "minor adjustment" trong một chu kỳ không hợp lý dù quyết định là gì -
+ * ngay cả DELOAD (thay đổi một bước hợp lệ lớn nhất mà engine cho phép) là một lần GIẢM, không phải
+ * biến động gấp 2 lần trở lên. Đây là lan can an toàn sản phẩm chống số bị méo/ảo giác,
+ * không phải giới hạn tải tập cá nhân hoá. */
 const MAX_PLAUSIBLE_RELATIVE_CHANGE = 0.6; // 60%
 
 /** Stricter cap for BEGINNER/UNKNOWN users (docs/USER_LEVEL_PERSONALIZATION_PLAN.md

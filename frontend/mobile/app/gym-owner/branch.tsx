@@ -50,7 +50,7 @@ export default function BranchScreen() {
   const keys = branchKeys(uid, id);
 
   const gymQuery = useQuery({ queryKey: keys.gym, queryFn: () => gymService.getOwnedGym(id), enabled: !!id });
-  // Item 5 (Ngài chốt): every write control is shown only when the server's permissions[] lists the permission its route enforces
+  // Item 5 (đã chốt): every write control is shown only when the server's permissions[] lists the permission its route enforces
   // (owner.routes.ts). Fail-closed: unknown role / no permissions => no settings tabs, no owner links; the page stays readable ("Vận hành").
   const { can, isLoading: statusLoading } = useStaffPermissions();
   const canEditBranch = can("branch.write"); // PATCH /gyms/:id, hours, documents (requirePartnerOwner)

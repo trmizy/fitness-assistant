@@ -12,17 +12,21 @@ import { prisma } from "../repositories/conversation.repository";
 const router = Router();
 const uuid = z.string().uuid();
 
-// expensiveRateLimiter is the same "ai-expensive" bucket as POST /ai/generate-workout and the
-// /plans/* routes (middleware/ai-rate-limiters.ts) — a direct, synchronous vision call to Bedrock is
-// at least as costly per request, and one shared bucket keeps a user from working around the
-// generation limit by hitting these instead. This router is mounted at /ai/agent behind /ai's own
-// requireAuth, so req.context.userId is already trustworthy here.
+// Mount ở /ai/agent, sau requireAuth của /ai nên req.context.userId đã đáng tin. Mọi truy vấn session và
+// action đều lọc theo req.context.userId.
+//
+// expensiveRateLimiter là cùng bucket "ai-expensive" với POST /ai/generate-workout và các route /plans/*
+// (middleware/ai-rate-limiters.ts): một lời gọi vision đồng bộ thẳng tới Bedrock tốn ít nhất bằng, và dùng
+// chung một bucket để không né giới hạn sinh nội dung bằng cách gọi các route này.
+//
+// Lấy session của user (tạo mới nếu không truyền id); id lạ hoặc đã archive thì ném 404.
 async function sessionFor(req: Request, supplied?: string, title = "Mục tiêu hình thể") {
   if (!supplied) return prisma.chatSession.create({ data: { userId: req.context.userId, title } });
   const session = await prisma.chatSession.findFirst({ where: { id: supplied, userId: req.context.userId, archivedAt: null } });
   if (!session) throw Object.assign(new Error("Conversation not found"), { status: 404 });
   return session;
 }
+// Lưu block của agent làm một tin nhắn hội thoại (structuredBlocks) và cập nhật lastMessageAt của session.
 async function persist(req: Request, sessionId: string, block: AgentBlock, question: string) {
   const message = await prisma.conversation.create({ data: { userId: req.context.userId, sessionId,
     question, answer: block.type === "ACTION_RESULT" ? "Thao tác đã hoàn tất." : "Kiểm tra và xác nhận thông tin bên dưới.",
@@ -30,6 +34,8 @@ async function persist(req: Request, sessionId: string, block: AgentBlock, quest
   await prisma.chatSession.update({ where: { id: sessionId }, data: { lastMessageAt: new Date() } });
   return { sessionId, conversationId: message.id, block };
 }
+// Bọc handler: thành công trả {success, data}; ZodError -> 400, lỗi có `.status` giữ nguyên, còn lại 503 với
+// thông báo chung (không lộ lỗi nội bộ).
 const handle = (fn: (req: Request) => Promise<unknown>) => async (req: Request, res: any) => {
   const started = Date.now();
   try { res.json({ success: true, data: await fn(req) }); }
@@ -39,6 +45,8 @@ const handle = (fn: (req: Request) => Promise<unknown>) => async (req: Request, 
     res.status(status).json({ success: false, error: { message: status >= 500 ? "Dịch vụ tạm thời không khả dụng. Vui lòng thử lại hoặc nhập mục tiêu thủ công." : error.message } });
   }
 };
+// Bước 1 của luồng hai bước: người dùng chọn một ứng viên đề xuất, agent chỉ chuẩn bị (prepare) một
+// action chờ xác nhận, chưa thực thi gì.
 router.post("/recommendations/:id/choose", handle(async req => {
   const body = z.object({ candidateId: uuid, packageId: uuid.optional() }).strict().parse(req.body);
   const id = uuid.parse(req.params.id);
@@ -46,6 +54,7 @@ router.post("/recommendations/:id/choose", handle(async req => {
   const rec = await prisma.fitnessRecommendation.findFirstOrThrow({ where: { id, userId: req.context.userId } });
   return persist(req, rec.sessionId, block, "Chọn đề xuất");
 }));
+// Bước 2: chỉ thực thi khi body đúng là {confirmed: true}; fitnessAgent.execute kiểm action thuộc về user.
 router.post("/actions/:id/confirm", handle(async req => {
   z.object({ confirmed: z.literal(true) }).strict().parse(req.body);
   const id = uuid.parse(req.params.id);
@@ -53,6 +62,7 @@ router.post("/actions/:id/confirm", handle(async req => {
   const action = await prisma.fitnessAgentAction.findFirstOrThrow({ where: { id, userId: req.context.userId } });
   return persist(req, action.sessionId, block, "Xác nhận thao tác");
 }));
+// Bỏ bản nháp action mà người dùng không xác nhận.
 router.post("/actions/:id/dismiss", handle(async req => {
   const id = uuid.parse(req.params.id);
   const block = await fitnessAgent.dismissDraft(req.context, id);
@@ -69,12 +79,10 @@ router.post("/goal-image", expensiveRateLimiter, handle(async req => {
 router.post("/image-chat", expensiveRateLimiter, handle(async req => {
   const body = z.object({ image: GoalImageSchema, question: z.string().max(500).optional(), sessionId: uuid.optional() }).strict().parse(req.body);
   const session = await sessionFor(req, body.sessionId, "Hỏi AI về ảnh");
-  // Real bug found live this session: this route used to call analyzeImageChat
-  // with no user context at all, so "phân tích thể trạng cho tôi" stayed
-  // generic even for an account with real InBody data on file. Reuse the
-  // same personalization fetch the main /ai/ask pipeline already relies on
-  // (confirmed live: that one grounds correctly) — best-effort, never blocks
-  // the image analysis if the profile/InBody fetch itself fails.
+  // Lỗi từng gặp: route này trước đây gọi analyzeImageChat mà không truyền ngữ cảnh người dùng, nên câu
+  // "phân tích thể trạng cho tôi" chỉ trả lời chung chung kể cả khi tài khoản đã có dữ liệu InBody. Nay dùng lại
+  // đúng cách lấy ngữ cảnh cá nhân hoá mà pipeline /ai/ask chính đang dùng; best-effort, lấy profile/InBody
+  // lỗi thì vẫn phân tích ảnh bình thường (không chặn).
   let userContext: ImageChatUserContext | undefined;
   try {
     const personalization = await profileExtractor.extract(req.context.userId, req.context.authorizationHeader);
@@ -96,6 +104,8 @@ router.post("/image-chat", expensiveRateLimiter, handle(async req => {
   const result = await analyzeImageChat(body.image, body.question, userContext);
   return persist(req, session.id, { type: "IMAGE_CHAT", result }, body.question?.trim() || "Phân tích ảnh");
 }));
+// Xác nhận mục tiêu hình thể người dùng đã duyệt; session phải thuộc về user (sessionFor), rồi
+// fitnessAgentTools.confirmGoal ghi mục tiêu.
 router.post("/goal/confirm", handle(async req => {
   const body = z.object({ sessionId: uuid, goal: GoalIntentSchema }).strict().parse(req.body);
   await sessionFor(req, body.sessionId);

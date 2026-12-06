@@ -2,23 +2,20 @@
  * Roadmap P1.4 "Active-workout offline resilience"
  * (docs/features/ACTIVE_WORKOUT_OFFLINE_RESILIENCE_IMPACT_ANALYSIS.md).
  *
- * Direct structural port of payment-service's `withIdempotentLedgerOp`
- * (ledger-idempotency.ts) — same pattern, same reasoning: a caller (the
- * offline queue's drain, or a plain network retry) can legitimately
- * re-submit the exact same mutation after a crash/timeout that happened
- * *after* the server committed it but *before* the caller learned that.
- * Without a business-level key, that retry would re-execute the mutation
- * a second time.
+ * Bản port cấu trúc trực tiếp của `withIdempotentLedgerOp` của payment-service
+ * (ledger-idempotency.ts) — cùng mẫu, cùng lý lẽ: một caller (hàng đợi offline đang xả, hoặc một
+ * lần retry mạng thường) có thể hợp lệ gửi lại đúng cùng thao tác sau một crash/timeout xảy ra
+ * *sau khi* server đã commit nó nhưng *trước khi* caller biết. Không có khóa mức nghiệp vụ, lần
+ * retry đó sẽ thực thi lại thao tác lần thứ hai.
  *
- * `eventId` is optional and MUST stay that way: every pre-existing caller
- * of updateSet/completeScheduleExercise/undoCompleteScheduleExercise that
- * never sends one keeps today's exact behavior (`run()` executes every
- * time, no ledger row ever written for it) — this is purely additive.
+ * `eventId` là tùy chọn và PHẢI giữ vậy: mọi caller có sẵn của
+ * updateSet/completeScheduleExercise/undoCompleteScheduleExercise không bao giờ gửi nó vẫn giữ
+ * đúng hành vi hiện nay (`run()` chạy mọi lần, không có dòng sổ cái nào được ghi cho nó) — đây
+ * thuần là bổ sung.
  *
- * Must be called with the SAME transaction (`tx`) the mutation itself
- * runs in, so "the ledger row exists" and "the mutation committed" can
- * never disagree: either both commit together, or a crash mid-transaction
- * rolls back both and a retry starts clean.
+ * Phải được gọi với CÙNG transaction (`tx`) mà thao tác tự chạy trong đó, để "dòng sổ cái tồn tại" và
+ * "thao tác đã commit" không bao giờ mâu thuẫn: hoặc cả hai cùng commit, hoặc một crash giữa
+ * transaction rollback cả hai và retry bắt đầu sạch.
  */
 export async function withIdempotentEvent<T>(
   tx: any,
@@ -32,9 +29,9 @@ export async function withIdempotentEvent<T>(
   const existing = await tx.workoutMutationEvent.findUnique({ where: { id: eventId } });
   if (existing) {
     if (existing.userId !== userId) {
-      // A UUID collision across users is astronomically unlikely, but
-      // never silently hand back another user's result if it somehow
-      // happened — fail loudly instead of leaking cross-user data.
+      // Một xung đột UUID giữa các người dùng là cực kỳ khó xảy ra, nhưng không bao giờ
+      // lặng lẽ trả kết quả của người dùng khác nếu nó thật sự xảy ra — thất bại rõ ràng
+      // thay vì làm lộ dữ liệu giữa các người dùng.
       throw { status: 409, message: "This event id was already used by a different session" };
     }
     return existing.result as T;

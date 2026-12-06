@@ -2,7 +2,7 @@ import type { WithdrawalRequestStatus } from '../generated/prisma';
 
 const VALID: WithdrawalRequestStatus[] = ['PENDING', 'APPROVED', 'PAID', 'REJECTED'];
 
-/** `?status=` of GET /admin/payments/withdrawals: absent => no filter; unknown => not ok (400). */
+/** `?status=` của GET /admin/payments/withdrawals: vắng => không lọc; lạ => không ok (400). */
 export function parseWithdrawalStatusFilter(
   value: unknown,
 ): { ok: true; status?: WithdrawalRequestStatus } | { ok: false } {

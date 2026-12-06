@@ -36,8 +36,8 @@ export const affiliationController = {
   async respond(req: Request, res: Response) {
     try {
       const ptId = req.user!.userId;
-      // N13E-07 (14/11/2026): the answer must be explicit. `accept: true|false` (the web contract) or `action: "ACCEPT"|"REJECT"`; anything else used to read as accept=undefined and
-      // silently REJECT the invitation.
+      // N13E-07 (14/11/2026): câu trả lời phải tường minh. `accept: true|false` (hợp đồng của web) hoặc `action:
+      // "ACCEPT"|"REJECT"`; thứ khác từng bị đọc thành accept=undefined và lặng lẽ TỪ CHỐI lời mời.
       const { accept, action } = req.body ?? {};
       let decision: boolean | null = null;
       if (typeof accept === 'boolean') decision = accept;

@@ -32,8 +32,9 @@ import {
 } from '../services/complaint-case/schemas';
 
 /**
- * Complaint-case endpoints (Dispute V2.1 Slice 3). Identity comes ONLY from the verified token (extractUser -> req.user); no handler reads a user id
- * from the body and every body schema is strict. Envelope as the rest of gym-service: { success, data } / { success:false, error:{ code, message } }.
+ * Các endpoint của case khiếu nại (Dispute V2.1 Slice 3). Danh tính CHỈ lấy từ token đã xác minh (extractUser ->
+ * req.user); không handler nào đọc user id từ body và mọi schema body đều strict. Envelope như phần còn lại của
+ * gym-service: { success, data } / { success:false, error:{ code, message } }.
  */
 function actorOf(req: Request): Actor | null {
   return req.user?.userId ? { id: req.user.userId, role: req.user.role } : null;
@@ -93,7 +94,7 @@ export const complaintCaseController = {
       const r = await complaintCaseService.openCase(a, idParam(req), parse(openCaseBody, req.body) as any, k);
       return { status: r.replayed ? 200 : 201, data: r.result, replayed: r.replayed };
     }),
-  /** INT-09: read-only, admin-only. Every verdict comes from the same functions the write paths use (flags.ts); nothing is re-implemented. */
+  /** INT-09: chỉ đọc, chỉ admin. Mọi phán quyết đến từ chính các hàm mà đường ghi dùng (flags.ts); không viết lại gì. */
   capabilities: (req: Request, res: Response) =>
     run(req, res, 'capabilities', async () => {
       const gc = flagVerdict();
@@ -107,7 +108,7 @@ export const complaintCaseController = {
         },
       };
     }),
-  /** INT-15: read-only, admin-only. Memberships of the complaint's reporter at the complaint's gym; `refundable` comes from the case path's own predicate. */
+  /** INT-15: chỉ đọc, chỉ admin. Các membership của người báo cáo tại gym của khiếu nại; `refundable` lấy từ chính điều kiện của đường case. */
   membershipOptions: (req: Request, res: Response) =>
     run(req, res, 'membershipOptions', async (a) => ({ data: await complaintCaseService.membershipOptions(a, idParam(req)) })),
   list: (req: Request, res: Response) => run(req, res, 'list', async (a) => ({ data: await complaintCaseService.list(a, parse(listQuery, req.query)) })),
@@ -211,7 +212,7 @@ export const complaintCaseController = {
       return { data: r.result, replayed: r.replayed };
     }),
 
-  // ── Gym (C10: evidence + explanation within its branch scope; owner router resolves the partner context) ──
+  // Gym (C10: bằng chứng + giải trình trong phạm vi chi nhánh của nó; router owner phân giải ngữ cảnh partner)
   gymList: (req: Request, res: Response) => run(req, res, 'gym-list', async () => ({ data: await explainerService.list(gymScopeOf(req)) })),
   gymDetail: (req: Request, res: Response) => run(req, res, 'gym-detail', async (a) => ({ data: await explainerService.get(a, gymScopeOf(req), idParam(req)) })),
   gymExplain: (req: Request, res: Response) =>
@@ -225,7 +226,7 @@ export const complaintCaseController = {
       return { status: 201, data: r.result, replayed: r.replayed };
     }),
 
-  // ── Member (reporter) ────────────────────────────────────────────────────────────────────────────────────────
+  // Hội viên (người báo cáo)
   appealMine: (req: Request, res: Response) =>
     run(req, res, 'appeal', async (a, k) => {
       const r = await appealService.fileAppeal(a, idParam(req), parse(appealBody, req.body), k);

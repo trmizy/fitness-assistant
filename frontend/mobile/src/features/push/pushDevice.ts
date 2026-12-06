@@ -4,13 +4,12 @@ import { Preferences } from "../../services/storage";
 import { staleCallNoticeIds } from "./pushRouting";
 
 /**
- * Phase 14.2 — this phone's FCM token on the server (user-service `push_devices`).
+ * Phase 14.2: FCM token của điện thoại này trên server (user-service `push_devices`).
  *
- * The token last registered is remembered so sign-out can take it back off the account it was
- * registered to — while the session is still valid, since unregistering is an authenticated call.
- * Both directions are best-effort: a failed register is retried on the next start or token
- * rotation, and a failed unregister is corrected the moment another account signs in on this
- * phone (the server re-points the row by token).
+ * Token đã đăng ký gần nhất được nhớ lại để lúc đăng xuất gỡ nó khỏi tài khoản đã đăng ký, khi phiên còn
+ * hợp lệ, vì huỷ đăng ký là một lệnh gọi có xác thực. Cả hai chiều đều best-effort: đăng ký lỗi sẽ thử lại ở
+ * lần khởi động kế tiếp hoặc khi token xoay vòng, còn huỷ đăng ký lỗi sẽ được sửa ngay khi tài khoản khác đăng
+ * nhập trên máy này (server chuyển dòng đó sang tài khoản mới theo token).
  */
 const KEY = "push.registeredToken";
 
@@ -25,24 +24,22 @@ export async function unregisterPushToken(): Promise<void> {
   try {
     await notificationService.unregisterDevice(value);
   } catch {
-    // offline / session already gone — see the header for why this is safe to drop
+    // offline hoặc phiên đã mất: bỏ qua là an toàn, lý do ở comment đầu file
   }
   await Preferences.remove({ key: KEY });
 }
 
 /**
- * E2 / NE-08 — a call's "đang gọi" notice in the shade is stale once the call was answered,
- * declined, cancelled, ended or missed. Best-effort: the shade entry is the system's, and a
- * missing one is not an error.
+ * E2 / NE-08: thông báo "đang gọi" của một cuộc gọi trên thanh trạng thái hết giá trị khi cuộc gọi đã được
+ * nhận, từ chối, huỷ, kết thúc hoặc nhỡ. Best-effort: mục đó thuộc về hệ thống, và không tìm thấy không phải lỗi.
  */
 export async function dismissCallPush(callSessionId: string): Promise<void> {
   await dismiss({ endedCallSessionId: callSessionId });
 }
 
 /**
- * NE-08 — calls that ended while the app was closed never reached it as an event, so their
- * notices pile up. Called when the app comes to the foreground: every call notice but the live
- * one (if any) is cleared.
+ * NE-08: các cuộc gọi kết thúc lúc app đang đóng không bao giờ tới app dưới dạng sự kiện, nên thông báo của
+ * chúng dồn lại. Gọi khi app lên foreground: xoá mọi thông báo cuộc gọi, trừ cuộc đang diễn ra (nếu có).
  */
 export async function dismissStaleCallPushes(activeCallSessionId: string | null): Promise<void> {
   await dismiss({ activeCallSessionId });
@@ -57,6 +54,6 @@ async function dismiss(opts: { endedCallSessionId?: string; activeCallSessionId?
     );
     await Promise.all(ids.map((id) => Notifications.dismissNotificationAsync(id)));
   } catch {
-    // nothing to tidy
+    // không có gì để dọn
   }
 }

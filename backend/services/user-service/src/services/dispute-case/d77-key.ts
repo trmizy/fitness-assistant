@@ -1,16 +1,15 @@
 /**
- * B-1 release gate (Ngai, direction A, 03/11/2026) - the key of a D77 x ruling combination.
+ * Cổng phát hành B-1: khoá của một tổ hợp D77 x phán quyết.
  *
- * The guard used to be keyed by the OUTCOME alone, so opening "COMPLETED" would have opened it for every state of the late-arrival compensation (L) and for a running AND an ended contract.
- * The key is now   <outcome> | L:<state of L> | C:<ACTIVE|ENDED>   and the state is READ from the real facts (the session's PT_LATE_ARRIVAL settlement row and the ledger operation / LIVE obligation
- * stored under the same key), never taken from a request:
- *   SETTLED_CASH          the row is SETTLED and the ledger paid L in full (no obligation, or nothing unpaid)
- *   SETTLED_PARTIAL_OPEN  the row is SETTLED but the ledger could only pay part of L: an obligation is still owed with paid > 0   (NOT plain SETTLED)
- *   OPEN                  the row is SETTLED (record-only) and an obligation is still owed with nothing paid
- *   PENDING               the row exists and is not SETTLED (waiting / failed / parked)
- *   CLOSED_OTHER          the obligation was closed another way (paid via the ledger later, waived, resolved outside)
- *   UNKNOWN               the ledger cannot be read or answers something inconsistent
- * OPENED_D77_COMBINATIONS (execution-guard.ts) holds exactly the four SETTLED_CASH keys Ngai approved (A2, 04/11); every other key stays closed.
+ * Chốt chặn trước đây chỉ khoá theo KẾT QUẢ, nên mở "COMPLETED" sẽ mở cho mọi trạng thái của khoản đền đến muộn (L) và cho cả hợp đồng đang chạy lẫn đã kết thúc.
+ * Khoá nay là   <outcome> | L:<trạng thái của L> | C:<ACTIVE|ENDED>   và trạng thái được ĐỌC từ dữ kiện thật (dòng tất toán PT_LATE_ARRIVAL của buổi và thao tác sổ cái / nghĩa vụ SỐNG lưu dưới cùng khoá), không bao giờ lấy từ request:
+ *   SETTLED_CASH          dòng đã SETTLED và sổ cái trả đủ L (không có nghĩa vụ, hoặc không còn gì chưa trả)
+ *   SETTLED_PARTIAL_OPEN  dòng đã SETTLED nhưng sổ cái chỉ trả được một phần L: vẫn còn nghĩa vụ với paid > 0 (KHÔNG phải SETTLED thường)
+ *   OPEN                  dòng đã SETTLED (chỉ ghi nhận) và vẫn còn nghĩa vụ chưa trả đồng nào
+ *   PENDING               dòng tồn tại và chưa SETTLED (đang chờ / thất bại / đặt chờ)
+ *   CLOSED_OTHER          nghĩa vụ đã đóng bằng cách khác (sau đó đã trả qua sổ cái, miễn, giải quyết ngoài)
+ *   UNKNOWN               không đọc được sổ cái hoặc nó trả lời mâu thuẫn
+ * OPENED_D77_COMBINATIONS (execution-guard.ts) chứa đúng bốn khoá SETTLED_CASH mà chủ sản phẩm đã duyệt; mọi khoá khác vẫn đóng.
  */
 import { paymentClient, type LedgerOperationRecord } from "../../clients/payment.client";
 import type { Db } from "./collector";
@@ -22,12 +21,12 @@ export interface D77Read {
   phase: ContractPhase;
 }
 
-/** States in which the client has NOT been verifiably paid (same list as payment-service OBLIGATION_STILL_OWED). */
+/** Các trạng thái mà client CHƯA được xác minh là đã trả (cùng danh sách OBLIGATION_STILL_OWED của payment-service). */
 const STILL_OWED = ["OPEN", "UNDER_REVIEW", "APPROVED_FOR_PAYMENT", "AWAITING_EVIDENCE", "PAID_EXTERNALLY"];
 
 export const d77Key = (outcome: string, lState: LateState, phase: ContractPhase) => `${outcome}|L:${lState}|C:${phase}`;
 
-/** PURE: the state of L from the settlement row's status and the ledger record (null = the ledger has none, "unreadable" = the lookup failed). */
+/** THUẦN: trạng thái của L từ trạng thái dòng tất toán và bản ghi sổ cái (null = sổ cái không có, "unreadable" = tra cứu thất bại). */
 export function classifyLate(row: { status: string } | null, rec: LedgerOperationRecord | null | "unreadable"): LateState | "NONE" {
   if (!row && rec === null) return "NONE";
   if (rec === "unreadable") return "UNKNOWN";
@@ -42,13 +41,13 @@ export function classifyLate(row: { status: string } | null, rec: LedgerOperatio
     if (STILL_OWED.includes(ob.status) && unpaid > 0) return paid > 0 ? "SETTLED_PARTIAL_OPEN" : "OPEN";
     return "CLOSED_OTHER";
   }
-  // no obligation: L is plain cash only if the ledger says nothing was left unpaid and it was not a record-only entry
+  // không có nghĩa vụ: L là tiền mặt thường chỉ khi sổ cái nói không còn gì chưa trả và đó không phải bản ghi chỉ-ghi-nhận
   if (res.recordedOnly === true) return "UNKNOWN";
   if (res.unpaid !== undefined && Number(res.unpaid) > 0) return "UNKNOWN";
   return "SETTLED_CASH";
 }
 
-/** Reads the real state of L (settlement row + ledger) and the contract's phase. {unknown} when something cannot be read. */
+/** Đọc trạng thái thật của L (dòng tất toán + sổ cái) và giai đoạn của hợp đồng. {unknown} khi có gì không đọc được. */
 export async function readLateState(db: Db, sessionId: string, contractId: string): Promise<D77Read | { none: true } | { unknown: true }> {
   const key = `PT_LATE_ARRIVAL:${sessionId}`;
   const row = await db.sessionSettlement.findUnique({ where: { idempotencyKey: key }, select: { status: true } });

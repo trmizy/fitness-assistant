@@ -1,11 +1,9 @@
 /**
- * FH-4 part 2 - READ-ONLY obligations / reconciliation report for the admin reconciliation tab.
+ * Báo cáo nghĩa vụ / đối soát CHỈ ĐỌC cho tab đối soát của admin.
  *
- * `GET /admin/payments/obligations` is built here. Everything runs inside ONE `READ ONLY` transaction (repeatable-read
- * snapshot), so the lists and counts agree with each other and a bug in this file cannot write. Lists are capped
- * (`limit`) and say so (`truncated`); counts are always exact. No personal data: partner / owner ids are cut to 8
- * characters, free-text reasons are cut to 120. Full ids are only returned for internal rows an operator needs in order
- * to find the row again (receivable id, obligation id, payment transaction id).
+ * `GET /admin/payments/obligations` được dựng ở đây. Mọi thứ chạy trong MỘT transaction `READ ONLY` (snapshot repeatable-read), nên các danh sách và số đếm khớp nhau
+ * và một bug trong file này không thể ghi. Danh sách bị giới hạn (`limit`) và báo rõ (`truncated`); số đếm luôn chính xác. Không có dữ liệu cá nhân: id đối tác / chủ bị cắt còn 8
+ * ký tự, lý do tự do bị cắt còn 120. Id đầy đủ chỉ trả cho các dòng nội bộ mà người vận hành cần để tìm lại dòng đó (id receivable, id nghĩa vụ, id giao dịch thanh toán).
  */
 import { Prisma } from '../generated/prisma';
 import { prisma } from '../repositories/prisma';
@@ -33,7 +31,7 @@ export interface ReceivableRow {
   id: string;
   partnerType: string;
   partner: string;
-  /** ACTIVE = still being collected from the partner's later earnings; SUSPENDED = collection paused. */
+  /** ACTIVE = vẫn đang thu từ thu nhập sau này của đối tác; SUSPENDED = tạm dừng thu. */
   state: 'ACTIVE' | 'SUSPENDED';
   amount: string;
   recovered: string;
@@ -47,7 +45,7 @@ export interface ReceivableRow {
   suspensionRef: string | null;
 }
 
-/** One entry of an obligation's append-only history (who did what, with which approval / evidence). Names are operators, never clients. */
+/** Một mục trong lịch sử chỉ-thêm của nghĩa vụ (ai làm gì, kèm duyệt / bằng chứng nào). Tên là của người vận hành, không bao giờ của client. */
 export interface ObligationEventRow {
   at: string;
   action: string;
@@ -57,25 +55,25 @@ export interface ObligationEventRow {
   approvedBy: string | null;
   approvalRef: string;
   note: string;
-  /** Payment evidence (PAY_EXTERNALLY legacy, APPROVE_PAYMENT .. VERIFY_PAYMENT); null for other actions. */
+  /** Bằng chứng thanh toán (PAY_EXTERNALLY cũ, APPROVE_PAYMENT .. VERIFY_PAYMENT); null với các action khác. */
   paidAmount: string | null;
   transferReference: string | null;
   paidOn: string | null;
   unpaidAfter: string | null;
-  /** Manual payment source (MANUAL_BANK_TRANSFER ...), recipient (party + first 8 characters of the client id), proof pointers, verifier. */
+  /** Nguồn trả thủ công (MANUAL_BANK_TRANSFER ...), người nhận (party + 8 ký tự đầu của id client), con trỏ chứng từ, người xác minh. */
   paymentSource: string | null;
   recipient: string | null;
   evidenceRef: string | null;
-  /** First 12 hex characters of the sha256. */
+  /** 12 ký tự hex đầu của sha256. */
   evidenceHash: string | null;
   bankStatementId: string | null;
   verifiedBy: string | null;
 }
 
-/** The ONE payment in flight on an obligation (APPROVED_FOR_PAYMENT or AWAITING_EVIDENCE). */
+/** MỘT khoản thanh toán đang chạy trên một nghĩa vụ (APPROVED_FOR_PAYMENT hoặc AWAITING_EVIDENCE). */
 export interface PendingPaymentRow {
   approvalRef: string;
-  /** APPROVED = approved, not yet paid/recorded; EVIDENCE_SUBMITTED = evidence recorded, NOT verified. */
+  /** APPROVED = đã duyệt, chưa trả/ghi nhận; EVIDENCE_SUBMITTED = đã ghi bằng chứng, CHƯA xác minh. */
   status: string;
   approvedAmount: string;
   paymentSource: string;
@@ -102,31 +100,29 @@ export interface UnpaidObligationRow {
   paid: string;
   unpaid: string;
   transactionId: string;
-  /** First 8 characters of `contractId` (kept for the list's compact column). */
+  /** 8 ký tự đầu của `contractId` (giữ cho cột gọn của danh sách). */
   contract: string | null;
-  /** The REAL contract id: the payment transaction's related PT contract (structured), never parsed from the free-text label. null for a non-contract payment. */
+  /** Id hợp đồng THẬT: hợp đồng PT liên quan của giao dịch thanh toán (có cấu trúc), không bao giờ parse từ nhãn văn bản tự do. null với khoản thanh toán không phải hợp đồng. */
   contractId: string | null;
-  /** The session the obligation is about (PT no-show / late arrival): taken from the operation key `PT_NO_SHOW:<id>` / `PT_LATE_ARRIVAL:<id>`. null otherwise. */
+  /** Buổi mà nghĩa vụ nói tới (PT no-show / đi trễ): lấy từ khoá thao tác `PT_NO_SHOW:<id>` / `PT_LATE_ARRIVAL:<id>`. null nếu không. */
   sessionId: string | null;
-  /** Why the obligation exists, in words (D77 sets it; null on rows FH-1 wrote). Cut to 120 characters. */
+  /** Vì sao nghĩa vụ tồn tại, bằng lời (cơ chế đi trễ ghi nó; null với các dòng cũ). Cắt còn 120 ký tự. */
   reason: string | null;
   /**
-   * D77 final (Q5/Q6), read-only, LATE_ARRIVAL obligations only: how the SESSION'S OWN money was settled - the operation (key) that settled it and what it moved to
-   * each party. `releasedBeforeL` = the session had already been paid out in full when the late arrival reached the ledger: the obligation stays OPEN and a person
-   * must decide who verifies it and where the payment comes from (no automatic payment exists for it). `reviewer` = who put it UNDER_REVIEW (the person in charge).
+   * Chỉ đọc, chỉ với nghĩa vụ LATE_ARRIVAL: tiền CỦA CHÍNH BUỔI ĐÓ đã được settle thế nào: thao tác (khoá) đã settle nó và nó chuyển gì cho từng bên. `releasedBeforeL` = buổi đã được trả đủ
+   * khi việc đi trễ tới sổ cái: nghĩa vụ giữ OPEN và một người phải quyết ai xác minh và tiền trả từ đâu (không có khoản trả tự động cho nó). `reviewer` = ai đã đặt nó UNDER_REVIEW (người phụ trách).
    */
   sessionSettlement: { opKey: string; kind: string; moved: { pt: string; gym: string; platform: string; client: string | null }; lateArrivalDeducted: { pt: string; gym: string; platform: string } | null; releasedBeforeL: boolean } | null;
   reviewer: string | null;
   /**
-   * LEGACY first-cut figure: recorded as paid outside the ledger WITHOUT verification. Never written any more;
-   * old PAID_EXTERNALLY rows keep it and are not upgraded.
+   * Con số cũ ban đầu: ghi là đã trả ngoài sổ cái KHÔNG xác minh. Không còn được ghi nữa; các dòng PAID_EXTERNALLY cũ giữ nó và không được nâng cấp.
    */
   externallyPaid: string;
-  /** Paid outside the ledger AND verified by a second person (sum of VERIFIED payments); this is what reduced `unpaid`. */
+  /** Đã trả ngoài sổ cái VÀ được người thứ hai xác minh (tổng các khoản VERIFIED); đây là phần đã làm giảm `unpaid`. */
   verifiedPaid: string;
-  /** The payment in flight (APPROVED_FOR_PAYMENT / AWAITING_EVIDENCE), else null. */
+  /** Khoản thanh toán đang chạy (APPROVED_FOR_PAYMENT / AWAITING_EVIDENCE), không thì null. */
   pendingPayment: PendingPaymentRow | null;
-  /** Append-only audit trail, oldest first (last 10). */
+  /** Dấu vết kiểm toán chỉ-thêm, cũ nhất trước (10 mục cuối). */
   history: ObligationEventRow[];
   createdAt: string;
   resolvedAt: string | null;
@@ -150,14 +146,13 @@ export interface TargetUnverifiedCandidate {
 }
 
 /**
- * A product payment (gym membership / personalized order) whose owning service CONFIRMED the target is cancelled
- * (warning or refund outcome). No payer id, no names.
+ * Khoản thanh toán sản phẩm (membership gym / đơn personalized) mà service sở hữu XÁC NHẬN đích đã bị huỷ (kết quả cảnh báo hoặc hoàn tiền). Không có id người trả, không có tên.
  */
 export interface ProductPaymentRow {
   transactionId: string;
   targetType: string;
   targetId: string;
-  /** What the owning service reported (CANCELLED / REFUNDED). */
+  /** Điều service sở hữu báo (CANCELLED / REFUNDED). */
   targetStatus: string;
   outcome: ProductPaymentOutcome;
   amount: string;
@@ -168,28 +163,28 @@ export interface ProductPaymentRow {
   openObligationUnpaid: string;
 }
 
-/** NOT_CHECKED: no lookup configured. OK: every candidate answered. PARTIAL: some did not. UNAVAILABLE: none did. */
+/** NOT_CHECKED: chưa cấu hình tra cứu. OK: mọi ứng viên đều trả lời. PARTIAL: một số không. UNAVAILABLE: không ai trả lời. */
 export type ProductLookupState = 'OK' | 'PARTIAL' | 'UNAVAILABLE' | 'NOT_CHECKED';
 
-/** FH-9: one contract that has money held back for its PT (derived from the ledger; no personal id beyond the first 8 characters). */
+/** Một hợp đồng có tiền bị giữ cho PT (suy từ sổ cái; không có id cá nhân ngoài 8 ký tự đầu). */
 export interface PtHoldbackRow {
   transactionId: string;
   contract: string | null;
   contractId: string | null;
   pt: string;
   held: string;
-  /** The contract's ending is recorded in the ledger. */
+  /** Lần kết thúc của hợp đồng đã được ghi trong sổ cái. */
   ended: boolean;
-  /** Unpaid amount of this contract's OPEN obligations (what keeps the related part held). */
+  /** Số chưa trả của các nghĩa vụ OPEN của hợp đồng này (thứ giữ phần liên quan lại). */
   openObligations: string;
   undecidedSessions: number;
-  /** RUNNING: not ended yet (normal). WAITING_RECONCILIATION: ended, a reserve of this contract waits for a cause to clear or an admin decision. STUCK: ended, no reserve waits, still held (the sweep should release it). */
+  /** RUNNING: chưa kết thúc (bình thường). WAITING_RECONCILIATION: đã kết thúc, một khoản dự trữ của hợp đồng chờ nguyên nhân hết hoặc quyết định của admin. STUCK: đã kết thúc, không còn dự trữ chờ, vẫn đang giữ (sweep lẽ ra phải release nó). */
   state: 'RUNNING' | 'WAITING_RECONCILIATION' | 'STUCK';
-  /** What is reserved by open review items, and the earliest review-by deadline. OVERDUE = past that deadline: needs an admin decision now. */
+  /** Số được dự trữ bởi các mục xem xét đang mở, và hạn xem xét sớm nhất. OVERDUE = quá hạn đó: cần admin quyết ngay. */
   reserved: string;
   reviewBy: string | null;
   overdue: boolean;
-  /** Open reserve kinds (OPEN_OBLIGATION / UNSECURED_DISPUTE / UNCOMPUTABLE). */
+  /** Các loại dự trữ đang mở (OPEN_OBLIGATION / UNSECURED_DISPUTE / UNCOMPUTABLE). */
   reviewKinds: string[];
   lastMovementAt: string | null;
 }
@@ -198,7 +193,7 @@ export interface ObligationsReport {
   generatedAt: string;
   params: { limit: number; staleMinutes: number };
   summary: {
-    /** FH-9: PT money held back per contract. `stuck` should be 0: ended, reconciled and still held means the release sweep has not run. */
+    /** Tiền PT bị giữ theo từng hợp đồng. `stuck` phải bằng 0: đã kết thúc, đã đối soát mà vẫn giữ nghĩa là sweep release chưa chạy. */
     ptHoldback: { totalHeld: string; contractsHolding: number; waitingReconciliation: { count: number; held: string }; stuck: { count: number; held: string }; overdue: { count: number; reserved: string } };
     negativeWallets: number;
     negativeSubledgers: { count: number; unbackedTotal: string };
@@ -209,35 +204,33 @@ export interface ObligationsReport {
     };
     unpaidObligations: {
       open: { count: number; unpaid: string };
-      /** Someone is looking at it (still unpaid). */
+      /** Có người đang xem xét (vẫn chưa trả). */
       underReview: { count: number; unpaid: string };
-      /** Approved for payment (amount agreed, nothing recorded as paid yet). `unpaid` is still owed. */
+      /** Đã duyệt chi (số tiền đã thoả thuận, chưa ghi nhận trả gì). `unpaid` vẫn còn nợ. */
       approvedForPayment: { count: number; unpaid: string };
-      /** Paid outside and evidence recorded, waiting for a DIFFERENT person to verify it. `unpaid` is still owed until verified. */
+      /** Đã trả ngoài và đã ghi bằng chứng, chờ MỘT NGƯỜI KHÁC xác minh. `unpaid` vẫn còn nợ cho đến khi xác minh. */
       awaitingEvidence: { count: number; unpaid: string };
-      /** Fully paid and VERIFIED. `amount` = everything verified so far, incl. partial verified payments on rows back to OPEN. */
+      /** Đã trả đủ và ĐÃ XÁC MINH. `amount` = mọi thứ đã xác minh đến giờ, kể cả các khoản xác minh một phần trên dòng đã quay về OPEN. */
       paidVerified: { count: number; amount: string };
-      /** D77 final: paid to the client by a ledger entry inside the session own settlement (not an outside-the-ledger payment). */
+      /** Đã trả cho client bằng một dòng sổ cái nằm trong lần settle riêng của buổi (không phải khoản trả ngoài sổ cái). */
       paidViaLedger: { count: number };
       /**
-       * LEGACY: evidence recorded WITHOUT verification (first cut). NOT proof of payment; never upgraded. `amount` = everything
-       * recorded that way, incl. partial recordings on rows still open.
+       * Cũ: bằng chứng được ghi KHÔNG xác minh (bản đầu). KHÔNG phải bằng chứng đã trả; không bao giờ được nâng cấp. `amount` = mọi thứ ghi theo cách đó, kể cả các lần ghi một phần trên dòng còn mở.
        */
       paidExternally: { count: number; amount: string };
-      /** Settled by another method (reason on the event). Not "paid". */
+      /** Được giải quyết bằng cách khác (lý do ở sự kiện). Không phải "đã trả". */
       resolvedOther: { count: number };
-      /** The owner decided not to pursue it; `unpaid` is what was forgiven. The client was NOT paid. */
+      /** Chủ quyết định không truy đòi; `unpaid` là số được bỏ qua. Client KHÔNG được trả. */
       waived: { count: number; unpaid: string };
-      /** LEGACY "handled elsewhere" without evidence. */
+      /** Cũ: "đã xử lý ở chỗ khác" không có bằng chứng. */
       resolved: { count: number };
     };
     paidNotActivated: number;
-    /** Neutral, NOT a warning and not counted as needing attention: see `targetUnverified`. */
+    /** Trung tính, KHÔNG phải cảnh báo và không tính vào cần chú ý: xem `targetUnverified`. */
     targetUnverified: { status: 'TARGET_STATUS_UNVERIFIED'; candidates: number };
     /**
-     * FH-4: what the owning services said about every PAID + ACTIVATED product payment.
-     * activeValid = confirmed alive (never a problem); cancelledPaid = confirmed cancelled, money held, not refunded (warning);
-     * pendingVerification = could not be verified (neutral); refundCompleted / refundShort = confirmed cancelled and refunded.
+     * Các service sở hữu đã nói gì về mọi khoản thanh toán sản phẩm PAID + ACTIVATED. activeValid = xác nhận còn sống (không bao giờ là vấn đề); cancelledPaid = xác nhận đã huỷ, tiền còn
+     * giữ, chưa hoàn (cảnh báo); pendingVerification = không xác minh được (trung tính); refundCompleted / refundShort = xác nhận đã huỷ và đã hoàn.
      */
     productPayments: {
       lookup: ProductLookupState;
@@ -251,28 +244,26 @@ export interface ObligationsReport {
   negativeWallets: NegativeWalletRow[];
   negativeSubledgers: NegativeSubledgerRow[];
   walletMismatches: WalletLedgerMismatchRow[];
-  /** FH-9: contracts that currently hold money back for their PT (largest first). */
+  /** Các hợp đồng đang giữ tiền cho PT (lớn nhất trước). */
   ptHoldbacks: PtHoldbackRow[];
   receivables: ReceivableRow[];
-  /** Still to be paid: OPEN and UNDER_REVIEW rows (a partially paid row stays here with its reduced `unpaid`). */
+  /** Còn phải trả: các dòng OPEN và UNDER_REVIEW (dòng đã trả một phần vẫn ở đây với `unpaid` đã giảm). */
   unpaidObligations: UnpaidObligationRow[];
-  /** A payment is in flight: APPROVED_FOR_PAYMENT / AWAITING_EVIDENCE (still unpaid until verified), each with its pending payment and history. */
+  /** Đang có khoản thanh toán chạy: APPROVED_FOR_PAYMENT / AWAITING_EVIDENCE (vẫn chưa trả cho đến khi xác minh), mỗi dòng kèm khoản đang chạy và lịch sử. */
   inFlightObligations: UnpaidObligationRow[];
-  /** Closed ones, newest first: PAID_VERIFIED / PAID_VIA_LEDGER / PAID_EXTERNALLY (legacy, unverified) / WAIVED / RESOLVED_OTHER / RESOLVED (legacy), each with its history. */
+  /** Các dòng đã đóng, mới nhất trước: PAID_VERIFIED / PAID_VIA_LEDGER / PAID_EXTERNALLY (cũ, chưa xác minh) / WAIVED / RESOLVED_OTHER / RESOLVED (cũ), mỗi dòng kèm lịch sử. */
   closedObligations: UnpaidObligationRow[];
   paidNotActivated: PaidNotActivatedRow[];
   /**
-   * "Chưa xác minh trạng thái": PAID + ACTIVATED product payments (gym membership / personalized-service order) whose
-   * money is still in partners' PENDING and that the client was never refunded for. For a normal ACTIVE membership or
-   * order that is EXACTLY the expected state, so this group is NEVER a cancellation warning: payment-service owns no
-   * order / membership status, so CANCELLED is not (and must not be) inferred from the ledger. Since FH-4 the owning
-   * services are asked (read-only status routes); rows land here only when that lookup failed / timed out / the owner
-   * has no such row ("pending verification"). Confirmed-alive rows are only counted (`summary.productPayments.activeValid`).
+   * "Chưa xác minh trạng thái": các khoản thanh toán sản phẩm PAID + ACTIVATED (membership gym / đơn personalized-service) mà tiền vẫn nằm trong PENDING của đối tác và client chưa từng được hoàn.
+   * Với membership hay đơn ACTIVE bình thường đó CHÍNH LÀ trạng thái mong đợi, nên nhóm này KHÔNG BAO GIỜ là cảnh báo huỷ: payment-service không sở hữu trạng thái đơn / membership nào,
+   * nên CANCELLED không (và không được) suy ra từ sổ cái. Các service sở hữu được hỏi (route trạng thái chỉ đọc); dòng chỉ rơi vào đây khi tra cứu lỗi / timeout / service sở hữu không có dòng đó
+   * ("chờ xác minh"). Dòng đã xác nhận còn sống chỉ được đếm (`summary.productPayments.activeValid`).
    */
   targetUnverified: { status: 'TARGET_STATUS_UNVERIFIED'; candidates: TargetUnverifiedCandidate[] };
-  /** Confirmed cancelled by the owning service, money still held, client not refunded. */
+  /** Được service sở hữu xác nhận đã huỷ, tiền vẫn giữ, client chưa được hoàn. */
   cancelledPaid: ProductPaymentRow[];
-  /** Confirmed cancelled and refunded: `outcome` is REFUND_COMPLETED or REFUND_SHORT. */
+  /** Xác nhận đã huỷ và đã hoàn: `outcome` là REFUND_COMPLETED hoặc REFUND_SHORT. */
   refundOutcomes: ProductPaymentRow[];
   truncated: {
     ptHoldbacks: boolean;
@@ -290,7 +281,7 @@ export interface ObligationsReport {
   };
 }
 
-/** `PT_NO_SHOW:<sessionId>` / `PT_LATE_ARRIVAL:<sessionId>` (an OVER_RELEASED row appends `#...`): the session the step was about. */
+/** `PT_NO_SHOW:<sessionId>` / `PT_LATE_ARRIVAL:<sessionId>` (dòng OVER_RELEASED thêm `#...`): buổi mà bước đó nói tới. */
 export function sessionIdOfKey(key: string | null | undefined): string | null {
   const m = /^(?:PT_NO_SHOW|PT_LATE_ARRIVAL):([^#]+)/.exec(key ?? '');
   return m ? m[1] : null;
@@ -337,7 +328,7 @@ export async function buildObligationsReport(
 
   const core = await prisma.$transaction(
     async (tx) => {
-      // Must run before any other statement of the transaction (only Prisma's own isolation-level SET precedes it).
+      // Phải chạy trước mọi câu lệnh khác của transaction (chỉ có SET mức cô lập của chính Prisma đứng trước nó).
       await tx.$executeRawUnsafe('SET TRANSACTION READ ONLY');
 
       const negWallets = await findNegativeWallets(tx, limit);
@@ -404,7 +395,7 @@ export async function buildObligationsReport(
             inFlightRows.map((r) => r.id as string),
           )
         : [];
-      // D77 final (Q6): the operation that settled the session of each LATE_ARRIVAL obligation (read-only).
+      // Thao tác đã settle buổi của từng nghĩa vụ LATE_ARRIVAL (chỉ đọc).
       const lateSessionIds = [...obRows, ...inFlightRows, ...closedRows]
         .filter((r) => r.kind === 'LATE_ARRIVAL')
         .map((r) => sessionIdOfKey(r.key))
@@ -444,7 +435,7 @@ export async function buildObligationsReport(
         limit,
       );
 
-      // FH-9: contracts that hold money back for their PT, with what keeps it held. Read-only, from the ledger only.
+      // Các hợp đồng đang giữ tiền cho PT, kèm thứ giữ nó lại. Chỉ đọc, chỉ từ sổ cái.
       const holdRows = await tx.$queryRawUnsafe<any[]>(
         `SELECT e.transaction_id, left(w.owner_id,8) AS pt, t.related_entity_id AS contract_id,
                 sum(CASE WHEN e.entry_type='CREDIT' THEN e.amount ELSE -e.amount END) AS held,
@@ -477,9 +468,8 @@ export async function buildObligationsReport(
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 30_000, maxWait: 10_000 },
   );
 
-  // The owning services (gym-service / ai-service) answer read-only status questions (target-status.client.ts). A lookup that
-  // fails or times out leaves its rows in "pending verification"; CANCELLED is never inferred from money still in PENDING.
-  // `opts.lookupTargetStatus === null` skips the lookup entirely (every row is then unverified / NOT_CHECKED). SELECTs only.
+  // Các service sở hữu (gym-service / ai-service) trả lời các câu hỏi trạng thái chỉ đọc (target-status.client.ts). Tra cứu lỗi hoặc timeout thì các dòng của nó ở lại "chờ xác minh";
+  // CANCELLED không bao giờ được suy ra từ tiền còn trong PENDING. `opts.lookupTargetStatus === null` bỏ hẳn tra cứu (khi đó mọi dòng là unverified / NOT_CHECKED). Chỉ SELECT.
   const lookup = opts.lookupTargetStatus === undefined ? createTargetStatusLookup() : opts.lookupTargetStatus;
   const cls = await classifyActivatedProductPayments(lookup, { limit: 500 });
   const candidatesAll = cls.unverified;
@@ -492,7 +482,7 @@ export async function buildObligationsReport(
   const cancelledAll = cls.cancelled.map(toProductRow);
   const refundsAll = [...cls.refundShort, ...cls.refundCompleted].map(toProductRow);
   const resolved = cls.activeValid + cls.cancelled.length + cls.refundCompleted.length + cls.refundShort.length;
-  // `unverified` omits rows that need no attention (e.g. nothing held), so this state is a best signal, not a count of failures.
+  // `unverified` bỏ các dòng không cần chú ý (ví dụ không giữ gì), nên trạng thái này là tín hiệu tốt nhất chứ không phải số đếm lỗi.
   const lookupState: ProductLookupState = !lookup
     ? 'NOT_CHECKED'
     : candidatesAll.length === 0
@@ -561,7 +551,7 @@ export async function buildObligationsReport(
       bankStatementId: p.bank_statement_id ? cut(p.bank_statement_id, 80) : null,
     });
   }
-  /** `CLIENT:<id>` -> `CLIENT:<first 8 characters>`: the report never carries a full personal id. */
+  /** `CLIENT:<id>` -> `CLIENT:<8 ký tự đầu>`: báo cáo không bao giờ mang id cá nhân đầy đủ. */
   const shortRecipient = (v: unknown): string | null => {
     if (!v) return null;
     const [party, id] = String(v).split(':');
@@ -607,7 +597,7 @@ export async function buildObligationsReport(
       kind: op.kind,
       moved: { pt: money(moved.pt ?? 0), gym: money(moved.gym ?? 0), platform: money(moved.platform ?? 0), client: res.moved?.client != null ? money(res.moved.client) : null },
       lateArrivalDeducted: deducted ? { pt: money(deducted.pt ?? 0), gym: money(deducted.gym ?? 0), platform: money(deducted.platform ?? 0) } : null,
-      // the session was settled BEFORE this obligation existed (its settlement carries no deduction and is older than the obligation)
+      // buổi đã được settle TRƯỚC khi nghĩa vụ này tồn tại (lần settle của nó không mang khoản trừ và cũ hơn nghĩa vụ)
       releasedBeforeL: !deducted && op.kind !== 'NO_SHOW' && new Date(op.created_at).getTime() <= new Date(r.created_at).getTime(),
     };
   };
@@ -657,7 +647,7 @@ export async function buildObligationsReport(
         approvedForPayment: { count: ob('APPROVED_FOR_PAYMENT')?.c ?? 0, unpaid: money(ob('APPROVED_FOR_PAYMENT')?.unpaid) },
         awaitingEvidence: { count: ob('AWAITING_EVIDENCE')?.c ?? 0, unpaid: money(ob('AWAITING_EVIDENCE')?.unpaid) },
         paidVerified: { count: ob('PAID_VERIFIED')?.c ?? 0, amount: totalVerifiedPaid.toFixed(2) },
-        /** D77 final: paid to the client by a ledger entry inside the session's own settlement (not an outside-the-ledger payment). */
+        /** Đã trả cho client bằng một dòng sổ cái trong lần settle riêng của buổi (không phải khoản trả ngoài sổ cái). */
         paidViaLedger: { count: ob('PAID_VIA_LEDGER')?.c ?? 0 },
         paidExternally: { count: ob('PAID_EXTERNALLY')?.c ?? 0, amount: totalExternallyPaid.toFixed(2) },
         resolvedOther: { count: ob('RESOLVED_OTHER')?.c ?? 0 },

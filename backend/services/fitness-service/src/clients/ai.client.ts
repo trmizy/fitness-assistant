@@ -1,18 +1,17 @@
 /**
- * Calls ai-service's /ai/analyze-cycle from fitness-service after a training
- * cycle is completed. Uses the same x-internal-token + x-user-id pattern
- * ai-service's own requireAuth middleware expects from the gateway.
+ * Client gọi /ai/analyze-cycle của ai-service từ fitness-service sau khi một training
+ * cycle hoàn thành (và các endpoint AI khác bên dưới). Dùng cùng mẫu x-internal-token + x-user-id
+ * mà middleware requireAuth của chính ai-service mong đợi từ gateway.
  */
 import axios from "axios";
 import { logger } from "@gym-coach/shared";
 import { invokeHttpLambda, throwForLambdaHttpError } from "./lambda-http.client";
 
-// Resolved per-call (not frozen at import time) so a real running process
-// always reflects the current env var — behaviorally identical in
-// production (the env var never changes mid-process) but also lets
-// integration tests point different calls at different ai-service stand-ins
-// within a single test run (see exercise-progression-ai-explanation.
-// integration.test.ts), which a module-load-time constant could not do.
+// Đọc env ở mỗi lần gọi (không chốt lúc import) để process đang chạy luôn theo env
+// hiện tại — về hành vi giống hệt production (env không đổi giữa chừng) nhưng cũng cho phép
+// các test integration trỏ các lời gọi khác nhau tới các ai-service giả khác nhau trong một
+// lần chạy test (xem exercise-progression-ai-explanation.integration.test.ts), điều mà một
+// hằng số lúc nạp module không làm được.
 function resolveAiServiceUrl(): string {
   return (
     process.env.AI_SERVICE_URL ||
@@ -30,11 +29,10 @@ function internalHeaders(userId: string) {
 }
 
 /**
- * POSTs to ai-service. On AWS Lambda there is no ai-service host: when
- * AI_LAMBDA_NAME is set the request is delivered by direct Lambda invoke
- * (same pattern as USER_LAMBDA_NAME / AUTH_LAMBDA_NAME in this folder);
- * otherwise it is a plain HTTP call to AI_SERVICE_URL as before. The return
- * value mirrors axios (`{ data }`) so callers are unchanged.
+ * POST sang ai-service. Trên AWS Lambda không có host ai-service: khi AI_LAMBDA_NAME được đặt
+ * thì request được gửi bằng invoke Lambda trực tiếp (cùng mẫu với USER_LAMBDA_NAME /
+ * AUTH_LAMBDA_NAME trong thư mục này); không thì là một lời gọi HTTP thường tới
+ * AI_SERVICE_URL như trước. Giá trị trả về phản chiếu axios (`{ data }`) để caller không đổi.
  */
 async function postAi(
   userId: string,
@@ -117,8 +115,8 @@ export interface AssessCycleResult {
   safetyNotice: string | null;
   requiresConfirmation: boolean;
   citations: Array<Record<string, unknown>>;
-  /** Phase 2 — present only when the request included a `nutrition` block;
-   * see ai-service's cycle-assessment.schemas.ts. */
+  /** Phase 2 — chỉ có khi request gồm một khối `nutrition`;
+     * xem cycle-assessment.schemas.ts của ai-service. */
   nutritionSummary: {
     nutritionDecision: "KEEP_PLAN" | "PROPOSE_ADJUSTMENT" | "REQUEST_MORE_DATA" | "EARLY_REVIEW" | "ESCALATE";
     headline: string;
@@ -126,9 +124,10 @@ export interface AssessCycleResult {
   } | null;
 }
 
-/** Calls ai-service's new POST /ai/assess-cycle — additive alongside
- * analyzeCycle above, used only by the new /evaluate endpoint (Adaptive
- * Training Cycle Evaluation), not by the legacy /complete flow. */
+/** Gọi POST /ai/assess-cycle mới của ai-service — bổ sung bên cạnh
+ * analyzeCycle ở trên, chỉ dùng bởi endpoint /evaluate mới (Adaptive Training Cycle
+ * Evaluation), không dùng bởi luồng /complete cũ. AI chỉ GIẢI THÍCH quyết định đã tính
+ * tất định (CycleAssessment), không tự quyết định. */
 export async function assessCycle(
   userId: string,
   payload: Record<string, unknown>,
@@ -154,13 +153,12 @@ export async function assessCycleSafe(
 
 /**
  * openGym FINAL P0 CLOSURE PASS — docs/TRAINING_PROGRESSION_ARCHITECTURE.md
- * §5. Calls ai-service's new POST /ai/explain-exercise-progression. This is
- * an OPTIONAL enrichment call: the deterministic progression decision and
- * next target are already fully computed (by exercise-progression.engine.ts)
- * *before* this is ever called, and the response shape below has no
- * decision/target field at all — see ExplainExerciseProgressionOutputSchema
- * in ai-service. Only explainExerciseProgressionSafe (below) is meant to be
- * called from request-handling code; it never throws.
+ * §5. Gọi POST /ai/explain-exercise-progression mới của ai-service. Đây là lời gọi làm
+ * giàu TÙY CHỌN: quyết định progression tất định và mục tiêu kế tiếp đã được tính xong
+ * hoàn toàn (bởi exercise-progression.engine.ts) *trước khi* hàm này được gọi, và hình dạng
+ * phản hồi bên dưới không có field quyết định/mục tiêu nào — xem
+ * ExplainExerciseProgressionOutputSchema ở ai-service. Chỉ explainExerciseProgressionSafe
+ * (bên dưới) được dùng trong code xử lý request; nó không bao giờ throw.
  */
 export interface ExplainExerciseProgressionPayload {
   userId: string;
@@ -204,11 +202,10 @@ export async function explainExerciseProgression(
 }
 
 /**
- * Fail-soft wrapper — returns null on ANY error (ai-service down, timeout,
- * network error, malformed response). Callers MUST treat a null result as
- * "no AI explanation available" and fall back to a local, non-AI message,
- * never as a reason to fail the request: the deterministic progression
- * decision itself does not depend on this call succeeding.
+ * Wrapper fail-soft — trả null với MỌI lỗi (ai-service sập, timeout, lỗi mạng, phản hồi
+ * sai dạng). Caller PHẢI coi kết quả null là "không có lời giải thích AI" và rơi về một
+ * thông báo cục bộ không AI, không bao giờ là lý do làm lỗi request: bản thân quyết định
+ * progression tất định không phụ thuộc lời gọi này thành công.
  */
 export async function explainExerciseProgressionSafe(
   userId: string,
@@ -239,11 +236,11 @@ export interface AnalyzeFeedbackResult {
   usedFallback: boolean;
 }
 
-/** Calls ai-service's POST /ai/analyze-feedback — Phase 4 of
- * docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md. Advisory-only: the caller
- * (feedback-analysis.service.ts) persists this as an audit row and Phase 5
- * feeds `recommendedDecisionInfluence` into the Decision Engine as one
- * signal among several — it never decides anything by itself. */
+/** Gọi POST /ai/analyze-feedback của ai-service — Phase 4 của
+ * docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md. Chỉ mang tính tư vấn: caller
+ * (feedback-analysis.service.ts) lưu nó thành một dòng audit và Phase 5 đưa
+ * `recommendedDecisionInfluence` vào Decision Engine như một tín hiệu trong nhiều tín
+ * hiệu — bản thân nó không bao giờ quyết định gì. */
 export async function analyzeFeedback(
   userId: string,
   payload: Record<string, unknown>,
@@ -278,9 +275,9 @@ export interface GenerateClientPlanDraftResult {
   summaryForPt: string;
 }
 
-/** Calls ai-service's POST /ai/generate-client-plan-draft — Phase 7 of
- * docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md. Draft-only: never assigns
- * anything by itself, see coach.service.ts's generatePlanDraft. */
+/** Gọi POST /ai/generate-client-plan-draft của ai-service — Phase 7 của
+ * docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md. Chỉ là bản nháp: không bao giờ tự gán
+ * gì, xem generatePlanDraft của coach.service.ts. */
 export async function generateClientPlanDraft(
   ptUserId: string,
   payload: Record<string, unknown>,
@@ -319,10 +316,10 @@ export interface GenerateRoadmapDraftResult {
   assumptions: string[];
 }
 
-/** Calls ai-service's POST /ai/generate-roadmap-draft — Phase B of the
- * roadmap next-phase work. Draft-only: fitness-roadmap.service.ts never
- * persists this response directly, only offers it back to the caller for
- * review; see fitnessRoadmapService.generateAiRoadmapDraft. */
+/** Gọi POST /ai/generate-roadmap-draft của ai-service — Phase B của công việc
+ * roadmap next-phase. Chỉ là bản nháp: fitness-roadmap.service.ts không bao giờ lưu
+ * trực tiếp phản hồi này, chỉ đưa lại cho caller để xem xét; xem
+ * fitnessRoadmapService.generateAiRoadmapDraft. */
 export async function generateRoadmapDraft(
   userId: string,
   payload: Record<string, unknown>,
@@ -353,22 +350,18 @@ export interface QueueNutritionPlanResult {
 }
 
 /**
- * AI Nutrition Cycle Engine (Gymini) — queues ai-service's existing AI
- * meal-plan generator (POST /plans/nutrition/generate, same endpoint the
- * frontend's manual "Generate Plan" flow already calls) using the exact
- * internal-token + x-user-id path requireAuth already accepts from any
- * trusted service (see this file's doc comment). `autoSaveOnComplete: true`
- * tells ai-service's worker (nutrition.processor.ts) to push the finished
- * 7-day plan straight into fitness-service's NutritionProgram the moment it
- * completes, instead of waiting for the user to click "Save" — see spec
- * §IV/§XXXIII: a beginner must never land on an empty Nutrition page.
+ * AI Nutrition Cycle Engine (Gymini) — xếp hàng bộ sinh thực đơn AI sẵn có của ai-service
+ * (POST /plans/nutrition/generate, cùng endpoint mà luồng "Generate Plan" thủ công của
+ * frontend đã gọi) bằng đúng đường internal-token + x-user-id mà requireAuth đã chấp nhận
+ * từ mọi service tin cậy (xem doc của file này). `autoSaveOnComplete: true` báo worker của
+ * ai-service (nutrition.processor.ts) đẩy thẳng plan 7 ngày đã xong vào NutritionProgram
+ * của fitness-service ngay khi hoàn tất, thay vì chờ người dùng bấm "Save" — xem spec
+ * §IV/§XXXIII: người mới không bao giờ được rơi vào một trang Dinh dưỡng trống.
  *
- * Fire-and-forget from the caller's point of view: the deterministic
- * NutritionGoal (calorie/macro targets) computed by
- * nutrition-bootstrap.engine.ts already exists and is usable the moment
- * this call is made — the meal plan is a bonus that arrives a little later,
- * and its failure (LLM down, timeout) must never fail onboarding itself
- * (spec §LI fallback rule).
+ * Fire-and-forget theo góc nhìn của caller: NutritionGoal tất định (mục tiêu calo/macro)
+ * tính bởi nutrition-bootstrap.engine.ts đã tồn tại và dùng được ngay khi lời gọi này được
+ * thực hiện — thực đơn là phần thưởng đến muộn hơn một chút, và việc nó lỗi (LLM sập,
+ * timeout) không bao giờ được làm lỗi chính onboarding (quy tắc fallback spec §LI).
  */
 export async function queueInitialNutritionPlanSafe(
   userId: string,

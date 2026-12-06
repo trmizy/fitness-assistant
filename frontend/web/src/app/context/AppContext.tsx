@@ -17,13 +17,14 @@ import { webStorage } from "../services/webStorage";
 import { onSessionExpired, takeSessionNotice } from "../services/sessionEvents";
 import { clearPendingAiState } from "../stores/pendingAiTasks";
 
-/** Tells the user why they were signed out (e.g. another computer logged in), once. No-op when nothing is pending. */
+/** Báo cho người dùng biết vì sao bị đăng xuất (vd. máy khác vừa đăng nhập), đúng một lần. Không làm gì nếu không có thông báo chờ. */
 function announceSessionNotice(): void {
   const notice = takeSessionNotice();
   if (notice) toast.error(notice, { duration: 12000 });
 }
 
-// Money-flow plan 5.1: "gym_staff" removed — see the `role` assignment below.
+// Money-flow plan 5.1: đã bỏ "gym_staff" — xem phép gán `role` bên dưới.
+// Đây là role suy ra ở frontend chỉ để chọn giao diện/điều hướng; quyền thật do backend kiểm tra ở từng API.
 export type UserRole = "client" | "pt" | "gym_owner" | "admin";
 export type WorkspaceView = "client" | "pt";
 
@@ -35,18 +36,16 @@ interface AppContextType {
   activeView: WorkspaceView;
   setActiveView: (view: WorkspaceView) => void;
   isAuthenticated: boolean;
-  // Resolves `false` only for a real wrong-email/password (401). Any other failure — rate
-  // limit, network, server error — rejects instead, so the caller can show what actually
-  // happened rather than a blanket "wrong password".
+  // Chỉ resolve `false` khi sai email/mật khẩu thật (401). Mọi lỗi khác — rate limit, mạng,
+  // lỗi server — sẽ reject, để nơi gọi hiển thị đúng chuyện đã xảy ra thay vì cứ báo "sai mật khẩu".
   login: (email: string, password: string) => Promise<boolean>;
   logout: () => void;
   setUser: (user: User | null) => void;
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
   updateUser: (updates: Partial<User>) => void;
-  // AI Coach floating panel (see AICoachFloatingButton/Panel) — global so
-  // any page (e.g. NutritionPage's "ask AI coach" CTA) can open it without
-  // navigating away from where the user currently is.
+  // Panel AI Coach nổi (xem AICoachFloatingButton/Panel) — để ở cấp global để trang nào
+  // (vd. nút "hỏi AI coach" của NutritionPage) cũng mở được mà không phải rời trang hiện tại.
   isAiCoachOpen: boolean;
   openAiCoach: () => void;
   closeAiCoach: () => void;
@@ -66,11 +65,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [activeView, setActiveView] = useState<WorkspaceView>("client");
   const [user, setUser] = useState<User | null>(null);
 
-  // The AI Coach floating panel is a global overlay owned by THIS provider, which outlives every login/logout/account switch
-  // (it is mounted above the router). Its open flag therefore used to survive an identity change: the panel stayed open
-  // for the next account, on its session list, over the dashboard. Close it whenever the authenticated identity changes
-  // (login, logout, session expiry, account switch, registration). Adjusted during render (not in an effect) so the
-  // incoming account never gets even one frame of the previous account's open panel.
+  // Panel AI Coach nổi là overlay toàn cục do provider NÀY sở hữu, và provider tồn tại qua mọi lần đăng nhập/đăng xuất/đổi
+  // tài khoản (được mount phía trên router). Vì vậy cờ "đang mở" từng sống sót qua việc đổi danh tính: panel vẫn mở
+  // cho tài khoản kế tiếp, hiện danh sách phiên chat đè lên dashboard. Đóng nó mỗi khi danh tính đã xác thực thay đổi
+  // (đăng nhập, đăng xuất, hết phiên, đổi tài khoản, đăng ký). Điều chỉnh ngay trong lúc render (không dùng effect) để
+  // tài khoản mới không bao giờ thấy dù chỉ một frame panel đang mở của tài khoản trước.
   const aiCoachOwnerId = user?.id ?? null;
   const [panelOwnerId, setPanelOwnerId] = useState<string | null>(aiCoachOwnerId);
   if (panelOwnerId !== aiCoachOwnerId) {
@@ -78,9 +77,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setIsAiCoachOpen(false);
   }
 
-  // Restore the session BEFORE the router renders anything. Nothing below this point
-  // sees a half-known auth state, which is what used to flash the login screen on
-  // every cold start (see services/session.ts for the full reasoning).
+  // Khôi phục phiên TRƯỚC khi router render bất cứ thứ gì (isInitializing hiện spinner đến lúc xong).
+  // Nhờ vậy phần bên dưới không bao giờ thấy trạng thái auth nửa vời — thứ từng làm nháy màn
+  // login ở mỗi lần khởi động nguội (xem lý do đầy đủ ở services/session.ts).
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -102,23 +101,23 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // services/api.ts sits outside the React tree, so when it decides a session is over it
-  // emits instead of assigning window.location (which would reload the whole app). Here,
-  // inside the tree, that becomes a plain router navigation.
+  // services/api.ts nằm ngoài cây React, nên khi nó quyết định phiên đã hết thì phát sự kiện
+  // thay vì gán window.location (sẽ tải lại cả app). Ở đây, trong cây React, sự kiện đó trở
+  // thành một lần điều hướng router bình thường. Cũng được phát khi chủ động đăng xuất.
   useEffect(() => {
     return onSessionExpired(() => {
       setIsAuth(false);
       setUser(null);
       setActiveView("client");
       announceSessionNotice();
-      // gymini-account-session-isolation — cancel in-flight user-scoped
-      // fetches before wiping the cache: a request from the outgoing
-      // session that hasn't settled yet must never be allowed to resolve
-      // into whatever query object exists for the next session's data.
+      // gymini-account-session-isolation — huỷ các fetch đang bay của người dùng cũ trước khi
+      // xoá cache: request của phiên sắp rời đi mà chưa xong thì không được phép resolve vào
+      // bất kỳ query nào đang tồn tại cho dữ liệu của phiên kế tiếp. queryClient.clear() xoá
+      // toàn bộ cache React Query của người dùng trước.
       void queryClient.cancelQueries();
       queryClient.clear();
-      // No useLocation() out here (this fires from outside any route render), so read the
-      // current URL directly — same "send them back after login" carry as AppShell's guard.
+      // Ở đây không dùng được useLocation() (callback này chạy ngoài lúc render route) nên đọc
+      // URL hiện tại trực tiếp — cùng cách "đăng nhập xong quay lại trang cũ" như guard của AppShell.
       navigate("/login", {
         replace: true,
         state: { from: window.location.pathname + window.location.search },
@@ -126,8 +125,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   }, [navigate, queryClient]);
 
-  // A tab returning to the foreground after hours must not wait for its first request to
-  // fail before noticing the access token died. Refresh up front, on the way back in.
+  // Tab quay lại foreground sau nhiều giờ không được đợi request đầu tiên thất bại mới biết
+  // access token đã chết. Refresh trước, ngay lúc quay lại.
   useEffect(() => {
     const onVisibilityChange = () => {
       if (document.hidden || !isAuthenticated) return;
@@ -135,8 +134,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const generation = sessionGuard.current();
         const stillValid = await ensureFreshAccessToken();
         if (generation !== sessionGuard.current()) return;
-        // Only false when the server actively rejected the refresh token — an unreachable
-        // server returns true, so a bad connection never logs anyone out.
+        // Chỉ false khi server chủ động từ chối refresh token — server không với tới được thì
+        // trả true, nên mạng xấu không bao giờ làm ai bị đăng xuất.
         if (!stillValid) {
           setIsAuth(false);
           setUser(null);
@@ -150,7 +149,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => document.removeEventListener("visibilitychange", onVisibilityChange);
   }, [isAuthenticated, queryClient]);
 
-  // Money-flow plan 5.1: GYM_STAFF removed — gym owners operate everything themselves now.
+  // Money-flow plan 5.1: đã bỏ GYM_STAFF — chủ gym tự vận hành mọi thứ.
+  // Role dưới đây chỉ phục vụ UI (menu, route nào hiện); backend vẫn kiểm tra quyền thật ở mỗi request.
   const role: UserRole =
     user?.role === "ADMIN"
       ? "admin"
@@ -162,16 +162,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const isPT = role === "pt";
   const isAdmin = role === "admin";
 
-  // Set default view based on role ONLY on first load (not on every user change).
-  // AppShell syncs activeView from the actual URL path after that, so it is the
-  // authoritative source. Re-running this effect on every user change caused the
-  // view to reset back to "pt" even when the PT was browsing the client workspace.
+  // Chọn view mặc định theo role CHỈ ở lần tải đầu (không chạy lại mỗi khi user đổi).
+  // Sau đó AppShell đồng bộ activeView từ URL thật nên URL là nguồn quyết định. Chạy lại
+  // effect này mỗi lần user đổi từng làm view bị reset về "pt" dù PT đang xem workspace client.
   const viewInitializedRef = useRef(false);
   useEffect(() => {
     if (user && !viewInitializedRef.current) {
       viewInitializedRef.current = true;
       const path = window.location.pathname;
-      // For PT users, use the current URL to determine the right default view
+      // Với PT, dùng URL hiện tại để chọn view mặc định cho đúng
       if (user.isPT || user.role === "PT") {
         setActiveView(path.startsWith("/client") ? "client" : "pt");
       } else {
@@ -185,10 +184,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const res = await authService.login(email, password);
       if (res.success && res.user) {
         if (res.sessionGeneration !== undefined) sessionGuard.assertCurrent(res.sessionGeneration);
-        // gymini-account-session-isolation — same reasoning as the
-        // session-expired listener above: cancel before clearing so a
-        // still-in-flight request from whoever was logged in before this
-        // call can't paint its result into the incoming account's screen.
+        // gymini-account-session-isolation — cùng lý do với listener hết phiên ở trên: huỷ trước
+        // rồi mới xoá, để request còn bay của người đăng nhập trước đó không thể đổ kết quả
+        // vào màn hình của tài khoản mới. clear() xoá cache của tài khoản cũ khi đổi tài khoản.
         void queryClient.cancelQueries();
         queryClient.clear();
         setUser(res.user);
@@ -198,11 +196,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return false;
     } catch (err: any) {
       console.error("Login failed:", err);
-      // Only a real 401 (wrong email/password) collapses to `false` — LoginPage shows its
-      // "Email hoặc mật khẩu không đúng" message for that. Anything else (429 rate-limit,
-      // network failure, 5xx) gets rethrown so LoginPage can tell the user what actually
-      // happened instead of falsely blaming their credentials (found during mobile QA: a
-      // rate-limited PT login showed the exact same "wrong password" message as a real one).
+      // Chỉ 401 thật (sai email/mật khẩu) mới thu về `false` — LoginPage hiện thông báo
+      // "Email hoặc mật khẩu không đúng" cho trường hợp đó. Mọi lỗi khác (429 rate-limit, lỗi
+      // mạng, 5xx) được ném lại để LoginPage báo đúng chuyện đã xảy ra thay vì đổ oan cho
+      // thông tin đăng nhập (phát hiện lúc QA mobile: PT bị rate-limit lại thấy đúng thông báo
+      // "sai mật khẩu" như khi sai thật).
       if (err?.response?.status === 401) return false;
       throw err;
     }
@@ -214,8 +212,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     void queryClient.cancelQueries();
     queryClient.clear();
-    // Revokes the refresh token server-side, clears stored tokens, then emits
-    // "session expired" — the listener above turns that into a router navigation.
+    // Thu hồi refresh token phía server, xoá token đã lưu, rồi phát sự kiện "hết phiên" —
+    // listener ở trên biến nó thành điều hướng router. Cache React Query và state AI đang chờ
+    // của người dùng này đã được xoá ngay phía trên, trước khi gọi server.
     await authService.logout();
     setIsAuth(false);
     setUser(null);

@@ -1,20 +1,19 @@
 /**
- * AI Nutrition Cycle Engine (Gymini) — regional personalization data for
- * nutrition-food-suggestion.engine.ts and nutrition-food-substitution.engine.ts.
+ * AI Nutrition Cycle Engine (Gymini) — dữ liệu cá nhân hóa theo vùng miền cho
+ * nutrition-food-suggestion.engine.ts và nutrition-food-substitution.engine.ts.
  *
- * Grounded in real research on Vietnamese regional cuisine (not invented),
- * done 2026-09-07 — see sources below. Deliberately 3 macro-regions (Bắc/
- * Trung/Nam), the granularity Vietnamese people actually self-identify by
- * for food culture, not 63 provinces. `UserProfile.region` is optional —
- * unset means "national" (today's existing behavior, unchanged).
+ * Dựa trên nghiên cứu thật về ẩm thực vùng miền Việt Nam (không bịa), thực hiện 2026-09-07 — xem
+ * các nguồn bên dưới. Cố ý chỉ 3 vùng lớn (Bắc/Trung/Nam), mức chi tiết mà người Việt thật sự tự nhận về văn hóa ăn
+ * uống, không phải 63 tỉnh. `UserProfile.region` là tùy chọn — không đặt nghĩa là "toàn quốc"
+ * (hành vi hiện có, không đổi).
  *
- * Sources:
+ * Nguồn:
  * - https://pasgo.vn/blog/dac-trung-am-thuc-ba-mien-bac-trung-nam-3799
  * - https://huongvietmart.vn/am-thuc-ba-mien-bac-trung-nam/
  * - https://buffetposeidon.com/tin-tuc/bi-mat-gia-vi-am-thuc-ba-mien-bac-trung-nam
  * - https://thucphamhuongduong.com/mam-tom-mam-nem-mam-ruoc/
  *
- * Key facts these lists encode:
+ * Các dữ kiện chính mà các danh sách này mã hóa:
  *   - Miền Bắc: thanh đạm, ít cay, ít ngọt; nước mắm pha loãng chanh/giấm,
  *     mắm tôm; ưa đậu phụ, cá nước ngọt, luộc/hấp.
  *   - Miền Trung: cay nồng, đậm đà; mắm ruốc/mắm nêm; ưa hải sản (cá biển,
@@ -22,14 +21,12 @@
  *   - Miền Nam: vị ngọt (đường, nước dừa); ưa cá nước ngọt vùng đồng bằng
  *     sông Cửu Long (cá basa/cá tra), tôm, canh chua, kho nước dừa.
  *
- * IMPORTANT — what this does NOT claim: the underlying nutrition numbers
- * always come from the generic ingredient in the Food catalog (e.g. "cá
- * basa" = raw/cooked basa fish's real macros), never a composite-dish
- * estimate (no fabricated "bún bò Huế has X kcal" — this repo has no
- * Vietnamese composite-dish nutrition database, only USDA-based single
- * ingredients + a Vietnamese alias layer). The prep-style label is a
- * cooking-style SUGGESTION in the user's own regional style, presented as
- * exactly that — never implied to change the stated macro numbers.
+ * QUAN TRỌNG — điều file này KHÔNG khẳng định: các con số dinh dưỡng bên dưới luôn đến từ
+ * nguyên liệu chung trong catalog Food (vd "cá basa" = macro thật của cá basa sống/chín), không bao giờ
+ * là ước lượng món hỗn hợp (không bịa "bún bò Huế có X kcal" — repo này không có CSDL dinh dưỡng món Việt
+ * hỗn hợp, chỉ có nguyên liệu đơn dựa trên USDA + một lớp alias tiếng Việt). Nhãn kiểu chế biến là một
+ * GỢI Ý cách nấu theo phong cách vùng của chính người dùng, được trình bày đúng như vậy — không bao giờ
+ * ngụ ý làm đổi các con số macro đã nêu.
  */
 
 export type VietnameseRegion = "BAC" | "TRUNG" | "NAM";
@@ -46,11 +43,10 @@ export const REGION_LABEL_VI: Record<VietnameseRegion, string> = {
   NAM: "Miền Nam",
 };
 
-// Culturally-typical protein sources per region, most-typical first. Used
-// only to REORDER an already budget-filtered candidate pool (see
-// orderByRegionPriority below) — never to bypass the budget tier (a LOW
-// budget user in Miền Trung still never sees tôm/cá hồi if those aren't in
-// PROTEIN_QUERIES.LOW to begin with).
+// Các nguồn protein đặc trưng văn hóa theo từng vùng, đặc trưng nhất đứng đầu. Chỉ dùng để
+// SẮP XẾP LẠI một pool ứng viên đã lọc theo ngân sách (xem orderByRegionPriority bên dưới) —
+// không bao giờ để vượt bậc ngân sách (một người dùng ngân sách LOW ở Miền Trung vẫn không bao giờ
+// thấy tôm/cá hồi nếu chúng vốn không có trong PROTEIN_QUERIES.LOW).
 export const REGION_PROTEIN_PRIORITY: Record<VietnameseRegion, string[]> = {
   // Thanh đạm, ít cay — đậu phụ và cá nước ngọt (rô phi) rất phổ biến,
   // luộc/hấp là cách chế biến hằng ngày phổ biến nhất.
@@ -63,8 +59,8 @@ export const REGION_PROTEIN_PRIORITY: Record<VietnameseRegion, string[]> = {
   NAM: ["cá basa", "tôm", "đậu hũ", "ức gà", "thịt heo nạc"],
 };
 
-// A short, honest cooking-style suggestion in the user's regional style —
-// descriptive text only (see file header), never a nutrition claim.
+// Một gợi ý cách nấu ngắn, trung thực theo phong cách vùng của người dùng — chỉ là văn bản mô tả
+// (xem header file), không bao giờ là một khẳng định dinh dưỡng.
 export const REGION_PREP_STYLE_VI: Record<VietnameseRegion, string> = {
   BAC: "chế biến kiểu Bắc: luộc hoặc hấp thanh đạm, chấm nước mắm pha chanh/giấm, ít cay",
   TRUNG: "chế biến kiểu Trung: kho hoặc rim cay với ớt, dùng kèm mắm ruốc/mắm nêm",

@@ -1,17 +1,16 @@
 /**
- * N-A-06 — `GET /admin/users` used to ignore `search`, `status`, `page` and `limit` and always return
- * every account (1250 rows, ~270 KB). This is the query handling, kept pure so it can be tested
- * without HTTP.
+ * `GET /admin/users` trước đây bỏ qua `search`, `status`, `page` và `limit` và luôn trả mọi tài khoản
+ * (1250 dòng, ~270 KB). Đây là phần xử lý query, giữ thuần để test được không cần HTTP.
  *
- * FIX5-ADMIN-PERF: the answer is ALWAYS one page (37k accounts cannot be one answer). Without `page` / `limit`
- * the default is page 1 of ADMIN_USERS_BARE_PAGE_SIZE rows, and the totals travel in X-Total-Count / body.
- * Every caller (web list, mobile list, withdrawals name lookup) pages or looks up by `ids`. Any parameter that IS
- * sent is validated — a bad value is a 400, never silently ignored.
+ * Kết quả LUÔN là một trang (37k tài khoản không thể là một response). Không có `page` / `limit` thì mặc định là
+ * trang 1 gồm ADMIN_USERS_BARE_PAGE_SIZE dòng, và tổng số đi kèm trong X-Total-Count / body. Mọi nơi gọi
+ * (danh sách web, danh sách mobile, tra tên cho danh sách rút tiền) đều phân trang hoặc tra theo `ids`. Tham số nào được gửi
+ * đều được kiểm tra: giá trị sai trả 400, không bỏ qua lặng lẽ.
  */
 
 export const ADMIN_USERS_MAX_PAGE_SIZE = 200;
 export const ADMIN_USERS_DEFAULT_PAGE_SIZE = 20;
-/** Page size when the caller sent neither `page` nor `limit`. */
+/** Kích thước trang khi người gọi không gửi `page` lẫn `limit`. */
 export const ADMIN_USERS_BARE_PAGE_SIZE = 50;
 
 export const ADMIN_PARTNER_ROLES = ["OWNER", "MANAGER", "RECEPTIONIST", "ACCOUNTANT"] as const;
@@ -19,21 +18,21 @@ export type AdminPartnerRole = (typeof ADMIN_PARTNER_ROLES)[number];
 
 export type AdminUsersQuery = {
   search: string | null;
-  /** Lower-case, diacritics-free form of `search`, compared against name + email. */
+  /** Dạng chữ thường, không dấu của `search`, được so với tên + email. */
   searchKey: string | null;
   status: "ACTIVE" | "INACTIVE" | null;
-  /** FIX5-ADMIN-PERF: real role inside a gym partner (gym-service). Implies role GYM_OWNER. */
+  /** Role thật bên trong một đối tác gym (gym-service). Kéo theo role GYM_OWNER. */
   partnerRole: AdminPartnerRole | null;
-  /** FIX5-ADMIN-PERF: exactly one account (deep link `?id=` of the admin page). */
+  /** Đúng một tài khoản (deep link `?id=` của trang admin). */
   id: string | null;
-  /** FIX5-ADMIN-PERF: look up these accounts (<= 200 ids), e.g. names for a withdrawal list. */
+  /** Tra các tài khoản này (<= 200 id), vd lấy tên cho danh sách rút tiền. */
   ids: string[] | null;
   paging: { page: number; limit: number };
 };
 
 export type AdminUsersQueryError = { code: string; message: string };
 
-/** Lower-case + strip Vietnamese diacritics so "nguyen" finds "Nguyễn". */
+/** Chuyển chữ thường + bỏ dấu tiếng Việt để "nguyen" tìm ra "Nguyễn". */
 export function foldAdminSearch(value: string): string {
   return value
     .normalize("NFD")
@@ -48,6 +47,8 @@ function single(raw: unknown): string | undefined | "multi" {
   return raw;
 }
 
+// Trả AdminUsersQuery đã chuẩn hoá hoặc lỗi (nơi gọi trả 400). Giới hạn: từ khoá 100 ký tự, id 64 ký tự, ids tối đa 200,
+// limit tối đa ADMIN_USERS_MAX_PAGE_SIZE (200), mặc định 20 khi có page/limit. partnerRole chỉ đi với role GYM_OWNER.
 export function parseAdminUsersQuery(query: Record<string, unknown>): AdminUsersQuery | AdminUsersQueryError {
   const rawSearch = single(query.search);
   if (rawSearch === "multi") {
@@ -137,7 +138,7 @@ export function isAdminUsersQueryError(v: AdminUsersQuery | AdminUsersQueryError
 
 type Row = { name: string; email: string; statusCode: "ACTIVE" | "INACTIVE" };
 
-/** Apply search + status, then the page slice. `total` is the number of rows matching the filters. */
+/** Áp dụng tìm kiếm + trạng thái, rồi cắt theo trang. `total` là số dòng khớp bộ lọc. */
 export function selectAdminUsersPage<T extends Row>(
   rows: T[],
   q: AdminUsersQuery,

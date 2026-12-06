@@ -1,3 +1,5 @@
+// Service của TrainingCycle: một khối thực thi/đánh giá (có DRAFT/ACTIVE/COMPLETED/ANALYZED). Program gắn với cycle qua WorkoutSchedule,
+// không qua TrainingCycle.planId (field này không bao giờ được ghi). Quyết định thích ứng do CycleAssessment giữ (KEEP/PROGRESS/ADJUST/DELOAD/REBUILD).
 import { prisma } from "../repositories/prisma";
 import type { Prisma } from "../generated/prisma";
 import { redisClient } from "../repositories/redis";
@@ -53,7 +55,7 @@ function progressCacheKey(cycleId: string): string {
   return `cycle-progress:${cycleId}`;
 }
 
-/** Best-effort Redis cache invalidation — never fails the caller if Redis is down. */
+/** Xóa cache tiến độ trên Redis theo kiểu best-effort — Redis hỏng thì không làm lỗi caller. */
 export async function invalidateCycleProgressCache(cycleId: string): Promise<void> {
   try {
     await redisClient.del(progressCacheKey(cycleId));
@@ -69,38 +71,36 @@ const ACTION_SCOPE_TO_ALLOWED_CHANGES: Record<ActionScope, string[]> = {
   full_rebuild: ["VOLUME", "LOAD", "REPS", "EXERCISE", "FREQUENCY", "DELOAD"],
 };
 
-/** Truncates to UTC midnight of the same calendar day — matches how
- * WorkoutSchedule.date is stored (date-only, no time-of-day). Using the raw
- * `new Date()`/`new Date(startDate)` instant (with hour/minute) as the cycle
- * start previously excluded that SAME DAY's already-logged sessions from
- * adherence queries (`date >= startDate`), since a schedule row stored at
- * 00:00:00 sits before a start instant captured mid-day. */
+/** Cắt về 00:00 UTC của cùng ngày — khớp cách WorkoutSchedule.date được lưu
+ * (chỉ ngày, không có giờ). Trước đây dùng nguyên instant new Date() /
+ * new Date(startDate) (có giờ/phút) làm ngày bắt đầu cycle nên loại mất các
+ * buổi đã log TRONG CHÍNH NGÀY ĐÓ khỏi truy vấn adherence (date >= startDate),
+ * vì dòng lịch lưu 00:00:00 nằm trước thời điểm bắt đầu giữa ngày. */
 function startOfUtcDay(date: Date): Date {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
 }
 
-/** Prisma error shape for a unique-constraint violation (P2002), without a
- * hard dependency on @prisma/client's error class export. */
+/** Hình dạng lỗi Prisma khi vi phạm unique (P2002), không phụ thuộc cứng
+ * vào class lỗi export từ @prisma/client. */
 function isUniqueConstraintError(err: unknown): boolean {
   return typeof err === "object" && err !== null && (err as { code?: string }).code === "P2002";
 }
 
+// Tuần thứ mấy của cycle (bắt đầu từ 1): 7 ngày = 1 tuần, tối thiểu là 1.
 function weekOfCycle(startDate: Date, asOf: Date): number {
   const days = Math.floor((asOf.getTime() - startDate.getTime()) / 86_400_000);
   return Math.max(1, Math.floor(days / 7) + 1);
 }
 
 /**
- * Roadmap P3.4 "Training consistency and adherence" — builds the per-day
- * inputs `aggregateCycleAdherence` (cycle-adherence.util.ts) needs, over
- * the cycle's own FULL planned window (`cycle.startDate` to
- * `cycle.endDate` — deliberately not capped at "today" the way
- * `getCycleReport`'s existing `windowEnd` is for nutrition, since a
- * `planned` (upcoming) session is by definition still in the future).
- * Reuses `classifyDayState` (P3.2, activity-heatmap.util.ts) UNCHANGED,
- * per real calendar day — same reschedule-source-vs-destination logic
- * Activity Heatmap already proved correct, applied here to one cycle's
- * date range instead of an arbitrary [from,to].
+ * Roadmap P3.4 "Training consistency and adherence" — dựng đầu vào theo từng
+ * ngày mà aggregateCycleAdherence (cycle-adherence.util.ts) cần, trên TOÀN BỘ
+ * cửa sổ kế hoạch của cycle (từ cycle.startDate đến cycle.endDate — cố ý
+ * không cắt ở "hôm nay" như windowEnd của getCycleReport cho dinh dưỡng, vì
+ * buổi "planned" (sắp tới) về bản chất còn nằm trong tương lai).
+ * Dùng lại classifyDayState (P3.2, activity-heatmap.util.ts) NGUYÊN VẸN cho
+ * từng ngày lịch — cùng logic nguồn/đích của buổi dời lịch mà Activity
+ * Heatmap đã chứng minh đúng, áp cho khoảng ngày của một cycle.
  */
 function buildCycleAdherenceDays(
   schedules: Array<{ date: Date; status: string; originalPlannedDate: Date | null }>,
@@ -132,18 +132,15 @@ function buildCycleAdherenceDays(
 }
 
 /**
- * Roadmap P3.5 "Planned vs actual training volume" — builds the two
- * flat input arrays `computePlannedVsActual` (planned-vs-actual.util.ts)
- * needs, from real DB rows. Scoped to schedule rows that (a) have real
- * logged data (COMPLETED or PARTIALLY_COMPLETED — §25: "completed
- * sessions") and (b) actually link back to a real plan day
- * (`programDayId`) and a real logged workout (`workoutId`) — a manually
- * logged ad-hoc session with no plan link has nothing to compare
- * against and is correctly excluded (matches
- * `computePlannedVsActual`'s own "only plan-anchored exercises" rule).
- * "Actual" is deliberately scoped to ONLY these same sessions' own
- * logged sets (never the user's other, unrelated logged workouts for
- * the same exercise) — keeps the comparison apples-to-apples.
+ * Roadmap P3.5 "Planned vs actual training volume" — dựng hai mảng đầu vào
+ * phẳng cho computePlannedVsActual (planned-vs-actual.util.ts) từ dòng DB
+ * thật. Chỉ lấy dòng lịch (a) có dữ liệu log thật (COMPLETED hoặc
+ * PARTIALLY_COMPLETED — §25: "completed sessions") và (b) thật sự liên kết
+ * về ngày kế hoạch (programDayId) và buổi tập đã log (workoutId) — buổi tự
+ * log ngoài kế hoạch không có gì để so và bị loại đúng (khớp quy tắc "chỉ
+ * bài tập thuộc kế hoạch" của computePlannedVsActual).
+ * "Actual" cố ý chỉ gồm các set của CHÍNH những buổi này (không lấy các buổi
+ * khác của người dùng cho cùng bài tập) để phép so sánh cùng điều kiện.
  */
 async function buildPlannedVsActualInputs(
   schedules: Array<{ status: string; programDayId: string | null; workoutId: string | null }>,
@@ -189,9 +186,8 @@ async function buildPlannedVsActualInputs(
     planExercisesByDayId.set(pe.programDayId, list);
   }
 
-  // One occurrence per (schedule row x planned exercise) — a program day
-  // reused across N real sessions this cycle correctly contributes N
-  // occurrences, not 1.
+  // Mỗi (dòng lịch x bài tập kế hoạch) là một lần xuất hiện — một ngày
+  // program dùng lại cho N buổi thật trong cycle thì tính N lần, không phải 1.
   const plannedOccurrences: PlannedExerciseOccurrence[] = [];
   for (const s of qualifying) {
     const dayExercises = planExercisesByDayId.get(s.programDayId) ?? [];
@@ -219,6 +215,8 @@ async function buildPlannedVsActualInputs(
   return { plannedOccurrences, actualSets };
 }
 
+// Tóm tắt "rolling" của cycle tính tại thời điểm asOf: adherence, volume theo tuần, xu hướng e1RM/RPE,
+// PR mới, chuỗi InBody trong cửa sổ và các cảnh báo. Là số liệu đo thực tế, không phải dự báo.
 async function buildRollingSummary(
   userId: string,
   planId: string | null,
@@ -255,12 +253,11 @@ async function buildRollingSummary(
   };
 }
 
-// Row shape returned by the raw-SQL reads below — mirrors CycleAssessment's
-// Prisma type plus the Phase 2 (PT nutrition workflow) columns, which the
-// generated Prisma Client on this machine does not yet know about (raw SQL
-// used deliberately here — see nutrition.repository.ts for the same,
-// pre-existing pattern in this codebase for exactly this kind of
-// column-ahead-of-generate situation).
+// Hình dạng dòng trả về của các truy vấn raw SQL bên dưới — phản chiếu
+// type Prisma của CycleAssessment cộng thêm các cột Phase 2 (workflow dinh
+// dưỡng của PT) mà Prisma Client đã generate trên máy này chưa biết tới (cố
+// ý dùng raw SQL — xem nutrition.repository.ts, cùng một cách xử lý đã có sẵn
+// trong codebase cho tình huống cột đi trước bước generate).
 export type CycleAssessmentNutritionRow = {
   id: string;
   cycleId: string;
@@ -278,6 +275,7 @@ export type CycleAssessmentNutritionRow = {
   appliedNutritionGoalId: string | null;
 };
 
+// Lấy assessment mà đề xuất dinh dưỡng sẽ được review: theo assessmentId nếu có, không thì bản mới nhất của cycle (raw SQL).
 export async function findAssessmentForNutritionReview(
   cycleId: string,
   assessmentId?: string,
@@ -320,16 +318,15 @@ export async function findAssessmentForNutritionReview(
 }
 
 /**
- * Diet-break modeling (2026-09-07) — see cycle-thresholds.config.ts's
- * dietBreakThresholdWeeks doc comment for the research this is grounded
- * in. Walks back through consecutive prior WEIGHT_LOSS-goal cycles (by
- * cycleIndex) to find the start of the user's current unbroken deficit
- * run, then checks whether a diet-break proposal was accepted anywhere
- * inside that window — if so, the break's own start date is the more
- * recent (and correct) reference point, not the original cut's start.
- * Returns null for a non-WEIGHT_LOSS cycle (evaluateNutritionAdaptive
- * itself never proposes a diet break outside WEIGHT_LOSS regardless, but
- * this avoids the DB walk entirely for the common case).
+ * Mô hình diet break (2026-09-07) — xem doc của dietBreakThresholdWeeks trong
+ * cycle-thresholds.config.ts để biết nghiên cứu làm cơ sở. Lùi qua các cycle
+ * trước liên tiếp có mục tiêu WEIGHT_LOSS (theo cycleIndex) để tìm điểm bắt
+ * đầu của chuỗi thâm hụt calo liên tục hiện tại, rồi kiểm tra trong khoảng đó
+ * có đề xuất diet break nào đã được chấp nhận không — nếu có thì ngày bắt
+ * đầu của đợt nghỉ mới là mốc đúng (gần hơn), không phải ngày bắt đầu đợt
+ * cắt ban đầu. Trả null với cycle không phải WEIGHT_LOSS (evaluateNutritionAdaptive
+ * vốn không bao giờ đề xuất diet break ngoài WEIGHT_LOSS, nhưng làm vậy tránh
+ * hẳn việc duyệt DB cho trường hợp phổ biến).
  */
 export async function computeWeeksSinceDeficitPhaseStarted(
   userId: string,
@@ -349,10 +346,10 @@ export async function computeWeeksSinceDeficitPhaseStarted(
     cycleIndex -= 1;
   }
 
-  // A diet-break's own NutritionGoal version is created via the normal
-  // ACCEPTED path (see applyNutritionReviewDecision) and always carries
-  // sourceAssessmentId — find the most recent one (if any) whose
-  // assessment actually proposed the break, not just any accepted goal.
+  // NutritionGoal của một diet break được tạo qua đường ACCEPTED bình thường
+  // (xem applyNutritionReviewDecision) và luôn có sourceAssessmentId — tìm bản
+  // gần nhất (nếu có) mà assessment của nó thật sự đề xuất diet break, chứ
+  // không phải bất kỳ goal nào đã được chấp nhận.
   const candidateGoals = await prisma.nutritionGoal.findMany({
     where: { userId, validFrom: { gte: earliestStart }, sourceAssessmentId: { not: null } },
     select: { validFrom: true, sourceAssessmentId: true },
@@ -378,21 +375,19 @@ export async function computeWeeksSinceDeficitPhaseStarted(
 }
 
 /**
- * Shared core for both the client's own accept/reject
- * (trainingCycleService.acceptNutritionRecommendation/reject...) and a PT's
- * Approve/Modify/Reject (trainingCycleService.ptReviewNutritionRecommendation)
- * — callers are responsible for authorization (client: cycle ownership; PT:
- * active PT-client relationship + cycle ownership against the CLIENT's id).
- * This function only knows "who is claiming this review and under what
- * role", never re-derives authorization itself.
+ * Lõi dùng chung cho cả việc client tự accept/reject
+ * (trainingCycleService.acceptNutritionRecommendation/reject...) lẫn
+ * Approve/Modify/Reject của PT (trainingCycleService.ptReviewNutritionRecommendation)
+ * — caller tự chịu trách nhiệm phân quyền (client: sở hữu cycle; PT: quan hệ
+ * PT-client đang active + cycle thuộc id CỦA CLIENT). Hàm này chỉ biết "ai
+ * đang nhận review này với vai trò gì", không tự suy ra quyền.
  *
- * Atomic conditional claim (spec §28/§29/Phase 2 §XII — idempotent apply,
- * no double-application under concurrency, and a PT action can never be
- * silently clobbered by a stale client accept or vice versa): the WHERE
- * clause re-checks nutrition_user_decision='PENDING' at the database
- * level, so two concurrent review attempts on the SAME assessment — from
- * the client, from a PT, or both — cannot both "win"; whichever commits
- * first flips the row out of PENDING and the loser's UPDATE affects 0 rows.
+ * Claim có điều kiện nguyên tử (spec §28/§29/Phase 2 §XII — áp dụng idempotent,
+ * không áp đôi khi chạy đồng thời, và hành động của PT không bị accept cũ của
+ * client đè lên âm thầm hoặc ngược lại): mệnh đề WHERE kiểm tra lại
+ * nutrition_user_decision='PENDING' ngay ở tầng DB, nên hai lần review đồng
+ * thời trên CÙNG assessment — từ client, từ PT, hoặc cả hai — không thể cùng
+ * "thắng"; bên commit trước đưa dòng ra khỏi PENDING, bên sau UPDATE 0 dòng.
  */
 async function applyNutritionReviewDecision(
   cycleId: string,
@@ -412,14 +407,13 @@ async function applyNutritionReviewDecision(
     throw { status: 404, message: "No nutrition recommendation on this assessment" };
   }
 
-  // Safety-floor audit (2026-09-07) — validate a PT's own typed numbers
-  // BEFORE the atomic claim below, never after: this row can only ever be
-  // claimed (flipped out of PENDING) once, so a validation failure after
-  // the claim would leave the assessment permanently un-reviewable — a PT
-  // typo would brick the client's ability to ever act on this
-  // recommendation again. See assertCalorieFloor's doc comment for the
-  // three-way safety-floor inconsistency this (and the same check inside
-  // the MODIFIED_BY_PT branch below) closes.
+  // Safety-floor audit (2026-09-07) — kiểm tra số do PT tự nhập TRƯỚC khi claim
+  // nguyên tử bên dưới, không bao giờ sau: dòng này chỉ claim (rời PENDING)
+  // được một lần, nên nếu kiểm tra lỗi sau khi claim thì assessment sẽ vĩnh
+  // viễn không review được nữa — PT gõ nhầm là làm client không thể xử lý
+  // đề xuất này nữa. Xem doc của assertCalorieFloor về ba chỗ không nhất quán
+  // của sàn an toàn mà check này (và check tương tự trong nhánh
+  // MODIFIED_BY_PT bên dưới) đã đóng lại.
   if (decision === "MODIFIED_BY_PT") {
     const macroCheck = checkNutritionGoalMacroConsistency(
       actor.modifiedGoal!.calories,
@@ -479,10 +473,10 @@ async function applyNutritionReviewDecision(
     });
     appliedNutritionGoalId = newGoal.id;
   } else if (decision === "MODIFIED_BY_PT") {
-    // The PT's own numbers — never assessment.nutritionProposedChanges
-    // (spec: a PT can prescribe something the AI never proposed at all).
-    // Already validated (macro consistency + safety floor) above, BEFORE
-    // the atomic claim — see the comment there for why order matters.
+    // Số của chính PT — không bao giờ lấy assessment.nutritionProposedChanges
+    // (spec: PT có thể kê thứ AI không hề đề xuất). Đã kiểm tra (nhất quán
+    // macro + sàn an toàn) ở trên, TRƯỚC claim nguyên tử — xem comment ở đó để
+    // biết vì sao thứ tự quan trọng.
     const current = await nutritionRepository.findGoalByUserId(clientUserId);
     const newGoal = await nutritionRepository.upsertGoal(
       clientUserId,
@@ -529,13 +523,12 @@ async function applyNutritionReviewDecision(
 type CycleLinkDb = Pick<Prisma.TransactionClient, "fitnessRoadmap" | "trainingCycle">;
 
 /**
- * An ACTIVE cycle must belong to the user's active roadmap phase when one exists — workout.service's
- * resolveScheduleTrainingCycleId refuses to schedule into it otherwise (409 "does not belong to the active roadmap
- * phase"). The roadmap's own paths (activatePhase, advanceRoadmap) and the schedule path already attach the phase;
- * the generic POST /training-cycles, DRAFT activation and the nutrition bootstrap did not, which left a phase-less
- * ACTIVE cycle on AWS DEV (2026-11-19, created right after the previous cycle was ANALYZED) and blocked every AI-plan
- * save with a 500. This attaches the phase the same way workout.service does. No-op when the cycle is not ACTIVE,
- * already has a phase, or the user has no active roadmap phase.
+ * Cycle ACTIVE phải thuộc phase active của roadmap khi người dùng có roadmap — workout.service
+ * (resolveScheduleTrainingCycleId) từ chối xếp lịch vào cycle không thuộc phase đó (409 "does not belong to the active roadmap
+ * phase"). Các đường của roadmap (activatePhase, advanceRoadmap) và đường xếp lịch đã gắn phase;
+ * còn POST /training-cycles chung, kích hoạt DRAFT và nutrition bootstrap thì không, để lại một cycle ACTIVE không có phase
+ * trên AWS DEV (2026-11-19, tạo ngay sau khi cycle trước chuyển ANALYZED) và chặn mọi lần lưu plan AI bằng lỗi 500. Hàm này gắn
+ * phase giống cách workout.service làm. Không làm gì nếu cycle không ACTIVE, đã có phase, hoặc người dùng không có phase roadmap active.
  */
 export async function linkCycleToActiveRoadmapPhase<T extends { id: string; status: string; roadmapPhaseId?: string | null; configuration?: unknown }>(
   db: CycleLinkDb,
@@ -549,7 +542,7 @@ export async function linkCycleToActiveRoadmapPhase<T extends { id: string; stat
   });
   const phase = roadmap?.phases?.[0];
   if (!phase) return cycle;
-  // Only numbered cycles count: Postgres sorts NULL first in DESC order, so an unnumbered row would restart at 1.
+  // Chỉ tính cycle đã có số thứ tự: Postgres xếp NULL trước khi sắp DESC, nên dòng chưa đánh số sẽ làm bộ đếm quay lại 1.
   const latest = await db.trainingCycle.findFirst({
     where: { roadmapPhaseId: phase.id, sequenceInPhase: { not: null } },
     orderBy: { sequenceInPhase: "desc" },
@@ -568,10 +561,9 @@ export async function linkCycleToActiveRoadmapPhase<T extends { id: string; stat
 
 export const trainingCycleService = {
   /**
-   * startCycle + linkCycleToActiveRoadmapPhase in one transaction. Use this from any entry point that is NOT itself
-   * roadmap-aware (the generic POST /training-cycles, the nutrition bootstrap), so a user on a roadmap never ends up
-   * with an ACTIVE cycle outside the active phase.
-   */
+     * startCycle + linkCycleToActiveRoadmapPhase trong một transaction. Dùng ở mọi điểm vào KHÔNG tự biết roadmap
+     * (POST /training-cycles chung, nutrition bootstrap) để người dùng đang theo roadmap không bao giờ có cycle ACTIVE nằm ngoài phase active.
+     */
   async startCycleInActivePhase(
     userId: string,
     planId: string | null,
@@ -585,10 +577,10 @@ export const trainingCycleService = {
     });
   },
 
-  /** Backward-compatible: called with just (userId, planId, startDate,
-   * durationDays) this behaves EXACTLY as before (creates and immediately
-   * activates). Passing `extra.status: "DRAFT"` is new — creates without
-   * activating, for the new POST /:id/start flow. */
+  /** Tương thích ngược: gọi chỉ với (userId, planId, startDate,
+     * durationDays) thì chạy ĐÚNG như trước (tạo và kích hoạt ngay). Truyền
+     * extra.status: "DRAFT" là mới — tạo mà chưa kích hoạt, cho luồng
+     * POST /:id/start mới. */
   async startCycle(
     userId: string,
     planId: string | null,
@@ -609,10 +601,10 @@ export const trainingCycleService = {
       }
     }
 
-    // Date-only, not an instant — see startOfUtcDay's doc comment. Using the
-    // raw instant here excluded the cycle's own start-day sessions from
-    // every subsequent adherence/metrics query. With no explicit startDate
-    // the label is today in the app's timezone, not the server's UTC day.
+    // Lưu ngày (date-only), không phải instant — xem doc của startOfUtcDay. Dùng
+    // instant thô trước đây làm các buổi của chính ngày bắt đầu bị loại khỏi
+    // mọi truy vấn adherence/metrics sau đó. Không có startDate tường minh thì
+    // nhãn là hôm nay theo múi giờ của app, không phải ngày UTC của server.
     const start = cycleStartScheduleDate(startDate, clock.now());
     if (!start) {
       throw { status: 400, message: "startDate must be a valid date" };
@@ -630,16 +622,15 @@ export const trainingCycleService = {
       }),
     ]);
 
-    // Snapshot baseline/target metrics only at the moment the cycle actually
-    // activates — a DRAFT cycle hasn't started yet (mirrors the existing
-    // startInbodyId: null-for-DRAFT rule just above) and gets its snapshot
-    // later, in startDraftCycle, at real activation time.
+    // Chỉ chụp snapshot baseline/target đúng lúc cycle thật sự kích hoạt — cycle
+    // DRAFT chưa bắt đầu (khớp quy tắc startInbodyId: null cho DRAFT ngay
+    // phía trên) và sẽ được chụp sau, trong startDraftCycle, lúc kích hoạt thật.
     const baselineMetrics =
       requestedStatus === "ACTIVE"
         ? buildCycleBaselineMetrics(startInBody, profile?.currentWeight)
         : null;
-    // extra.targetMetrics (caller/PT-supplied) always wins when present;
-    // otherwise fall back to snapshotting the profile's current goal.
+    // extra.targetMetrics (do caller/PT cung cấp) luôn thắng khi có;
+    // không thì chụp snapshot từ mục tiêu hiện tại của profile.
     const targetMetrics =
       extra?.targetMetrics ??
       (requestedStatus === "ACTIVE" ? buildCycleTargetMetrics(profile?.targetWeight) : null);
@@ -664,14 +655,13 @@ export const trainingCycleService = {
         },
       });
     } catch (err) {
-      // The findFirst check above is a fast-path/nice-error only — it does
-      // NOT close the race window (two concurrent requests can both pass it
-      // before either commits). The actual guarantee is the DB's partial
-      // unique index on (user_id) WHERE status='ACTIVE' AND archived_at IS
-      // NULL (see migration add_training_cycle_active_unique_constraint):
-      // the loser's insert hits P2002 here and is turned into the same
-      // clean 409 instead of a raw 500, so two simultaneous "start cycle"
-      // requests always end with exactly one ACTIVE cycle.
+      // Lần findFirst ở trên chỉ là đường nhanh / để báo lỗi dễ hiểu; nó KHÔNG
+      // đóng được cửa sổ race (hai request đồng thời đều có thể qua trước khi
+      // bên nào commit). Bảo đảm thật là unique index một phần của DB trên
+      // (user_id) WHERE status='ACTIVE' AND archived_at IS NULL (xem migration
+      // add_training_cycle_active_unique_constraint): insert của bên thua dính
+      // P2002 ở đây và được đổi thành cùng một 409 gọn thay vì 500 thô, nên
+      // hai request "start cycle" đồng thời luôn kết thúc với đúng một cycle ACTIVE.
       if (requestedStatus === "ACTIVE" && isUniqueConstraintError(err)) {
         throw { status: 409, message: "An active training cycle already exists" };
       }
@@ -679,9 +669,9 @@ export const trainingCycleService = {
     }
   },
 
-  /** DRAFT -> ACTIVE transition — sets startDate/endDate/startInbodyId at
-   * the moment of activation (not at creation time), since a DRAFT cycle
-   * may sit unstarted for a while. */
+  /** Chuyển DRAFT -> ACTIVE — đặt startDate/endDate/startInbodyId ngay lúc
+     * kích hoạt (không phải lúc tạo), vì cycle DRAFT có thể nằm chưa bắt đầu
+     * một thời gian. */
   async startDraftCycle(cycleId: string, userId: string, clock: Clock = systemClock) {
     const cycle = await prisma.trainingCycle.findFirst({ where: { id: cycleId, userId } });
     if (!cycle) throw { status: 404, message: "Training cycle not found" };
@@ -703,9 +693,8 @@ export const trainingCycleService = {
       fetchUserProfile(userId),
     ]);
     const baselineMetrics = buildCycleBaselineMetrics(startInBody, profile?.currentWeight);
-    // A DRAFT cycle may already carry caller-supplied targetMetrics from
-    // creation time (see startCycle) — only snapshot from the profile goal
-    // here if it doesn't.
+    // Cycle DRAFT có thể đã mang targetMetrics do caller cung cấp từ lúc tạo
+    // (xem startCycle) — chỉ chụp từ mục tiêu của profile ở đây nếu chưa có.
     const targetMetrics = cycle.targetMetrics ?? buildCycleTargetMetrics(profile?.targetWeight);
 
     try {
@@ -722,7 +711,7 @@ export const trainingCycleService = {
             timezoneAtStart: APP_SCHEDULE_TIME_ZONE,
           },
         });
-        // a DRAFT activated while a roadmap runs joins its active phase (see linkCycleToActiveRoadmapPhase)
+        // DRAFT được kích hoạt khi roadmap đang chạy thì vào phase active của nó (xem linkCycleToActiveRoadmapPhase)
         return linkCycleToActiveRoadmapPhase(tx, userId, activated);
       });
     } catch (err) {
@@ -750,15 +739,13 @@ export const trainingCycleService = {
   },
 
   /**
-   * Explicit user-initiated abandonment — distinct from completeCycle's
-   * INSUFFICIENT_DATA outcome. "Kết thúc chu kỳ" (completeCycle) still
-   * represents the user asking for an evaluation attempt, which is gated on
-   * data sufficiency; cancelCycle is for a user who wants to abandon the
-   * cycle outright with NO evaluation attempted at all, regardless of how
-   * much data exists (e.g. started by mistake, changed plans, changed
-   * their mind). Never computes progressSignals, never calls the AI.
-   * A DRAFT cycle can also be cancelled (abandoned before ever activating).
-   */
+     * Người dùng chủ động bỏ cycle — khác với kết quả INSUFFICIENT_DATA của
+     * completeCycle. "Kết thúc chu kỳ" (completeCycle) vẫn là người dùng yêu cầu
+     * một lần đánh giá, và bị chặn theo độ đủ dữ liệu; cancelCycle dành cho người
+     * muốn bỏ hẳn cycle, KHÔNG đánh giá gì, dù có bao nhiêu dữ liệu (vd bắt đầu
+     * nhầm, đổi kế hoạch, đổi ý). Không tính progressSignals, không gọi AI.
+     * Cycle DRAFT cũng hủy được (bỏ trước khi kích hoạt).
+     */
   async cancelCycle(cycleId: string, userId: string, clock: Clock = systemClock) {
     const cycle = await prisma.trainingCycle.findFirst({ where: { id: cycleId, userId } });
     if (!cycle) throw { status: 404, message: "Training cycle not found" };
@@ -779,15 +766,14 @@ export const trainingCycleService = {
   },
 
   /**
-   * Soft-deletes a cycle (sets archivedAt, never a real row delete — keeps
-   * CycleAssessment/CycleSessionFeedback/CycleInBodyLink history intact for
-   * audit, same reasoning as ai-service's archivePlan/archiveNutritionPlan).
-   * Excluded from listCycles/getActiveCycle (and the ACTIVE-duplicate guard
-   * in startCycle/startDraftCycle) once archived, but still directly
-   * fetchable via getCycle/:id — same as the plan precedent. Idempotent:
-   * archiving an already-archived cycle returns the existing archivedAt
-   * instead of erroring.
-   */
+     * Xóa mềm cycle (đặt archivedAt, không xóa dòng thật — giữ nguyên lịch sử
+     * CycleAssessment/CycleSessionFeedback/CycleInBodyLink để audit, cùng lý do
+     * với archivePlan/archiveNutritionPlan của ai-service). Đã archive thì bị
+     * loại khỏi listCycles/getActiveCycle (và khỏi check chống trùng ACTIVE trong
+     * startCycle/startDraftCycle) nhưng vẫn lấy trực tiếp được qua getCycle/:id —
+     * giống tiền lệ của plan. Idempotent: archive cycle đã archive thì trả
+     * archivedAt hiện có thay vì báo lỗi.
+     */
   async deleteCycle(cycleId: string, userId: string) {
     const cycle = await prisma.trainingCycle.findFirst({ where: { id: cycleId, userId } });
     if (!cycle) throw { status: 404, message: "Training cycle not found" };
@@ -801,7 +787,7 @@ export const trainingCycleService = {
     return archived;
   },
 
-  /** Rolling metrics for the ACTIVE cycle, computed fresh (not the cached final summary). */
+  /** Số liệu rolling của cycle ACTIVE, tính mới (không dùng bản tóm tắt cuối đã cache). */
   async getActiveCycle(userId: string, clock: Clock = systemClock) {
     const cycle = await prisma.trainingCycle.findFirst({
       where: { userId, status: "ACTIVE", archivedAt: null },
@@ -821,13 +807,12 @@ export const trainingCycleService = {
   },
 
   /**
-   * Closes the cycle: computes final rolling summary + deterministic
-   * progressSignals, sets COMPLETED. Then fires the AI analysis call
-   * WITHOUT blocking the response (can take tens of seconds) — the row
-   * moves to ANALYZED once it resolves, or stays COMPLETED with an
-   * aiFallback decision if the call fails. Callers should poll
-   * GET /training-cycles/:id for the ANALYZED transition.
-   */
+     * Đóng cycle: tính tóm tắt rolling cuối + progressSignals tất định, đặt
+     * COMPLETED. Sau đó kích hoạt phân tích AI KHÔNG chặn response (có thể mất vài
+     * chục giây) — dòng chuyển sang ANALYZED khi xong, hoặc giữ COMPLETED với
+     * quyết định aiFallback nếu lời gọi lỗi. Caller nên poll
+     * GET /training-cycles/:id để thấy bước chuyển sang ANALYZED.
+     */
   async completeCycle(cycleId: string, userId: string, endInbodyId?: string, clock: Clock = systemClock) {
     const cycle = await prisma.trainingCycle.findFirst({
       where: { id: cycleId, userId },
@@ -847,14 +832,13 @@ export const trainingCycleService = {
 
     const rolling = await buildRollingSummary(userId, cycle.planId, cycle.startDate, now, await resolveCycleGoal(cycle));
 
-    // Data-sufficiency gate — mirrors the newer /evaluate flow's
-    // CYCLE_TOO_SHORT / TOO_FEW_COMPLETED_SESSIONS gates (cycle-decision.engine.ts),
-    // applied here too since this legacy path previously had NO minimum-data
-    // check at all and would confidently classify PROGRESSING/PLATEAU/DECLINING
-    // (and trigger a real AI analysis + recommendation) even for a cycle closed
-    // same-day with 0 completed sessions. Closing early is still allowed (the
-    // cycle still moves to a closed state) — only the confident progress
-    // classification and AI call are suppressed.
+    // Cổng đủ dữ liệu — khớp các cổng CYCLE_TOO_SHORT / TOO_FEW_COMPLETED_SESSIONS
+    // của luồng /evaluate mới (cycle-decision.engine.ts), áp thêm ở đây vì đường
+    // cũ này trước đó KHÔNG có kiểm tra dữ liệu tối thiểu nào và sẽ tự tin phân
+    // loại PROGRESSING/PLATEAU/DECLINING (và kích hoạt phân tích AI + đề xuất
+    // thật) kể cả cycle đóng trong ngày với 0 buổi hoàn thành. Vẫn cho đóng sớm
+    // (cycle vẫn sang trạng thái đóng) — chỉ chặn việc phân loại tiến độ tự
+    // tin và lời gọi AI.
     const t = cycleThresholds.assessment;
     const daysElapsed = Math.floor((now.getTime() - cycle.startDate.getTime()) / 86_400_000);
     const insufficientReasons: string[] = [];
@@ -878,18 +862,16 @@ export const trainingCycleService = {
       });
     }
 
-    // Unified path (Phase 7): closing a cycle now runs the SAME Adaptive
-    // Decision Engine as POST /:id/evaluate (computeCycleMetrics ->
-    // runDecisionEngine -> assessCycleSafe explanation -> versioned
-    // CycleAssessment), instead of the old standalone
-    // classifyProgress()+analyzeCycleSafe() 3-way pipeline. This makes
-    // "close a cycle" and "evaluate a cycle" converge on one deterministic
-    // engine and one audit trail (RecommendationAudit), so a route/UI built
-    // against either endpoint sees consistent decisions. Legacy
-    // classifyProgress/runAnalysis/analyzeCycleSafe are kept (not deleted)
-    // since nothing else in this file calls completeCycle a second way, but
-    // they're no longer reachable from either production flow — see the
-    // deprecation note on runAnalysis below.
+    // Đường hợp nhất (Phase 7): đóng cycle giờ chạy CÙNG Adaptive Decision
+    // Engine với POST /:id/evaluate (computeCycleMetrics -> runDecisionEngine ->
+    // giải thích assessCycleSafe -> CycleAssessment có version), thay cho pipeline
+    // 3 trạng thái classifyProgress()+analyzeCycleSafe() độc lập cũ. Nhờ đó
+    // "đóng cycle" và "đánh giá cycle" hội tụ về một engine tất định và một dấu
+    // vết audit (RecommendationAudit), nên route/UI dựng trên endpoint nào cũng
+    // thấy quyết định nhất quán. classifyProgress/runAnalysis/analyzeCycleSafe cũ
+    // được giữ (không xóa) vì không nơi nào khác trong file gọi completeCycle
+    // theo cách thứ hai, nhưng không còn gọi tới được từ luồng production nào —
+    // xem ghi chú deprecated ở runAnalysis bên dưới.
     const updated = await prisma.trainingCycle.update({
       where: { id: cycleId },
       data: {
@@ -913,12 +895,12 @@ export const trainingCycleService = {
   },
 
   /**
-   * @deprecated Superseded by runVersionedAssessment (the Adaptive Decision
-   * Engine), which completeCycle() now calls directly. Kept in place,
-   * unused by any route, only in case older analysis payloads/tests still
-   * reference this shape — do not wire this back into completeCycle().
-   * Calls ai-service, then persists the decision.
-   */
+     * @deprecated Đã được runVersionedAssessment (Adaptive Decision Engine)
+     * thay thế; completeCycle() giờ gọi thẳng hàm đó. Giữ nguyên, không route nào
+     * dùng, chỉ phòng khi payload phân tích/test cũ còn tham chiếu dạng này —
+     * đừng nối lại vào completeCycle().
+     * Gọi ai-service rồi lưu quyết định.
+     */
   async runAnalysis(
     cycleId: string,
     userId: string,
@@ -959,7 +941,7 @@ export const trainingCycleService = {
     const result = await analyzeCycleSafe(userId, payload);
 
     if (!result) {
-      // ai-service unreachable/failed — deterministic fallback mapping, no LLM involved.
+      // ai-service không tới được/lỗi — dùng ánh xạ dự phòng tất định, không có LLM
       const fallbackDecision =
         progressSignals.overallTrend === "PROGRESSING"
           ? "KEEP"
@@ -1003,15 +985,15 @@ export const trainingCycleService = {
     return cycle;
   },
 
-  /** Phase 3 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — deterministic
-   * session-feedback rollup for a cycle. Computed fresh on every call (cheap,
-   * pure function of current data) and persisted as the latest snapshot. */
+  /** Phase 3 của docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — tổng hợp
+     * feedback buổi tập tất định cho một cycle. Tính mới ở mỗi lần gọi (rẻ, là
+     * hàm thuần của dữ liệu hiện tại) và lưu thành snapshot mới nhất. */
   async getSessionFeedbackSummary(cycleId: string, userId: string) {
     await this.getCycle(cycleId, userId); // ownership check, 404s if not found/not owned
     return cycleFeedbackAggregator.computeAndPersist(cycleId);
   },
 
-  /** User approves a decision — records the plan for cycle N+1 (opening it is a separate call). */
+  /** Người dùng duyệt một quyết định — ghi plan cho cycle N+1 (việc mở cycle đó là một lời gọi riêng). */
   async approveDecision(cycleId: string, userId: string, nextPlanId: string) {
     const cycle = await prisma.trainingCycle.findFirst({ where: { id: cycleId, userId } });
     if (!cycle) throw { status: 404, message: "Training cycle not found" };
@@ -1024,13 +1006,13 @@ export const trainingCycleService = {
     });
   },
 
-  // ── Adaptive Training Cycle Evaluation additions below ──────────────────
+  // ── Phần bổ sung của Adaptive Training Cycle Evaluation ──────────────────
 
-  /** Links an InBody entry to a cycle once the user confirms it should
-   * count toward this cycle's trend (spec event flow: "inbody.created ->
-   * link with active cycle if user confirms -> invalidate progress
-   * cache"). Idempotent — linking the same entry twice is a no-op, not an
-   * error, since @@unique([cycleId, inbodyEntryId]) would otherwise 500. */
+  /** Liên kết một bản ghi InBody với cycle khi người dùng xác nhận nó nên
+     * tính vào xu hướng của cycle (spec: "inbody.created -> link với cycle active
+     * nếu user xác nhận -> invalidate progress cache"). Idempotent — liên kết
+     * cùng một bản ghi hai lần là no-op, không phải lỗi, nếu không
+     * @@unique([cycleId, inbodyEntryId]) sẽ gây 500. */
   async linkInBodyEntry(cycleId: string, userId: string, inbodyEntryId: string) {
     const cycle = await prisma.trainingCycle.findFirst({ where: { id: cycleId, userId } });
     if (!cycle) throw { status: 404, message: "Training cycle not found" };
@@ -1050,13 +1032,13 @@ export const trainingCycleService = {
   },
 
   /**
-   * Quick post-session readiness/RPE/pain capture, upserted per
-   * WorkoutSchedule (1:1, @@unique on workoutScheduleId) — feeds the
-   * Decision Engine's pain-safety flags and this report's training-load/
-   * monotony section (Foster, 1998). Ownership is checked through the
-   * WorkoutSchedule itself (userId), not just the cycle, since the schedule
-   * is the thing the user actually completed.
-   */
+     * Ghi nhanh readiness/RPE/đau sau buổi tập, upsert theo từng
+     * WorkoutSchedule (1:1, @@unique trên workoutScheduleId) — cấp dữ liệu cho cờ
+     * an toàn về đau của Decision Engine và phần training-load/monotony của báo
+     * cáo (Foster, 1998). Quyền sở hữu được kiểm qua chính WorkoutSchedule
+     * (userId), không chỉ qua cycle, vì lịch mới là thứ người dùng thật sự đã
+     * hoàn thành.
+     */
   async submitSessionFeedback(
     cycleId: string,
     userId: string,
@@ -1078,10 +1060,10 @@ export const trainingCycleService = {
     return feedback;
   },
 
-  /** All InBody entries relevant to a cycle's body-composition trend:
-   * explicit CycleInBodyLink rows plus the cycle's own start/end snapshots
-   * (deduplicated) — so quality/trend analysis works even before a user has
-   * ever used the new "link an entry to this cycle" feature. */
+  /** Mọi bản ghi InBody liên quan tới xu hướng thành phần cơ thể của cycle:
+     * các dòng CycleInBodyLink tường minh cộng snapshot đầu/cuối của chính cycle
+     * (đã loại trùng) — để phân tích chất lượng/xu hướng chạy được cả khi người
+     * dùng chưa từng dùng tính năng "liên kết bản ghi với cycle". */
   async collectCycleInBodyEntries(
     cycleId: string,
     userId: string,
@@ -1099,27 +1081,25 @@ export const trainingCycleService = {
     return entries.filter((e): e is InBodyEntrySnapshot => e != null);
   },
 
-  /** Phase 2 — runs the Adaptive Nutrition Decision Engine for a cycle
-   * evaluation, reusing the SAME CycleMetricsResult already computed for
-   * the training decision (no duplicate metrics fetch). Deliberately
-   * fetches its OWN recent InBody window via fetchInBodySeries (not the
-   * narrower collectCycleInBodyEntries result, which is only the
-   * explicitly cycle-linked entries) — weight-trend.util.ts needs a
-   * genuine rolling recent window regardless of which entries a user
-   * happened to manually link to this cycle. Returns null (never throws)
-   * on any lookup failure — a nutrition-evaluation problem must never fail
-   * the training assessment it's computed alongside. */
+  /** Phase 2 — chạy Adaptive Nutrition Decision Engine cho một lần đánh giá
+     * cycle, dùng lại CHÍNH CycleMetricsResult đã tính cho quyết định tập luyện
+     * (không lấy metrics lần hai). Cố ý tự lấy cửa sổ InBody gần đây riêng qua
+     * fetchInBodySeries (không dùng kết quả hẹp hơn của collectCycleInBodyEntries,
+     * chỉ gồm các bản ghi đã liên kết tường minh với cycle) —
+     * weight-trend.util.ts cần cửa sổ gần đây thật sự bất kể người dùng đã tự
+     * liên kết bản ghi nào. Trả null (không bao giờ throw) khi tra cứu lỗi — vấn
+     * đề của đánh giá dinh dưỡng không được làm hỏng assessment tập luyện đi cùng. */
   async evaluateNutritionForCycle(params: {
     userId: string;
     goal: "WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE" | null;
     metrics: CycleMetricsResult;
     cycleDurationDays: number;
     now: Date;
-    /** Diet-break modeling (2026-09-07) — both optional and independently
-     * null-safe so every EXISTING caller (there weren't any others at the
-     * time this was added, but the pattern matches this file's other
-     * optional-signal params) keeps working with no diet-break signal at
-     * all, which just means evaluateNutritionAdaptive never proposes one. */
+    /** Mô hình diet break (2026-09-07) — cả hai đều tùy chọn và an toàn với
+         * null, nên mọi caller HIỆN CÓ (lúc thêm chưa có caller nào khác, nhưng
+         * khớp cách đặt các tham số tín hiệu tùy chọn khác của file) vẫn chạy mà
+         * không có tín hiệu diet break, nghĩa là evaluateNutritionAdaptive không
+         * bao giờ đề xuất nó. */
     cycle?: { cycleIndex: number; startDate: Date };
     profile?: {
       currentWeight?: number | null;
@@ -1164,13 +1144,11 @@ export const trainingCycleService = {
             goal: params.goal,
           })
         : null;
-      // Reuses the exact same BMR/TDEE formula the initial bootstrap
-      // prescription used (see nutrition-bootstrap.engine.ts) — a fresh
-      // maintenance-calorie estimate, never a stale/cached one, computed
-      // only when there's enough profile data to do so safely (missing
-      // any field here simply means no diet-break gets proposed, same
-      // "never guess" rule the bootstrap engine's own missing-fields
-      // check already applies).
+      // Dùng lại đúng công thức BMR/TDEE mà đơn kê khởi tạo ban đầu đã dùng (xem
+      // nutrition-bootstrap.engine.ts) — ước lượng calo duy trì mới, không cũ/
+      // cache, và chỉ tính khi đủ dữ liệu profile để làm an toàn (thiếu bất kỳ
+      // field nào ở đây thì đơn giản là không đề xuất diet break, cùng quy tắc
+      // "không đoán" mà bước kiểm tra field thiếu của bootstrap engine đã áp dụng).
       const p = params.profile;
       const estimatedMaintenanceCalories =
         p && p.currentWeight != null && p.heightCm != null && p.age != null && p.gender != null && p.activityLevel != null
@@ -1186,11 +1164,10 @@ export const trainingCycleService = {
             }).maintenanceCalories
           : null;
 
-      // targetWeightKg isn't actually read by evaluateNutritionAdaptive
-      // today (goal-specific rules key off the trend rate, not a direct
-      // distance-to-target calculation) — kept in the input type for the
-      // explanation layer / future use, resolved from the profile the
-      // caller already fetched rather than a second lookup here.
+      // targetWeightKg hiện chưa được evaluateNutritionAdaptive đọc thật sự (các
+      // quy tắc theo mục tiêu dựa vào tốc độ xu hướng, không tính trực tiếp
+      // khoảng cách tới mục tiêu) — giữ trong type đầu vào cho lớp giải thích /
+      // dùng sau, lấy từ profile mà caller đã fetch thay vì tra cứu thêm lần hai.
       return evaluateNutritionAdaptive({
         weeksSinceDeficitPhaseStarted,
         estimatedMaintenanceCalories,
@@ -1207,13 +1184,11 @@ export const trainingCycleService = {
     }
   },
 
-  /** Latest COMPLETED assessment decision for each of the user's most
-   * recent prior cycles (most-recent-first) — feeds the Decision Engine's
-   * REBUILD "two consecutive missed cycles" rule. Cycles that never got a
-   * new-style assessment are skipped (not backfilled from the legacy
-   * 3-state `decision` column — a false negative here is the safe
-   * direction, it just delays REBUILD from firing until real history
-   * accumulates under the new system). */
+  /** Quyết định assessment COMPLETED mới nhất của từng cycle trước gần đây của
+     * người dùng (mới nhất trước) — cấp cho quy tắc REBUILD "hai cycle liên tiếp
+     * bị bỏ lỡ" của Decision Engine. Cycle chưa từng có assessment kiểu mới bị bỏ
+     * qua (không backfill từ cột decision 3 trạng thái cũ — âm tính giả ở đây là
+     * hướng an toàn, chỉ làm REBUILD chậm kích hoạt tới khi có lịch sử thật). */
   async getPriorCycleDecisions(userId: string, excludeCycleId: string): Promise<CycleDecision[]> {
     const priorCycles = await prisma.trainingCycle.findMany({
       where: { userId, id: { not: excludeCycleId } },
@@ -1233,9 +1208,9 @@ export const trainingCycleService = {
     return decisions;
   },
 
-  /** Cached rolling progress for a specific cycle (by id, not just the
-   * active one) using the richer Phase-1 metrics engine. Redis-cached with
-   * a short TTL, invalidated on new workout completions / InBody links. */
+  /** Tiến độ rolling được cache cho một cycle cụ thể (theo id, không chỉ cycle
+     * active) bằng engine metrics Phase-1 giàu hơn. Cache Redis với TTL ngắn,
+     * bị xóa khi có buổi tập hoàn thành mới / liên kết InBody mới. */
   async getCycleProgress(cycleId: string, userId: string, clock: Clock = systemClock) {
     const cycle = await this.getCycle(cycleId, userId);
 
@@ -1270,15 +1245,14 @@ export const trainingCycleService = {
   },
 
   /**
-   * Full "what happened during this cycle" report — workout sessions
-   * completed/missed (with per-session readiness/RPE/pain feedback) and
-   * nutrition adherence (protein/calories/carbs/fat actually logged via
-   * NutritionMealCompletion vs. the user's NutritionGoal), plus the
-   * already-computed body-composition/progress summary. All same-service
-   * data (no cross-service calls needed, unlike InBody), so this is a
-   * synchronous read, not cached — meant to be opened on demand from cycle
-   * history, not polled.
-   */
+     * Báo cáo đầy đủ "đã xảy ra gì trong cycle này" — các buổi tập đã hoàn thành/
+     * bỏ lỡ (kèm feedback readiness/RPE/đau từng buổi) và mức tuân thủ dinh dưỡng
+     * (protein/calo/carb/fat thực tế log qua NutritionMealCompletion so với
+     * NutritionGoal của người dùng), cộng tóm tắt thành phần cơ thể/tiến độ đã
+     * tính sẵn. Toàn bộ là dữ liệu cùng service (không gọi cross-service như
+     * InBody), nên đọc đồng bộ, không cache — dùng để mở theo yêu cầu từ lịch sử
+     * cycle, không poll.
+     */
   async getCycleReport(cycleId: string, userId: string) {
     const cycle = await this.getCycle(cycleId, userId);
     const windowStart = cycle.startDate;
@@ -1297,11 +1271,10 @@ export const trainingCycleService = {
 
     const feedbackByScheduleId = new Map(feedbackRows.map((f) => [f.workoutScheduleId, f]));
     const completedSessions = schedules.filter((s) => s.status === "COMPLETED");
-    // Any non-COMPLETED status (SKIPPED, CANCELLED, PARTIALLY_COMPLETED,
-    // NOT_STARTED/IN_PROGRESS left stale) for a session whose date has
-    // already passed counts as missed — deliberately not distinguishing
-    // *why* it wasn't completed, since the Decision Engine only needs
-    // "did the user do the planned session or not".
+    // Mọi trạng thái khác COMPLETED (SKIPPED, CANCELLED, PARTIALLY_COMPLETED,
+    // NOT_STARTED/IN_PROGRESS bị bỏ dở) của buổi đã qua ngày đều tính là bỏ lỡ —
+    // cố ý không phân biệt *vì sao* không hoàn thành, vì Decision Engine chỉ
+    // cần biết "người dùng có làm buổi đã lên kế hoạch hay không".
     const missedSessions = schedules.filter((s) => s.status !== "COMPLETED" && s.date < now);
     const upcomingSessions = schedules.filter((s) => s.status !== "COMPLETED" && s.date >= now);
 
@@ -1351,13 +1324,13 @@ export const trainingCycleService = {
     const caloriesAdherencePct =
       avgCalories != null && nutritionGoal?.calories ? Math.round((avgCalories / nutritionGoal.calories) * 100) : null;
 
-    // Protein per kg bodyweight, evidence-based range (not just the user's
-    // own configurable NutritionGoal): meta-analyses on resistance-trained
-    // adults converge on ~1.6-2.2 g/kg/day for hypertrophy, with diminishing
-    // returns above that (Morton et al. 2018, Nutrition Reviews 2021 dose-
-    // response review). Uses the cycle's own most recent InBody weight
-    // (already in cycle.summary.inBodySeries), not a live cross-service
-    // call — same reasoning as the rest of this report.
+    // Protein theo kg thể trọng, khoảng dựa trên bằng chứng (không chỉ NutritionGoal
+    // người dùng tự đặt): các meta-analysis trên người tập kháng lực hội tụ về
+    // ~1.6-2.2 g/kg/ngày cho phì đại cơ, lợi ích giảm dần khi vượt mức đó
+    // (Morton et al. 2018, tổng quan dose-response Nutrition Reviews 2021). Dùng
+    // cân nặng InBody gần nhất trong chính cycle (đã có sẵn trong
+    // cycle.summary.inBodySeries), không gọi cross-service trực tiếp — cùng lý
+    // do với phần còn lại của báo cáo.
     const PROTEIN_EVIDENCE_RANGE_G_PER_KG = { min: 1.6, max: 2.2 };
     const inBodySeriesForWeight = ((cycle.summary as any)?.inBodySeries ?? []) as Array<{ date: string; weight: number }>;
     const latestKnownWeight =
@@ -1365,13 +1338,12 @@ export const trainingCycleService = {
     const proteinPerKg =
       avgProtein != null && latestKnownWeight ? Math.round((avgProtein / latestKnownWeight) * 100) / 100 : null;
 
-    // Session training load (sRPE x duration) and Foster monotony/strain —
-    // day-to-day variability of training load within each 7-day block.
-    // Monotony >= 2.0 is the widely-cited threshold associated with
-    // elevated overtraining/illness/injury risk (Foster, 1998; confirmed in
-    // later training-load-monitoring literature). Only computed for
-    // sessions that have BOTH a logged sessionRpe and a recorded duration —
-    // no invented data for sessions missing either.
+    // Training load của buổi (sRPE x thời lượng) và monotony/strain của Foster —
+    // độ biến thiên tải tập giữa các ngày trong mỗi khối 7 ngày. Monotony >= 2.0
+    // là ngưỡng được trích dẫn rộng rãi gắn với nguy cơ quá tải/ốm/chấn thương
+    // tăng (Foster, 1998; được các tài liệu theo dõi tải tập sau này xác nhận).
+    // Chỉ tính cho buổi có CẢ sessionRpe đã log lẫn thời lượng đã ghi — không
+    // bịa dữ liệu cho buổi thiếu một trong hai.
     const reportWindowDays = Math.max(1, Math.ceil((windowEnd.getTime() - windowStart.getTime()) / 86_400_000));
     const dailyLoad = new Array(reportWindowDays).fill(0) as number[];
     for (const s of completedSessions) {
@@ -1397,11 +1369,10 @@ export const trainingCycleService = {
     }
     const highMonotonyWeeks = weeklyTrainingLoad.filter((w) => w.monotony != null && w.monotony >= 2.0).length;
 
-    // Week-over-week training-volume spikes, reusing the already-computed
-    // volumeByWeek (no recompute) — large sudden jumps are the same
-    // underlying concern training-load-monitoring guidelines flag via
-    // acute:chronic workload ratio, kept here as a simple informational
-    // week-over-week delta rather than a clinical claim.
+    // Tăng vọt volume theo tuần, dùng lại volumeByWeek đã tính (không tính lại) —
+    // các bước nhảy lớn đột ngột là mối lo mà hướng dẫn theo dõi training load
+    // cảnh báo qua tỉ lệ khối lượng cấp:mạn; ở đây giữ dạng chênh lệch tuần-qua-tuần
+    // đơn giản mang tính thông tin, không phải khẳng định lâm sàng.
     const volumeByWeek = ((cycle.summary as any)?.volumeByWeek ?? []) as Array<{ week: number; totalVolumeKg: number }>;
     const volumeWeekOverWeekPct = volumeByWeek.map((w, i) => {
       if (i === 0) return { week: w.week, changePct: null as number | null };
@@ -1413,20 +1384,20 @@ export const trainingCycleService = {
 
     const totalDueSessions = completedSessions.length + missedSessions.length;
 
-    // Roadmap P3.4 "Training consistency and adherence" — the richer
-    // planned/completed/rescheduled/missed breakdown, built from the exact
-    // same `schedules` rows already fetched above (zero extra query).
-    // `completed`/`missed`/`upcoming`/`completionRate` above are left
-    // UNCHANGED (existing callers keep working) — this is purely additive.
+    // Roadmap P3.4 "Training consistency and adherence" — phân tích
+    // planned/completed/rescheduled/missed phong phú hơn, dựng từ đúng các dòng
+    // schedules đã fetch ở trên (không thêm truy vấn). Các field
+    // completed/missed/upcoming/completionRate ở trên GIỮ NGUYÊN (caller hiện
+    // có vẫn chạy) — đây chỉ là phần bổ sung.
     const adherenceDays = buildCycleAdherenceDays(schedules, cycle.startDate, cycle.endDate, now);
     const adherenceBreakdown = aggregateCycleAdherence(adherenceDays);
     const rescheduledSessions = schedules
       .filter((s) => s.originalPlannedDate)
       .map((s) => ({ from: s.originalPlannedDate as Date, to: s.date, status: s.status }));
 
-    // Roadmap P3.5 "Planned vs actual training volume" — mode-aware
-    // (§25's own explicit warning against a blanket "volume = kg × reps"),
-    // built from the current program/cycle plan and completed sessions.
+    // Roadmap P3.5 "Planned vs actual training volume" — theo từng chế độ tập
+    // (cảnh báo rõ của §25 chống "volume = kg × reps" chung cho mọi loại), dựng
+    // từ program/kế hoạch cycle hiện tại và các buổi đã hoàn thành.
     const { plannedOccurrences, actualSets } = await buildPlannedVsActualInputs(schedules);
     const plannedVsActualByExercise = computePlannedVsActual(plannedOccurrences, actualSets);
     const plannedVsActualTotals = aggregateCyclePlannedVsActual(plannedVsActualByExercise);
@@ -1452,16 +1423,14 @@ export const trainingCycleService = {
         missedSessions: missedSessions.map((s) => ({ date: s.date })),
         sessionDetails,
         highPainSessions,
-        // Roadmap P3.4 — §24's own "planned / completed / rescheduled /
-        // missed" breakdown, over the cycle's FULL window (incl. future
-        // planned sessions, unlike the fields above). `adherencePct` can
-        // legitimately differ from `completionRate` above: completionRate
-        // is completed/(completed+missed) with NO reschedule visibility
-        // (a rescheduled-then-completed session just silently counts as
-        // completed, a rescheduled-then-still-pending one just vanishes
-        // from both numerator and denominator); adherencePct is
-        // completed/(completed+partial+missed+rescheduled) — every
-        // session that has already had its moment, reschedules included.
+        // Roadmap P3.4 — phân tích "planned / completed / rescheduled / missed" của
+        // §24, trên TOÀN BỘ cửa sổ cycle (gồm cả buổi planned tương lai, khác các
+        // field ở trên). adherencePct có thể khác completionRate ở trên một cách
+        // hợp lệ: completionRate = completed/(completed+missed) và KHÔNG thấy
+        // reschedule (buổi dời lịch rồi hoàn thành chỉ đơn giản tính là
+        // completed, buổi dời lịch mà vẫn pending biến mất khỏi cả tử lẫn mẫu);
+        // adherencePct = completed/(completed+partial+missed+rescheduled) — mọi
+        // buổi đã đến lượt, kể cả buổi bị dời.
         breakdown: adherenceBreakdown,
         rescheduledSessions,
       },
@@ -1489,11 +1458,10 @@ export const trainingCycleService = {
         partialMeals,
         skippedMeals,
       },
-      // Roadmap P3.5 "Planned vs actual training volume" — scoped to
-      // exercises that were actually part of the plan (§25: "Use current
-      // program/cycle plan and completed sessions"); mode-gated per
-      // exercise (never one blended "volume" number across modes — see
-      // planned-vs-actual.util.ts's own doc comment).
+      // Roadmap P3.5 "Planned vs actual training volume" — giới hạn ở các bài tập
+      // thật sự thuộc kế hoạch (§25: "Use current program/cycle plan and completed
+      // sessions"); tách theo chế độ cho từng bài (không bao giờ gộp thành một con
+      // số "volume" cho mọi chế độ — xem doc của planned-vs-actual.util.ts).
       plannedVsActual: {
         byExercise: plannedVsActualByExercise,
         totals: plannedVsActualTotals,
@@ -1508,18 +1476,18 @@ export const trainingCycleService = {
   },
 
   /**
-   * The new richer evaluation flow: deterministic metrics (Phase 1) ->
-   * Decision Engine (Phase 2) -> LLM explanation only (Phase 3, ai-service
-   * /ai/assess-cycle) -> persisted as a versioned CycleAssessment. Runs
-   * SYNCHRONOUSLY (unlike the legacy /complete's fire-and-forget) since
-   * this is a deliberate, on-demand user action expecting a fresh result,
-   * not an automatic side effect of closing a cycle.
-   *
-   * Idempotent by (cycleId, assessmentVersion): if an evaluation is already
-   * PENDING for this cycle, returns it immediately rather than starting a
-   * second concurrent computation. The @@unique([cycleId, assessmentVersion])
-   * DB constraint is the final safety net for the remaining race window.
-   */
+     * Luồng đánh giá mới, giàu hơn: metrics tất định (Phase 1) -> Decision
+     * Engine (Phase 2) -> LLM chỉ giải thích (Phase 3, ai-service /ai/assess-cycle)
+     * -> lưu thành CycleAssessment có version. Chạy ĐỒNG BỘ (khác /complete cũ
+     * chạy nền và không chờ) vì đây là hành động có chủ đích, theo yêu cầu của
+     * người dùng và mong có kết quả mới, không phải tác dụng phụ tự động của việc
+     * đóng cycle.
+     *
+     * Idempotent theo (cycleId, assessmentVersion): nếu đã có một lần đánh giá
+     * PENDING cho cycle thì trả về ngay thay vì chạy lần tính toán đồng thời thứ
+     * hai. Ràng buộc DB @@unique([cycleId, assessmentVersion]) là lớp chốt cuối
+     * cho cửa sổ race còn lại.
+     */
   async evaluateCycle(cycleId: string, userId: string) {
     const cycle = await prisma.trainingCycle.findFirst({ where: { id: cycleId, userId } });
     if (!cycle) throw { status: 404, message: "Training cycle not found" };
@@ -1530,16 +1498,14 @@ export const trainingCycleService = {
   },
 
   /**
-   * Shared Adaptive Decision Engine runner (Phase 7 unification) — the ONE
-   * place that calls computeCycleMetrics -> runDecisionEngine ->
-   * assessCycleSafe -> persists a versioned CycleAssessment + audit row.
-   * Called from both evaluateCycle() (POST /:id/evaluate, on an ACTIVE or
-   * already-closed cycle) and completeCycle() (POST /:id/complete, right
-   * after a cycle is closed) so "close a cycle" and "evaluate a cycle"
-   * always produce the exact same kind of decision, from the exact same
-   * engine, with the exact same audit trail — never two divergent
-   * classifiers for what is conceptually one decision.
-   */
+     * Bộ chạy Adaptive Decision Engine dùng chung (hợp nhất Phase 7) — MỘT nơi duy
+     * nhất gọi computeCycleMetrics -> runDecisionEngine -> assessCycleSafe -> lưu
+     * CycleAssessment có version + dòng audit. Được gọi từ cả evaluateCycle()
+     * (POST /:id/evaluate, trên cycle ACTIVE hoặc đã đóng) và completeCycle()
+     * (POST /:id/complete, ngay sau khi đóng cycle) nên "đóng cycle" và "đánh giá
+     * cycle" luôn ra cùng loại quyết định, từ cùng engine, cùng dấu vết audit —
+     * không có hai bộ phân loại lệch nhau cho cùng một quyết định.
+     */
   async runVersionedAssessment(
     cycle: {
       id: string;
@@ -1608,13 +1574,12 @@ export const trainingCycleService = {
 
       const priorCycleDecisions = await this.getPriorCycleDecisions(userId, cycleId);
 
-      // Fetched fresh (not snapshotted at cycle start) since the user may
-      // only set this after the cycle began — always an explicit "UNKNOWN"
-      // to the Decision Engine/AI-service prompt when unset, never silently
-      // defaulted to BEGINNER or inferred as INTERMEDIATE (see
-      // docs/USER_LEVEL_PERSONALIZATION_PLAN.md §0: advanced-technique
-      // suggestions and progression-readiness calls must never be made
-      // while experience level is unverified).
+      // Lấy mới (không snapshot lúc bắt đầu cycle) vì người dùng có thể chỉ đặt giá
+      // trị này sau khi cycle đã bắt đầu — luôn là "UNKNOWN" tường minh với Decision
+      // Engine/prompt ai-service khi chưa đặt, không bao giờ tự mặc định BEGINNER
+      // hay suy ra INTERMEDIATE (xem docs/USER_LEVEL_PERSONALIZATION_PLAN.md §0: gợi
+      // ý kỹ thuật nâng cao và quyết định sẵn sàng tăng tiến không được đưa ra khi
+      // trình độ chưa được xác minh).
       const profile = await fetchUserProfile(userId);
       const experienceLevel = (profile?.experienceLevel ?? "UNKNOWN") as
         | "BEGINNER"
@@ -1623,18 +1588,15 @@ export const trainingCycleService = {
         | "UNKNOWN";
       const competesInSport = profile?.competesInSport === true;
 
-      // Phase 5 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — the
-      // deterministic feedback summary always gets computed/refreshed here
-      // (cheap, no AI call); the AI interpretation is NOT triggered
-      // automatically — reuses whatever the most recent explicit
-      // POST /:id/feedback-analysis produced, if any, so evaluate() never
-      // pays for a surprise extra LLM round-trip. Absence of a recent
-      // analysis just means the engine falls back to its rule-based-only
-      // feedback gating (still functional — see cycle-decision.engine.ts).
-      // computeAndPersist's return type is the loosely-typed Prisma row
-      // (JSON columns come back as `JsonValue`); the cast back to the
-      // pure result shape is safe since every JSON field was itself
-      // written from that same shape a few lines above in the aggregator.
+      // Phase 5 của docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — tóm tắt feedback
+      // tất định luôn được tính/làm mới ở đây (rẻ, không gọi AI); phần diễn giải
+      // AI KHÔNG tự kích hoạt — dùng lại kết quả của lần POST /:id/feedback-analysis
+      // tường minh gần nhất (nếu có), để evaluate() không bao giờ phải trả thêm
+      // một lượt LLM bất ngờ. Không có phân tích gần đây thì engine chỉ dùng cổng
+      // feedback theo quy tắc (vẫn chạy được — xem cycle-decision.engine.ts).
+      // Kiểu trả về của computeAndPersist là dòng Prisma kiểu lỏng (cột JSON ra
+      // dạng JsonValue); ép lại về kiểu kết quả thuần là an toàn vì mọi field JSON
+      // đều được chính aggregator ghi ra từ cùng kiểu đó vài dòng ở trên.
       const cycleFeedbackSummary = (await cycleFeedbackAggregator.computeAndPersist(
         cycleId,
       )) as unknown as CycleFeedbackSummaryResult;
@@ -1666,10 +1628,10 @@ export const trainingCycleService = {
 
       const allowedChanges = ACTION_SCOPE_TO_ALLOWED_CHANGES[engineResult.recommendedActionScope];
 
-      // Phase 2 — Adaptive Nutrition Decision Engine, evaluated at the same
-      // touchpoint as the training decision above (same window, same
-      // profile fetch already in hand) but a fully independent decision
-      // space and accept/reject lifecycle — see nutrition-decision.engine.ts.
+      // Phase 2 — Adaptive Nutrition Decision Engine, đánh giá cùng điểm chạm với
+      // quyết định tập luyện ở trên (cùng cửa sổ, cùng lần fetch profile đã có)
+      // nhưng là không gian quyết định hoàn toàn độc lập, có vòng đời
+      // accept/reject riêng — xem nutrition-decision.engine.ts.
       const nutritionResult = await this.evaluateNutritionForCycle({
         userId,
         goal: ((await resolveCycleGoal(cycle)) ?? profile?.goal ?? null) as any,
@@ -1715,10 +1677,9 @@ export const trainingCycleService = {
         safetyFlags: engineResult.safetyFlags,
         currentPlanSummary: { planId: cycle.planId },
         allowedChanges,
-        // Phase 2 — omit entirely (not even an empty object) when the
-        // nutrition engine didn't run/failed, so ai-service never gets
-        // asked to explain a decision that doesn't exist (see
-        // AssessCycleRequestSchema's doc comment).
+        // Phase 2 — bỏ hẳn (kể cả object rỗng) khi engine dinh dưỡng không chạy/lỗi,
+        // để ai-service không bao giờ bị yêu cầu giải thích một quyết định không tồn
+        // tại (xem doc của AssessCycleRequestSchema).
         nutrition: nutritionResult
           ? {
               decision: nutritionResult.decision,
@@ -1746,7 +1707,7 @@ export const trainingCycleService = {
           recommendedActionScope: engineResult.recommendedActionScope as any,
           aiSummary: aiResult?.summary ?? null,
           proposedChanges: (aiResult?.proposedChanges ?? []) as any,
-          // Phase 2 — independent nutrition decision, same evaluation event.
+          // Phase 2 — quyết định dinh dưỡng độc lập, cùng sự kiện đánh giá.
           nutritionDecision: nutritionResult?.decision ?? null,
           nutritionConfidence: nutritionResult?.confidence ?? null,
           nutritionSignals: (nutritionResult?.signals ?? null) as any,
@@ -1759,12 +1720,11 @@ export const trainingCycleService = {
         },
       });
       void pushCycleAssessmentNotification(userId, cycleId, engineResult.decision).catch(() => {});
-      // Awaited (unlike the notification push above): this is a fast,
-      // single-table local DB write, not a slow external call, and a caller
-      // querying GET /:id/audit right after this resolves must see the row
-      // — a race here would make the audit trail unreliable exactly when
-      // it's supposed to be authoritative. Still wrapped in try/catch so a
-      // write failure never fails the evaluation result itself.
+      // Có await (khác lệnh đẩy notification ở trên): đây là ghi DB cục bộ một bảng,
+      // nhanh, không phải lời gọi ngoài chậm, và caller query GET /:id/audit ngay
+      // sau khi hàm này resolve phải thấy dòng đó — race ở đây sẽ làm audit trail
+      // kém tin cậy đúng lúc nó phải là nguồn có thẩm quyền. Vẫn bọc try/catch để
+      // ghi lỗi không làm hỏng kết quả đánh giá.
       try {
         await prisma.recommendationAudit.create({
           data: {
@@ -1776,7 +1736,7 @@ export const trainingCycleService = {
             reasonCodes: engineResult.reasonCodes as any,
             metricsSnapshot: metrics as any,
             aiSummary: aiResult?.summary ?? null,
-            // Phase 5 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md
+            // Phase 5 của docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md
             feedbackSignalsUsed: engineResult.feedbackInfluenceApplied,
             feedbackSummarySnapshot: cycleFeedbackSummary as any,
             aiFeedbackAnalysisId: latestFeedbackAnalysis?.id ?? null,
@@ -1788,12 +1748,11 @@ export const trainingCycleService = {
       } catch (err) {
         logger.warn({ err: (err as Error).message, cycleId }, "[training-cycle] recommendation audit write failed");
       }
-      // Phase 2 — a SEPARATE audit row for the nutrition decision (reuses
-      // this same generic table, engineVersion="nutrition-adaptive-v1" —
-      // see docs/body-state-and-adaptive-planning.md). Independent from the
-      // training audit row above so "what fraction of nutrition proposals
-      // do users accept" is answerable on its own, same rationale as the
-      // original training audit table's own doc comment.
+      // Phase 2 — một dòng audit RIÊNG cho quyết định dinh dưỡng (dùng lại cùng bảng
+      // chung này, engineVersion="nutrition-adaptive-v1" — xem
+      // docs/body-state-and-adaptive-planning.md). Tách khỏi dòng audit tập luyện ở
+      // trên để câu hỏi "bao nhiêu phần đề xuất dinh dưỡng được người dùng chấp
+      // nhận" trả lời được riêng, cùng lý do với doc của bảng audit tập luyện gốc.
       if (nutritionResult) {
         try {
           await prisma.recommendationAudit.create({
@@ -1833,12 +1792,11 @@ export const trainingCycleService = {
     return { assessments, total, page, limit };
   },
 
-  /** Diet break / maintenance-phase modeling — "how close am I to eligible"
-   * status (2026-09-07), so the client can see progress toward a break
-   * BEFORE evaluateCycle() actually proposes one, rather than only finding
-   * out once it happens to fire. Read-only, cheap (same DB walk
-   * computeWeeksSinceDeficitPhaseStarted already does for the real
-   * evaluation) — never itself proposes or changes anything. */
+  /** Mô hình diet break / giai đoạn duy trì — trạng thái "còn cách đủ điều kiện
+     * bao xa" (2026-09-07), để client thấy tiến độ tới đợt nghỉ TRƯỚC khi
+     * evaluateCycle() thật sự đề xuất, thay vì chỉ biết khi nó tình cờ kích hoạt.
+     * Chỉ đọc, rẻ (cùng lần duyệt DB mà computeWeeksSinceDeficitPhaseStarted đã
+     * làm cho lần đánh giá thật) — tự nó không bao giờ đề xuất hay thay đổi gì. */
   async getDietBreakStatus(cycleId: string, userId: string) {
     const cycle = await this.getCycle(cycleId, userId);
     const thresholdWeeks = cycleThresholds.nutritionAdaptive.dietBreakThresholdWeeks;
@@ -1871,11 +1829,10 @@ export const trainingCycleService = {
     return latest;
   },
 
-  /** Marks the recommendation ACCEPTED — does NOT itself create/activate a
-   * new plan or cycle (matches spec: "Không tự động activate plan mới khi
-   * người dùng chỉ mở assessment"). Actually opening cycle N+1 with a new
-   * plan remains a separate, explicit step, same as the legacy
-   * approveDecision above. */
+  /** Đánh dấu đề xuất là ACCEPTED — bản thân KHÔNG tạo/kích hoạt plan hay
+     * cycle mới (khớp spec: "Không tự động activate plan mới khi người dùng chỉ
+     * mở assessment"). Việc mở cycle N+1 với plan mới vẫn là bước tường minh
+     * riêng, giống approveDecision cũ ở trên. */
   async acceptRecommendation(cycleId: string, userId: string, assessmentId?: string) {
     return this.reviewRecommendation(cycleId, userId, "ACCEPTED", assessmentId);
   },
@@ -1905,21 +1862,19 @@ export const trainingCycleService = {
       where: { id: assessment.id },
       data: { userDecision, reviewedAt: new Date() },
     });
-    // Awaited for the same reason as the create() in evaluateCycle — a
-    // caller checking the audit trail right after accepting/rejecting must
-    // see it reflected. Not every assessment necessarily has a matching
-    // RecommendationAudit row (e.g. one created before this feature
-    // existed), so this only updates if one is found rather than failing
-    // the whole review action.
+    // Có await vì cùng lý do với create() trong evaluateCycle — caller kiểm tra
+    // audit trail ngay sau khi accept/reject phải thấy nó được cập nhật. Không
+    // phải assessment nào cũng có dòng RecommendationAudit tương ứng (vd cái tạo
+    // trước khi có tính năng này), nên chỉ cập nhật nếu tìm thấy thay vì làm hỏng
+    // cả hành động review.
     try {
-      // Phase 2 bug found via this file's own test suite: scoped to
-      // engineVersion="adaptive-v1" (the TRAINING audit row) — without this
-      // filter, accepting/rejecting the training recommendation would ALSO
-      // silently mark the independent nutrition audit row (engineVersion=
-      // "nutrition-adaptive-v1") as reviewed, even though the user never
-      // touched the nutrition recommendation at all. See
-      // reviewNutritionRecommendation below for that lifecycle's own
-      // correctly-scoped update.
+      // Lỗi Phase 2 tìm ra nhờ chính test suite của file này: giới hạn theo
+      // engineVersion="adaptive-v1" (dòng audit TẬP LUYỆN) — thiếu bộ lọc này thì
+      // accept/reject đề xuất tập luyện cũng sẽ ĐÁNH DẤU luôn dòng audit dinh
+      // dưỡng độc lập (engineVersion="nutrition-adaptive-v1") là đã review, dù
+      // người dùng chưa hề đụng tới đề xuất dinh dưỡng. Xem
+      // reviewNutritionRecommendation bên dưới cho cập nhật được giới hạn đúng
+      // của vòng đời đó.
       await prisma.recommendationAudit.updateMany({
         where: { assessmentId: assessment.id, engineVersion: "adaptive-v1", userAction: null },
         data: {
@@ -1933,11 +1888,10 @@ export const trainingCycleService = {
     return reviewed;
   },
 
-  // ── Phase 2 — Nutrition recommendation accept/reject (independent from
-  // the training accept/reject above; spec §14/§15/§41). This is the ONLY
-  // place in the codebase allowed to create a new NutritionGoal version
-  // FROM an AI-adaptive proposal — the engine itself only ever returns a
-  // recommendation, never writes. ──
+  // ── Phase 2 — Accept/reject đề xuất dinh dưỡng (độc lập với accept/reject tập
+  // luyện ở trên; spec §14/§15/§41). Đây là nơi DUY NHẤT trong codebase được tạo
+  // phiên bản NutritionGoal mới TỪ một đề xuất thích ứng của AI — bản thân engine
+  // chỉ trả đề xuất, không bao giờ ghi. ──
   async acceptNutritionRecommendation(cycleId: string, userId: string, assessmentId?: string) {
     await this.getCycle(cycleId, userId); // ownership check — the CLIENT's own cycle
     return applyNutritionReviewDecision(cycleId, userId, "ACCEPTED", {
@@ -1957,20 +1911,18 @@ export const trainingCycleService = {
   },
 
   /**
-   * Phase 2 — PT-facing nutrition recommendation Approve/Modify/Reject
-   * (spec §XXIII/PT workflow §IV). Callers (coach.service.ts) MUST already
-   * have verified an active PT-client relationship before calling this —
-   * this function only re-verifies that `cycleId` actually belongs to
-   * `clientUserId` (never trusts the caller's claim about ownership), the
-   * same ownership check the client-facing path above uses, just against
-   * the client's id instead of `req.user.id`.
-   *
-   * MODIFIED_BY_PT is a distinct outcome from ACCEPTED: the applied
-   * NutritionGoal's numbers come from the PT's own `modifiedGoal` patch,
-   * never from `assessment.nutritionProposedChanges` — a PT can prescribe
-   * numbers the AI never proposed at all (spec: "PT modifies: 2100 kcal"
-   * example, an AI proposal of 1900 kcal).
-   */
+     * Phase 2 — PT Approve/Modify/Reject đề xuất dinh dưỡng (spec §XXIII/PT
+     * workflow §IV). Caller (coach.service.ts) PHẢI đã xác minh quan hệ PT-client
+     * đang active trước khi gọi — hàm này chỉ kiểm lại rằng `cycleId` thật sự
+     * thuộc `clientUserId` (không tin lời caller về quyền sở hữu), cùng check sở
+     * hữu mà đường client ở trên dùng, chỉ khác là dùng id của client thay vì
+     * req.user.id.
+     *
+     * MODIFIED_BY_PT là kết cục riêng, khác ACCEPTED: các số của NutritionGoal
+     * được áp lấy từ patch `modifiedGoal` của chính PT, không bao giờ từ
+     * `assessment.nutritionProposedChanges` — PT có thể kê số mà AI không hề đề
+     * xuất (spec: ví dụ "PT modifies: 2100 kcal" khi AI đề xuất 1900 kcal).
+     */
   async ptReviewNutritionRecommendation(
     ptUserId: string,
     clientUserId: string,
@@ -1996,27 +1948,23 @@ export const trainingCycleService = {
   },
 
   /**
-   * Diet break / maintenance-phase modeling — PT-initiated trigger
-   * (2026-09-07). A PT could already achieve the SAME end result today via
-   * the existing Modify action (type in maintenance calories by hand,
-   * subject to the exact same floor/macro checks) — this adds a real,
-   * distinct path rather than only a UI shortcut: it creates a genuine new
-   * PENDING assessment (assessmentVersion N+1) the CLIENT still has to
-   * accept/reject through the exact same review UI every algorithm-
-   * triggered proposal uses, rather than the PT unilaterally overwriting
-   * the goal outright the way Modify does. Deliberately reuses
-   * computeInitialNutritionPrescription (useMaintenanceOnly) and
-   * redistributeMacros — the SAME formulas the automatic path uses — so a
-   * PT-initiated break is never computed differently from an algorithm-
-   * initiated one; only WHO decided the timing differs, never the numbers
-   * themselves.
-   *
-   * Deliberately does NOT go through evaluateCycle()/runVersionedAssessment
-   * (that's the training+nutrition COMBINED evaluation, cooldown-gated
-   * against being called too often) — a PT asking for a diet break right
-   * now is not "please re-run the whole cycle evaluation", it's a narrower,
-   * nutrition-only action, so this creates the assessment row directly.
-   */
+     * Mô hình diet break / giai đoạn duy trì — PT chủ động kích hoạt
+     * (2026-09-07). PT đã có thể đạt CÙNG kết quả cuối qua hành động Modify hiện
+     * có (gõ tay calo duy trì, chịu đúng cùng check sàn/macro) — đây thêm một
+     * đường thật sự riêng chứ không chỉ là phím tắt UI: nó tạo một assessment
+     * PENDING mới thật (assessmentVersion N+1) mà CLIENT vẫn phải accept/reject
+     * qua đúng UI review mà mọi đề xuất do thuật toán kích hoạt dùng, thay vì PT
+     * đơn phương ghi đè goal như Modify. Cố ý dùng lại
+     * computeInitialNutritionPrescription (useMaintenanceOnly) và
+     * redistributeMacros — CÙNG công thức mà đường tự động dùng — nên diet break
+     * do PT khởi tạo không bao giờ được tính khác với do thuật toán khởi tạo; chỉ
+     * KHÁC AI quyết định thời điểm, không bao giờ khác chính các con số.
+     *
+     * Cố ý KHÔNG đi qua evaluateCycle()/runVersionedAssessment (đó là đánh giá KẾT
+     * HỢP tập luyện+dinh dưỡng, có cooldown chống gọi quá dày) — PT xin diet break
+     * ngay lúc này không phải là "chạy lại toàn bộ đánh giá cycle", mà là hành
+     * động hẹp hơn chỉ về dinh dưỡng, nên hàm này tạo dòng assessment trực tiếp.
+     */
   async triggerDietBreakRecommendation(
     _ptUserId: string,
     clientUserId: string,
@@ -2109,15 +2057,15 @@ export const trainingCycleService = {
       },
     });
 
-    // Audit + client notification are coach.service.ts's job for every
-    // other PT nutrition action (approve/reject/modify) — this stays
-    // consistent with that split rather than duplicating it here.
+    // Audit + thông báo cho client là việc của coach.service.ts với mọi hành động
+    // dinh dưỡng khác của PT (approve/reject/modify) — giữ nhất quán với cách
+    // chia đó thay vì lặp lại ở đây.
     return assessment;
   },
 
-  /** Read-only interaction log for a cycle's recommendations — see
-   * docs/TRAINING_CYCLE_DECISION_ENGINE.md §4. Ownership enforced via
-   * getCycle (404s if the cycle isn't the caller's). */
+  /** Nhật ký tương tác chỉ đọc của các đề xuất trong cycle — xem
+     * docs/TRAINING_CYCLE_DECISION_ENGINE.md §4. Quyền sở hữu được đảm bảo qua
+     * getCycle (404 nếu cycle không thuộc người gọi). */
   async listRecommendationAudits(cycleId: string, userId: string) {
     await this.getCycle(cycleId, userId);
     return prisma.recommendationAudit.findMany({

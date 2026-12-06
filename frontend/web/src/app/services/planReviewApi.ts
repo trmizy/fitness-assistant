@@ -1,9 +1,9 @@
 import { api } from "./api";
 
 /**
- * Workout Plan Review & Approval client (fitness-service, mounted at /plan-reviews).
- * The backend is the single source of truth: nothing here is cached beyond React Query, and every state shown comes from a server
- * response. Identity/role are never sent in a body — the server derives them from the session.
+ * Client cho luồng duyệt kế hoạch tập (fitness-service, mount ở /plan-reviews).
+ * Backend là nguồn sự thật duy nhất: ở đây không cache gì ngoài React Query, mọi trạng thái hiển thị đều lấy từ response của
+ * server. Danh tính/role không bao giờ gửi trong body — server tự suy ra từ phiên đăng nhập.
  */
 
 export type PlanReviewStatus =
@@ -24,7 +24,7 @@ export interface PlanReviewItem {
   decidedAt: string | null;
   submittedAt: string;
   effectiveState: PlanReviewEffectiveState;
-  /** The plan changed after this request was submitted (revision mismatch warning). */
+  /** Kế hoạch đã đổi sau khi yêu cầu này được gửi (cảnh báo lệch phiên bản). */
   isOutdated: boolean;
   snapshot?: any;
 }
@@ -38,13 +38,13 @@ export interface PlanReviewEvent {
   createdAt: string;
 }
 
-/** Stable per-attempt key so a double click / flaky retry / second device cannot create two requests. */
+/** Key ổn định cho mỗi lần thao tác, để bấm đúp / retry chập chờn / thiết bị thứ hai không tạo ra hai yêu cầu. */
 export function newIdempotencyKey(): string {
   const c = (globalThis as any).crypto;
   return c?.randomUUID ? c.randomUUID() : `k-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
-/** Maps a backend error to a Vietnamese, user-facing message (never a raw enum/stack). */
+/** Đổi lỗi backend thành thông báo tiếng Việt cho người dùng (không để lộ enum/stack thô). */
 export function planReviewErrorMessage(error: any): string {
   if (!error?.response) return "Không có kết nối mạng. Vui lòng kiểm tra và thử lại — yêu cầu chưa được gửi.";
   const code = error.response.data?.code as string | undefined;

@@ -1,7 +1,7 @@
 import { Preferences } from "../../services/storage";
 import { resumablePaymentReturn, sanitizeReturnTo, type PaymentReturnRecord } from "./paymentReturn";
 
-/** Persistence half of paymentReturn.ts: survives the app being killed while the gateway tab is open (like pendingCheckout.ts). */
+/** Nửa lưu trữ của paymentReturn.ts: còn nguyên khi app bị kill lúc tab cổng thanh toán đang mở (giống pendingCheckout.ts). */
 const KEY = "payments.returnTo";
 
 export async function rememberPaymentReturn(

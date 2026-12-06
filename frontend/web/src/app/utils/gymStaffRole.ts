@@ -45,17 +45,17 @@ const ALLOWED: Record<StaffFeature, readonly PartnerRole[]> = {
   gyms: ["OWNER", "MANAGER"],
   gymManage: ["OWNER", "MANAGER"],
   gymWizard: ["OWNER"],
-  // Listing Management D2 — gym-service owner-listing routes are requirePartnerOwner (a MANAGER gets 403).
+  // Listing Management D2 — các route owner-listing của gym-service là requirePartnerOwner (MANAGER nhận 403).
   listings: ["OWNER"],
   plans: ["OWNER", "MANAGER"],
-  // G3 (Hội viên & gói, behind VITE_GYM_OWNER_V2): membership.full O,M / membership.sales O,A and plan.view O,M,A (audit/02). Plan writes stay owner-only.
+  // G3 (Hội viên & gói, sau cờ VITE_GYM_OWNER_V2): membership.full O,M / membership.sales O,A và plan.view O,M,A (audit/02). Ghi gói vẫn chỉ chủ được làm.
   members: ["OWNER", "MANAGER", "ACCOUNTANT"],
   collaborations: ["OWNER"],
-  // G4 (Đối tác PT, behind VITE_GYM_OWNER_V2 ONLY: routes.tsx and the new nav use it, the legacy page keeps "collaborations").
-  // OWNER agreements; MANAGER "PT check-in tại chi nhánh" (ptCheckin.list O,M); ACCOUNTANT "Hoa hồng PT" (finance.ptCommission.view O,A).
+  // G4 (Đối tác PT, CHỈ sau cờ VITE_GYM_OWNER_V2: routes.tsx và nav mới dùng nó, trang cũ vẫn giữ "collaborations").
+  // OWNER xem thoả thuận; MANAGER xem "PT check-in tại chi nhánh" (ptCheckin.list O,M); ACCOUNTANT xem "Hoa hồng PT" (finance.ptCommission.view O,A).
   partners: ["OWNER", "MANAGER", "ACCOUNTANT"],
   staff: ["OWNER"],
-  // G6 (Thương hiệu, behind VITE_GYM_OWNER_V2 ONLY: routes.tsx `/gym-owner/brand`): brand.view is held by OWNER, MANAGER, ACCOUNTANT (audit/02); only the owner edits (brand.write) and manages staff (staff.manage).
+  // G6 (Thương hiệu, CHỈ sau cờ VITE_GYM_OWNER_V2: routes.tsx `/gym-owner/brand`): brand.view thuộc OWNER, MANAGER, ACCOUNTANT (audit/02); chỉ chủ được sửa (brand.write) và quản lý nhân viên (staff.manage).
   brand: ["OWNER", "MANAGER", "ACCOUNTANT"],
   frontDesk: ["OWNER", "MANAGER", "RECEPTIONIST"],
   finance: ["OWNER", "ACCOUNTANT"],
@@ -103,7 +103,7 @@ export function canViewBrands(role: PartnerRole | undefined): boolean {
 }
 
 /**
- * Item 5 (Ngài chốt): MỘT nguồn sự thật cho nút GHI. Backend trả `permissions[]` của vai trò trong GET /owner/onboarding/status
+ * Item 5 (đã chốt): MỘT nguồn sự thật cho nút GHI. Backend trả `permissions[]` của vai trò trong GET /owner/onboarding/status
  * (gym-service partner-permissions.ts `permissionsOf`) và FE chỉ HỎI danh sách đó — không tự giữ bảng quyền thứ hai cho các nút ghi.
  * Chưa biết vai trò, danh sách thiếu / sai kiểu / backend cũ chưa trả `permissions` → KHÔNG có quyền nào (fail-closed): chỉ làm nút ghi
  * biến mất, trang vẫn xem được ở chế độ chỉ-đọc, và server vẫn là cổng thật.
@@ -124,10 +124,10 @@ export function hasPartnerPermission(role: unknown, permissions: unknown, permis
   return normalizePartnerRole(role) !== undefined && normalizePermissions(permissions).includes(permission);
 }
 
-/** A permission predicate bound to one role + the server's permissions[] (what the Gym Owner screens pass around instead of a role name). */
+/** Hàm kiểm quyền gắn với một role + permissions[] của server (thứ các màn Gym Owner truyền đi thay cho tên role). */
 export type CanFn = (permission: PartnerPermission) => boolean;
 
-/** `can(p)` is true only when the role is known AND the server listed `p` (same rule as hasPartnerPermission, fail-closed). */
+/** `can(p)` chỉ true khi biết role VÀ server có liệt kê `p` (cùng quy tắc với hasPartnerPermission, fail-closed). */
 export function makeCan(role: unknown, permissions: unknown): CanFn {
   return (permission) => hasPartnerPermission(role, permissions, permission);
 }

@@ -11,11 +11,12 @@ function isPrivateOrLocalHost(hostnameRaw: string): boolean {
   const host = hostnameRaw.toLowerCase().replace(/^\[|\]$/g, "");
   if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return true;
   if (host.includes(":")) {
-    // IPv6: loopback, unspecified, link-local (fe80::/10), unique-local (fc00::/7).
+    // IPv6: loopback, chưa xác định, link-local (fe80::/10), unique-local (fc00::/7).
     return host === "::1" || host === "::" || /^fe[89ab]/.test(host) || /^f[cd]/.test(host);
   }
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
   if (!m) return false;
+  // IPv4 private/loopback: 0.x, 10.x, 127.x, 169.254.x, 172.16-31.x, 192.168.x
   const [a, b] = [Number(m[1]), Number(m[2])];
   return (
     a === 0 ||

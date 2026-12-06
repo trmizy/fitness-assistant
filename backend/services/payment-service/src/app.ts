@@ -1,5 +1,5 @@
 import { installAsyncRouteErrorForwarding } from './utils/async-route-errors';
-// N13F-05: must run before any router handles a request - an async route that rejects goes to the error middleware below, never crashes the process.
+// Phải chạy trước khi router nào xử lý request: một route async bị reject sẽ đi tới error middleware bên dưới, không bao giờ làm sập process.
 installAsyncRouteErrorForwarding();
 import express from 'express';
 import { apiErrorHandler } from './middleware/error-handler';
@@ -16,9 +16,8 @@ import walletRoutes from './routes/wallet.routes';
 
 const app = express();
 
-// On AWS every API Gateway route is ANY, so CORS preflight (OPTIONS) reaches this Lambda, where router-level auth
-// (e.g. /admin) answers 401 — browsers reject a non-2xx preflight and the page shows "Network Error". API Gateway's own
-// CORS config supplies the Access-Control-* headers; this only has to answer 2xx before any auth runs.
+// Trên AWS mọi route của API Gateway là ANY, nên preflight CORS (OPTIONS) tới Lambda này, nơi auth cấp router (ví dụ /admin) trả 401: trình duyệt từ chối preflight không phải 2xx và trang hiện "Network Error".
+// Cấu hình CORS của chính API Gateway cung cấp các header Access-Control-*; chỗ này chỉ cần trả 2xx trước khi chạy bất kỳ auth nào.
 app.use((req, res, next) => {
   if (req.method === "OPTIONS") {
     res.sendStatus(204);
@@ -27,12 +26,10 @@ app.use((req, res, next) => {
   next();
 });
 
-// Webhook MUST be mounted before express.json() so raw body is preserved for
-// HMAC signature verification (ZaloPay, VNPay require the original bytes).
+// Webhook PHẢI được mount trước express.json() để giữ body thô cho việc xác minh chữ ký HMAC (ZaloPay, VNPay đòi đúng các byte gốc).
 app.use('/payments/webhook', express.raw({ type: '*/*' }), webhookRoutes);
 
-// VNPay return-URL (browser redirect after checkout) — GET, no body, no auth; the query
-// string itself is HMAC-signed and verified inside.
+// Return-URL của VNPay (trình duyệt redirect sau checkout): GET, không body, không auth; chính query string được ký HMAC và được xác minh bên trong.
 app.use('/payments', vnpayReturnRoutes);
 
 app.use(express.json());
@@ -49,15 +46,15 @@ app.get('/metrics', async (_req, res) => {
 
 app.use('/me/payments', paymentRoutes);
 app.use('/me', walletRoutes);
-// B8 (L2) read-only gateway reconciliation: before the generic admin router so no '/:id/...' route can shadow it.
+// Đối soát cổng chỉ đọc: đặt trước router admin chung để không route '/:id/...' nào che được nó.
 app.use('/admin/payments/gateway-reconciliation', adminGatewayReconciliationRoutes);
-// G-08 withdrawal history and G-09/G-10 wallet explorer (read-only): mounted before the generic admin router (11/11).
+// Lịch sử rút tiền và trình khám phá ví (chỉ đọc): mount trước router admin chung.
 app.use('/admin/payments/withdrawal-history', adminWithdrawalHistoryRoutes);
 app.use('/admin/payments/wallets', adminWalletsRoutes);
 app.use('/admin/payments', adminRoutes);
 app.use('/internal', internalRoutes);
 
-// Last-resort error middleware (N13F-05): Prisma connection errors -> 503 SERVICE_BUSY, everything else -> 500 INTERNAL_ERROR.
+// Error middleware cuối cùng: lỗi kết nối Prisma -> 503 SERVICE_BUSY, mọi thứ khác -> 500 INTERNAL_ERROR.
 app.use(apiErrorHandler);
 
 export default app;

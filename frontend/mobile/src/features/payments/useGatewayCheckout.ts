@@ -9,21 +9,19 @@ import { rememberPaymentReturn } from "./paymentReturnStore";
 import { checkoutErrorMessage, isSyntheticCheckoutError, readCheckout, resultHref } from "./payments";
 
 /**
- * Phase 14.1 — the one flow behind every "Thanh toán" button: pick a gateway → the server creates
- * the transaction → the gateway opens in a browser tab → the result screen asks the server.
+ * Phase 14.1: luồng duy nhất đứng sau mọi nút "Thanh toán": chọn cổng, server tạo giao dịch, cổng mở trong tab
+ * trình duyệt, rồi màn kết quả hỏi lại server.
  *
- * `target` is whatever the button is paying for (a membership, a contract, a plan to buy); while
- * it is set the gateway sheet is open. The sheet closes before the browser opens, so coming back
- * never lands on a stale picker.
+ * `target` là thứ nút đang thanh toán (gói phòng gym, hợp đồng, một gói cần mua); khi nó được đặt thì sheet chọn
+ * cổng đang mở. Sheet đóng trước khi trình duyệt mở, nên quay lại không bao giờ gặp bộ chọn cũ.
  *
- * A checkout response is a redirect, not a settled payment — nothing here says "paid". The only
- * exception the server itself can make (settling on the spot, `status: PAID`) still goes through
- * the result screen, which confirms it with sync like any other.
+ * Response của checkout là một redirect, không phải thanh toán đã hoàn tất, nên ở đây không có gì nói "đã trả".
+ * Ngoại lệ duy nhất mà server tự đưa ra (chốt ngay, `status: PAID`) vẫn đi qua màn kết quả, nơi xác nhận bằng
+ * sync như mọi trường hợp khác.
  *
- * A rejection because the record is sample data (SYNTHETIC) is the one error that keeps the sheet
- * open: `blockedMessage` is shown inline and persistently (a toast raised while the sheet's own
- * native window is dismissing is easy to miss — that was the "first tap closes it silently" bug).
- * Every other error still closes the sheet and toasts, as before.
+ * Bị từ chối vì bản ghi là dữ liệu mẫu (SYNTHETIC) là lỗi duy nhất giữ sheet mở: `blockedMessage` hiện cố định
+ * ngay trong sheet (toast bật lên lúc cửa sổ native của sheet đang đóng rất dễ bị bỏ lỡ; đó là lỗi "bấm lần đầu
+ * sheet đóng lặng lẽ"). Mọi lỗi khác vẫn đóng sheet và hiện toast như trước.
  */
 export function useGatewayCheckout<T>({
   start,
@@ -31,9 +29,9 @@ export function useGatewayCheckout<T>({
   returnTo,
 }: {
   start: (target: T, provider: string) => Promise<unknown>;
-  /** Lists that now hold a new pending transaction/row — refetched as soon as the checkout exists. */
+  /** Các danh sách vừa có thêm giao dịch/dòng đang chờ; được refetch ngay khi checkout được tạo. */
   invalidate: QueryKey[];
-  /** In-app path to offer on the result screen once this checkout ends (e.g. back to the PT request step). */
+  /** Đường dẫn trong app để màn kết quả đề nghị quay lại khi checkout này kết thúc (vd về bước yêu cầu PT). */
   returnTo?: string | null;
 }) {
   const toast = useToast();
@@ -73,7 +71,7 @@ export function useGatewayCheckout<T>({
     },
     onError: (error) => {
       if (isSyntheticCheckoutError(error)) {
-        // Nothing was created server-side, so nothing to refetch; keep the sheet open with the reason.
+        // Server chưa tạo gì nên không có gì để refetch; giữ sheet mở kèm lý do.
         setBlockedMessage(checkoutErrorMessage(error));
         return;
       }
@@ -84,9 +82,9 @@ export function useGatewayCheckout<T>({
   });
 
   return {
-    /** What the open sheet is paying for; null while it is closed. */
+    /** Thứ sheet đang mở dùng để thanh toán; null khi sheet đóng. */
     target,
-    /** Persistent reason this target cannot be bought (sample data); null otherwise. */
+    /** Lý do cố định khiến mục này không mua được (dữ liệu mẫu); null nếu không có. */
     blockedMessage,
     choose: (next: T) => {
       setBlockedMessage(null);

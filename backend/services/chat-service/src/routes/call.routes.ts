@@ -7,6 +7,7 @@ import { callController } from "../controllers/call.controller";
 
 const router: Router = Router();
 
+// Bọc handler async để lỗi ném ra được chuyển sang error handler của Express
 const wrapAuthHandler =
   (
     handler: (
@@ -22,9 +23,9 @@ const wrapAuthHandler =
     }
   };
 
-// Video/voice call REST signaling. WebRTC media and ringing events still travel
-// over Socket.IO; these endpoints persist CallSession records and run the policy
-// gate for chat membership or confirmed online coaching sessions.
+// REST báo hiệu cuộc gọi video/thoại. Media WebRTC và sự kiện đổ chuông vẫn đi qua Socket.IO; các
+// endpoint này lưu bản ghi CallSession và chạy cổng chính sách (thuộc cuộc trò chuyện, hoặc buổi tập online đã xác nhận).
+// Tất cả đều cần đăng nhập.
 router.post(
   "/",
   authMiddleware as RequestHandler,

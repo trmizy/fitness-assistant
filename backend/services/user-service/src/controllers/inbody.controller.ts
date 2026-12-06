@@ -5,7 +5,7 @@ import { inbodyService } from "../services/inbody.service";
 import type { AuthRequest } from "../middleware/auth.middleware";
 
 export const inbodyController = {
-  // BR-32: PT accesses a client's InBody history
+  // PT xem lịch sử InBody của một client. Id PT lấy từ token; việc kiểm tra quan hệ PT-client nằm trong service.
   async getClientHistory(req: AuthRequest, res: Response) {
     try {
       const ptUserId = req.user?.id;
@@ -61,7 +61,7 @@ export const inbodyController = {
     }
   },
 
-  // BR-06: edit InBody entry (status, weight, etc.) before confirming.
+  // Sửa bản ghi InBody (trạng thái, cân nặng, ...) trước khi xác nhận. Chỉ chủ bản ghi sửa được (userId lấy từ token).
   async update(req: AuthRequest, res: Response) {
     try {
       const entry = await inbodyService.updateEntry(
@@ -80,7 +80,7 @@ export const inbodyController = {
     }
   },
 
-  // N13G-04: owner-only delete (404 for anyone else's / unknown id).
+  // Chỉ chủ bản ghi được xoá; bản ghi của người khác hay id không tồn tại đều trả 404.
   async remove(req: AuthRequest, res: Response) {
     try {
       const result = await inbodyService.deleteEntry(req.user!.id, req.params.id);
@@ -96,6 +96,7 @@ export const inbodyController = {
   },
 
   async upload(req: AuthRequest, res: Response) {
+    // File multer lưu tạm; luôn xoá ở khối finally bên dưới dù OCR thành công hay lỗi.
     const tempPath = req.file?.path;
     try {
       if (!req.file) {
@@ -109,9 +110,8 @@ export const inbodyController = {
       );
       return res.json({ result, entryData });
     } catch (error: any) {
-      // OCR errors are almost always "ảnh người dùng cung cấp không parse được" — that's a
-      // 400, not a 500. We only fall back to 500 when error.status explicitly says so.
-      // The one deliberate exception is a readable image with no InBody metrics (422, N13G-06).
+      // Lỗi OCR gần như luôn là do ảnh người dùng gửi không đọc được, nên trả 400 chứ không phải 500.
+      // Chỉ trả 5xx khi error.status ghi rõ như vậy. Ngoại lệ có chủ đích: ảnh đọc được nhưng không có chỉ số InBody thì trả 422.
       const status = error?.status === 422 ? 422 : error?.status && error.status >= 500 ? error.status : 400;
       logger.error({ err: error?.message }, "InBody upload/OCR error");
       return res.status(status).json({

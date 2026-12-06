@@ -5,69 +5,58 @@ import { cycleThresholds } from "../config/cycle-thresholds.config";
 import { createPersistentNotification } from "../clients/notification.client";
 
 /**
- * AI Nutrition Cycle Engine (Gymini) Phase 3 — InBody Reassessment Signal
- * (spec §X/§XXI, Production Hardening report §10/§16.2 — "the single most
- * product-valuable gap left"). Called (fire-and-forget from the caller's
- * side) after a new InBody entry is recorded, from user-service.
+ * AI Nutrition Cycle Engine (Gymini) Phase 3 — tín hiệu đánh giá lại theo InBody
+ * (spec §X/§XXI, Production Hardening report §10/§16.2 — "khoảng trống giá trị sản phẩm
+ * lớn nhất còn lại"). Được gọi (fire-and-forget từ phía caller) sau khi một bản ghi
+ * InBody mới được ghi, từ user-service.
  *
- * Design constraint this file exists to satisfy: "new InBody measurement
- * -> evaluate whether reassessment is warranted -> create a REVIEW signal
- * -> never auto-change calories -> require confirmation" — achieved by
- * reusing the EXISTING evaluateCycle() pipeline verbatim rather than
- * inventing a second decision path: evaluateCycle already only ever
- * PROPOSES (nutrition-decision.engine.ts / cycle-decision.engine.ts are
- * the sole deciders, and every proposal already requires an explicit
- * accept/reject/PT action before anything is applied — see the PT
- * workflow in the Phase 2 report). This file's only job is the TRIGGER
- * and the SPAM gate, never the decision itself.
+ * Ràng buộc thiết kế mà file này tồn tại để thỏa: "số đo InBody mới -> đánh giá có cần
+ * đánh giá lại không -> tạo một tín hiệu REVIEW -> không bao giờ tự đổi calo -> đòi
+ * xác nhận" — đạt được bằng dùng lại NGUYÊN pipeline evaluateCycle() có sẵn thay vì
+ * bịa đường quyết định thứ hai: evaluateCycle vốn chỉ ĐỀ XUẤT (nutrition-decision.engine.ts /
+ * cycle-decision.engine.ts là nơi quyết định duy nhất, và mọi đề xuất đã đòi một hành động
+ * accept/reject/PT tường minh trước khi áp dụng — xem workflow PT trong báo cáo Phase 2).
+ * Việc DUY NHẤT của file này là TRIGGER và cổng chống SPAM, không bao giờ là quyết định.
  *
- * Three-part safety against spamming:
- *   1. Cost/frequency gate (this file): never auto-trigger more often than
- *      `plateauWindowWeeks` (the same window the nutrition engine already
- *      requires before it will even consider proposing a change — reusing
- *      that number rather than inventing a new one) since the cycle
- *      started or the last assessment, whichever is later. A user syncing
- *      InBody daily does NOT get a new LLM-backed evaluation every day.
- *   2. Notify-only-if-actionable (this file): evaluateCycle's own engines
- *      already gate on data sufficiency/quality — if the result is a
- *      plain KEEP/INSUFFICIENT_DATA no-op on both the training and
- *      nutrition sides, no notification is sent at all (spec's "no spam"
- *      rule) — the assessment is still recorded (it's real history/audit),
- *      it just doesn't interrupt the user. A NOT-YET-`COMPLETED` row
- *      (still `PENDING` — either a genuine concurrent race, see #3, or a
- *      manual evaluate() that happened to already be mid-flight) is never
- *      treated as actionable just because its null decision fields don't
- *      match the non-actionable set — an incomplete assessment is not "no
- *      decision", it's "no decision YET".
- *   3. Atomic notify-once claim (this file): two near-simultaneous
- *      InBody writes (e.g. a double-tap submit) can both pass gate #1
- *      before either background evaluation has created its CycleAssessment
- *      row. evaluateCycle's own create()+P2002-catch already dedupes the
- *      ASSESSMENT itself, but without this claim both callers could still
- *      independently decide "actionable" and each send a notification for
- *      the same assessment. The claim is a conditional DB UPDATE, not an
- *      in-memory lock — this service can run as multiple stateless
- *      instances (Lambda) with no shared memory.
+ * Ba lớp an toàn chống spam:
+ *   1. Cổng chi phí/tần suất (file này): không bao giờ tự kích hoạt thường hơn
+ *      `plateauWindowWeeks` (cùng cửa sổ mà engine dinh dưỡng đã đòi trước khi cân nhắc
+ *      đề xuất đổi — dùng lại con số đó thay vì bịa con số mới) tính từ lúc cycle bắt
+ *      đầu hoặc assessment gần nhất, lấy mốc nào muộn hơn. Người dùng đồng bộ InBody hằng
+ *      ngày KHÔNG nhận một lần đánh giá dùng LLM mỗi ngày.
+ *   2. Chỉ thông báo khi có hành động được (file này): các engine của evaluateCycle đã tự
+ *      chặn theo độ đủ/chất lượng dữ liệu — nếu kết quả là KEEP/INSUFFICIENT_DATA no-op
+ *      thuần ở cả phía tập luyện và dinh dưỡng thì không gửi thông báo nào (quy tắc "không
+ *      spam" của spec) — assessment vẫn được ghi (là lịch sử/audit thật), chỉ là không
+ *      làm phiền người dùng. Một dòng CHƯA-`COMPLETED` (vẫn `PENDING` — hoặc một race đồng thời
+ *      thật, xem #3, hoặc một evaluate() thủ công đang chạy dở) không bao giờ bị coi là có
+ *      hành động chỉ vì các field quyết định null của nó không khớp tập không-hành-động —
+ *      một assessment chưa xong không phải "không có quyết định", mà là "chưa có quyết định".
+ *   3. Claim thông báo-một-lần nguyên tử (file này): hai lần ghi InBody gần như đồng thời
+ *      (vd bấm đúp) có thể cùng qua cổng #1 trước khi lần đánh giá nền nào tạo được dòng
+ *      CycleAssessment. create()+bắt P2002 của evaluateCycle đã khử trùng chính ASSESSMENT,
+ *      nhưng không có claim này cả hai caller vẫn có thể độc lập quyết định "có hành động"
+ *      và mỗi bên gửi một thông báo cho cùng assessment. Claim là một UPDATE có điều kiện
+ *      ở DB, không phải khóa trong bộ nhớ — service này có thể chạy nhiều instance không
+ *      trạng thái (Lambda), không có bộ nhớ chung.
  */
 
 const NON_ACTIONABLE_TRAINING_DECISIONS = new Set(["KEEP", "INSUFFICIENT_DATA"]);
 const NON_ACTIONABLE_NUTRITION_DECISIONS = new Set(["KEEP_PLAN", "REQUEST_MORE_DATA", null, undefined]);
 
-// Mutable stub seam (same pattern as nutritionBootstrapDeps in
-// nutrition-onboarding-bootstrap.service.ts — ESM named imports can't be
-// reassigned, so tests swap methods on this object instead). Only the
-// slow/cross-service-touching calls are seamed: evaluateCycle can invoke
-// ai-service's LLM-backed /ai/assess-cycle, and createPersistentNotification
-// is a real cross-service HTTP write into user-service. Plain same-service
-// DB reads (getActiveCycle, prisma.cycleAssessment.findFirst) are left as
-// direct calls, matching the existing convention.
+// Điểm chèn có thể sửa cho test (cùng mẫu với nutritionBootstrapDeps trong
+// nutrition-onboarding-bootstrap.service.ts — import có tên của ESM không gán lại được, nên
+// test thay method trên object này). Chỉ các lời gọi chậm/chạm cross-service được tách:
+// evaluateCycle có thể gọi /ai/assess-cycle dùng LLM của ai-service, và
+// createPersistentNotification là một lần ghi HTTP cross-service thật vào user-service. Các lần
+// đọc DB cùng service thường (getActiveCycle, prisma.cycleAssessment.findFirst) vẫn gọi
+// trực tiếp, đúng quy ước có sẵn.
 export const inbodyReassessmentDeps = {
   evaluateCycle: (cycleId: string, userId: string) => trainingCycleService.evaluateCycle(cycleId, userId),
   createPersistentNotification,
-  // Atomic notify-once claim (raw SQL: this column predates the
-  // Windows-EPERM-stalled `prisma generate` run for this schema change,
-  // same established workaround as nutrition.repository.ts). Returns true
-  // only for the ONE caller whose UPDATE actually affected a row.
+  // Claim thông báo-một-lần nguyên tử (raw SQL: cột này có trước lần `prisma generate`
+  // bị kẹt do Windows-EPERM cho thay đổi schema này, cùng cách xử lý đã dùng ở
+  // nutrition.repository.ts). Chỉ trả true cho MỘT caller mà UPDATE của nó thật sự đổi một dòng.
   claimNotification: async (assessmentId: string): Promise<boolean> => {
     const affected = await prisma.$executeRaw`
       UPDATE cycle_assessments
@@ -83,19 +72,17 @@ export type ReassessmentTriggerResult =
   | { triggered: true; cycleId: string };
 
 // Phase E (docs/agentic-fitness/01_NUTRITION_AGENT_TOOLS_PLAN.md,
-// "scheduled/automatic cycle evaluation") — this file's cooldown/actionable-
-// only/atomic-claim gating is exactly what a periodic sweep needs too, so
-// cycle-evaluation-sweep.service.ts calls the SAME functions below with
-// trigger="SCHEDULED" rather than duplicating the gating logic. The only
-// thing that differs by trigger is the notification's own wording — it
-// must never claim "based on your latest InBody" when a scheduled sweep,
-// not a new InBody entry, is what actually caused this evaluation.
+// "đánh giá cycle theo lịch/tự động") — cổng cooldown/chỉ-khi-có-hành-động/claim-nguyên-tử
+// của file này chính là thứ một sweep định kỳ cũng cần, nên cycle-evaluation-sweep.service.ts
+// gọi CÙNG các hàm bên dưới với trigger="SCHEDULED" thay vì nhân đôi logic chặn. Thứ duy nhất
+// khác theo trigger là lời lẽ của thông báo — không bao giờ được nói "dựa trên InBody mới nhất"
+// khi nguyên nhân thật của lần đánh giá là một sweep theo lịch, không phải bản ghi InBody mới.
 export type ReassessmentTrigger = "INBODY" | "SCHEDULED";
 
 /**
- * Fast, synchronous-only gating — safe to await directly from an HTTP
- * handler (no LLM call happens in this function). The actual (potentially
- * slow, LLM-backed) evaluation is kicked off detached, never awaited here.
+ * Chặn nhanh, chỉ đồng bộ — an toàn để await trực tiếp từ một HTTP handler (hàm này không
+ * gọi LLM). Lần đánh giá thật (có thể chậm, dùng LLM) được kích hoạt tách rời, không bao giờ
+ * được await ở đây.
  */
 export async function maybeAutoTriggerInBodyReassessment(
   userId: string,
@@ -125,10 +112,9 @@ export async function maybeAutoTriggerInBodyReassessment(
     return { triggered: false, reason: "TOO_SOON_SINCE_LAST_REVIEW" };
   }
 
-  // Detached on purpose — evaluateCycle can call an LLM (up to ~90s
-  // configured timeout) and this function must return immediately so the
-  // InBody-creation request (or scheduled-sweep tick) that triggered it is
-  // never slowed down.
+  // Cố ý tách rời — evaluateCycle có thể gọi LLM (timeout cấu hình tới ~90 giây) và hàm
+  // này phải trả về ngay để request tạo InBody (hoặc lượt sweep theo lịch) đã kích hoạt nó
+  // không bao giờ bị chậm đi.
   void runReassessmentAndNotify(cycle.id, userId, trigger).catch((err) => {
     logger.warn({ err: (err as Error).message, userId, cycleId: cycle.id }, "[inbody-reassessment] background evaluation failed");
   });
@@ -136,19 +122,17 @@ export async function maybeAutoTriggerInBodyReassessment(
   return { triggered: true, cycleId: cycle.id };
 }
 
-// Exported (not called externally in production code — maybeAutoTrigger...
-// above is the only real caller, always detached) purely so tests can
-// `await` the actionable/non-actionable notify decision directly instead
-// of racing a fire-and-forget background promise.
+// Được export (không gọi từ ngoài trong code production — maybeAutoTrigger... ở trên là
+// caller thật duy nhất, luôn tách rời) thuần để test có thể `await` quyết định thông báo có/
+// không hành động trực tiếp thay vì đua với một promise nền fire-and-forget.
 export async function runReassessmentAndNotify(cycleId: string, userId: string, trigger: ReassessmentTrigger = "INBODY"): Promise<void> {
   const assessment = await inbodyReassessmentDeps.evaluateCycle(cycleId, userId);
 
-  // Gate #2, part one: an assessment that hasn't finished being computed
-  // yet (still PENDING — either evaluateCycle's own "already pending,
-  // return the existing row" short-circuit, or the losing side of a
-  // concurrent create()+P2002-catch race, see runVersionedAssessment) has
-  // null decision fields. Null must never read as "actionable" just
-  // because it isn't literally KEEP/KEEP_PLAN.
+  // Cổng #2, phần một: một assessment chưa tính xong (vẫn PENDING — hoặc nhánh "đã
+  // pending, trả dòng sẵn có" của chính evaluateCycle, hoặc bên thua trong một race
+  // create()+bắt P2002 đồng thời, xem runVersionedAssessment) có các field quyết định null.
+  // Null không bao giờ được đọc là "có hành động" chỉ vì nó không đúng nghĩa đen là
+  // KEEP/KEEP_PLAN.
   if ((assessment as any).status !== "COMPLETED") {
     logger.info(
       { userId, cycleId, status: (assessment as any).status, assessmentId: (assessment as any).id },
@@ -167,11 +151,10 @@ export async function runReassessmentAndNotify(cycleId: string, userId: string, 
     return;
   }
 
-  // Gate #3: atomic notify-once claim. Only the caller that actually wins
-  // this conditional UPDATE sends the notification — a concurrent second
-  // caller that reached this same COMPLETED+actionable assessment (e.g.
-  // its own evaluateCycle call resolved to the same P2002-deduped row)
-  // gets `false` back and silently no-ops.
+  // Cổng #3: claim thông báo-một-lần nguyên tử. Chỉ caller thật sự thắng UPDATE có điều
+  // kiện này mới gửi thông báo — một caller thứ hai đồng thời chạm cùng assessment
+  // COMPLETED+có-hành-động đó (vd lần evaluateCycle của nó resolve về cùng dòng đã khử trùng
+  // P2002) nhận `false` và lặng lẽ no-op.
   const claimed = await inbodyReassessmentDeps.claimNotification((assessment as any).id);
   if (!claimed) {
     logger.info(

@@ -18,6 +18,8 @@ import { sendPlainEmail } from "./email.service";
  * middleware in-memory của các endpoint gửi email cũ.
  */
 
+// Mặc định: link email sống 24 giờ; phiên đặt mật khẩu sau khi mở link sống 15 phút;
+// cách nhau tối thiểu 60 giây giữa hai lần gửi; tối đa 10 email mỗi ngày cho một địa chỉ.
 const TOKEN_TTL_HOURS = Number(process.env.PARTNER_APPLICATION_TTL_HOURS || 24);
 const SETUP_TTL_MINUTES = Number(process.env.PARTNER_APPLICATION_SETUP_TTL_MINUTES || 15);
 const COOLDOWN_SECONDS = Number(process.env.PARTNER_APPLICATION_COOLDOWN_SECONDS || 60);
@@ -29,6 +31,7 @@ function err(status: number, code: string, message: string, extra?: Record<strin
   return { status, code, message, ...extra };
 }
 
+// DB chỉ lưu SHA-256 của token (token gốc 32 byte ngẫu nhiên), nên lộ DB không dựng lại được link
 function sha256(value: string): string {
   return crypto.createHash("sha256").update(value).digest("hex");
 }
@@ -89,7 +92,7 @@ export const partnerApplicationService = {
   async start(email: string, linkBaseUrl: string) {
     const existing = await authRepository.findUserByEmail(email);
     if (existing) {
-      // Quyết định của Ngài: chặn ngay ở bước nhập email. Thông điệp cố ý không nói tài khoản đó
+      // Quyết định sản phẩm: chặn ngay ở bước nhập email. Thông điệp cố ý không nói tài khoản đó
       // thuộc vai trò nào (Customer / PT / Admin) ngoài trường hợp đã là đối tác.
       if (existing.role === "GYM_OWNER") {
         throw err(
@@ -105,6 +108,7 @@ export const partnerApplicationService = {
       );
     }
 
+    // Giới hạn theo email, đọc từ DB: cooldown giữa hai lần gửi và trần số lần trong 24 giờ qua
     const now = Date.now();
     const recent = await repo.listRecentByEmail(email, new Date(now - 24 * 60 * 60 * 1000));
 
@@ -178,6 +182,8 @@ export const partnerApplicationService = {
     };
   },
 
+  // Bước cuối: dùng setupToken (có hạn ngắn) để đặt mật khẩu, tạo tài khoản GYM_OWNER và đăng nhập luôn.
+  // Mật khẩu băm bcrypt cost 10. Việc "chiếm" token và tạo user nằm trong một transaction (xem repository).
   async setPassword(setupToken: string, password: string) {
     const row = await repo.findBySetupTokenHash(sha256(setupToken));
     const SETUP_INVALID = err(
@@ -212,6 +218,7 @@ export const partnerApplicationService = {
     try {
       user = await repo.createApplicantAccount({ tokenId: row.id, email: row.email, passwordHash });
     } catch (error: any) {
+      // P2002 = vi phạm unique: có người vừa tạo tài khoản bằng email này
       if (error?.code === "P2002") {
         throw err(409, "EMAIL_IN_USE", "Email này đã được dùng cho một tài khoản Gymini khác.");
       }

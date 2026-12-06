@@ -1,25 +1,20 @@
 /**
- * Equipment-aware exercise substitution — gym-onboarding project §17,
- * refined in the follow-up pass to weight movementPattern as the dominant
- * signal now that it's populated (see prisma/seed_movement_patterns.ts).
+ * Thay thế bài tập có tính đến thiết bị — gym-onboarding project §17, tinh chỉnh ở bước
+ * tiếp theo để movementPattern là tín hiệu chi phối giờ đã được điền (xem prisma/seed_movement_patterns.ts).
  *
- * Deliberately NOT muscle-name matching alone: candidates are scored on
- * movement-pattern equality (highest weight — a press should prefer another
- * press before a fly, a vertical pull should prefer another vertical pull
- * before a horizontal row), muscle-group overlap, mechanics (compound/
- * isolation), activity type, and body part (soft signal only — see below),
- * and are hard-filtered by real equipment availability (equipment-
- * availability.util.ts) and by an exclusion list passed in by the caller —
- * this service never overrides an injury/safety exclusion, it only chooses
- * among what's already been cleared as safe by the caller.
+ * Cố ý KHÔNG chỉ khớp theo tên cơ: ứng viên được chấm điểm theo bằng nhau về
+ * movement-pattern (trọng số cao nhất — một bài đẩy nên ưu tiên bài đẩy khác trước một bài
+ * ép ngực/fly, một bài kéo dọc nên ưu tiên bài kéo dọc khác trước một bài chèo ngang), mức
+ * trùng nhóm cơ, cơ chế (compound/isolation), loại hoạt động, và vùng cơ thể (chỉ là tín hiệu
+ * mềm — xem bên dưới), và bị lọc cứng theo thiết bị thật có sẵn (equipment-availability.util.ts)
+ * và theo danh sách loại trừ do caller truyền vào — service này không bao giờ ghi đè một loại
+ * trừ về chấn thương/an toàn, nó chỉ chọn trong những gì caller đã xác nhận là an toàn.
  *
- * bodyPart is intentionally NOT a hard filter (previous version rejected
- * any candidate whose bodyPart differed from the target's) — the 4-value
- * BodyPart enum is too coarse and some legitimate exercises are tagged
- * FULL_BODY even though they train the same muscles/pattern as an
- * UPPER_BODY target (e.g. "Seated Cable Rows"). movementPattern equality +
- * muscle overlap is a strictly more precise gate; bodyPart is now just one
- * more scoring signal among several.
+ * bodyPart cố ý KHÔNG là bộ lọc cứng (phiên bản trước từng từ chối mọi ứng viên có bodyPart
+ * khác bodyPart của đích) — enum BodyPart 4 giá trị quá thô và một số bài hợp lệ được gắn
+ * FULL_BODY dù tập cùng cơ/pattern với một đích UPPER_BODY (vd "Seated Cable Rows"). Bằng nhau
+ * movementPattern + trùng cơ là cổng chính xác hơn hẳn; bodyPart giờ chỉ là một tín hiệu chấm
+ * điểm trong số nhiều tín hiệu.
  */
 import { prisma } from "../repositories/prisma";
 import {
@@ -64,12 +59,11 @@ function jaccard(a: string[], b: string[]): number {
   return union === 0 ? 0 : intersection / union;
 }
 
-/** True only when BOTH sides have a known, equal mechanics value. Neither
- * "both null" nor "one null" should ever read as biomechanical similarity —
- * an unknown value is not evidence of a match, so the bonus below is
- * withheld rather than defaulting to a permissive `===` comparison (which
- * would treat `null === null` as true). Hardening pass §12/§13 — locked in
- * by exercise-substitution.test.ts's "null mechanics" cases. */
+/** True chỉ khi CẢ HAI phía có giá trị mechanics đã biết và bằng nhau. "Cả hai
+ * null" hay "một bên null" đều không bao giờ được đọc là tương đồng cơ sinh học —
+ * một giá trị không biết không phải bằng chứng của sự khớp, nên điểm cộng bên dưới
+ * bị giữ lại thay vì mặc định dùng phép so `===` dễ dãi (sẽ coi `null === null` là true).
+ * Hardening pass §12/§13 — được khóa bởi các case "null mechanics" của exercise-substitution.test.ts. */
 export function mechanicsKnownAndEqual(a: string | null, b: string | null): boolean {
   if (a === null || b === null) return false;
   return a === b;
@@ -84,9 +78,8 @@ function scoreCandidate(
     !!target.movementPattern && target.movementPattern === candidate.movementPattern;
   const sameMuscle = muscleOverlap > 0;
 
-  // Hard disqualification — no meaningful relationship at all. Keeps the
-  // pool from ever surfacing e.g. a calf raise as a "substitute" for a
-  // bench press just because both happen to be STRENGTH/PUSH.
+  // Loại hẳn — không có quan hệ có ý nghĩa nào. Giữ cho pool không bao giờ đưa ra
+  // vd một bài nhón gót như "bài thay thế" cho bench press chỉ vì cả hai tình cờ là STRENGTH/PUSH.
   if (!sameMovementPattern && !sameMuscle && candidate.bodyPart !== target.bodyPart) {
     return { score: 0, sameMovementPattern, sameMuscle };
   }
@@ -112,24 +105,20 @@ function explainMatch(sameMovementPattern: boolean, sameMuscle: boolean, sameMec
 async function candidatePool(target: SubstitutionCandidate, excludeIds: Set<string>) {
   const or: any[] = [{ bodyPart: target.bodyPart }];
   if (target.movementPattern) or.push({ movementPattern: target.movementPattern });
-  // Phase 3 R2 (H1 live-HTTP finding) — without this, a STAGING exercise
-  // could be ranked and returned as a "substitute", which the AI draft then
-  // carries all the way to confirm, where /workouts/from-ai-plan's own
-  // exercise-master mapping correctly rejects it ("not_found" — it only
-  // maps PUBLISHED rows) and the whole confirm permanently fails for that
-  // draft with a confusing error. Same invariant as everywhere else a
-  // generated/substituted exercise is offered to a user (gymini-ai-workout-
-  // grounding: never a non-PUBLISHED exercise into a real plan).
+  // Phase 3 R2 (phát hiện H1 qua live-HTTP) — thiếu cái này, một bài STAGING có thể
+  // được xếp hạng và trả về như một "bài thay thế", rồi bản nháp AI mang nó đi tận bước xác nhận,
+  // nơi ánh xạ exercise-master của /workouts/from-ai-plan từ chối đúng ("not_found" — nó chỉ ánh
+  // xạ các dòng PUBLISHED) và toàn bộ việc xác nhận thất bại vĩnh viễn cho bản nháp đó với một
+  // lỗi khó hiểu. Cùng bất biến như mọi nơi khác một bài do AI sinh/thay thế được đưa cho người
+  // dùng (gymini-ai-workout-grounding: không bao giờ đưa bài không PUBLISHED vào plan thật).
   const where: any = { id: { notIn: Array.from(excludeIds) }, OR: or, status: "PUBLISHED" };
   return prisma.exercise.findMany({
     where,
     select: SELECT_FIELDS,
-    // Deterministic input order matters: many candidates legitimately tie
-    // on score (e.g. a dozen different push-up/press variants share
-    // identical {chest,shoulders,triceps} + HORIZONTAL_PUSH + compound), and
-    // Array.prototype.sort is stable — so an alphabetical base order means
-    // ties resolve alphabetically/reproducibly instead of depending on
-    // whatever arbitrary order Postgres happens to return.
+    // Thứ tự đầu vào tất định quan trọng: nhiều ứng viên hợp lệ hòa điểm (vd cả chục biến
+    // thể push-up/press có cùng {chest,shoulders,triceps} + HORIZONTAL_PUSH + compound), và
+    // Array.prototype.sort là ổn định — nên một thứ tự gốc theo bảng chữ cái làm các hòa điểm
+    // được giải quyết theo bảng chữ cái/tái lập được thay vì phụ thuộc thứ tự tùy ý mà Postgres trả.
     orderBy: { exerciseName: "asc" },
     take: 500, // bounded — same movementPattern/bodyPart rarely exceeds this
   });
@@ -151,9 +140,9 @@ async function linksByExerciseId(exerciseIds: string[]): Promise<Map<string, Exe
 
 export const exerciseSubstitutionService = {
   /**
-   * Returns the best available substitute for `exerciseId` given the
-   * user's owned equipment, or null if nothing suitable was found.
-   */
+     * Trả bài thay thế tốt nhất có sẵn cho `exerciseId` theo thiết bị người dùng sở
+     * hữu, hoặc null nếu không tìm được bài phù hợp.
+     */
   async findSubstitute(
     exerciseId: string,
     ownedEquipmentIds: Set<string>,
@@ -164,10 +153,9 @@ export const exerciseSubstitutionService = {
   },
 
   /**
-   * Returns up to `limit` ranked, available, equipment-compatible
-   * substitutes with a human-readable match reason — used by the "Swap
-   * exercise" UI to show the user more than one option.
-   */
+     * Trả tối đa `limit` bài thay thế đã xếp hạng, có sẵn, tương thích thiết bị, kèm lý do
+     * khớp đọc được — dùng cho UI "Đổi bài" để cho người dùng thấy nhiều hơn một lựa chọn.
+     */
   async rankSubstitutes(
     exerciseId: string,
     ownedEquipmentIds: Set<string>,

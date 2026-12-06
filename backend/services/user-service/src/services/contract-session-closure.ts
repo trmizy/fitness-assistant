@@ -5,48 +5,39 @@ import { auditService, SYSTEM_ACTOR } from "./audit.service";
 import { endOpenRoomCall } from "./open-room-call.service";
 
 /**
- * D45 / L1 - what happens to a contract's SESSIONS when the contract ends, for EVERY ending reason.
+ * Điều xảy ra với CÁC BUỔI của một hợp đồng khi hợp đồng kết thúc, với MỌI lý do kết thúc.
  *
- * A contract is ended by one routine (settleContractTermination in contract-payout.service.ts) and that
- * routine handles the sessions BY STATE, never with one blanket bulk cancel:
+ * Một hợp đồng được kết thúc bởi một routine (settleContractTermination trong contract-payout.service.ts) và routine đó xử lý các buổi THEO TRẠNG THÁI, không bao giờ huỷ hàng loạt một lượt:
  *
- *   not started   REQUESTED / CONFIRMED (booked, has not been delivered)
- *                 -> CANCELLED here, with the ending's reason. Never a PT or client no-show, never counted
- *                    against the quota, no compensation: the session's value is simply part of the contract's
- *                    unused value that the ending's own refund formula prices.
- *   completed     COMPLETED (client confirmed / auto-confirmed / ruled delivered) -> left alone, history and the
- *                 money rights it already created are untouched.
- *   awaiting      PENDING_CLIENT_CONFIRMATION -> left alone (F2: its value is HELD and settled by its own
- *                 confirm / dispute / auto-confirm flow).
- *   disputed      DISPUTED -> left alone (F2: held for the admin's ruling; never auto-confirmed, never cancelled
- *                 as undelivered, never released).
- *   unanswered    PT_NO_SHOW_REPORTED (the client's "the PT never came" report the PT has not answered; after the
- *                 ending nobody can answer it - L2) -> Decision A (D52): HELD like a disputed session. It becomes a
- *                 DISPUTED session of type PT_NO_SHOW_CLAIM (holdUnansweredNoShowReports below), so it appears in the
- *                 admin dispute queue and an admin's ruling settles its value once. Never cancelled-and-refunded at
- *                 the ending's rate, never completed, never concluded as a PT no-show, no compensation before ruled.
- *   already final CANCELLED / NO_SHOW -> left alone; nothing is ever written over a settled state.
+ *   chưa bắt đầu   REQUESTED / CONFIRMED (đã đặt, chưa giao)
+ *                  -> CANCELLED tại đây, kèm lý do của việc kết thúc. Không bao giờ là no-show của PT hay client, không bao giờ tính vào hạn mức, không đền: giá trị của buổi đơn giản là một phần giá trị chưa dùng
+ *                     của hợp đồng mà công thức hoàn tiền của việc kết thúc tự tính.
+ *   đã hoàn thành  COMPLETED (client xác nhận / tự xác nhận / phán là đã giao) -> để nguyên, lịch sử và quyền tiền nó đã tạo không bị đụng.
+ *   đang chờ       PENDING_CLIENT_CONFIRMATION -> để nguyên (giá trị bị GIỮ và được tất toán theo luồng confirm / dispute / auto-confirm của chính nó).
+ *   bị tranh chấp  DISPUTED -> để nguyên (bị giữ chờ admin phán; không bao giờ tự xác nhận, không bao giờ huỷ như chưa giao, không bao giờ giải ngân).
+ *   chưa trả lời   PT_NO_SHOW_REPORTED (báo cáo "PT không tới" của client mà PT chưa trả lời; sau khi kết thúc không ai trả lời được) -> bị GIỮ như buổi bị tranh chấp. Nó thành buổi DISPUTED loại PT_NO_SHOW_CLAIM
+ *                  (holdUnansweredNoShowReports bên dưới) nên hiện trong hàng đợi tranh chấp của admin và phán quyết của admin tất toán giá trị của nó một lần. Không bao giờ huỷ-và-hoàn theo mức của việc kết thúc, không bao giờ
+ *                  hoàn thành, không bao giờ kết luận là PT no-show, không đền trước khi có phán quyết.
+ *   đã ở trạng thái cuối  CANCELLED / NO_SHOW -> để nguyên; không bao giờ ghi đè lên một trạng thái đã tất toán.
  *
- * Why this exists: before it, only the client's exit from a restricted PT and the PT-lock unwind called their
- * sessions off. Every other ending (client cancel, PT cancel, mutual, expiry, admin, repeated no-show, natural
- * completion) left REQUESTED/CONFIRMED sessions hanging on an ended contract, and those sessions could still
- * trigger money: a PT blocking the day or cancelling late, a PT-no-show admission, the room-close sweep, a join -
- * compensation paid a SECOND time, drawn from the PT's pooled AVAILABLE balance (i.e. other contracts' money).
+ * Vì sao có file này: trước đây chỉ lần client thoát khỏi PT bị hạn chế và luồng gỡ khi khoá PT mới huỷ các buổi của họ. Mọi kiểu kết thúc khác (client huỷ, PT huỷ, hai bên thoả thuận, hết hạn, admin, vắng mặt lặp lại,
+ * hoàn thành tự nhiên) để các buổi REQUESTED/CONFIRMED treo trên hợp đồng đã kết thúc, và các buổi đó vẫn kích hoạt được tiền: PT chặn ngày hay huỷ muộn, PT nhận vắng mặt, sweep đóng phòng, một lần vào phòng:
+ * khoản đền bị trả LẦN THỨ HAI, lấy từ số dư AVAILABLE chung của PT (tức tiền của hợp đồng khác).
  */
 export const NOT_STARTED_SESSION_STATUSES: SessionStatus[] = [SessionStatus.REQUESTED, SessionStatus.CONFIRMED];
 
-/** The audit action written for a session this routine called off (a caller may substitute its own). */
+/** Hành động audit ghi cho buổi mà routine này huỷ (bên gọi có thể thay bằng của mình). */
 export const SESSION_CANCELLED_CONTRACT_ENDED = "SESSION_CANCELLED_CONTRACT_ENDED";
 
-/** A session whose state keeps changing under us is re-read this many times before the unit fails. */
+/** Một buổi mà trạng thái cứ đổi dưới chân ta được đọc lại chừng này lần trước khi đơn vị công việc thất bại. */
 const MAX_SESSION_PASSES = 3;
 
 export interface CallOffContext {
-  /** Who the audit row names as the actor (the admin / client who triggered the ending, or SYSTEM). */
+  /** Ai được dòng audit ghi là actor (admin / client kích hoạt việc kết thúc, hoặc SYSTEM). */
   actorUserId: string;
   /** The lock command's sequence number, when the ending comes from the PT-lock stream. */
   seq?: bigint | null;
-  /** Audit action for each called-off session; {@link SESSION_CANCELLED_CONTRACT_ENDED} when absent. */
+  /** Hành động audit cho mỗi buổi bị huỷ; {@link SESSION_CANCELLED_CONTRACT_ENDED} khi vắng. */
   auditAction?: string;
   /** Extra audit metadata for each called-off session. */
   auditExtra?: Record<string, unknown>;
@@ -55,14 +46,10 @@ export interface CallOffContext {
 }
 
 /**
- * Calls off a contract's sessions that are still in `ctx.statuses` (default: the not-started ones), one by one,
- * each with a compare-and-swap on the status it was read in - a session that moved on meanwhile (the PT reported
- * it delivered, the client confirmed it) is never overwritten; it is re-read on the next pass and, if it is no
- * longer in the set, left alone. Idempotent. Throws if sessions are still open after the last pass, so the
- * contract stays "needs processing" and the caller retries.
+ * Huỷ các buổi của một hợp đồng còn ở `ctx.statuses` (mặc định: các buổi chưa bắt đầu), từng buổi một, mỗi buổi bằng compare-and-swap trên trạng thái nó được đọc: buổi đã đi tiếp trong lúc đó (PT báo đã giao, client đã xác nhận)
+ * không bao giờ bị ghi đè; nó được đọc lại ở lượt sau và nếu không còn trong tập thì để yên. Idempotent. Ném lỗi nếu sau lượt cuối vẫn còn buổi mở, để hợp đồng vẫn "cần xử lý" và bên gọi thử lại.
  *
- * `cancelledBy` is SYSTEM, never a person's id: the idle-holdback clock counts a PT-cancelled session as
- * activity (contract.repository.ts findIdleHoldbackCandidates), and an ended contract is not the PT cancelling.
+ * `cancelledBy` là SYSTEM, không bao giờ id của một người: một hợp đồng đã kết thúc không phải là PT huỷ buổi.
  */
 export async function callOffOpenSessions(contractId: string, reason: string, ctx: CallOffContext): Promise<number> {
   const statuses = ctx.statuses ?? NOT_STARTED_SESSION_STATUSES;
@@ -101,7 +88,7 @@ export async function callOffOpenSessions(contractId: string, reason: string, ct
   return cancelled; // not reached: the last pass either returned or threw
 }
 
-/** The audit action written for a client's "PT never came" report that an ending turned into a held dispute. */
+/** Hành động audit ghi cho báo cáo "PT không tới" của client mà một lần kết thúc biến thành tranh chấp bị giữ. */
 export const SESSION_NO_SHOW_REPORT_HELD = "SESSION_NO_SHOW_REPORT_HELD_CONTRACT_ENDED";
 
 export interface HoldContext {
@@ -111,17 +98,12 @@ export interface HoldContext {
 }
 
 /**
- * Decision A (D52). A session in PT_NO_SHOW_REPORTED when the contract ends - the client says the PT never came, the PT
- * has not answered - is HELD, not called off: one compare-and-set moves it to DISPUTED (disputeType PT_NO_SHOW_CLAIM,
- * the report's own `disputedAt` / `disputeReason` kept), which is the state the existing `unresolvedSessions` hold and
- * the admin dispute queue (GET /sessions/disputed -> POST /sessions/:id/resolve) already understand. Nothing else is
- * decided: not delivered, not a PT no-show, no compensation. The value of the session stays in the contract's pending
- * (payment-service holds it) and is settled ONCE by the admin's ruling (resolveDispute: COMPLETED -> DELIVERED,
- * CANCELLED / PT_NO_SHOW_CONFIRMED -> NOT_DELIVERED). L2: the PT can no longer answer on an ended contract, so the admin
- * is who resolves it.
+ * Một buổi ở PT_NO_SHOW_REPORTED lúc hợp đồng kết thúc (client nói PT không tới, PT chưa trả lời) bị GIỮ, không bị huỷ: một compare-and-set chuyển nó sang DISPUTED (disputeType PT_NO_SHOW_CLAIM, giữ nguyên `disputedAt` /
+ * `disputeReason` của chính báo cáo), là trạng thái mà cơ chế giữ `unresolvedSessions` sẵn có và hàng đợi tranh chấp của admin (GET /sessions/disputed -> POST /sessions/:id/resolve) đã hiểu. Không quyết gì khác: không phải đã giao,
+ * không phải PT no-show, không đền. Giá trị của buổi ở lại pending của hợp đồng (payment-service giữ) và được tất toán MỘT lần theo phán quyết của admin (resolveDispute: COMPLETED -> DELIVERED,
+ * CANCELLED / PT_NO_SHOW_CONFIRMED -> NOT_DELIVERED). Vì PT không còn trả lời được trên hợp đồng đã kết thúc nên admin là người giải quyết.
  *
- * Runs under the contract lock inside settleContractTermination, before the held sessions are counted. Idempotent;
- * a session whose state moved meanwhile (the PT answered) is re-read on the next pass.
+ * Chạy dưới khoá hợp đồng trong settleContractTermination, trước khi đếm các buổi bị giữ. Idempotent; buổi mà trạng thái đã đổi trong lúc đó (PT đã trả lời) được đọc lại ở lượt sau.
  */
 export async function holdUnansweredNoShowReports(contractId: string, ctx: HoldContext): Promise<number> {
   let held = 0;
@@ -171,8 +153,7 @@ export async function holdUnansweredNoShowReports(contractId: string, ctx: HoldC
 }
 
 /**
- * The client-facing reason written on every session a given ending calls off. The termination's own
- * `cancellationReason` (a lock reason, the client-exit text) wins when the caller supplied one.
+ * Lý do hiển thị cho client ghi trên mọi buổi mà một lần kết thúc huỷ. `cancellationReason` của chính việc kết thúc (lý do khoá, câu chữ thoát của client) thắng khi bên gọi có truyền.
  */
 export function sessionCallOffReasonFor(reason: string, supplied?: string): string {
   if (supplied && supplied.trim()) return supplied.trim();

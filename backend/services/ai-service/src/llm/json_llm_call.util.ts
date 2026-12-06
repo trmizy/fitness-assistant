@@ -2,12 +2,12 @@ import { logger } from "@gym-coach/shared";
 import { z } from "zod";
 import { llmService, type LlmCallPurpose } from "../services/llm.service";
 
-/** Extracts the first balanced top-level {...} object, respecting string
- * literals so braces inside strings don't throw off the depth count. Needed
- * because small local models under JSON mode sometimes keep generating
- * after a complete object (e.g. a second attempt or trailing chatter) — a
- * naive `/\{[\s\S]*\}/` regex greedily spans to the LAST `}` in the whole
- * response and picks up that trailing content, breaking JSON.parse. */
+/** Trích đối tượng {...} cấp cao nhất, cân bằng, đầu tiên, tôn trọng chuỗi
+ * literal để dấu ngoặc trong chuỗi không làm lệch bộ đếm độ sâu. Cần thiết
+ * vì model cục bộ nhỏ ở chế độ JSON đôi khi sinh tiếp sau một đối tượng đã hoàn chỉnh
+ * (vd lần thử thứ hai hoặc lời nói thêm ở cuối) - regex tham lam kiểu
+ * `/{[sS]*}/` kéo tới dấu `}` CUỐI CÙNG của cả phản hồi và nuốt luôn phần thừa đó,
+ * làm JSON.parse hỏng. */
 export function extractFirstJsonObject(text: string): string | null {
   const start = text.indexOf("{");
   if (start === -1) return null;
@@ -36,18 +36,18 @@ function errorForLog(err: unknown, redact?: boolean): string | undefined {
   return redact ? `redacted:${(err as Error)?.name ?? "Error"}` : (err as Error)?.message;
 }
 
-/** Calls the LLM in JSON mode, extracts + Zod-validates the output, retries
- * on failure, and returns null (never throws) once attempts are exhausted so
- * callers can fall back to a deterministic template. Shared by
- * cycle-analysis.service.ts and cycle-assessment.service.ts — this is the
- * one JSON-mode-LLM-call-with-retry-and-fallback pattern in ai-service that
- * evidence-aware structured flows should use, rather than each reimplementing
- * their own retry/parse loop. */
+/** Gọi LLM ở chế độ JSON, trích + kiểm bằng Zod, thử lại khi lỗi,
+ * và trả null (không bao giờ ném lỗi) khi hết lượt thử để
+ * caller rơi về template tất định. Dùng chung bởi
+ * cycle-analysis.service.ts và cycle-assessment.service.ts - đây là
+ * mẫu "gọi LLM chế độ JSON + thử lại + fallback" duy nhất trong ai-service mà
+ * các luồng có cấu trúc dựa trên bằng chứng nên dùng, thay vì mỗi nơi tự viết
+ * vòng thử lại/parse riêng. */
 /**
- * R1.1 - narration is PRESENTATION only: it chooses claim ids inside a candidate's own catalog. The structured recommendation,
- * candidate ids, order, scores and actions are decided upstream and never by the model. Its budget is deliberately small: one attempt
- * and a short timeout. On failure the deterministic renderer already produces the explanation. Override with
- * RECOMMENDATION_NARRATION_TIMEOUT_MS (default 20 s).
+ * R1.1 - phần kể lại chỉ là TRÌNH BÀY: nó chọn id claim trong danh mục của chính ứng viên. Khuyến nghị có cấu trúc,
+ * id ứng viên, thứ tự, điểm và hành động do tầng trên quyết định và không bao giờ do model. Ngân sách cố ý nhỏ: một lần thử
+ * và timeout ngắn. Khi lỗi, bộ render tất định vốn đã tạo ra phần giải thích. Ghi đè bằng
+ * RECOMMENDATION_NARRATION_TIMEOUT_MS (mặc định 20 giây).
  */
 export const NARRATION_BUDGET = {
   timeoutMs: Number(process.env.RECOMMENDATION_NARRATION_TIMEOUT_MS ?? 20000),

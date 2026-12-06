@@ -1,11 +1,12 @@
 import { PrismaClient } from "@prisma/client";
 
+// Truy cập database (Prisma) cho cuộc trò chuyện và tin nhắn; call.repository dùng chung `prisma` này.
 export const prisma = new PrismaClient();
 
 export const chatRepository = {
   // ── Conversations ────────────────────────────────────────────
   findExistingDirectConversation: async (userAId: string, userBId: string) => {
-    // Find a DIRECT conversation where BOTH users are participants
+    // Tìm cuộc trò chuyện DIRECT mà CẢ HAI user đều là người tham gia
     return prisma.conversation.findFirst({
       where: {
         type: "DIRECT",
@@ -32,9 +33,9 @@ export const chatRepository = {
   },
 
   /**
-   * Get-or-create the DIRECT conversation of two users, safe against two callers racing (a PT's "Nhắn tin" tap
-   * and the contract-activation hook, a double click, a webhook replay): a transaction-scoped advisory lock keyed on
-   * the sorted pair serialises them, so only one creates the row.
+   * Lấy-hoặc-tạo cuộc trò chuyện DIRECT của hai user, an toàn khi hai bên chạy đua (PT bấm "Nhắn tin" và hook kích
+   * hoạt hợp đồng, bấm đúp, webhook gửi lại): khoá advisory theo transaction, khoá theo cặp user đã sắp xếp, xếp
+   * hàng các lời gọi nên chỉ một bên tạo dòng.
    */
   findOrCreateDirectConversation: async (userAId: string, userBId: string) => {
     const [a, b] = [userAId, userBId].sort();
@@ -66,8 +67,8 @@ export const chatRepository = {
         participants: true,
         messages: { take: 1, orderBy: { createdAt: "desc" } },
       },
-      // Conversations never written to (lastMessageAt NULL) go last, not first: an empty thread
-      // must not outrank the one with the newest message (N13H-02).
+      // Cuộc trò chuyện chưa có tin nào (lastMessageAt NULL) xếp CUỐI, không phải đầu: cuộc trống không được
+      // đứng trên cuộc có tin mới nhất.
       orderBy: [
         { lastMessageAt: { sort: "desc", nulls: "last" } },
         { createdAt: "desc" },
@@ -83,9 +84,8 @@ export const chatRepository = {
   },
 
   // ── Messages ─────────────────────────────────────────────────
-  // Newest-first window, handed back oldest-first. `skip`/`take` page from the newest message
-  // (page 1 = the latest `take`); `beforeId` instead returns the `take` messages older than that
-  // one, which stays correct while new messages keep arriving.
+  // Lấy cửa sổ theo thứ tự mới nhất trước, rồi trả về cũ nhất trước. `skip`/`take` phân trang từ tin mới nhất
+  // (trang 1 = `take` tin mới nhất); `beforeId` thì trả `take` tin cũ hơn tin đó, vẫn đúng khi tin mới liên tục đến.
   findMessagesByConversationId: async (
     conversationId: string,
     {
@@ -117,6 +117,7 @@ export const chatRepository = {
     return newestFirst.reverse();
   },
 
+  // Lưu tin nhắn và cập nhật lastMessageAt của cuộc trò chuyện trong cùng một transaction
   createMessage: async (
     conversationId: string,
     senderId: string,
@@ -135,8 +136,8 @@ export const chatRepository = {
   },
 
   /**
-   * Posts a message under a CALLER-CHOSEN id, once: a second call with the same id stores nothing and returns null
-   * (primary-key conflict). Used for system lines that must not repeat on retries / webhook replays.
+   * Đăng tin nhắn với id do NƠI GỌI chọn, đúng một lần: gọi lần hai cùng id thì không lưu gì và trả null
+   * (trùng khoá chính, mã P2002). Dùng cho các dòng hệ thống không được lặp khi thử lại / webhook gửi lại.
    */
   createMessageOnce: async (id: string, conversationId: string, senderId: string, content: string) => {
     try {
@@ -158,8 +159,8 @@ export const chatRepository = {
     return !!row;
   },
 
-  // Mark every unread message in this conversation that was NOT sent by `userId`
-  // as read NOW. Uses the existing Message.readAt — no new column needed.
+  // Đánh dấu đã đọc (ngay lúc này) mọi tin chưa đọc trong cuộc trò chuyện mà KHÔNG phải do `userId` gửi.
+  // Dùng cột Message.readAt có sẵn, không cần cột mới.
   markConversationRead: async (conversationId: string, userId: string) => {
     const result = await prisma.message.updateMany({
       where: { conversationId, readAt: null, senderId: { not: userId } },

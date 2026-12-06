@@ -1,12 +1,10 @@
 /**
- * FH-4 part 2 - GET /admin/payments/obligations (READ ONLY).
+ * GET /admin/payments/obligations (CHỈ ĐỌC).
  *
- * The gateway already restricts /admin/payments/* to ADMIN; this router checks independently as well (payment-service's
- * port is reachable without the gateway), and answers 403 to anyone else. It has no write route and the report is built
- * inside a READ ONLY transaction (see admin-obligations.service.ts).
+ * Gateway đã giới hạn /admin/payments/* cho ADMIN; router này cũng tự kiểm tra độc lập (cổng của payment-service với tới được mà không qua gateway), và trả 403 cho người khác. Không có route ghi và báo cáo được dựng trong
+ * transaction READ ONLY (xem admin-obligations.service.ts).
  *
- * Query: `limit` (1-200, default 50) caps each list; `staleMinutes` (default 30) is the age after which a PAID payment
- * that was never activated is listed.
+ * Query: `limit` (1-200, mặc định 50) giới hạn mỗi danh sách; `staleMinutes` (mặc định 30) là tuổi mà sau đó một khoản PAID chưa từng được kích hoạt được liệt kê.
  */
 import { Router, Request, Response } from 'express';
 import { logger } from '@gym-coach/shared';

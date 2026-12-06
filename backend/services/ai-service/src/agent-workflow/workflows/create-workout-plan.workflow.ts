@@ -4,32 +4,14 @@ import { normalizeAgentText } from "../../services/fitness-agent-intent";
 import { classifySpeechAct } from "../../llm/speech_act";
 
 /**
- * CREATE_WORKOUT_PLAN — a standalone "tạo lịch tập cho tôi" workflow,
- * distinct from both:
- *   - FIND_TRAINING_PROGRAM (finds an existing eligible
- *     WorkoutProgramTemplate via deterministic ranking v2 — no generation
- *     at all, untouched by this workflow);
- *   - SAVE_GENERATED_PLAN (persists whatever the PRIOR chat turn's
- *     deterministic recommendation_engine.ts answer happened to be, via a
- *     Conversation.routeIntent lookback — fragile/implicit, and has no
- *     structured preview or revision loop of its own).
+ * CREATE_WORKOUT_PLAN: workflow riêng "tạo lịch tập cho tôi", khác cả hai:
+ *   - FIND_TRAINING_PROGRAM (tìm một WorkoutProgramTemplate đủ điều kiện có sẵn bằng xếp hạng xác định v2, không sinh gì, không bị workflow này đụng tới);
+ *   - SAVE_GENERATED_PLAN (lưu bất kỳ câu trả lời xác định recommendation_engine.ts nào của lượt chat TRƯỚC thông qua tra ngược Conversation.routeIntent: mong manh/ngầm, và không có bản xem trước có cấu trúc hay vòng sửa riêng).
  *
- * This workflow generates a FRESH draft on demand (reusing the exact same
- * deterministic recommendation_engine.ts + searchExerciseByName mechanism
- * SAVE_GENERATED_PLAN already trusts — see
- * docs/standalone-workout-workflow-audit.md), shows it as a real
- * structured WORKOUT_PLAN_PREVIEW, and supports a genuine revision loop
- * BEFORE any FitnessAgentAction/confirmation exists at all. See
- * fitness-agent.service.ts::proposeWorkoutPlan/tryReviseWorkoutPlanDraft
- * for the generation/revision logic — this file only declares what's
- * required to get there.
+ * Workflow này sinh một bản nháp MỚI theo yêu cầu (dùng lại đúng cơ chế xác định recommendation_engine.ts + searchExerciseByName mà SAVE_GENERATED_PLAN đã tin: xem docs/standalone-workout-workflow-audit.md), hiện nó thành WORKOUT_PLAN_PREVIEW có cấu trúc thật, và hỗ trợ một vòng sửa thật TRƯỚC khi có bất kỳ FitnessAgentAction/xác nhận nào. Xem
+ * fitness-agent.service.ts::proposeWorkoutPlan/tryReviseWorkoutPlanDraft cho logic sinh/sửa: file này chỉ khai báo cái cần có để tới đó.
  *
- * Slots are deliberately minimal: goal/experienceLevel/availableEquipment/
- * injuries/safetyScreeningStatus all come straight from EnterpriseContext
- * (via profileExtractor, exactly like SAVE_GENERATED_PLAN already does) —
- * "use authoritative context wherever already known", not re-collected as
- * a slot. Only `daysPerWeek` and `sessionMinutes` are asked, and only when
- * genuinely unknown.
+ * Các slot cố ý tối thiểu: goal/experienceLevel/availableEquipment/injuries/safetyScreeningStatus đều đến thẳng từ EnterpriseContext (qua profileExtractor, đúng như SAVE_GENERATED_PLAN đã làm): "dùng ngữ cảnh có thẩm quyền ở bất cứ đâu đã biết", không thu lại thành slot. Chỉ `daysPerWeek` và `sessionMinutes` được hỏi, và chỉ khi thật sự chưa biết.
  */
 
 function profileArray(ctx: WorkflowContext, key: string): number[] | undefined {
@@ -43,13 +25,7 @@ function profileNumber(ctx: WorkflowContext, key: string): number | undefined {
 
 const daysPerWeekSlot: SlotDefinition<number> = {
   key: "daysPerWeek", label: "số buổi tập mỗi tuần", source: "USER_PROFILE", persistence: "WORKFLOW_ONLY", required: true,
-  // Real EnterpriseContext field is `days` (an array of specific weekday
-  // indices, per fitness-agent-tools.ts's contextSchema) — its LENGTH is
-  // the day-COUNT the deterministic generator actually consumes
-  // (recommendation_engine.ts::buildWorkoutPlanTemplate reads
-  // `profile.training.trainingDaysPerWeek`, a count, not specific days).
-  // Never re-asks when the user already has a real training-days
-  // preference on file.
+  // Trường EnterpriseContext thật là `days` (mảng các chỉ số thứ cụ thể, theo contextSchema của fitness-agent-tools.ts): ĐỘ DÀI của nó là SỐ ngày mà bộ sinh xác định thật sự dùng (buildWorkoutPlanTemplate của recommendation_engine.ts đọc `profile.training.trainingDaysPerWeek`, một con số, không phải các ngày cụ thể). Không bao giờ hỏi lại khi người dùng đã có sở thích ngày tập thật trong hồ sơ.
   readFromContext: (ctx) => profileArray(ctx, "days")?.length,
   parse: parseSessionsPerWeek,
   question: () => "Bạn muốn tập mấy buổi mỗi tuần?",

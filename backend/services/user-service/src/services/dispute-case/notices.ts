@@ -45,7 +45,7 @@ export interface Notice {
   userId: string;
   text: string;
   link: string;
-  /** set on a notice to a PARTY whose recording starts a clock: RESPONSE_REQUESTED starts a response deadline, CONCLUSION starts the 14-day appeal window */
+  /** đặt trên thông báo cho một BÊN mà việc ghi nhận khởi động một đồng hồ: RESPONSE_REQUESTED khởi động hạn phản hồi, CONCLUSION khởi động cửa sổ kháng cáo 14 ngày */
   record?: { partyRole: "CLIENT" | "PT"; kind: "RESPONSE_REQUESTED" | "CONCLUSION" };
 }
 export interface NoticeSet {
@@ -56,7 +56,7 @@ export interface NoticeSet {
   adminBroadcast?: { text: string };
 }
 
-/** Why an approved decision could not be carried out yet, in words (the machine code is in the case detail). */
+/** Vì sao một quyết định đã duyệt chưa thực hiện được, bằng lời (mã máy nằm trong chi tiết hồ sơ). */
 export function blockReasonVi(code: string | null | undefined): string {
   switch (code) {
     case "PT_NO_SHOW_REPORTED_NOT_SUPPORTED":
@@ -151,7 +151,7 @@ export async function sendNotices(sets: NoticeSet[]): Promise<void> {
     for (const n of s.notices) {
       try {
         const row = await notificationService.create({ userId: n.userId, text: n.text, eventType: "DISPUTE_CASE_UPDATED", entityType: "DISPUTE_CASE", entityId: s.caseId, link: n.link });
-        // A clock starts ONLY from a validly recorded in-app notice: the stored row. No row, no clock.
+        // Một đồng hồ CHỈ khởi động từ một thông báo trong app được ghi hợp lệ: dòng đã lưu. Không có dòng, không có đồng hồ.
         if (row && n.record && s.sessionId) {
           const rec = await recordPartyNotice(prisma, { caseId: s.caseId, sessionId: s.sessionId, userId: n.userId, partyRole: n.record.partyRole, kind: n.record.kind, notificationId: String(row.id), recordedAt: new Date(row.createdAt) });
           if (n.record.kind === "RESPONSE_REQUESTED" && timersEnabled()) {

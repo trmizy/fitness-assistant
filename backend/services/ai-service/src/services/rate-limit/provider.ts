@@ -1,17 +1,14 @@
 /**
- * Selects the rate-limit backend by RATE_LIMIT_PROVIDER:
- *   dynamodb → DynamoDbRateLimiter (AWS Lambda production — see its own doc
- *              comment for why this is the only backend safe across
- *              concurrent Lambda execution environments)
- *   memory   → MemoryRateLimiter (local/Docker development default)
- *   off      → no limiter is constructed at all; rate-limit.middleware.ts
- *              checks for "off" before ever calling getRateLimiter() and
- *              skips straight to next()
+ * Chọn backend rate limit theo RATE_LIMIT_PROVIDER:
+ *   dynamodb → DynamoDbRateLimiter (production AWS Lambda; xem comment của nó vì sao chỉ backend này an toàn giữa các môi trường thực thi
+ *              Lambda đồng thời)
+ *   memory   → MemoryRateLimiter (mặc định cho dev local/Docker)
+ *   off      → không dựng limiter nào; consumeRateLimit trong rate-limit.middleware.ts kiểm "off" trước khi gọi getRateLimiter() và bỏ qua
+ *              việc giới hạn (route đi tiếp bình thường)
  *
- * Defaults to "memory" when unset, restoring at least the same-process
- * protection the old Express gateway's limiter gave — a container/local
- * deployment that never sets this env var is no longer completely
- * unprotected the way ai-service was on its own before this module existed.
+ * Mặc định "memory" khi không đặt, khôi phục ít nhất lớp bảo vệ trong cùng tiến trình mà limiter của Express gateway cũ từng có: deployment
+ * container/local không đặt biến env này không còn hoàn toàn không được bảo vệ như ai-service từng như vậy trước khi có module này.
+ * Giá trị lạ làm ném lỗi ngay thay vì rơi về giá trị nào đó.
  */
 import type { RateLimiter } from "./types";
 import { MemoryRateLimiter } from "./memory-rate-limiter";
@@ -34,8 +31,9 @@ export function resolveRateLimitProvider(
 
 let cached: { provider: RateLimitProviderName; limiter: RateLimiter } | undefined;
 
-/** Returns undefined for "off" — callers must check resolveRateLimitProvider()
- * first; this never constructs a limiter that will just be ignored. */
+/**
+ * Trả undefined cho "off": người gọi phải kiểm resolveRateLimitProvider() trước; hàm này không bao giờ dựng một limiter rồi bị bỏ qua.
+ */
 export function getRateLimiter(
   provider: RateLimitProviderName = resolveRateLimitProvider(),
 ): RateLimiter | undefined {
@@ -47,7 +45,7 @@ export function getRateLimiter(
   return limiter;
 }
 
-/** Test-only: forces the next getRateLimiter() call to construct fresh. */
+/** Chỉ để test: buộc lần getRateLimiter() kế tiếp dựng mới. */
 export function resetRateLimiterCache(): void {
   cached = undefined;
 }

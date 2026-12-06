@@ -5,29 +5,36 @@ import { requireRole } from "../middleware/requireRole.middleware";
 
 const router = Router();
 
-// All admin endpoints require a verified gateway identity.
-// The API gateway enforces ADMIN role before forwarding to this service —
-// requireRole below is defense-in-depth for that same check, not a
-// replacement for it: it protects this route the same way if ai-service is
-// ever reached through a path that forwards x-user-role without having
-// verified it first (e.g. a misconfigured API Gateway integration in the
-// AWS deployment — see the AWS deployment audit, section 17).
+// Mọi endpoint admin yêu cầu danh tính đã xác minh. API gateway ép role ADMIN trước khi chuyển tiếp;
+// requireRole bên dưới là lớp phòng thủ bổ sung, không thay thế: nó vẫn bảo vệ route nếu ai-service bị gọi
+// qua đường chuyển tiếp x-user-role mà chưa xác minh (ví dụ tích hợp API Gateway cấu hình sai trên AWS; xem
+// audit triển khai AWS, mục 17).
 router.use(requireAuth);
 router.use(requireRole(["ADMIN"]));
 
-/** GET /admin/ai/overview — aggregate stats */
+/**
+ * GET /admin/ai/overview: thống kê tổng hợp
+ */
 router.get("/overview", adminController.getOverview);
 
-/** GET /admin/ai/requests — paginated conversation list */
+/**
+ * GET /admin/ai/requests: danh sách hội thoại có phân trang
+ */
 router.get("/requests", adminController.listRequests);
 
-/** GET /admin/ai/requests/:id — full conversation trace detail */
+/**
+ * GET /admin/ai/requests/:id: chi tiết đầy đủ của một hội thoại
+ */
 router.get("/requests/:id", adminController.getRequest);
 
-/** GET /admin/ai/queue — plan queue + BullMQ live counts */
+/**
+ * GET /admin/ai/queue: hàng đợi plan + số liệu BullMQ trực tiếp
+ */
 router.get("/queue", adminController.getQueue);
 
-/** GET /admin/ai/errors — failed plans + high-warning conversations */
+/**
+ * GET /admin/ai/errors: plan thất bại + hội thoại có nhiều cảnh báo
+ */
 router.get("/errors", adminController.getErrors);
 
 router.get("/knowledge", adminController.getKnowledgePipeline);

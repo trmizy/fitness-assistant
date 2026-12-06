@@ -35,10 +35,10 @@ export interface DatasetConfig {
 }
 
 /**
- * Build dataset configuration from environment variables.
- * All providers default to safe/enabled states except those requiring API keys.
- * If a provider is disabled or its key is missing, it will be skipped at runtime
- * without crashing the server.
+ * Dựng cấu hình dataset từ biến môi trường.
+ * Mọi provider mặc định ở trạng thái an toàn/bật, trừ những provider cần API key.
+ * Nếu một provider bị tắt hoặc thiếu key, nó bị bỏ qua lúc chạy
+ * mà không làm sập server.
  */
 export function getDatasetConfig(): DatasetConfig {
   const root = process.cwd();

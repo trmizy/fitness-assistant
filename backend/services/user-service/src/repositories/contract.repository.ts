@@ -8,8 +8,7 @@ import { policyVersionForRate } from "../services/pt-holdback-policy";
  *  the lock was ever acquired). Defaults to the singleton client everywhere else. */
 type Db = typeof prisma | Prisma.TransactionClient;
 
-/** Statuses in which a PT-client contract is still alive (BR-27). Must match the partial unique index
- *  contracts_one_live_per_pair (migration 20261021130000), which additionally exempts source MARKETPLACE. */
+/** Các trạng thái mà hợp đồng PT-client còn sống. Phải khớp partial unique index contracts_one_live_per_pair (migration 20261021130000), vốn còn miễn riêng nguồn MARKETPLACE. */
 const NON_TERMINAL_PAIR_STATUSES: ContractStatus[] = [
   ContractStatus.PENDING_REVIEW,
   ContractStatus.PENDING_SIGNATURE,
@@ -38,18 +37,16 @@ export const contractRepository = {
     clientMessage?: string;
     terms?: string;
     notes?: string;
-    // Revenue split, frozen at signing (money-flow plan §1.4) — see docs/money-flow.md §12
-    // for why this is a snapshot rather than a lookup. Omitted → schema defaults
-    // (0.10/0.90/0, source INDEPENDENT) apply, which is correct for a PT hired directly.
+    // Phần chia doanh thu, đóng băng lúc chốt (xem docs/money-flow.md §12 để biết vì sao là snapshot chứ không tra cứu). Bỏ qua -> dùng mặc định của schema
+    // (0.10/0.90/0, nguồn INDEPENDENT), đúng cho PT được thuê trực tiếp.
     gymId?: string;
     platformRate?: Prisma.Decimal | string;
     ptRate?: Prisma.Decimal | string;
     gymRate?: Prisma.Decimal | string;
-    // PT holdback rate, snapshotted at creation (see pt-holdback-rate.ts). Omitted → schema default 0. The policy version it was decided
-    // under is stamped here from the rate (0 for no holdback), so a caller cannot snapshot a rate without its version.
+    // Tỷ lệ PT holdback, chụp lúc tạo (xem pt-holdback-rate.ts). Bỏ qua -> mặc định schema 0. Version chính sách mà nó được quyết định theo được đóng dấu ở đây từ tỷ lệ (0 khi không holdback), nên bên gọi không thể chụp một tỷ lệ mà không có version.
     ptHoldbackRate?: Prisma.Decimal | string;
     paymentTransactionId?: string;
-    /** Phase 3 / P3.2 snapshot of the PT-gym agreement behind the rates (all null when not recorded). */
+    /** Snapshot về thoả thuận PT-gym đứng sau các tỷ lệ (toàn null khi không ghi nhận). */
     gymBrandId?: string | null;
     gymAgreementId?: string | null;
     gymAgreementScope?: string | null;
@@ -73,20 +70,15 @@ export const contractRepository = {
       orderBy: { createdAt: "desc" },
     }),
 
-  /** Phase 6 of docs/SESSION_FEEDBACK_AND_PT_PLAN_AUDIT.md — strict,
-   * direction-specific (PT -> client, not either direction) ACTIVE-only
-   * check, deliberately narrower than findActiveByPair/findRelationshipByPair
-   * above (which also match PENDING_SIGNATURE/COMPLETED/etc.) — every new
-   * PT client-data/plan-assignment endpoint must re-check this exact
-   * condition per request, never cache it. */
+  /** Kiểm tra chặt, theo chiều (PT -> client, không phải cả hai chiều), CHỈ hợp đồng ACTIVE, cố ý hẹp hơn findActiveByPair/findRelationshipByPair ở trên (vốn còn khớp PENDING_SIGNATURE/COMPLETED/...):
+   * mọi endpoint mới PT đọc dữ liệu client / gán kế hoạch phải kiểm lại đúng điều kiện này mỗi request, không bao giờ cache. */
   findActivePtClientPair: (ptUserId: string, clientUserId: string) =>
     prisma.contract.findFirst({
       where: { ptUserId, clientUserId, status: ContractStatus.ACTIVE },
       select: { id: true },
     }),
 
-  /** The PT's current roster: distinct clients with an ACTIVE contract in the PT -> client direction, the SAME condition as
-   * findActivePtClientPair above (a client listed here passes the per-client relationship check, and only then). Bounded. */
+  /** Danh sách học viên hiện tại của PT: các client khác nhau có hợp đồng ACTIVE theo chiều PT -> client, CÙNG điều kiện với findActivePtClientPair ở trên (client có trong danh sách này qua được kiểm quan hệ theo từng client, và chỉ khi đó). Có giới hạn. */
   findActiveClientIdsOfPt: async (ptUserId: string, limit = 500): Promise<string[]> => {
     const rows = await prisma.contract.findMany({
       where: { ptUserId, status: ContractStatus.ACTIVE },
@@ -113,10 +105,8 @@ export const contractRepository = {
       },
     }),
 
-  /** Find active/pending contract between specific PT and client (BR-27).
-   *  Every non-terminal status counts, PENDING_PAYMENT included: a contract awaiting the client's payment is
-   *  still a live request, and a second one beside it would send the client two payment requests for one PT.
-   *  Pass the transaction client to run the same check under the pair lock (see lockPtClientPair). */
+  /** Tìm hợp đồng đang chạy/chờ giữa một PT và client cụ thể. Mọi trạng thái chưa kết thúc đều tính, PENDING_PAYMENT cũng vậy: hợp đồng chờ client trả tiền vẫn là một yêu cầu còn sống,
+   *  và cái thứ hai bên cạnh sẽ gửi client hai yêu cầu thanh toán cho một PT. Truyền client của transaction để chạy cùng kiểm tra dưới khoá cặp (xem lockPtClientPair). */
   findActiveByPair: (ptUserId: string, clientUserId: string, db: Db = prisma) =>
     db.contract.findFirst({
       where: {
@@ -126,9 +116,8 @@ export const contractRepository = {
       },
     }),
 
-  /** Same statuses as findActiveByPair, but ignoring marketplace-originated contracts. Used BEFORE a personalized
-   *  service is paid for: a standing PT contract with this PT is a conflict, a previous marketplace order is not
-   *  (repeat purchases from one PT are allowed; a marketplace contract has no end the buyer could wait for). */
+  /** Cùng các trạng thái với findActiveByPair nhưng bỏ qua hợp đồng sinh từ marketplace. Dùng TRƯỚC khi trả tiền cho dịch vụ cá nhân hoá: hợp đồng PT đang tồn tại với PT này là một xung đột,
+   *  đơn marketplace trước thì không (mua lại từ một PT được phép; hợp đồng marketplace không có điểm kết thúc để người mua chờ). */
   findNonMarketplaceActiveByPair: (ptUserId: string, clientUserId: string, db: Db = prisma) =>
     db.contract.findFirst({
       where: {
@@ -140,15 +129,13 @@ export const contractRepository = {
       select: { id: true, status: true },
     }),
 
-  /** Serialises contract creation for ONE PT-client pair (transaction-scoped advisory lock). A second creator for
-   *  the same pair waits here until the first commits, then re-runs the active-pair check and sees its row. */
+  /** Tuần tự hoá việc tạo hợp đồng cho MỘT cặp PT-client (advisory lock theo transaction). Bên tạo thứ hai cho cùng cặp chờ ở đây tới khi bên đầu commit, rồi chạy lại phép kiểm hợp đồng đang chạy và thấy dòng của nó. */
   lockPtClientPair: async (tx: Prisma.TransactionClient, ptUserId: string, clientUserId: string) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"contract-pair:" + ptUserId + ":" + clientUserId}, 0))`;
   },
 
-  /** The OTHER PTs this client currently holds a live (non-terminal, non-marketplace) contract or request with —
-   *  the input to the "at most MAX_LIVE_PTS_PER_CLIENT PTs at once" rule. Marketplace orders are exempt (no sessions,
-   *  already paid before the contract row exists). Pass the transaction client under lockClientPtSlots. */
+  /** Các PT KHÁC mà client này hiện có hợp đồng hoặc yêu cầu còn sống (chưa ở trạng thái cuối, không phải marketplace): đầu vào của quy tắc "tối đa MAX_LIVE_PTS_PER_CLIENT PT cùng lúc".
+   *  Đơn marketplace được miễn (không có buổi, đã trả trước khi dòng hợp đồng tồn tại). Truyền client của transaction dưới lockClientPtSlots. */
   findOtherLivePtsForClient: async (clientUserId: string, excludePtUserId: string, db: Db = prisma) => {
     const rows = await db.contract.findMany({
       where: {
@@ -163,17 +150,16 @@ export const contractRepository = {
     return rows.map((r) => r.ptUserId);
   },
 
-  /** Serialises contract creation for ONE client across all PTs, so two concurrent requests to two different PTs
-   *  cannot both pass the per-client PT cap. Always taken AFTER lockPtClientPair (single, fixed lock order). */
+  /** Tuần tự hoá việc tạo hợp đồng cho MỘT client qua mọi PT, để hai request đồng thời tới hai PT khác nhau không cùng qua giới hạn số PT của client. Luôn lấy SAU lockPtClientPair (một thứ tự khoá cố định). */
   lockClientPtSlots: async (tx: Prisma.TransactionClient, clientUserId: string) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"client-pt-slots:" + clientUserId}, 0))`;
   },
 
-  /** A contract already created for this payment (marketplace retries must not create a second one). */
+  /** Hợp đồng đã được tạo cho khoản thanh toán này (marketplace thử lại không được tạo cái thứ hai). */
   findByPaymentTransactionId: (paymentTransactionId: string, db: Db = prisma) =>
     db.contract.findFirst({ where: { paymentTransactionId } }),
 
-  /** Check if any PT-Client contract relationship exists between two users in either direction (BR-29) */
+  /** Kiểm tra có tồn tại quan hệ hợp đồng PT-Client giữa hai user, theo cả hai chiều. */
   findRelationshipByPair: (userAId: string, userBId: string) =>
     prisma.contract.findFirst({
       where: {
@@ -205,8 +191,7 @@ export const contractRepository = {
     prisma.contract.update({ where: { id }, data }),
 
   /**
-   * `db` = the contract-locked transaction of the decision this count belongs to (Phase 0 / D58 atomicity): the count
-   * must commit or roll back TOGETHER with the session claim and the settlement intent row, never on its own connection.
+   * `db` = transaction có khoá hợp đồng của quyết định mà phép đếm này thuộc về: phép đếm phải commit hoặc rollback CÙNG với việc claim buổi và dòng ý định tất toán, không bao giờ trên connection riêng.
    */
   incrementSession: (id: string, db: Db = prisma) =>
     db.contract.update({
@@ -214,16 +199,14 @@ export const contractRepository = {
       data: { usedSessions: { increment: 1 } },
     }),
 
-  /** Money-flow plan 1.5: a PT no-show consumes one entitlement WITHOUT touching
-   * totalSessions (immutable once signed) or usedSessions (reserved for sessions the client
-   * actually trained, or was charged for by cancelling late). */
+  /** Một lần PT no-show tiêu MỘT hạn mức mà KHÔNG đụng totalSessions (bất biến sau khi chốt) hay usedSessions (dành cho buổi client thật sự tập hoặc bị tính phí vì huỷ muộn). */
   incrementCompensatedSessions: (id: string, notes?: string, db: Db = prisma) =>
     db.contract.update({
       where: { id },
       data: { compensatedSessions: { increment: 1 }, ...(notes !== undefined && { notes }) },
     }),
 
-  /** What the ledger really released to each party for a session - the sub-ledger termination hands back as `alreadyReleased`. */
+  /** Số tiền sổ cái thật sự đã giải ngân cho từng bên của một buổi: sổ phụ mà việc kết thúc trả lại làm `alreadyReleased`. */
   addReleased: (
     id: string,
     moved: { pt: Prisma.Decimal.Value; gym: Prisma.Decimal.Value; platform: Prisma.Decimal.Value },
@@ -239,10 +222,8 @@ export const contractRepository = {
     }),
 
   /**
-   * Find all expired active contracts. `excludePtUserIds` = PTs that are restricted right now: their
-   * contracts are PAUSED_BY_ADMIN (pt-restriction.service.ts), their clock is stopped, and they must
-   * never be picked up for expiry — the exclusion is IN the query so a batch can't be starved either.
-   * `excludeContractIds` = contracts paused on their own (CONTRACT-scope restriction): same rule, one contract.
+   * Tìm mọi hợp đồng ACTIVE đã hết hạn. `excludePtUserIds` = các PT đang bị hạn chế: hợp đồng của họ là PAUSED_BY_ADMIN (pt-restriction.service.ts), đồng hồ dừng, và không bao giờ được chọn để hết hạn;
+   * việc loại nằm NGAY TRONG truy vấn nên một lô cũng không bị bỏ đói. `excludeContractIds` = hợp đồng bị tạm dừng riêng (hạn chế phạm vi CONTRACT): cùng quy tắc, cho một hợp đồng.
    */
   findExpiredContracts: (excludePtUserIds: string[] = [], excludeContractIds: string[] = []) =>
     prisma.contract.findMany({
@@ -254,7 +235,7 @@ export const contractRepository = {
       },
     }),
 
-  /** PENDING_PAYMENT contracts whose payment deadline has passed (candidates for the sweep). */
+  /** Các hợp đồng PENDING_PAYMENT đã quá hạn thanh toán (ứng viên cho sweep). */
   findOverduePendingPayment: (now: Date) =>
     prisma.contract.findMany({
       where: {
@@ -265,9 +246,7 @@ export const contractRepository = {
     }),
 
   /**
-   * Guarded cancel: ONE UPDATE ... WHERE, so it only lands if the row is still PENDING_PAYMENT,
-   * still unpaid and still overdue at write time. Racing activateIfPending, exactly one wins:
-   * the loser sees status/paymentTransactionId changed and affects 0 rows.
+   * Huỷ có điều kiện: MỘT lệnh UPDATE ... WHERE, nên chỉ ăn nếu dòng vẫn PENDING_PAYMENT, chưa trả và vẫn quá hạn lúc ghi. Đua với activateIfPending thì đúng một bên thắng: bên thua thấy status/paymentTransactionId đã đổi và ảnh hưởng 0 dòng.
    */
   cancelIfPaymentOverdue: (id: string, now: Date, reason: string) =>
     prisma.contract.updateMany({
@@ -281,14 +260,11 @@ export const contractRepository = {
     }),
 
   /**
-   * Guarded extension of the payment deadline: ONE UPDATE ... WHERE, only while the row is still
-   * PENDING_PAYMENT, unpaid and its current deadline is EARLIER than `to` — so it can never pull a
-   * deadline back, never revives a CANCELLED contract, and never gives a deadline to a legacy row
-   * that has none (NULL does not match `lt`). Racing the sweep, exactly one wins.
+   * Gia hạn có điều kiện hạn thanh toán: MỘT lệnh UPDATE ... WHERE, chỉ khi dòng vẫn PENDING_PAYMENT, chưa trả và hạn hiện tại SỚM HƠN `to`, nên không bao giờ kéo lùi hạn, không hồi sinh hợp đồng CANCELLED,
+   * và không bao giờ cho hạn vào dòng cũ chưa có hạn (NULL không khớp `lt`). Đua với sweep thì đúng một bên thắng.
    *
-   * D13: every extension that really moves the deadline stamps payment_deadline_extended_at. With `{ once: true }`
-   * (the default; only CHECKOUT_EXTENSION_ONCE=false drops it) the same statement also requires that column to be NULL, so a contract is extended AT MOST ONCE
-   * and two simultaneous callers cannot both win - the database arbitrates, not the caller.
+   * Mọi lần gia hạn thật sự dời hạn đều đóng dấu payment_deadline_extended_at. Với `{ once: true }` (mặc định; chỉ CHECKOUT_EXTENSION_ONCE=false bỏ nó) cùng câu lệnh còn đòi cột đó là NULL, nên một hợp đồng
+   * được gia hạn TỐI ĐA MỘT LẦN và hai bên gọi đồng thời không cùng thắng: DB phân xử, không phải bên gọi.
    */
   extendPaymentDueAt: (id: string, to: Date, opts: { once?: boolean } = {}) =>
     prisma.contract.updateMany({
@@ -303,13 +279,11 @@ export const contractRepository = {
     }),
 
   /**
-   * FH-9. Contracts that carry a PT holdback and have ENDED, whose holdback the sweep has not yet seen settled - the sweep's candidates
-   * (a contract whose ending is confirmed but whose held money is waiting for an open obligation / an undecided session, or whose
-   * natural completion has not reached payment-service yet). payment-service decides whether the release is due; this only lists.
+   * Các hợp đồng mang PT holdback và ĐÃ KẾT THÚC mà sweep chưa thấy holdback được tất toán: ứng viên của sweep (hợp đồng đã xác nhận kết thúc nhưng tiền giữ còn chờ một nghĩa vụ mở / một buổi chưa quyết, hoặc hoàn thành tự nhiên
+   * chưa tới payment-service). payment-service quyết việc giải phóng đã tới hạn chưa; ở đây chỉ liệt kê.
    *
-   * The rule, exactly: status COMPLETED / EXPIRED / CANCELLED (an ended contract), paid (paymentTransactionId set), created under a known
-   * holdback policy (ptHoldbackPolicyVersion > 0 and ptHoldbackRate > 0 - an old row can never qualify), holdbackReleasedAt null.
-   * There is no idle clock any more: a running contract's holdback is never released early, however quiet it is.
+   * Quy tắc chính xác: trạng thái COMPLETED / EXPIRED / CANCELLED (đã kết thúc), đã trả (có paymentTransactionId), tạo dưới một chính sách holdback đã biết (ptHoldbackPolicyVersion > 0 và ptHoldbackRate > 0, dòng cũ không bao giờ đủ điều kiện),
+   * holdbackReleasedAt null. Không còn đồng hồ nhàn rỗi: holdback của hợp đồng đang chạy không bao giờ được giải phóng sớm, dù yên tĩnh đến đâu.
    */
   findEndedHoldbackCandidates: (opts: { limit?: number; id?: string } = {}) =>
     prisma.contract.findMany({
@@ -326,9 +300,8 @@ export const contractRepository = {
     }),
 
   /**
-   * Guarded mark: ONE UPDATE ... WHERE holdbackReleasedAt IS NULL, so it is recorded exactly once however many sweeps overlap. It is a
-   * flag only - the ledger (payment-service) is the authority for the amounts, and the mark is written whatever status the contract
-   * has by now (Z4: it used to require ACTIVE, so a contract that ended before the sweep got its money released but never recorded).
+   * Đánh dấu có điều kiện: MỘT lệnh UPDATE ... WHERE holdbackReleasedAt IS NULL, nên chỉ ghi đúng một lần dù bao nhiêu sweep chồng nhau. Chỉ là một cờ: sổ cái (payment-service) là thẩm quyền về số tiền, và dấu được ghi bất kể
+   * hợp đồng đang ở trạng thái nào (trước đây đòi ACTIVE, nên hợp đồng kết thúc trước sweep được giải phóng tiền nhưng không bao giờ được ghi nhận).
    */
   markHoldbackReleased: (id: string, now: Date) =>
     prisma.contract.updateMany({
@@ -399,10 +372,8 @@ export const contractRepository = {
     }),
 
   /**
-   * Guarded cancel for the manual path (cancelContract): ONE UPDATE ... WHERE status = <the
-   * status the caller just read>, so a contract that became ACTIVE (a payment landed) between
-   * the read and this write is not overwritten with CANCELLED — that would be a paid contract
-   * cancelled with no refund. Returns the updated row, or null when the row had moved on.
+   * Huỷ có điều kiện cho đường thủ công (cancelContract): MỘT lệnh UPDATE ... WHERE status = <trạng thái bên gọi vừa đọc>, nên hợp đồng đã thành ACTIVE (một khoản thanh toán đã tới) giữa lúc đọc và lúc ghi không bị ghi đè bằng CANCELLED:
+   * đó sẽ là hợp đồng đã trả bị huỷ không hoàn tiền. Trả dòng đã cập nhật, hoặc null khi dòng đã đổi.
    */
   async updateStatusIfCurrent(
     id: string,
@@ -418,31 +389,24 @@ export const contractRepository = {
     return prisma.contract.findUnique({ where: { id } });
   },
 
-  /** Idempotent activation: only flips PENDING_PAYMENT -> ACTIVE; a repeat call is a no-op. */
+  /** Kích hoạt idempotent: chỉ chuyển PENDING_PAYMENT -> ACTIVE; gọi lại là no-op. */
   async activateIfPending(id: string, paymentTransactionId: string) {
     return (await contractRepository.activateIfPendingGuarded(id, paymentTransactionId)).contract;
   },
 
   /**
-   * The activation itself: ONE UPDATE ... WHERE status = PENDING_PAYMENT, decided by the
-   * affected-row count. The previous read-then-update let a cancel that landed between the two
-   * be overwritten with ACTIVE. Racing a cancel (manual or the payment-deadline sweep), exactly
-   * one wins and the loser changes nothing.
+   * Chính lần kích hoạt: MỘT lệnh UPDATE ... WHERE status = PENDING_PAYMENT, quyết bằng số dòng bị ảnh hưởng. Cách đọc-rồi-ghi trước đây để một lần huỷ chen vào giữa bị ghi đè thành ACTIVE. Đua với một lần huỷ (thủ công hoặc sweep hạn thanh toán)
+   * thì đúng một bên thắng và bên thua không đổi gì.
    *
-   * Returns the row as it is AFTER this call plus `flipped`: true only for the call that
-   * actually performed PENDING_PAYMENT -> ACTIVE. The caller decides what the final state means
-   * (activated by this payment / replay of the same payment / not activatable) — this function
-   * never claims success for a row it did not flip.
+   * Trả dòng như sau lần gọi này cộng `flipped`: true chỉ với lần gọi thật sự thực hiện PENDING_PAYMENT -> ACTIVE. Bên gọi quyết trạng thái cuối nghĩa là gì (kích hoạt bởi khoản thanh toán này / phát lại cùng khoản / không kích hoạt được);
+   * hàm này không bao giờ báo thành công cho một dòng nó không chuyển.
    */
   async activateIfPendingGuarded(id: string, paymentTransactionId: string) {
     const contract = await prisma.contract.findUnique({ where: { id } });
     if (!contract) return { contract: null, flipped: false };
     if (contract.status !== ContractStatus.PENDING_PAYMENT) return { contract, flipped: false };
     const startDate = contract.startDate ?? new Date();
-    // Money-flow plan 3.6: validityDays (frozen at signing from the package) applies to
-    // endDate here, the moment the contract actually activates — not at signing time, when
-    // payment (and so the real start of the clock) has not happened yet. Null = no expiry,
-    // preserving today's behavior for every package that never declared one.
+    // validityDays (đóng băng lúc chốt từ gói) áp vào endDate ở đây, lúc hợp đồng thật sự kích hoạt, không phải lúc chốt khi thanh toán (và đồng hồ thật sự bắt đầu) chưa xảy ra. Null = không hết hạn, giữ hành vi hiện tại cho mọi gói chưa từng khai báo.
     const endDate =
       contract.validityDays != null
         ? new Date(startDate.getTime() + contract.validityDays * 24 * 60 * 60 * 1000)
@@ -455,7 +419,7 @@ export const contractRepository = {
     return { contract: await prisma.contract.findUnique({ where: { id } }), flipped: count > 0 };
   },
 
-  /** Idempotent: only cancels an ACTIVE contract (a repeat call after it's already CANCELLED is a no-op). */
+  /** Idempotent: chỉ huỷ hợp đồng ACTIVE (gọi lại sau khi đã CANCELLED là no-op). */
   async cancelAfterRefund(id: string) {
     const contract = await prisma.contract.findUnique({ where: { id } });
     if (!contract) return null;

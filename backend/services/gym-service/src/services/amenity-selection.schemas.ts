@@ -3,9 +3,9 @@ import { AMENITY_CATEGORIES } from './amenity-catalog';
 import { MAX_AMENITIES_PER_GYM, proposalNameField } from './gym-listing.schemas';
 
 /**
- * Listing Management B3 - the zod fields shared by every body that carries an amenity selection for a branch with no published
- * listing yet: PUT /owner/application/amenities, POST /owner/gyms (quick create) and PATCH /owner/gyms/:id/draft.
- * Pure (no database), so request validation and unit tests can import it freely.
+ * Listing Management B3 — các trường zod dùng chung cho mọi body mang lựa chọn tiện ích của một chi nhánh chưa có tin
+ * đăng công khai: PUT /owner/application/amenities, POST /owner/gyms (tạo nhanh) và PATCH /owner/gyms/:id/draft. Thuần
+ * (không database), nên việc kiểm request và unit test import thoải mái.
  */
 export const MAX_INLINE_PROPOSALS = 10;
 
@@ -19,8 +19,8 @@ export const inlineProposalSchema = z
   .strict();
 
 /**
- * `amenityIds` (catalogue ids, authoritative when present; the 18 SYSTEM rows are 'amenity-sys-<slug>', so not UUIDs),
- * `proposals` (new custom ones) and `proposalIds` (own PENDING proposals, UUIDs, to keep).
+ * `amenityIds` (id danh mục, là chuẩn khi có; 18 dòng SYSTEM là 'amenity-sys-<slug>' nên không phải UUID), `proposals`
+ * (đề xuất tự đặt mới) và `proposalIds` (đề xuất PENDING của chính mình, UUID, muốn giữ).
  */
 export const amenitySelectionFields = {
   amenityIds: z.array(z.string().trim().min(1).max(100)).max(MAX_AMENITIES_PER_GYM).optional(),

@@ -1,3 +1,5 @@
+// Kiểm tra câu trả lời của LLM so với các con số tất định (calo/macro), cấu trúc bắt buộc theo intent, ngôn ngữ và ngôn từ không an toàn.
+// Chỉ sinh ra "warnings"; orchestrator dùng hasCritical*Mismatch để quyết định có thay câu trả lời bằng bản tất định hay không.
 import type {
   RecommendationResult,
   ResponseLanguage,
@@ -5,11 +7,12 @@ import type {
   ValidationResult,
 } from "./types";
 
-// History: numbers were once taken as "the next number after the keyword" (buildNearKeywordRegex /
-// extractAllNumbersNearKeyword, which also fixed the a|b alternation grouping, single-digit "Đạm 0g" capture and
-// first-match-only bugs). Those guarantees are kept by extractDailyKcal / extractDailyMacroGrams below (every
-// occurrence is still scanned and the worst one wins); the unit-blind matching that discarded correct answers is gone.
+// Lịch sử: trước đây con số được lấy là "số kế tiếp sau từ khoá" (buildNearKeywordRegex /
+// extractAllNumbersNearKeyword, cũng đã sửa lỗi nhóm luân phiên a|b, lỗi bắt "Đạm 0g" một chữ số và lỗi chỉ lấy lần khớp đầu).
+// Các đảm bảo đó vẫn được giữ bởi extractDailyKcal / extractDailyMacroGrams bên dưới (mọi lần xuất hiện đều được quét
+// và lần lệch nhất thắng); cách khớp không xét đơn vị từng làm loại bỏ câu trả lời đúng đã bị bỏ.
 
+// Độ lệch tương đối lớn nhất giữa các số tìm thấy và giá trị kỳ vọng (dùng để so với ngưỡng 12% cho calo, 20% cho macro).
 function worstDiffRatio(found: number[], expected: number): number {
   let worst = 0;
   for (const value of found) {
@@ -19,13 +22,13 @@ function worstDiffRatio(found: number[], expected: number): number {
   return worst;
 }
 
-// Real bug found by the nutrition quality evaluation (test/ai-quality-eval, 2026-11-08, REAL HTTP/API with Nova Pro):
-// `keyword[^\d]{0,20}(\d+)` took the NEXT number after the keyword whatever its unit, so a correct answer such as
-// "| Calo | 2370 kcal | Đạm: 145g" yielded calories [2370, 145], per-food grams ("Gà nướng 150g (35g protein)") and
-// per-meal figures were compared with the DAILY target, and 52% of answers were discarded for a deterministic template
-// that did not answer the question. A number now counts only when its own unit is attached (kcal for energy, g for a
-// macro), and figures that are per-item / per-meal / per-kg / a threshold or a deficit are not daily-target claims.
-// The worst-case-over-all-remaining-occurrences rule is kept (a wrong restatement anywhere is still caught).
+// Lỗi thật tìm ra bởi đánh giá chất lượng dinh dưỡng (test/ai-quality-eval, 2026-11-08, REAL HTTP/API với Nova Pro):
+// regex kiểu "từ khoá + tối đa 20 ký tự không phải số + số" lấy số KẾ TIẾP sau từ khoá bất kể đơn vị, nên một câu trả lời đúng như
+// "| Calo | 2370 kcal | Đạm: 145g" cho ra calo [2370, 145], số gram từng món ("Gà nướng 150g (35g protein)") và
+// số theo từng bữa bị so với mục tiêu CẢ NGÀY, và 52% câu trả lời bị bỏ để thay bằng template tất định
+// không trả lời đúng câu hỏi. Nay một con số chỉ được tính khi có đơn vị đi kèm (kcal cho năng lượng, g cho
+// macro), và các số theo từng món / từng bữa / theo kg / ngưỡng / mức thâm hụt không phải là khẳng định mục tiêu hằng ngày.
+// Quy tắc "lần lệch nhất trong mọi lần xuất hiện còn lại thắng" vẫn giữ (một lần nhắc lại sai ở bất cứ đâu vẫn bị bắt).
 const normalizeThousands = (text: string) => text.replace(/(\d)[.,](\d{3})(?!\d)/g, "$1$2");
 const NOT_A_DAILY_TARGET_BEFORE =
   /(dưới|trên|thấp hơn|cao hơn|ít hơn|nhiều hơn|tối thiểu|tối đa|ít nhất|không dưới|không quá|giảm|tăng|bớt|thêm|thâm hụt|thặng dư|thiếu hụt|chênh|below|under|above|at least|at most|minimum|maximum|deficit|surplus|reduce|increase)[^.\n]{0,14}$/i;
@@ -40,11 +43,11 @@ function lineOf(text: string, index: number): string {
   return text.slice(start, end === -1 ? text.length : end);
 }
 
-// In a DIRECT answer the daily target is stated with a daily marker ("mỗi ngày", "mục tiêu", "bạn cần"); a line without
-// one is an example (food list "ức gà 100 g ~31 g protein", "1 quả trứng 6 g protein") and is not compared with it.
+// Trong câu trả lời TRỰC TIẾP, mục tiêu hằng ngày được nêu cùng từ chỉ ngày ("mỗi ngày", "mục tiêu", "bạn cần"); dòng không có
+// từ đó là ví dụ (danh sách thực phẩm "ức gà 100 g ~31 g protein", "1 quả trứng 6 g protein") và không bị so với mục tiêu.
 const DAILY_CONTEXT_LINE = /ngày|daily|per day|a day|mục tiêu|target|bạn cần|cần khoảng|nên ăn|tổng cộng|mỗi hôm/i;
 
-/** Daily energy figures: a number directly followed by an energy unit, excluding thresholds/deltas/per-meal lines. */
+/** Năng lượng hằng ngày: số đứng ngay trước đơn vị năng lượng, loại trừ ngưỡng/mức chênh/dòng theo từng bữa. */
 function extractDailyKcal(raw: string, allowPerMealLines: boolean, dailyContextOnly = false): number[] {
   const text = normalizeThousands(raw);
   const out: number[] = [];
@@ -54,14 +57,14 @@ function extractDailyKcal(raw: string, allowPerMealLines: boolean, dailyContextO
     if (dailyContextOnly && !DAILY_CONTEXT_LINE.test(lineOf(text, index))) continue;
     if (NOT_A_DAILY_TARGET_BEFORE.test(text.slice(Math.max(0, index - 30), index))) continue;
     if (!allowPerMealLines && PER_MEAL_LINE.test(lineOf(text, index))) continue;
-    // per-meal / per-food energy is usually well below a daily target; a value < 800 is only a daily claim when it says so
+    // năng lượng theo từng bữa/từng món thường thấp hơn nhiều so với mục tiêu ngày; giá trị < 800 chỉ là khẳng định hằng ngày khi nó nói rõ như vậy
     if (value < 800 && !/^\s*(kcal|calo\w*|cal)\s*(\/\s*ngày|mỗi ngày|một ngày|\/\s*day|per day|a day)/i.test(text.slice(index + m[1].length, index + m[1].length + 24))) continue;
     out.push(value);
   }
   return out;
 }
 
-/** Daily macro grams: "<kw> … 145g" or "145g (of) <kw>", unit attached; skips g/kg, per-item "(35g protein)" and per-meal lines. */
+/** Gram macro hằng ngày: "<từ khoá> ... 145g" hoặc "145g (của) <từ khoá>", có đơn vị đi kèm; bỏ qua g/kg, "(35g protein)" theo món và dòng theo bữa. */
 function extractDailyMacroGrams(raw: string, keyword: string, dailyContextOnly = false): number[] {
   const text = normalizeThousands(raw);
   const out: number[] = [];
@@ -73,8 +76,8 @@ function extractDailyMacroGrams(raw: string, keyword: string, dailyContextOnly =
     out.push(value);
   };
   for (const m of text.matchAll(new RegExp(`(?:${keyword})([^\\d\\n]{0,20}?)(\\d{1,4})\\s*(?:g|gr|gram)\\b`, "gi"))) {
-    // "145 g protein, 299 g carb": after a list separator / "và" the next number belongs to the next macro, and a number
-    // immediately followed by another macro's name ("299 g carb") is that macro's figure, not this one's.
+    // "145 g protein, 299 g carb": sau dấu phân cách danh sách / "và" thì số kế tiếp thuộc macro kế tiếp, và một số
+    // đứng ngay trước tên macro khác ("299 g carb") là số của macro đó, không phải của macro này.
     if (/[,;·]|\svà\s|\sand\s/i.test(m[1])) continue;
     const after = text.slice((m.index ?? 0) + m[0].length);
     if (new RegExp(`^\\s*\\**\\s*(?:${OTHER_MACRO})`, "i").test(after) && !new RegExp(`^\\s*\\**\\s*(?:${keyword})`, "i").test(after)) continue;
@@ -91,6 +94,7 @@ function extractDailyMacroGrams(raw: string, keyword: string, dailyContextOnly =
   return out;
 }
 
+// Calo: cảnh báo khi một số calo hằng ngày trong câu trả lời lệch hơn 12% so với mục tiêu tất định (bỏ qua các mốc tham chiếu hợp lệ như TDEE, sai số 5%).
 function validateCalories(
   text: string,
   expected: number,
@@ -101,7 +105,7 @@ function validateCalories(
 ): string[] {
   const warnings: string[] = [];
   if (!expected) return warnings;
-  // the estimated maintenance (TDEE) may legitimately be quoted next to the target
+  // mức duy trì ước tính (TDEE) có thể được nêu hợp lệ bên cạnh mục tiêu
   const found = extractDailyKcal(text, allowPerMealLines, dailyContextOnly).filter(
     (v) => !allowedReferences.some((ref) => ref && Math.abs(v - ref) / ref <= 0.05),
   );
@@ -117,6 +121,7 @@ function validateCalories(
   return warnings;
 }
 
+// Macro: cảnh báo khi số gram lệch hơn 20% so với mục tiêu tất định. Câu chứa chữ "differ ... from deterministic target" là loại cảnh báo NGHIÊM TRỌNG (xem hasCriticalNutritionMismatch).
 function validateMacro(
   text: string,
   label: string,
@@ -138,6 +143,7 @@ function validateMacro(
   return warnings;
 }
 
+// Ngôn từ không an toàn: các cụm hứa hẹn kết quả / bảo không cần bác sĩ / bỏ qua cơn đau. Chỉ cảnh báo, không loại câu trả lời.
 function validateSafetyLanguage(text: string): string[] {
   const warnings: string[] = [];
   const riskyPatterns = [
@@ -163,7 +169,7 @@ function validateSafetyLanguage(text: string): string[] {
 function validateGeneralFitnessAdvice(answer: string): string[] {
   const warnings: string[] = [];
 
-  // Flag extreme protein-per-kg claims (> 4 g/kg is beyond evidence-based upper limit)
+  // Cảnh báo protein theo kg quá cao (> 4 g/kg vượt xa ngưỡng trên theo bằng chứng, khoảng 2.2 g/kg)
   const proteinPerKgMatch = answer.match(
     /(\d+(?:\.\d+)?)\s*g?\s*(?:per\s*kg|\/\s*kg|g\/kg|mỗi\s*kg)/i,
   );
@@ -176,7 +182,7 @@ function validateGeneralFitnessAdvice(answer: string): string[] {
     }
   }
 
-  // Flag obviously out-of-range explicit calorie targets
+  // Cảnh báo mục tiêu calo tường minh nằm ngoài khoảng hợp lý (< 800 hoặc > 6000 kcal)
   const calMatches = [...answer.matchAll(/\b(\d{3,5})\s*kcal/gi)];
   for (const m of calMatches) {
     const val = Number(m[1]);
@@ -200,6 +206,7 @@ function requireSection(
   return exists ? [] : [`Missing required section: ${sectionLabel}.`];
 }
 
+// Mỗi intent có các mục bắt buộc riêng (thực đơn cần phần dinh dưỡng/ví dụ bữa ăn, timing cần cả trước và sau tập...). Thiếu mục -> cảnh báo "Missing required section" (loại NGHIÊM TRỌNG).
 function validateRequiredSections(
   answer: string,
   recommendation: RecommendationResult,
@@ -227,23 +234,15 @@ function validateRequiredSections(
   }
 
   if (intent === "nutrient_timing_request") {
-    // Deliberately NOT requiring a "nutrition"/"meal_examples"/"adjustment"
-    // section like meal_plan_request above — this intent is a short,
-    // direct answer to one timing question, not a full plan (see
-    // prompt_builder.ts's isTiming instructions).
-    //
-    // DOES require the answer to actually address pre- AND post-workout
-    // timing specifically — real gap found via E2E persona testing
-    // (24-ai-nutrition-persona-b-c.spec.ts, Persona B): even with a strong,
-    // header-based prompt instruction, the local LLM sometimes drifts into
-    // a generic or even off-topic answer instead of actually covering
-    // "trước tập"/"sau tập". Using requireSection here (not a bespoke
-    // warning string) means a miss is caught by
-    // hasCriticalStructureMismatch below and the orchestrator substitutes
-    // formatNutrientTiming()'s deterministic fallback — which always
-    // reliably covers both — the same "engine's answer wins over an
-    // unreliable small-LLM answer" belt-and-braces pattern already used
-    // for the calorie/macro mismatch case elsewhere in this file.
+    // Cố ý KHÔNG bắt buộc có mục "nutrition"/"meal_examples"/"adjustment" như meal_plan_request ở trên - intent này là
+    // câu trả lời ngắn, trực tiếp cho một câu hỏi về thời điểm ăn, không phải kế hoạch đầy đủ (xem chỉ dẫn isTiming trong prompt_builder.ts).
+
+    // NHƯNG bắt buộc câu trả lời thật sự nói tới cả TRƯỚC và SAU buổi tập - lỗ hổng thật tìm ra qua test persona E2E
+    // (24-ai-nutrition-persona-b-c.spec.ts, Persona B): dù prompt có chỉ dẫn mạnh theo tiêu đề, LLM cục bộ đôi khi trôi sang
+    // câu trả lời chung chung hoặc lạc đề thay vì nói về "trước tập"/"sau tập". Dùng requireSection ở đây (không phải một chuỗi cảnh báo riêng)
+    // nghĩa là thiếu sẽ bị hasCriticalStructureMismatch bắt, và orchestrator thay bằng fallback tất định của formatNutrientTiming() -
+    // luôn nói đủ cả hai - cùng nguyên tắc "câu trả lời của engine thắng câu trả lời không đáng tin của LLM nhỏ" đã dùng
+    // cho trường hợp lệch calo/macro ở chỗ khác trong file này.
     warnings.push(
       ...requireSection(
         answer,
@@ -259,15 +258,13 @@ function validateRequiredSections(
       ),
     );
 
-    // Guard against the same failure modes meal_plan_request guards
-    // against: workout content leaking in, and the answer ballooning into
-    // a full multi-meal day-by-day table when only a quick timing tip was
-    // asked for.
+    // Chặn cùng các kiểu lỗi mà meal_plan_request chặn: nội dung buổi tập lọt vào, và câu trả lời phình thành
+    // bảng nhiều bữa theo từng ngày trong khi chỉ hỏi một mẹo về thời điểm ăn.
     if (/(bài tập|exercise|workout)/i.test(answer)) {
       warnings.push("Answer includes workout content for timing-only intent.");
     }
-    // A FULL day = breakfast AND lunch AND dinner. One meal named ("bữa sáng sau tập" for a 6 a.m. session) is the timing
-    // answer itself, not a day plan (V1 stabilization 2026-11-12: the single-word check was critical → template fallback).
+    // Một NGÀY ĐẦY ĐỦ = bữa sáng VÀ bữa trưa VÀ bữa tối. Chỉ nêu một bữa ("bữa sáng sau tập" cho buổi tập 6 giờ sáng) là chính câu trả lời về thời điểm,
+    // không phải kế hoạch cả ngày (ổn định hoá V1 2026-11-12: kiểm tra theo một từ từng là nghiêm trọng -> rơi về template).
     const mealsNamed = [/bữa sáng|breakfast/i, /bữa trưa|lunch/i, /bữa tối|dinner/i].filter((re) => re.test(answer)).length;
     if (mealsNamed >= 3) {
       warnings.push(
@@ -379,6 +376,7 @@ function validateRequiredSections(
   return warnings;
 }
 
+// Kiểm tra nhất quán nội bộ của dinh dưỡng trong câu trả lời (macro cộng lại có khớp calo hay không); lệch thì cảnh báo "Nutrition inconsistency".
 function validateNutritionConsistency(
   recommendation: RecommendationResult,
 ): string[] {
@@ -395,6 +393,7 @@ function validateNutritionConsistency(
   return [];
 }
 
+// Cá nhân hoá: câu trả lời cần nhắc tới số liệu của người dùng. Chỉ là GỢI Ý chất lượng, không phải lỗi đúng/sai (xem hasCriticalStructureMismatch).
 function validatePersonalization(
   answer: string,
   profile: UserProfile | undefined,
@@ -403,9 +402,8 @@ function validatePersonalization(
   if (!profile) return [];
 
   const requiredSignals: string[] = [];
-  // Stating the user's own computed targets IS personalization (they are derived from the profile / the saved
-  // NutritionGoal) — a correct "bạn cần 2370 kcal, 145 g protein" answer was flagged before because it did not also
-  // repeat the user's weight or height back.
+  // Nêu mục tiêu đã tính của chính người dùng LÀ cá nhân hoá (chúng suy ra từ profile / NutritionGoal đã lưu) -
+  // câu trả lời đúng "bạn cần 2370 kcal, 145 g protein" từng bị gắn cờ vì không nhắc lại cân nặng hay chiều cao.
   const n = recommendation?.nutrition;
   if (n?.targetCalories) requiredSignals.push(String(n.targetCalories));
   if (n?.proteinGrams) requiredSignals.push(`${n.proteinGrams}g`, `${n.proteinGrams} g`);
@@ -433,6 +431,7 @@ function validatePersonalization(
   return [];
 }
 
+// Khoá ngôn ngữ: cảnh báo "Language lock violation" khi câu trả lời không ở ngôn ngữ người dùng đã khoá.
 function validateLanguageLock(
   answer: string,
   language: ResponseLanguage,
@@ -458,18 +457,17 @@ function validateLanguageLock(
 }
 
 /**
- * Returns true when at least one validation warning indicates that a calorie
- * or macro number in the LLM answer differs materially from the deterministic
- * target.  Used by the orchestrator to decide whether to fall back.
+ * Trả true khi có ít nhất một cảnh báo cho biết số calo hoặc macro trong câu trả lời LLM
+ * lệch đáng kể so với mục tiêu tất định. Orchestrator dùng để quyết định có rơi về bản tất định hay không.
  */
 export function hasCriticalNutritionMismatch(warnings: string[]): boolean {
   return warnings.some((w) => /differ.*from deterministic target/i.test(w));
 }
 
 export function hasCriticalStructureMismatch(warnings: string[]): boolean {
-  // "Personalization missing" (the answer does not echo a profile number) is a quality HINT, not a correctness error: treating
-  // it as critical replaced a correct, on-topic model answer with a generic template (eval B4-45; independent review P2,
-  // 2026-11-12). It stays in the warnings for observability but never triggers the destructive fallback.
+  // "Personalization missing" (câu trả lời không nhắc lại một số trong profile) là GỢI Ý chất lượng, không phải lỗi đúng/sai: coi nó là nghiêm trọng
+  // từng làm thay một câu trả lời đúng, đúng chủ đề của model bằng template chung chung (eval B4-45; review độc lập P2, 2026-11-12).
+  // Nó vẫn nằm trong warnings để quan sát nhưng không bao giờ kích hoạt fallback phá huỷ.
   return warnings.some((w) =>
     /Missing required section|Language lock violation|meal-only intent|timing-only intent|full multi-meal day plan|Nutrition inconsistency/i.test(
       w,
@@ -491,17 +489,11 @@ export const answerValidator = {
       recommendation.responseIntent === "general_fitness_knowledge";
 
     if (!isGeneralKnowledge) {
-      // Real bug found via E2E persona testing (Persona B/C,
-      // 24-ai-nutrition-persona-b-c.spec.ts): these keyword patterns were
-      // English-only regardless of `language`, so for a Vietnamese answer
-      // (which writes "Đạm"/"Béo", never the literal word "protein"/"fat")
-      // extractNumberNearKeyword found nothing and validateMacro silently
-      // skipped the check entirely — the one case (Vietnamese output) this
-      // validator most needs to cover, since that's this app's primary
-      // response language. "carb"/"kcal" happened to still work because
-      // this codebase's Vietnamese prompts use those as loanwords
-      // ("Carb: 249g"), which is why only protein/fat silently went
-      // unchecked rather than all four fields.
+      // Lỗi thật tìm ra qua test persona E2E (Persona B/C, 24-ai-nutrition-persona-b-c.spec.ts): các pattern từ khoá này
+      // chỉ có tiếng Anh bất kể `language`, nên với câu trả lời tiếng Việt (viết "Đạm"/"Béo", không bao giờ chữ "protein"/"fat")
+      // extractNumberNearKeyword không tìm thấy gì và validateMacro âm thầm bỏ qua kiểm tra - đúng trường hợp (đầu ra tiếng Việt)
+      // validator này cần phủ nhất, vì đó là ngôn ngữ trả lời chính của app. "carb"/"kcal" tình cờ vẫn chạy vì prompt tiếng Việt
+      // của codebase dùng chúng như từ mượn ("Carb: 249g"), nên chỉ protein/fat bị bỏ qua chứ không phải cả bốn trường.
       const caloriesKeyword =
         language === "vi" ? "calories|kcal|calo" : "calories|kcal";
       const proteinKeyword = language === "vi" ? "protein|đạm" : "protein";
@@ -510,12 +502,11 @@ export const answerValidator = {
       const fatKeyword =
         language === "vi" ? "fat|fats|béo|chất béo" : "fat|fats";
 
-      // Answer mode (nutrition_answer_mode.ts; absent = "plan", the historical behaviour for every other intent):
-      //   plan   — full-day plan: daily targets checked on every line, meal sections + personalization required.
-      //   direct — direct question: only lines stating a DAILY figure are compared; no meal sections; no
-      //            personalization requirement (its fallback is a numbers-only answer, so discarding a correct
-      //            food-source / knowledge answer for not restating the profile made answers worse, not safer).
-      //   meal   — ONE meal ("một bữa trưa 600 kcal"): its figures are per-meal, never compared with daily targets.
+      // Chế độ trả lời (nutrition_answer_mode.ts; không có = "plan", hành vi lịch sử của mọi intent khác):
+      //   plan   - kế hoạch cả ngày: mục tiêu hằng ngày được kiểm trên mọi dòng, bắt buộc có mục bữa ăn + cá nhân hoá.
+      //   direct - câu hỏi trực tiếp: chỉ các dòng nêu số HẰNG NGÀY được so sánh; không cần mục bữa ăn; không bắt buộc
+      //            cá nhân hoá (fallback của nó chỉ có số, nên bỏ một câu trả lời đúng về nguồn thực phẩm / kiến thức vì không nhắc lại profile làm câu trả lời tệ đi chứ không an toàn hơn).
+      //   meal   - MỘT bữa ("một bữa trưa 600 kcal"): số liệu là theo bữa, không bao giờ so với mục tiêu hằng ngày.
       const mode = options?.nutritionAnswerMode ?? "plan";
       if (mode !== "meal") {
         const dailyOnly = mode === "direct";

@@ -1,30 +1,15 @@
 /**
- * Optional cross-account Bedrock credentials.
+ * Credential Bedrock cross-account (tuỳ chọn).
  *
- * V2.3A.9/V2.3A.9.2 confirmed, by direct live testing across 5 regions, 2
- * model sizes, both Bedrock Runtime APIs, and both direct-model and
- * inference-profile ID forms, that this Lambda's own AWS account
- * (191798898985) has an account-level Bedrock block: every real inference
- * call returns `ValidationException: Operation not allowed`, even under a
- * fully-privileged admin identity -- so the default execution-role
- * credentials bedrock.client.ts was built to use exclusively cannot ever
- * succeed on this account until that account-level restriction is lifted.
+ * V2.3A.9/V2.3A.9.2 đã xác nhận, qua kiểm tra trực tiếp trên 5 region, 2 cỡ model, cả hai API Bedrock Runtime và cả dạng ID model trực tiếp lẫn inference-profile, rằng tài khoản AWS của chính Lambda này (191798898985) bị chặn Bedrock ở cấp tài khoản: mọi lời gọi inference thật trả `ValidationException: Operation not allowed`,
+ * kể cả với danh tính admin đầy đủ quyền: nên credential role thực thi mặc định mà bedrock.client.ts được xây để dùng độc quyền không thể thành công trên tài khoản này cho tới khi hạn chế cấp tài khoản được gỡ.
  *
- * A separate AWS account was confirmed (by direct live testing) to have
- * working Nova Pro access on the exact same inference profile. This module
- * is the deliberate, temporary stop-gap that lets bedrock.client.ts use
- * that account's credentials instead of the default provider chain, without
- * touching any other AWS call this Lambda makes (DB secret, SQS, internal
- * Lambda invokes all keep using the execution role exactly as before).
+ * Một tài khoản AWS khác được xác nhận (kiểm tra trực tiếp) có Nova Pro hoạt động trên đúng inference profile đó. Module này là giải pháp tạm thời có chủ đích cho phép bedrock.client.ts dùng credential của tài khoản kia thay cho chuỗi provider mặc định, mà không đụng tới bất kỳ lời gọi AWS nào khác của Lambda này
+ * (secret DB, SQS, Lambda invoke nội bộ đều vẫn dùng role thực thi như trước).
  *
- * Mirrors config/lambda-runtime.ts's ensureDatabaseUrlConfigured(): resolved
- * once per cold start, cached for the life of the frozen/thawed execution
- * environment, and never logs the key material itself -- only that
- * cross-account credentials were loaded and which secret they came from.
+ * Tương ứng ensureDatabaseUrlConfigured() của config/lambda-runtime.ts: resolve một lần mỗi cold start, cache suốt vòng đời môi trường thực thi đóng băng/rã đông, và không bao giờ log chính key: chỉ log rằng credential cross-account đã nạp và lấy từ secret nào.
  *
- * When BEDROCK_CREDENTIALS_SECRET_ID is unset (the default), this module
- * does nothing and bedrock.client.ts falls back to the execution role
- * exactly as before -- this is strictly additive.
+ * Khi BEDROCK_CREDENTIALS_SECRET_ID không đặt (mặc định), module này không làm gì và bedrock.client.ts rơi về role thực thi như trước: hoàn toàn chỉ thêm vào.
  */
 import {
   GetSecretValueCommand,
@@ -37,10 +22,9 @@ type BedrockCredentialsSecret = {
   secretAccessKey: string;
 };
 
-/** Structurally identical to AWS SDK v3's AwsCredentialIdentity, declared
- * locally instead of importing @aws-sdk/types (not a direct dependency of
- * this package, only a transitive one, which pnpm's strict linking would
- * not resolve). */
+/**
+ * Tương đương cấu trúc với AwsCredentialIdentity của AWS SDK v3, khai báo cục bộ thay vì import @aws-sdk/types (không phải dependency trực tiếp của package này, chỉ là transitive, mà pnpm strict linking sẽ không resolve).
+ */
 export type BedrockClientCredentials = {
   accessKeyId: string;
   secretAccessKey: string;
@@ -82,11 +66,7 @@ export function parseBedrockCredentialsSecret(
 }
 
 /**
- * Resolves and caches the cross-account Bedrock credentials. Returns
- * `undefined` (not an error) when BEDROCK_CREDENTIALS_SECRET_ID is unset,
- * so callers can pass the result straight through to
- * new BedrockRuntimeClient({ credentials }) and get the SDK's own default
- * provider chain whenever this feature isn't configured.
+ * Resolve và cache credential Bedrock cross-account. Trả `undefined` (không phải lỗi) khi BEDROCK_CREDENTIALS_SECRET_ID không đặt, để nơi gọi truyền kết quả thẳng vào new BedrockRuntimeClient({ credentials }) và nhận chuỗi provider mặc định của SDK mỗi khi tính năng này không được cấu hình.
  */
 export async function resolveBedrockCredentials(): Promise<BedrockClientCredentials | undefined> {
   if (cachedCredentials !== undefined) return cachedCredentials ?? undefined;
@@ -114,7 +94,7 @@ export async function resolveBedrockCredentials(): Promise<BedrockClientCredenti
   return cachedCredentials;
 }
 
-/** Test-only: clears the module-level cache between test cases. */
+/** Chỉ để test: xoá cache cấp module giữa các case. */
 export function __resetBedrockCredentialsCacheForTests(): void {
   cachedCredentials = undefined;
   secretsClient = null;

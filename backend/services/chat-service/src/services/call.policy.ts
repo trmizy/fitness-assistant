@@ -2,10 +2,10 @@ import { chatRepository } from "../repositories/chat.repository";
 import { checkRelationship, getSession } from "../clients/user-service.client";
 
 /**
- * Chat-linked call: both users must be conversation participants,
- * and neither account may be deactivated/blocked.
- * Contract is NOT required — any two users who can see each other in a
- * conversation can call each other (same as the chat discovery policy).
+ * Gọi từ cuộc trò chuyện: cả hai user phải là người tham gia cuộc trò chuyện
+ * và không tài khoản nào bị vô hiệu hoá/chặn.
+ * KHÔNG yêu cầu hợp đồng: hai user nhìn thấy nhau trong một cuộc trò chuyện thì gọi nhau được
+ * (cùng chính sách với chat).
  */
 export async function canInitiateCallFromChat(
   callerId: string,
@@ -13,7 +13,7 @@ export async function canInitiateCallFromChat(
   conversationId: string,
   authToken: string,
 ): Promise<{ allowed: boolean; reason?: string }> {
-  // Both users are participants of the conversation
+  // Cả hai đều là người tham gia cuộc trò chuyện
   const [callerOk, calleeOk] = await Promise.all([
     chatRepository.isUserParticipant(conversationId, callerId),
     chatRepository.isUserParticipant(conversationId, calleeId),
@@ -25,21 +25,21 @@ export async function canInitiateCallFromChat(
     };
   }
 
-  // Check that neither account is deactivated/blocked via user-service
+  // Hỏi user-service xem có tài khoản nào bị vô hiệu hoá/chặn không
   try {
     const data = await checkRelationship({ userAId: callerId, userBId: calleeId, authToken });
-    // allowed === false only means one account is inactive/blocked
+    // blocked nghĩa là một trong hai tài khoản không hoạt động/bị chặn
     if (data.blocked) {
       return { allowed: false, reason: "One or both accounts are deactivated" };
     }
   } catch (err) {
-    // The caller's own token is refused: 403 = auth-service says THIS account is locked (N11F-03: it used to read
-    // "cannot verify status", which blamed an outage); 401 = the token captured at connect time has expired.
+    // Token của chính người gọi bị từ chối: 403 = auth-service nói CHÍNH tài khoản này bị khoá (trước đây hiện
+    // "cannot verify status" nên giống như sự cố hệ thống); 401 = token lấy lúc kết nối đã hết hạn.
     const status = Number((err as any)?.response?.status ?? (err as any)?.status);
     if (status === 403) return { allowed: false, reason: "Your account is deactivated" };
     if (status === 401) return { allowed: false, reason: "Session expired" };
-    // Fail closed: if the account-status check cannot be made (user-service or auth-service down), the call is
-    // not started. Being permissive here let a deactivated/banned account call during an outage.
+    // Fail closed: không kiểm tra được trạng thái tài khoản (user-service hoặc auth-service sập) thì không bắt đầu cuộc gọi.
+    // Cho qua ở đây từng khiến tài khoản bị vô hiệu hoá/cấm vẫn gọi được lúc có sự cố.
     return { allowed: false, reason: "Cannot verify account status right now" };
   }
 
@@ -47,9 +47,8 @@ export async function canInitiateCallFromChat(
 }
 
 /**
- * Session-linked call: coaching session must be CONFIRMED, ONLINE/HYBRID,
- * caller must be a party, and current time within the call window.
- * (Phase 1c — placeholder for now)
+ * Gọi từ buổi tập: buổi phải ở trạng thái CONFIRMED và chế độ ONLINE/HYBRID, người gọi phải là
+ * một trong hai bên của buổi, và thời điểm hiện tại phải nằm trong khung giờ gọi.
  */
 export async function canInitiateCallFromSession(
   callerId: string,
@@ -74,7 +73,7 @@ export async function canInitiateCallFromSession(
       };
     }
 
-    // Caller must be PT or client of this session
+    // Người gọi phải là PT hoặc client của buổi này
     if (session.ptUserId !== callerId && session.clientUserId !== callerId) {
       return {
         allowed: false,
@@ -82,14 +81,11 @@ export async function canInitiateCallFromSession(
       };
     }
 
-    // Open-room redesign: the "meeting room" window this must agree with lives in
-    // user-service's booking.service.ts (ROOM_OPEN_BEFORE_MINUTES, hard close at
-    // scheduledEndAt with no grace tail — a room mid-sentence is cut exactly like a real
-    // Meet/Teams call would be). Same env var name on purpose, so ops sets one number, not
-    // two independently-drifting ones. This check is defense-in-depth behind the signed
-    // joinToken (already minted only inside that same window) — it must never be STRICTER
-    // than the window that already handed out the token, or a legitimately-issued token
-    // could get rejected here on every subsequent rejoin.
+    // Khung giờ "phòng họp" ở đây phải khớp với user-service (booking.service.ts, ROOM_OPEN_BEFORE_MINUTES, mặc định
+    // 15 phút): phòng mở trước giờ bắt đầu chừng đó và đóng cứng đúng lúc scheduledEndAt, không có thời gian đệm
+    // (đang nói dở vẫn bị ngắt như cuộc gọi Meet/Teams thật). Dùng cùng tên biến môi trường để ops chỉ chỉnh một
+    // con số, không để hai nơi lệch nhau. Đây là lớp phòng thủ thêm sau joinToken đã ký (chỉ được cấp trong cùng
+    // khung giờ đó) nên không được CHẶT hơn khung giờ đã cấp token, kẻo token hợp lệ bị từ chối ở các lần vào lại.
     const roomOpenBeforeMs =
       Number(process.env.ROOM_OPEN_BEFORE_MINUTES ?? "15") * 60 * 1000;
     const now = Date.now();

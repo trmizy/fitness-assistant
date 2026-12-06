@@ -20,18 +20,17 @@ const connectContractSchema = z.object({
 
 const app: Express = express();
 
-// Caller-side user-service sends INTERNAL_API_SECRET || INTERNAL_SERVICE_SECRET (see
-// notification.service.ts / open-room-call.service.ts there) — accept either here too, in
-// the same order, so local dev (the two configured to different real values; only
-// INTERNAL_API_SECRET is the one both sides have always agreed on) and Lambda (only
-// INTERNAL_SERVICE_SECRET ever set) both authenticate. Fixes a live 401 on
-// /internal/calls/end-by-session that left CallSession rows open after a PT completed a
-// session, reproducing "You are already in a call" (2026-10-08).
+// user-service (bên gọi) gửi INTERNAL_API_SECRET || INTERNAL_SERVICE_SECRET (xem notification.service.ts /
+// open-room-call.service.ts bên đó), nên ở đây chấp nhận cả hai: local dev (hai biến có giá trị thật khác nhau,
+// chỉ INTERNAL_API_SECRET là cái hai phía luôn thống nhất) và Lambda (chỉ đặt INTERNAL_SERVICE_SECRET) đều xác
+// thực được. Đã sửa lỗi 401 thật ở /internal/calls/end-by-session làm dòng CallSession còn mở sau khi PT hoàn
+// thành buổi, gây báo "You are already in a call".
 const ACCEPTED_INTERNAL_SECRETS = [
   process.env.INTERNAL_API_SECRET,
   process.env.INTERNAL_SERVICE_SECRET,
 ].filter((s): s is string => Boolean(s));
 
+// Chỉ nhận secret khác rỗng và khớp một trong các secret đã cấu hình (so sánh bằng includes)
 function isValidInternalSecret(secret: unknown): boolean {
   return (
     typeof secret === "string" &&
@@ -41,26 +40,21 @@ function isValidInternalSecret(secret: unknown): boolean {
 }
 
 app.use(helmet());
-// No CORS middleware in local dev/docker-compose: this service is only reached via
-// backend/gateway's own Express proxy there, which already sets origin-scoped CORS
-// headers on the proxied response — adding a second, independent set here (even with
-// an identical origin value) can leave the browser looking at two
-// Access-Control-Allow-Origin headers on the same response and rejecting it outright.
+// Local dev/docker-compose không dùng CORS ở đây: service chỉ được gọi qua proxy Express của backend/gateway,
+// nơi đã đặt header CORS theo origin trên response; thêm một bộ thứ hai ở đây (dù cùng giá trị origin) có thể khiến
+// trình duyệt thấy hai header Access-Control-Allow-Origin trên cùng response và từ chối hẳn.
 //
-// AWS deployment readiness fix: on AWS, Chat's REST endpoints sit directly behind its
-// own ALB (see docs/CHAT_SERVICE_AWS_DEPLOYMENT_PLAN.md) — there is no Express gateway
-// proxy in front of it there, so nothing else will ever set that header, and the
-// browser blocks every cross-origin REST call without it. `ENABLE_REST_CORS` is a new,
-// deliberately separate flag from `CORS_ORIGIN` (already used by Socket.IO's own CORS
-// config below) precisely so enabling it is an explicit, AWS-only opt-in that changes
-// nothing about the existing local dev/docker-compose behavior by default.
+// Trên AWS, REST của chat nằm thẳng sau ALB riêng (xem docs/CHAT_SERVICE_AWS_DEPLOYMENT_PLAN.md), không có proxy
+// Express gateway phía trước nên không ai khác đặt header đó, và trình duyệt chặn mọi lời gọi REST khác origin nếu
+// thiếu. `ENABLE_REST_CORS` là cờ riêng, cố ý tách khỏi `CORS_ORIGIN` (Socket.IO bên dưới đã dùng), để bật
+// là lựa chọn rõ ràng chỉ cho AWS, mặc định không đổi gì ở local dev/docker-compose.
 if (process.env.ENABLE_REST_CORS === "true") {
   app.use(cors({ origin: process.env.CORS_ORIGIN || "http://localhost:5173", credentials: true }));
 }
 app.use(express.json());
 app.use(metricsMiddleware());
 
-// Request logging
+// Ghi log request (path đã lọc phần nhạy cảm bằng sanitizeUrlForLog)
 app.use((req: Request, _res: Response, next: NextFunction) => {
   logger.info({ method: req.method, path: sanitizeUrlForLog(req.path), ip: req.ip });
   next();
@@ -81,11 +75,11 @@ app.get("/metrics", async (_req, res) => {
 });
 
 app.use("/chat", chatRoutes);
-// REST signaling for video/voice calls; mount under the same /chat prefix so the
-// gateway proxy for /chat catches it automatically.
+// REST báo hiệu cho cuộc gọi video/thoại; gắn dưới cùng tiền tố /chat để proxy /chat của gateway bắt luôn.
 app.use("/chat/calls", callRoutes);
 
-// Internal notification push — validated by shared secret (Docker-internal only)
+// Đẩy thông báo nội bộ qua socket, xác thực bằng secret dùng chung (chỉ gọi trong mạng nội bộ Docker).
+// adminBroadcast gửi vào room admin:notifications, còn không thì gửi cho room của userId.
 app.post("/internal/push-notification", (req: Request, res: Response): void => {
   const secret = req.headers["x-internal-secret"];
   if (!isValidInternalSecret(secret)) {
@@ -118,9 +112,8 @@ app.post("/internal/push-notification", (req: Request, res: Response): void => {
   return;
 });
 
-// Open-room sessions: force-ends a lingering CallSession row once user-service's own sweep
-// has resolved the coaching session it belongs to — see call.service.ts's
-// endCallsForCoachingSession doc comment. Best-effort, fire-and-forget from the caller's side.
+// Buổi open-room: ép kết thúc dòng CallSession còn sót khi sweep của user-service đã xử lý xong buổi tập
+// tương ứng (xem comment của endCallsForCoachingSession trong call.service.ts). Bên gọi làm theo kiểu cố gắng, không chờ kết quả.
 app.post("/internal/calls/end-by-session", async (req: Request, res: Response): Promise<void> => {
   const secret = req.headers["x-internal-secret"];
   if (!isValidInternalSecret(secret)) {
@@ -143,10 +136,10 @@ app.post("/internal/calls/end-by-session", async (req: Request, res: Response): 
   }
 });
 
-// Contract activation (user-service, after the client's payment): make sure the PT and the client share a 1-1
-// conversation and post one "connected via contract" system line. Idempotent (see chatService.connectContractParties);
-// best-effort on the caller's side - an unreachable chat-service never blocks the activation, the PT's "Nhắn tin"
-// (POST /chat/conversations/direct, get-or-create) covers it later.
+// Kích hoạt hợp đồng (user-service gọi sau khi client thanh toán): bảo đảm PT và client có chung một cuộc trò chuyện 1-1
+// và đăng một dòng hệ thống "đã kết nối qua hợp đồng". Idempotent (xem chatService.connectContractParties); bên gọi
+// làm theo kiểu cố gắng, chat-service không liên lạc được thì không chặn việc kích hoạt, nút "Nhắn tin" của PT
+// (POST /chat/conversations/direct, tạo nếu chưa có) bù lại sau.
 app.post("/internal/contracts/connect", async (req: Request, res: Response): Promise<void> => {
   if (!isValidInternalSecret(req.headers["x-internal-secret"])) {
     res.status(401).json({ error: "Unauthorized" });
@@ -165,9 +158,9 @@ app.post("/internal/contracts/connect", async (req: Request, res: Response): Pro
   }
 });
 
-// Account lock: cuts every live chat/call socket of one user. A socket authenticates only at the handshake, so a
-// locked account's already-open connection would otherwise stay up (N11F-03). Called by the gateway when an admin
-// locks the account; a reconnect re-runs the handshake, which auth-service now refuses.
+// Khoá tài khoản: ngắt mọi socket chat/call đang mở của một user. Socket chỉ xác thực lúc handshake, nên không ngắt thì
+// kết nối đang mở của tài khoản bị khoá vẫn còn. Gateway gọi khi admin khoá tài khoản; kết nối lại sẽ chạy lại
+// handshake và bị auth-service từ chối.
 app.post("/internal/users/:userId/disconnect", (req: Request, res: Response): void => {
   if (!isValidInternalSecret(req.headers["x-internal-secret"])) {
     res.status(401).json({ error: "Unauthorized" });
@@ -182,15 +175,15 @@ app.post("/internal/users/:userId/disconnect", (req: Request, res: Response): vo
   res.status(done ? 200 : 503).json(done ? { ok: true } : { error: "Socket not ready" });
 });
 
-// Dispute Case slice 2 / S2.3: read-only call-session evidence for user-service (shared secret; the gateway does not proxy /internal).
+// Bằng chứng cuộc gọi chỉ đọc cho collector của user-service (dùng secret chung; gateway không proxy /internal).
 app.use("/internal", createInternalEvidenceRoutes(internalEvidenceRepository));
 
-// 404 handler
+// Không route nào khớp
 app.use((_req, res) => {
   res.status(404).json({ error: "Endpoint not found" });
 });
 
-// Global error handler
+// Xử lý lỗi chung
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
   logger.error({ error: err.message, stack: err.stack });
   res

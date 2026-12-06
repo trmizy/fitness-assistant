@@ -13,10 +13,9 @@ const UPLOAD_DIR = 'uploads/gym-photos/';
 const MAX_PHOTOS = 20;
 
 /**
- * GYM_BRANCH_FORM_SPEC.md, Phase 3 — Step 5 "Photos". PUBLIC gallery — deliberately no
- * auth-gated serving (see gym-photo.controller.ts's doc comment); the ownership checks here
- * are only about who may WRITE (upload/delete/reorder/set-cover) a given gym's gallery, not
- * about who may view a photo once it exists.
+ * GYM_BRANCH_FORM_SPEC.md, Phase 3 — Bước 5 "Ảnh". Thư viện CÔNG KHAI — cố ý không phục vụ qua cổng xác thực (xem doc
+ * của gym-photo.controller.ts); các phép kiểm quyền sở hữu ở đây chỉ về ai được GHI (tải lên / xóa / sắp xếp / đặt ảnh
+ * bìa) thư viện của một gym, không về ai được xem ảnh khi nó đã tồn tại.
  */
 /** Thêm `url` cho từng ảnh (đĩa cũ / CDN công khai / presigned riêng tư) — client cũ vẫn dựng URL từ fileName được. */
 async function withUrls<T extends { fileName: string; s3Key: string | null; visibility: 'PRIVATE' | 'PUBLIC' }>(photos: T[]) {
@@ -29,9 +28,11 @@ export const gymPhotoService = {
     return withUrls(await gymPhotoRepository.listByGym(gymId, ['STAGED', 'PUBLISHED']));
   },
 
-  /** GYM_BRANCH_FORM_SPEC.md, Phase 6 — admin review workspace. No ownership check (an admin
-   * reviews any gym); these photos are public anyway, so there is nothing to gate here beyond
-   * "is this caller actually an admin", already enforced by admin.routes.ts's own middleware. */
+  /**
+   * GYM_BRANCH_FORM_SPEC.md, Phase 6 — workspace duyệt của admin. Không kiểm quyền sở hữu (admin duyệt mọi gym); các
+   * ảnh này vốn công khai nên không có gì để chặn ngoài "người gọi có thật là admin", đã được middleware của
+   * admin.routes.ts ép.
+   */
   async listForAdmin(gymId: string) {
     return withUrls(await gymPhotoRepository.listByGym(gymId));
   },
@@ -40,8 +41,8 @@ export const gymPhotoService = {
     await gymService.getOwnedGym(gymId, ownerId);
     const count = await gymPhotoRepository.countByGym(gymId);
     if (count >= MAX_PHOTOS) {
-      // The file was already written to disk by multer before this check runs — clean it up
-      // rather than leaving an orphaned file nothing will ever reference.
+      // Tệp đã được multer ghi ra đĩa trước khi phép kiểm này chạy — dọn nó thay vì để một tệp mồ côi mà không gì sẽ
+      // tham chiếu.
       try { fs.unlinkSync(path.join(process.cwd(), UPLOAD_DIR, fileName)); } catch { /* best effort */ }
       throw err(`Tối đa ${MAX_PHOTOS} ảnh cho mỗi chi nhánh`, 400);
     }
@@ -60,8 +61,8 @@ export const gymPhotoService = {
       try { fs.unlinkSync(path.join(process.cwd(), UPLOAD_DIR, photo.fileName)); } catch { /* best effort — DB row is the source of truth */ }
     }
 
-    // Never leave a gallery with photos but no cover — promote the next one if the cover
-    // itself was just deleted and others remain.
+    // Không bao giờ để thư viện có ảnh mà không có ảnh bìa — đẩy ảnh kế tiếp lên nếu chính ảnh bìa vừa bị xóa mà còn
+    // ảnh khác.
     if (photo.isCover) {
       const remaining = await gymPhotoRepository.listByGym(gymId);
       if (remaining.length > 0) await gymPhotoRepository.setCover(gymId, remaining[0].id);
@@ -73,8 +74,8 @@ export const gymPhotoService = {
     const photo = await gymPhotoRepository.findById(photoId);
     if (!photo || photo.gymId !== gymId) throw err('Không tìm thấy ảnh', 404);
     await gymPhotoRepository.setCover(gymId, photoId);
-    // Same shape as listForOwner — clients replace their gallery with this list, so it must carry
-    // `url` too (without it an S3-stored photo lost its link after a cover change — GAP-27).
+    // Cùng dạng với listForOwner — client thay thư viện của họ bằng danh sách này, nên nó cũng phải mang `url` (thiếu
+    // thì ảnh lưu ở S3 mất link sau khi đổi ảnh bìa — GAP-27).
     return withUrls(await gymPhotoRepository.listByGym(gymId));
   },
 

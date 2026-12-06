@@ -24,21 +24,19 @@ import {
 import { lateOpenSettlementEnabled } from './late-open-settlement-flag';
 
 /**
- * Moves the money a contract's formulas call for.
+ * Di chuyển tiền theo các công thức của hợp đồng.
  *
- * Split of responsibility: contract-money.ts decides the amounts and proves they reconcile,
- * this file writes them to the ledger. Every routine here runs inside one wallet-locked DB
- * transaction, so a split either lands whole or not at all.
+ * Phân vai: contract-money.ts quyết định số tiền và chứng minh chúng cân đối, file này ghi chúng vào sổ cái.
+ * Mỗi hàm ở đây chạy trong một DB transaction đã khoá ví, nên một lần chia tiền hoặc vào đủ hoặc không vào gì.
  *
- * Direction of travel, once:
- *   payment  → ESCROW gains P; each party's PENDING bucket gains rate × P
- *   release  → a party's PENDING falls, their AVAILABLE rises (ESCROW untouched: still held)
- *   payout   → a party's AVAILABLE falls and ESCROW falls (cash actually left the building)
- *   refund   → a party's PENDING falls, the client's AVAILABLE rises (ESCROW untouched)
+ * Chiều đi của tiền:
+ *   payment  → ESCROW tăng P; PENDING của mỗi bên tăng rate × P
+ *   release  → PENDING của một bên giảm, AVAILABLE của bên đó tăng (ESCROW không đổi: tiền vẫn đang được giữ)
+ *   payout   → AVAILABLE của một bên giảm và ESCROW giảm (tiền mặt thật sự rời hệ thống)
+ *   refund   → PENDING của một bên giảm, AVAILABLE của client tăng (ESCROW không đổi)
  *
- * ESCROW only changes when money genuinely enters or leaves the platform. Shuffling between
- * buckets and between parties is a reallocation of the same held cash, which is precisely
- * why the reconciliation invariant survives every one of these operations.
+ * ESCROW chỉ đổi khi tiền thật sự vào hoặc ra khỏi nền tảng. Dịch chuyển giữa các bucket và giữa các bên chỉ
+ * là phân bổ lại cùng một khoản tiền đang giữ, nên bất biến đối soát vẫn đúng sau mọi thao tác này.
  */
 
 export interface ContractParties {
@@ -78,24 +76,22 @@ async function resolveWallets(parties: ContractParties): Promise<ResolvedWallets
 }
 
 /**
- * How much PENDING one contract still has in one wallet — never the wallet's pooled bucket.
+ * Một hợp đồng còn bao nhiêu PENDING trong một ví, tuyệt đối không phải bucket gộp chung của ví.
  *
- * A PT, a gym and the platform REVENUE account each have ONE wallet, and its pending bucket
- * holds the not-yet-earned money of every contract that party is running (plus, for a gym, its
- * memberships and, for a PT, referral commissions). `ops.balance(walletId, 'PENDING')` is the
- * whole pot. Reading it as "this contract's pending" let one contract's termination drain its
- * neighbours' money and book it to REVENUE as a "forfeited share".
+ * PT, gym và tài khoản REVENUE của nền tảng mỗi bên chỉ có MỘT ví, và bucket pending của nó giữ tiền chưa kiếm
+ * được của mọi hợp đồng bên đó đang chạy (gym còn thêm các membership, PT còn thêm hoa hồng giới thiệu).
+ * `ops.balance(walletId, 'PENDING')` là cả cái hũ. Coi nó là "pending của hợp đồng này" từng khiến việc
+ * chấm dứt một hợp đồng rút luôn tiền của các hợp đồng bên cạnh rồi ghi vào REVENUE như "phần bị mất".
  *
- * Every ledger call for a contract runs under the contract's own payment transaction id
- * (withWallets stamps it on each row), so the contract's pending is what the PENDING rows
- * carrying that id net to — the same derivation membership-ledger.service.ts uses.
+ * Mọi lời gọi sổ cái của một hợp đồng chạy dưới id giao dịch thanh toán riêng của hợp đồng đó (withWallets
+ * đóng dấu lên mỗi dòng), nên pending của hợp đồng là tổng ròng các dòng PENDING mang id đó, cùng cách
+ * membership-ledger.service.ts suy ra.
  *
- * Clamped to [0, what the wallet really holds]. On a database where the old pooled drain has
- * run, a terminated contract's rows net NEGATIVE (it debited its neighbours' pending under its
- * own id) and a neighbour's can net MORE than the wallet still holds. Treating the first as
- * nothing and capping the second at the bucket means this can never push a bucket below zero
- * nor hand a contract money the wallet does not have; whatever the contract is then short of
- * surfaces through the shortfall paths every caller already has.
+ * Kết quả được kẹp vào [0, số ví thật sự đang giữ]. Trên DB đã từng chạy kiểu rút pending gộp cũ, các dòng của
+ * hợp đồng đã chấm dứt cộng lại ÂM (nó debit pending của hàng xóm dưới id của nó) và của hàng xóm có thể cộng
+ * lại NHIỀU HƠN số ví còn giữ. Coi trường hợp đầu là 0 và chặn trường hợp sau ở số dư bucket thì không bao giờ
+ * đẩy bucket xuống dưới 0 hay đưa cho hợp đồng số tiền ví không có; phần hợp đồng còn thiếu sẽ hiện ra qua các
+ * đường xử lý thiếu tiền mà caller nào cũng đã có.
  */
 export async function ownPending(ops: LedgerOps, walletId: string, transactionId: string): Promise<Prisma.Decimal> {
   const own = await pendingForTransaction(ops, walletId, transactionId);
@@ -104,19 +100,19 @@ export async function ownPending(ops: LedgerOps, walletId: string, transactionId
   return own.lessThan(held) ? own : held;
 }
 
-// ── FH-1: unpaid obligations (D48 / N7) ──────────────────────────────────────
+// ── Nghĩa vụ chưa trả ────────────────────────────────────────────────────────
 
 export type ObligationKind = 'NO_SHOW' | 'LATE_ARRIVAL' | 'REFUND_SHORT' | 'OVER_RELEASED' | 'APPEAL_AWARD' | 'GYM_DEBT';
 
 /**
- * Writes the durable record of what a PT-fault step could not pay out of THE CONTRACT'S OWN money.
- * It is an unpaid obligation to the client (or, for OVER_RELEASED, an incident for the admin) and
- * nothing else: no PartnerReceivable, no platform fronting, no draw on any pooled balance.
+ * Ghi bản ghi bền vững về phần mà một bước do lỗi của PT không trả nổi từ CHÍNH TIỀN CỦA HỢP ĐỒNG. Đó là
+ * nghĩa vụ chưa trả với client (hoặc, với OVER_RELEASED, một sự cố cho admin) và không gì khác: không tạo
+ * PartnerReceivable, không để nền tảng ứng trước, không rút từ bất kỳ số dư gộp nào.
  *
- * Always called inside withIdempotentLedgerOp, i.e. in the same DB transaction as the ledger rows and
- * only on the first execution of the operation, so a retry replays the stored result and can never
- * create a second row (the UNIQUE key is the backstop). `key` is the operation's idempotency key;
- * a second row of the same operation (OVER_RELEASED) appends `#<kind>:<party>`.
+ * Luôn gọi bên trong withIdempotentLedgerOp, tức cùng DB transaction với các dòng sổ cái và chỉ ở lần chạy
+ * đầu của thao tác, nên retry chỉ phát lại kết quả đã lưu và không thể tạo dòng thứ hai (khoá UNIQUE là chốt
+ * cuối). `key` là khoá idempotency của thao tác; dòng thứ hai của cùng thao tác (OVER_RELEASED) thêm
+ * `#<kind>:<party>`.
  */
 export async function recordObligation(
   ops: LedgerOps,
@@ -128,7 +124,7 @@ export async function recordObligation(
     party: 'CLIENT' | 'PT' | 'GYM' | 'PLATFORM';
     owed: Prisma.Decimal;
     paid: Prisma.Decimal;
-    /** Why, in words (D77 record-only late arrival). */
+    /** Lý do bằng lời (trường hợp đi trễ chỉ ghi nhận, không trả). */
     reason?: string;
   },
 ): Promise<string> {
@@ -153,12 +149,11 @@ export async function recordObligation(
 }
 
 /**
- * FH-2c fence. Once a termination has left unresolved sessions behind, their value sits in the three
- * parties' pending for the contract — and ONLY resolveUnresolvedSession may spend it. A release or a
- * compensation that arrives late (a slow payment-service call that outlived its caller's timeout) must
- * not eat that reserve. The reserve is derived from the same marker rows resolveUnresolvedSession
- * uses (held count − resolved count) × one session's split, so it is zero for every contract that was
- * never ended with unresolved sessions and for one whose sessions are all resolved.
+ * Rào chắn cho phiên chưa phân xử. Khi một lần chấm dứt để lại các buổi chưa phân xử, giá trị của chúng nằm trong
+ * pending của ba bên cho hợp đồng, và CHỈ resolveUnresolvedSession được tiêu nó. Một release hay bồi thường
+ * đến muộn (lời gọi payment-service chậm hơn timeout của caller) không được ăn vào phần dự trữ đó. Phần dự trữ
+ * suy từ chính các dòng marker mà resolveUnresolvedSession dùng: (số đã giữ − số đã phân xử) × phần chia của
+ * một buổi, nên bằng 0 với mọi hợp đồng chưa từng kết thúc với buổi chưa phân xử và với hợp đồng đã phân xử hết.
  */
 async function unresolvedReserve(
   ops: LedgerOps,
@@ -183,11 +178,11 @@ async function unresolvedReserve(
   return { pt: rel.pt.mul(remaining), gym: rel.gym.mul(remaining), platform: rel.platform.mul(remaining) };
 }
 
-// ── D77: late-arrival compensation is deducted from THAT session's value ───────
+// ── Bồi thường đi trễ được trừ vào giá trị CỦA CHÍNH buổi đó ───────────────────
 
 const LATE_ARRIVAL_KEY_PREFIX = 'PT_LATE_ARRIVAL:';
 
-/** `SESSION_RELEASE:<x>` / `UNRESOLVED_SESSION:<x>` -> `PT_LATE_ARRIVAL:<x>`: the same session, by the key every caller already uses. */
+/** `SESSION_RELEASE:<x>` / `UNRESOLVED_SESSION:<x>` -> `PT_LATE_ARRIVAL:<x>`: cùng một buổi, qua khoá mà mọi caller đã dùng. */
 function lateArrivalKeyFor(opKey: string): string | null {
   for (const prefix of ['SESSION_RELEASE:', 'UNRESOLVED_SESSION:']) {
     if (opKey.startsWith(prefix)) return LATE_ARRIVAL_KEY_PREFIX + opKey.slice(prefix.length);
@@ -213,21 +208,22 @@ function deductedOf(result: unknown): PartyAmounts | null {
 type LedgerOpReader = { ledgerOperation: LedgerOps['tx']['ledgerOperation'] };
 
 interface LateCoverage {
-  /** What the ledger charged the parties (and credited the client) for the late arrival. */
+  /** Khoản ledger đã tính cho các bên (và ghi có cho client) vì đi trễ. */
   charged: PartyAmounts;
-  /** The part of L that is still an obligation to the client (not WAIVED), split by the contract's rates. */
+  /** Phần của L vẫn còn là nghĩa vụ với client (không phải WAIVED), chia theo tỷ lệ của hợp đồng. */
   open: PartyAmounts;
   chargedTotal: Prisma.Decimal;
   openTotal: Prisma.Decimal;
 }
 
 /**
- * I5/C1 (Ngai, 31/10). The ledger's account of the late-arrival compensation L of one session of THIS transaction, or null when it has none: what it
- * charged the parties (the stored result of `PT_LATE_ARRIVAL:<session>`) PLUS the part still owed to the client as an obligation
- * (owed - paid of the obligation under the same key, split by the contract's rates), unless that obligation was WAIVED. A release / resolution
- * deducts the WHOLE of it, so the session's own money never pays its parties more than V - L, whether L was paid in cash or is still OPEN.
- * D77 FINAL (01/11/2026): this function now serves only the RECORD-ONLY no-show (recordCompensationObligation); an OPEN L is paid to the client by
- * {@link settleLateOpen} inside the settlement of the session, so nothing is held back for it any more.
+ * Tổng hợp của sổ cái về khoản bồi thường đi trễ L của một buổi thuộc giao dịch NÀY, hoặc null nếu không có:
+ * những gì đã tính cho các bên (kết quả đã lưu của `PT_LATE_ARRIVAL:<session>`) CỘNG phần còn nợ client dưới dạng
+ * nghĩa vụ (owed - paid của nghĩa vụ cùng khoá, chia theo tỷ lệ hợp đồng), trừ khi nghĩa vụ đó đã WAIVED.
+ * Release / phân xử trừ TOÀN BỘ số này, nên tiền của chính buổi đó không bao giờ trả các bên nhiều hơn V - L,
+ * dù L đã trả bằng tiền hay còn MỞ.
+ * Hiện hàm này chỉ phục vụ no-show kiểu chỉ-ghi-nhận (recordCompensationObligation); L còn mở được trả cho client
+ * bởi {@link settleLateOpen} ngay trong lần settle của buổi đó, nên không còn giữ lại gì cho nó nữa.
  */
 async function lateCoverage(ops: LedgerOps, transactionId: string, lateKey: string, rates: RateTable): Promise<LateCoverage | null> {
   const row = await ops.tx.ledgerOperation.findUnique({ where: { key: lateKey } });
@@ -244,7 +240,7 @@ async function lateCoverage(ops: LedgerOps, transactionId: string, lateKey: stri
   return { charged, open, chargedTotal: sum(charged), openTotal: sum(open) };
 }
 
-/** What is already on the books for one session under the keys that settle it, so a late-arriving D77 / no-show step can see it (same transaction only). */
+/** Những gì đã có trên sổ cho một buổi dưới các khoá settle nó, để bước đi-trễ / no-show đến sau nhìn thấy được (chỉ trong cùng giao dịch). */
 async function sessionMoneyOps(ops: LedgerOps, transactionId: string, sessionId: string) {
   const find = async (key: string, kind: string) => {
     const row = await ops.tx.ledgerOperation.findUnique({ where: { key } });
@@ -259,12 +255,13 @@ async function sessionMoneyOps(ops: LedgerOps, transactionId: string, sessionId:
 
 const sessionIdOfKey = (key: string, prefix: string): string | null => (key.startsWith(prefix) && key.length > prefix.length ? key.slice(prefix.length) : null);
 
-// ── D77 phuong an A (Ngai, 01/11/2026): the OPEN late-arrival obligation of a session is paid INSIDE that session's own settlement ──
+// ── Nghĩa vụ đi trễ còn MỞ của một buổi được trả NGAY TRONG lần settle của buổi đó ──
 
 /**
- * The settlement of a session that has a `PT_LATE_ARRIVAL:<session>` obligation the ledger cannot settle on its own (no verified-D77 flag from the caller, an
- * outside-the-ledger payment is open or done, the obligation is under review ...). Thrown BEFORE any row is written: the operation fails as a whole, no
- * success result is stored, the caller keeps the step PENDING / parks it for a person (409, stable code).
+ * Lần settle của một buổi có nghĩa vụ `PT_LATE_ARRIVAL:<session>` mà sổ cái không tự xử lý được (caller không gửi
+ * cờ đã xác minh, đang có khoản trả ngoài sổ cái mở hoặc đã xong, nghĩa vụ đang được xem xét ...). Ném TRƯỚC khi
+ * ghi bất kỳ dòng nào: cả thao tác thất bại, không lưu kết quả thành công, caller giữ bước ở PENDING / chuyển cho
+ * người xử lý (409, mã ổn định).
  */
 export class LateOpenReconciliationError extends Error {
   readonly status = 409;
@@ -278,15 +275,15 @@ export class LateOpenReconciliationError extends Error {
 }
 
 interface LateOpenOutcome {
-  /** The session has a late-arrival compensation on the books (paid and / or an obligation). */
+  /** Buổi này có bồi thường đi trễ trên sổ (đã trả và / hoặc còn là nghĩa vụ). */
   hasL: boolean;
-  /** What the session's parties are reduced by: charged earlier + paid now + what is STILL owed (null = no L at all). */
+  /** Các bên của buổi bị trừ bao nhiêu: đã tính trước đó + trả lần này + phần VẪN còn nợ (null = không có L). */
   deduction: PartyAmounts | null;
-  /** charged earlier by the real late-arrival step (cash to the client) */
+  /** đã tính trước đó bởi bước đi-trễ thật (tiền mặt cho client) */
   chargedTotal: Prisma.Decimal;
-  /** still owed to the client BEFORE this step (0 when WAIVED / none) */
+  /** còn nợ client TRƯỚC bước này (0 khi WAIVED / không có) */
   openBefore: Prisma.Decimal;
-  /** paid to the client by THIS step, from the session's own pending */
+  /** trả cho client bởi bước NÀY, từ pending của chính buổi đó */
   paidNow: PartyAmounts;
   paidNowTotal: Prisma.Decimal;
   info?: { amount: string; obligationId: string; fromStatus: string; toStatus: string };
@@ -296,18 +293,21 @@ const sumAmounts = (a: PartyAmounts) => a.pt.plus(a.gym).plus(a.platform);
 const addAmounts = (a: PartyAmounts, b: PartyAmounts): PartyAmounts => ({ pt: a.pt.plus(b.pt), gym: a.gym.plus(b.gym), platform: a.platform.plus(b.platform) });
 
 /**
- * Pays the OPEN part of the session's late-arrival compensation L to the client, out of THE SESSION'S OWN money, inside the operation of the session (release /
- * resolve / no-show), under the wallet locks the operation already holds and a row lock on the obligation (FH-8's approve / verify / waive take the same lock).
+ * Trả phần MỞ của bồi thường đi trễ L của buổi cho client, từ TIỀN CỦA CHÍNH BUỔI ĐÓ, bên trong thao tác của buổi
+ * (release / resolve / no-show), dưới các khoá ví mà thao tác đã giữ và khoá dòng trên nghĩa vụ (các bước
+ * approve / verify / waive của FH-8 lấy cùng khoá này).
  *
- *   amount = min(still owed, the session's value - what L already charged, the contract's own pending (per party, by the frozen rates, minus the FH-2c reserve))
+ *   amount = min(còn nợ, giá trị buổi - phần L đã tính, pending riêng của hợp đồng (theo từng bên, tỷ lệ đã đóng băng, trừ phần dự trữ chưa phân xử))
  *
- * The parties are debited PENDING, the client is credited by real wallet_ledger_entries rows, obligation.paid / unpaid move in the same transaction and a
- * SETTLE_VIA_LEDGER event (append-only; actor = the operation key) says by which operation and how much. Fully paid -> status PAID_VIA_LEDGER (the ONLY place that
- * value is ever written); not fully paid (the own pending is short) -> stays OPEN with a bigger `paid`. Nothing is faked: no money, no PAID.
+ * Các bên bị debit PENDING, client được ghi có bằng các dòng wallet_ledger_entries thật, obligation.paid / unpaid
+ * đổi trong cùng transaction và một event SETTLE_VIA_LEDGER (chỉ thêm, actor = khoá thao tác) ghi thao tác nào
+ * trả bao nhiêu. Trả đủ -> status PAID_VIA_LEDGER (nơi DUY NHẤT ghi giá trị này); chưa đủ (pending riêng thiếu)
+ * -> giữ OPEN với `paid` lớn hơn. Không giả gì cả: không có tiền thì không PAID.
  *
- * Refused (LateOpenReconciliationError, nothing written): `settleLateOpen` was not sent while L is OPEN; the obligation is UNDER_REVIEW / APPROVED_FOR_PAYMENT /
- * AWAITING_EVIDENCE / PAID_VERIFIED / RESOLVED_OTHER / PAID_EXTERNALLY / RESOLVED, or OPEN with verified money or an open outside-the-ledger payment.
- * WAIVED: nothing is paid and nothing is deducted (the parties get the whole session).
+ * Từ chối (LateOpenReconciliationError, không ghi gì): `settleLateOpen` không được gửi trong khi L đang MỞ;
+ * nghĩa vụ đang UNDER_REVIEW / APPROVED_FOR_PAYMENT / AWAITING_EVIDENCE / PAID_VERIFIED / RESOLVED_OTHER /
+ * PAID_EXTERNALLY / RESOLVED, hoặc OPEN nhưng đã có tiền xác minh hay khoản trả ngoài sổ cái đang mở.
+ * WAIVED: không trả và không trừ gì (các bên nhận cả giá trị buổi).
  */
 async function settleLateOpen(
   ops: LedgerOps,
@@ -321,7 +321,7 @@ async function settleLateOpen(
     sessionLimit: Prisma.Decimal;
     reserve: PartyAmounts;
     label: string;
-    /** true only for resolveUnresolvedSession: the one session step that legitimately runs after the ending. */
+    /** true chỉ với resolveUnresolvedSession: bước duy nhất của buổi được phép chạy hợp lệ sau khi hợp đồng đã kết thúc. */
     afterEndingOk?: boolean;
   },
 ): Promise<LateOpenOutcome> {
@@ -338,7 +338,7 @@ async function settleLateOpen(
   );
   const row = rows[0];
   if (!row || row.transaction_id !== p.transactionId) {
-    // L was paid in cash in full (no obligation exists): the session is reduced by what was charged
+    // L đã trả đủ bằng tiền mặt (không có nghĩa vụ): buổi chỉ bị trừ phần đã tính.
     return { ...base, openBefore: ZERO, deduction: charged };
   }
   const D = (v: unknown) => new Prisma.Decimal(String(v));
@@ -351,7 +351,7 @@ async function settleLateOpen(
 
   if (row.status === 'WAIVED') return { ...base, openBefore: ZERO, deduction: charged };
   if (row.status === 'PAID_VIA_LEDGER') {
-    // already paid by a ledger entry of THIS contract (an earlier operation): the session is reduced by everything that was paid
+    // Đã được trả bằng một dòng sổ cái của CHÍNH hợp đồng này (thao tác trước đó): buổi bị trừ mọi thứ đã trả.
     return { ...base, openBefore: ZERO, deduction: addAmounts(charged, paid.greaterThan(chargedTotal) ? splitThreeWays(paid.minus(chargedTotal), p.rates) : NO_AMOUNTS()) };
   }
   if (row.status !== 'OPEN') {
@@ -362,16 +362,16 @@ async function settleLateOpen(
     return refuse('LATE_OPEN_NEEDS_RECONCILIATION', 'an outside-the-ledger payment is open or verified for the late-arrival obligation: a person must reconcile it first');
   }
   if (unpaid.lessThanOrEqualTo(0)) return { ...base, openBefore: ZERO, deduction: charged };
-  // B-1 release gate: a release / no-show of a session that was NOT held by the ending cannot reach the ledger after the ending is recorded with an OPEN L to pay: its
-  // money is gone (drained at the ending). A resolution of a HELD session is the one step allowed after the ending (it spends the held value).
+  // Chặn release: release / no-show của một buổi KHÔNG bị giữ lại bởi lần kết thúc thì không được vào sổ cái sau khi lần kết thúc
+  // đã ghi với một L còn MỞ cần trả: tiền của nó đã bị rút lúc kết thúc. Phân xử một buổi ĐÃ giữ là bước duy nhất được chạy sau khi kết thúc (nó tiêu giá trị đã giữ).
   if (!p.afterEndingOk && (await contractEndingRecorded(ops, p.transactionId))) {
     return refuse('LATE_OPEN_NEEDS_RECONCILIATION', 'the contract has already ended and this session was not held by the ending: its late-arrival obligation stays OPEN for a person to reconcile');
   }
   if (!p.flag) {
     return refuse('LATE_OPEN_FLAG_REQUIRED', 'the late-arrival obligation is OPEN but the caller did not confirm the late arrival is verified (settleLateOpen)');
   }
-  // HARD BOUNDARY (the only place past which OPEN L money moves): `settleLateOpen: true` is a body boolean any caller of the internal routes can send, so the ledger
-  // also asks its own fail-closed switch (late-open-settlement-flag.ts). Same code as above, so the callers park the step exactly as they do for a missing flag.
+  // RANH GIỚI CỨNG (chỗ duy nhất tiền của L đang MỞ được di chuyển): `settleLateOpen: true` là boolean trong body mà caller nào của
+  // route nội bộ cũng gửi được, nên sổ cái còn hỏi công tắc fail-closed riêng (late-open-settlement-flag.ts). Cùng mã lỗi như trên để caller đỗ bước lại giống như khi thiếu cờ.
   if (!lateOpenSettlementEnabled()) {
     return refuse('LATE_OPEN_FLAG_REQUIRED', 'settlement of an OPEN late-arrival obligation out of the session is disabled (DISPUTE_CASE_LATE_OPEN_RECONCILIATION_ENABLED is not effective); the obligation stays OPEN for a person to reconcile');
   }
@@ -433,21 +433,20 @@ async function settleLateOpen(
 }
 
 /**
- * The late-arrival compensations of a contract, split the way the termination arithmetic needs them (D77):
- *   settled  sessions already released / resolved WITH the deduction (their release result says so)
- *   open     the first `unresolvedCount` compensations whose session has no release / resolution yet - the sessions the
- *            ending holds. Any further open one cannot be attributed to a held session and is left alone (it was paid
- *            out of the contract's general pending, as before).
- * A compensation whose session was released WITHOUT the deduction (it arrived after the release) is also left alone.
+ * Các khoản bồi thường đi trễ của một hợp đồng, chia theo cách phép tính chấm dứt cần:
+ * các buổi đã settle (release / phân xử) KÈM khoản trừ (kết quả release của chúng ghi vậy), và
+ * `unresolvedCount` khoản bồi thường mở đầu tiên mà buổi chưa có release / phân xử, tức các buổi mà lần kết thúc đang giữ. Khoản mở nào
+ * thừa ra không quy được cho buổi đang giữ nào và để yên (nó đã được trả từ pending chung của hợp đồng như trước).
+ * Khoản bồi thường mà buổi của nó đã release KHÔNG kèm khoản trừ (nó đến sau release) cũng để yên.
  */
 export async function loadLateArrivalDeductions(
   db: LedgerOpReader,
   transactionId: string,
   unresolvedCount: number,
   /**
-   * D77 final (Q4): the ids of the sessions the ending holds, when the caller knows them. Then a late-arrival compensation is attributed to a HELD session
-   * only if its session id is in this list. Without it the old "first N compensations without a settlement" attribution is the fallback (a count cannot tell
-   * a held session from, say, a cancelled one that had a late arrival).
+   * Id các buổi mà lần kết thúc đang giữ, nếu caller biết. Khi đó một khoản bồi thường đi trễ chỉ được quy cho buổi ĐANG GIỮ nếu id buổi
+   * của nó nằm trong danh sách. Không có thì dùng cách cũ "N khoản đầu chưa có settle" (một con số không phân biệt được buổi đang
+   * giữ với, chẳng hạn, buổi đã huỷ có đi trễ).
    */
   unresolvedSessionIds?: readonly string[],
 ): Promise<{ settled: PartyAmounts; open: PartyAmounts }> {
@@ -461,16 +460,16 @@ export async function loadLateArrivalDeductions(
     if (!charged) continue;
     const suffix = late.key.startsWith(LATE_ARRIVAL_KEY_PREFIX) ? late.key.slice(LATE_ARRIVAL_KEY_PREFIX.length) : null;
     if (suffix === null) continue;
-    // Q4: a session settled by a PT no-show is DONE: its late arrival lies inside the no-show's V (already out of the parties' pot as compensationCash) and
-    // is attributed to nobody - in particular not to another, held session.
+    // Buổi đã settle bằng PT no-show là XONG: khoản đi trễ của nó nằm trong V của no-show (đã ra khỏi hũ các bên dưới dạng compensationCash)
+    // và không quy cho ai, đặc biệt không quy cho buổi khác đang giữ.
     const noShow = await db.ledgerOperation.findUnique({ where: { key: `PT_NO_SHOW:${suffix}` } });
     if (noShow && noShow.kind === 'NO_SHOW' && noShow.transactionId === transactionId) continue;
     const done =
       (await db.ledgerOperation.findUnique({ where: { key: `SESSION_RELEASE:${suffix}` } })) ??
       (await db.ledgerOperation.findUnique({ where: { key: `UNRESOLVED_SESSION:${suffix}` } }));
     if (done) {
-      // A settled session: what its release / resolution REALLY deducted - also when the late arrival charged nothing (an obligation paid from the session
-      // or still owed). A session settled before D77 (no `lateArrivalDeducted`) deducted nothing: left alone.
+      // Buổi đã settle: lấy đúng phần release / phân xử THỰC SỰ đã trừ, kể cả khi khoản đi trễ không tính gì (nghĩa vụ trả từ buổi hoặc
+      // còn nợ). Buổi settle trước khi có cơ chế này (không có `lateArrivalDeducted`) coi như chưa trừ gì và để yên.
       const deducted = deductedOf(done.result);
       if (deducted) {
         settled.pt = settled.pt.plus(deducted.pt);
@@ -479,8 +478,8 @@ export async function loadLateArrivalDeductions(
       }
       continue;
     }
-    // A session still to be settled (held at the ending): only what was ALREADY charged to the client leaves its value. A late arrival that charged nothing
-    // leaves the whole value held - it is paid from that value when the session is resolved.
+    // Buổi còn chờ settle (đang giữ lúc kết thúc): chỉ phần ĐÃ tính cho client mới rời khỏi giá trị của nó. Khoản đi trễ chưa tính gì thì giá trị
+    // giữ nguyên toàn bộ và được trả từ giá trị đó khi buổi được phân xử.
     if (sumAmounts(charged).lessThanOrEqualTo(0)) continue;
     if (heldIds ? !heldIds.has(suffix) : openTaken >= unresolvedCount) continue;
     openTaken++;
@@ -493,33 +492,31 @@ export async function loadLateArrivalDeductions(
 
 const amountsToStrings = (a: PartyAmounts) => ({ pt: a.pt.toFixed(2), gym: a.gym.toFixed(2), platform: a.platform.toFixed(2) });
 
-// ── PT holdback bookkeeping (FH-9) ───────────────────────────────────────────
+// ── Sổ sách tiền giữ lại của PT (holdback) ──────────────────────────────────────
 //
-// A contract that carries a holdback rate keeps part of the PT's EARNINGS on that contract in the PT wallet's HOLDBACK bucket
-// instead of paying them to AVAILABLE (contract-money.ts, holdbackTarget / splitReleaseWithHoldback). The held money is earned (it
-// left PENDING, so it is no longer "unearned money of a session still to come"), it is the PT's, and it is NOT withdrawable.
+// Hợp đồng có tỷ lệ holdback giữ một phần THU NHẬP của PT trên hợp đồng đó trong bucket HOLDBACK của ví PT thay vì trả vào AVAILABLE
+// (contract-money.ts: holdbackTarget / splitReleaseWithHoldback). Tiền giữ là tiền đã kiếm (đã rời PENDING nên không còn là "tiền chưa
+// kiếm của buổi sắp tới"), thuộc về PT, và KHÔNG rút được.
 //
-// Because it lives in its own bucket, the contract's held amount is a real number of the ledger, not a text match on a description:
+// Vì nằm trong bucket riêng nên số tiền giữ của hợp đồng là một con số thật của sổ cái chứ không phải khớp chuỗi mô tả:
 //
-//   held(contract) = Σ HOLDBACK credits − Σ HOLDBACK debits of the rows carrying THAT contract's payment transaction id
+//   held(hợp đồng) = Σ credit HOLDBACK − Σ debit HOLDBACK của các dòng mang id giao dịch thanh toán CỦA hợp đồng đó
 //
-// and the wallet's HOLDBACK balance is the sum over the PT's contracts. Nothing that draws on PENDING (a no-show / late-arrival charge,
-// a refund, the termination drain) can reach it, nothing withdraws from it, and it leaves in exactly two ways, both below: as the
-// contract's own verified PT-fault compensation to the client, and as the release to the PT's AVAILABLE once the contract has ended and
-// is reconciled. Descriptions are for people reading the ledger; no code matches on them.
+// và số dư HOLDBACK của ví là tổng trên các hợp đồng của PT. Không gì rút từ PENDING (phạt no-show / đi trễ, hoàn tiền, rút khi chấm dứt)
+// chạm tới nó được, không gì rút trực tiếp từ nó, và nó chỉ ra đi theo đúng hai cách ở dưới: làm khoản bồi thường lỗi-PT đã xác minh của
+// chính hợp đồng cho client, và release sang AVAILABLE của PT khi hợp đồng đã kết thúc và được đối soát. Mô tả chỉ để người đọc sổ; không code nào khớp theo nó.
 export const HOLDBACK_RETAINED_SUFFIX = ' — PT holdback retained';
 export const HOLDBACK_RELEASED_SUFFIX = ' — PT holdback released to available';
 /**
- * Zero-amount rows in the platform's pending bucket that make "this contract was ended with
- * unresolved sessions" and "this many have been resolved since" facts of the ledger, readable
- * by resolveUnresolvedSession without any schema change. See that function.
+ * Các dòng số tiền 0 trong bucket pending của nền tảng, biến "hợp đồng này kết thúc với các buổi chưa phân xử" và "đã phân xử chừng này
+ * buổi từ đó" thành sự kiện của sổ cái, để resolveUnresolvedSession đọc được mà không cần đổi schema. Xem hàm đó.
  */
 export const UNRESOLVED_HELD_MARKER = ' — unresolved sessions held: ';
 export const UNRESOLVED_RESOLVED_MARKER = ' — unresolved session resolved: ';
 
 /**
- * What is held back for the PT on this contract right now: the ledger-derived HOLDBACK sum of this contract's own rows, never more
- * than the wallet's HOLDBACK bucket really holds (on a damaged ledger the sum of one contract could exceed it; nothing is invented).
+ * Số tiền đang giữ lại cho PT trên hợp đồng này: tổng HOLDBACK suy từ các dòng của chính hợp đồng, không bao giờ vượt quá số bucket
+ * HOLDBACK của ví thật sự đang giữ (sổ cái hỏng thì tổng của một hợp đồng có thể vượt; không bịa ra tiền).
  */
 export async function ptHeld(ops: LedgerOps, ptWalletId: string, transactionId: string): Promise<Prisma.Decimal> {
   const rows = await ops.tx.walletLedgerEntry.findMany({
@@ -536,10 +533,9 @@ export async function ptHeld(ops: LedgerOps, ptWalletId: string, transactionId: 
 }
 
 /**
- * The hold's own snapshot on the payment transaction (metadata.ptHoldback = { rate, target, policy }), written once, the first time a
- * session of the contract is held. The caller keeps sending the rate from the contract's snapshot; this is the ledger's copy: a later
- * call that disagrees with it is refused (a changed rate must never change the target of money already held), and the PT views read the
- * target from here. JSONB merge in the same DB transaction, under the PT wallet lock.
+ * Snapshot của việc giữ tiền trên giao dịch thanh toán (metadata.ptHoldback = { rate, target, policy }), ghi một lần, khi buổi đầu tiên của
+ * hợp đồng bị giữ. Caller vẫn gửi tỷ lệ từ snapshot của hợp đồng; đây là bản của sổ cái: lời gọi sau mà khác nó bị từ chối (đổi tỷ lệ không
+ * bao giờ được làm đổi mục tiêu của tiền đã giữ), và các màn hình của PT đọc target từ đây. Gộp JSONB trong cùng DB transaction, dưới khoá ví PT.
  */
 export const HOLDBACK_POLICY_VERSION = 1;
 async function recordHoldbackSnapshot(ops: LedgerOps, transactionId: string, rate: Prisma.Decimal, target: Prisma.Decimal): Promise<void> {
@@ -562,9 +558,8 @@ async function recordHoldbackSnapshot(ops: LedgerOps, transactionId: string, rat
 }
 
 /**
- * Whether this contract's ending was already recorded by the ledger (a TERMINATE operation exists for its payment transaction). From
- * then on nothing is held back any more: a late call (a slow release that outlived its caller) must never raise the hold of a contract
- * that has ended.
+ * Sổ cái đã ghi lần kết thúc của hợp đồng chưa (có thao tác TERMINATE cho giao dịch thanh toán của nó). Từ đó không giữ thêm gì nữa:
+ * một lời gọi muộn (release chậm hơn timeout của caller) không bao giờ được làm tăng phần giữ của hợp đồng đã kết thúc.
  */
 export async function contractEndingRecorded(ops: LedgerOps, transactionId: string): Promise<boolean> {
   const row = await ops.tx.ledgerOperation.findFirst({ where: { transactionId, kind: 'TERMINATE' }, select: { id: true } });
@@ -572,9 +567,9 @@ export async function contractEndingRecorded(ops: LedgerOps, transactionId: stri
 }
 
 /**
- * Final safety gate (D77 OPEN reconciliation) - READ-ONLY view of ONE late-arrival obligation for a person who must decide whether it can be settled out of its session.
- * It reports what the ledger holds (obligation row, whether an ending is recorded, the contract's OWN pending per party); it writes nothing, takes no lock and decides nothing:
- * the money is still computed by settleLateOpen inside the session's operation. `ownPending` is an observation (the same per-transaction sum settleLateOpen uses), not a balance.
+ * Chốt an toàn cuối (đối soát L MỞ) - góc nhìn CHỈ ĐỌC của MỘT nghĩa vụ đi trễ cho người cần quyết định có settle nó từ buổi được không.
+ * Báo những gì sổ cái đang giữ (dòng nghĩa vụ, đã ghi kết thúc chưa, pending RIÊNG của hợp đồng theo từng bên); không ghi, không khoá, không quyết định gì:
+ * tiền vẫn do settleLateOpen tính trong thao tác của buổi. `ownPending` là số quan sát (cùng tổng theo giao dịch mà settleLateOpen dùng), không phải số dư.
  */
 export async function readLateOpenState(params: {
   transactionId: string;
@@ -611,21 +606,21 @@ export async function readLateOpenState(params: {
   };
 }
 
-/** States in which the client has NOT been verifiably paid: open, under review, approved for payment, waiting for a second person to verify the evidence, and the legacy unverified "paid externally". */
+/** Các trạng thái mà client CHƯA được trả theo cách kiểm chứng được: mở, đang xem xét, đã duyệt chi, chờ người thứ hai xác minh bằng chứng, và "đã trả ngoài" cũ chưa xác minh. */
 export const OBLIGATION_STILL_OWED = ['OPEN', 'UNDER_REVIEW', 'APPROVED_FOR_PAYMENT', 'AWAITING_EVIDENCE', 'PAID_EXTERNALLY'] as const;
 
-/** The kinds that are attributable to the PT (their share): a PT no-show / late arrival. REFUND_SHORT (the contract's own money ran short) and OVER_RELEASED (an incident) are NOT the PT's liability, so nothing is reserved for them. */
+/** Các loại quy được cho PT (phần của PT): PT no-show / đi trễ. REFUND_SHORT (tiền hợp đồng thiếu) và OVER_RELEASED (sự cố) KHÔNG phải trách nhiệm của PT nên không dự trữ gì cho chúng. */
 const PT_BORNE_OBLIGATION_KINDS = ['NO_SHOW', 'LATE_ARRIVAL'] as const;
 
 /**
- * The PT-borne part of an amount: floor(amount x the contract's frozen PT rate). The gym's and the platform's portions of a charge are NEVER
- * borne by the PT, so a reserve (and a verified payment out of it) is sized on this share only.
+ * Phần PT gánh của một số tiền: floor(amount x tỷ lệ PT đã đóng băng của hợp đồng). Phần của gym và nền tảng trong một khoản phạt KHÔNG BAO GIỜ do PT gánh,
+ * nên khoản dự trữ (và khoản trả đã xác minh từ nó) chỉ tính theo phần này.
  */
 export function ptBorneShare(amount: Prisma.Decimal, rates: RateTable): Prisma.Decimal {
   return amount.mul(rates.ptRate).toDecimalPlaces(0, Prisma.Decimal.ROUND_DOWN);
 }
 
-/** PT_HOLDBACK_REVIEW_DAYS (default 14, D-HOLD_REVIEW_DAYS): how long a reserve may wait for a decision before the admin report calls it overdue. */
+/** PT_HOLDBACK_REVIEW_DAYS (mặc định 14): một khoản dự trữ được chờ quyết định bao nhiêu ngày trước khi báo cáo admin coi là quá hạn. */
 export function holdbackReviewDays(env: NodeJS.ProcessEnv = process.env): number {
   const n = Number(env.PT_HOLDBACK_REVIEW_DAYS ?? 14);
   return Number.isFinite(n) && n > 0 ? n : 14;
@@ -633,7 +628,7 @@ export function holdbackReviewDays(env: NodeJS.ProcessEnv = process.env): number
 
 export type HoldbackReviewKind = 'OPEN_OBLIGATION' | 'UNSECURED_DISPUTE' | 'UNCOMPUTABLE';
 
-/** A rate table the PT share can be computed from: three finite non-negative rates that sum to 1. */
+/** Bảng tỷ lệ dùng được để tính phần PT: ba tỷ lệ hữu hạn, không âm, tổng bằng 1. */
 export function ratesUsable(rates: RateTable): boolean {
   try {
     const parts = [rates.platformRate, rates.ptRate, rates.gymRate].map((x) => new Prisma.Decimal(x));
@@ -644,7 +639,7 @@ export function ratesUsable(rates: RateTable): boolean {
   }
 }
 
-/** One durable review item for a reserve kept in HOLDBACK. Written once, with the ending (key per cause). */
+/** Một mục xem xét bền vững cho khoản dự trữ giữ trong HOLDBACK. Ghi một lần, cùng lần kết thúc (mỗi nguyên nhân một khoá). */
 async function createHoldbackReview(
   ops: LedgerOps,
   r: { transactionId: string; kind: HoldbackReviewKind; reserve: Prisma.Decimal; reason: string; relatedRef?: string | null },
@@ -659,7 +654,7 @@ async function createHoldbackReview(
       reason: r.reason,
       relatedRef: r.relatedRef ?? null,
       reviewBy: new Date(Date.now() + holdbackReviewDays() * 24 * 3600 * 1000),
-      // The queue that handles it (a person can take it over by assigning themselves); never empty, so no reserve is ownerless.
+      // Hàng đợi xử lý (một người có thể nhận bằng cách tự gán); không bao giờ rỗng nên khoản dự trữ nào cũng có chủ.
       handler: (process.env.PT_HOLDBACK_REVIEW_HANDLER ?? 'ADMIN_FINANCE_QUEUE').trim() || 'ADMIN_FINANCE_QUEUE',
     },
   });
@@ -667,7 +662,7 @@ async function createHoldbackReview(
   return row.id;
 }
 
-/** How many sessions the ending left unresolved and nobody has decided yet (the marker rows resolveUnresolvedSession uses). */
+/** Lần kết thúc để lại bao nhiêu buổi chưa phân xử mà chưa ai quyết (các dòng marker mà resolveUnresolvedSession dùng). */
 async function unresolvedRemaining(ops: LedgerOps, revenueWalletId: string, transactionId: string): Promise<number> {
   const markerWhere = { walletId: revenueWalletId, transactionId, bucket: 'PENDING' as const };
   const held = await ops.tx.walletLedgerEntry.findFirst({
@@ -684,8 +679,8 @@ async function unresolvedRemaining(ops: LedgerOps, revenueWalletId: string, tran
 }
 
 /**
- * HOLDBACK -> AVAILABLE for the PT, one pair of rows. The ONLY way held money reaches the PT. It moves at most what the contract
- * really holds (ptHeld), so a second call finds nothing and cannot pay twice, and it never touches another contract's held money.
+ * HOLDBACK -> AVAILABLE cho PT, một cặp dòng. Đây là cách DUY NHẤT để tiền giữ đến tay PT. Chỉ chuyển tối đa số hợp đồng thật sự đang giữ
+ * (ptHeld), nên gọi lần hai không thấy gì và không thể trả hai lần, và không bao giờ chạm tiền giữ của hợp đồng khác.
  */
 export async function releaseHeldToAvailable(
   ops: LedgerOps,
@@ -704,10 +699,9 @@ export async function releaseHeldToAvailable(
 }
 
 /**
- * A gym share must never be credited when there is no gym wallet to hold it. Rather than
- * silently dropping the money (which would break the invariant), refuse the operation —
- * resolveRates already guarantees gymRate is 0 whenever gymId is absent, so reaching here
- * means the rate table and the parties disagree.
+ * Không bao giờ ghi có phần của gym khi không có ví gym để giữ nó. Thay vì lặng lẽ bỏ số tiền (làm vỡ bất biến),
+ * từ chối thao tác: resolveRates đã đảm bảo gymRate bằng 0 khi không có gymId, nên tới đây nghĩa là bảng tỷ lệ
+ * và các bên của hợp đồng mâu thuẫn nhau.
  */
 function assertGymConsistency(wallets: ResolvedWallets, gymAmount: Prisma.Decimal): void {
   if (gymAmount.greaterThan(0) && !wallets.gymId) {
@@ -721,10 +715,10 @@ export interface SettlementResult {
 }
 
 /**
- * Step 1 of the lifecycle: the gateway confirmed the client paid.
+ * Bước 1 của vòng đời: cổng xác nhận client đã trả.
  *
- * The whole price lands in escrow, and is simultaneously attributed to the three parties'
- * pending buckets. Nobody can withdraw any of it yet — the sessions have not happened.
+ * Toàn bộ giá vào escrow, đồng thời được quy vào bucket pending của ba bên. Chưa ai rút được gì vì các buổi
+ * chưa diễn ra.
  */
 export async function settleContractPayment(params: {
   transactionId: string;
@@ -741,9 +735,8 @@ export async function settleContractPayment(params: {
   assertGymConsistency(wallets, split.gym);
 
   return walletService.withWallets(wallets.all, transactionId, async (ops) => {
-    // Compare-and-swap first: only the caller that actually flips the transaction to PAID may
-    // move money. Two webhook deliveries racing here serialise on the wallet locks, and the
-    // loser sees status already PAID and does nothing. Same guard the top-up path uses.
+    // Compare-and-swap trước: chỉ caller thật sự chuyển giao dịch sang PAID mới được di chuyển tiền. Hai webhook đua
+    // nhau ở đây xếp hàng theo khoá ví, bên thua thấy status đã PAID và không làm gì. Cùng chốt với luồng nạp ví.
     const flipped = await ops.tx.paymentTransaction.updateMany({
       where: { id: transactionId, status: { not: 'PAID' } },
       data: { status: 'PAID', paidAt: new Date() },
@@ -779,13 +772,13 @@ export async function settleContractPayment(params: {
 }
 
 export interface UnactivatedRefundResult {
-  /** What the client was credited: everything this transaction's settlement had put in pending (= `paid`). */
+  /** Số tiền client được ghi có: toàn bộ những gì lần settle của giao dịch này đã đưa vào pending (= `paid`). */
   refunded: string;
   returnedFromPending: { pt: string; gym: string; platform: string };
   /**
-   * FH-1. `owed` is what the client paid, `paid` what the transaction's own pending could fund (what
-   * `refunded` credited), `unpaid` the difference — recorded as an OPEN obligation, never fronted by the
-   * platform and never booked as a PT debt. Normally paid = owed and unpaid = 0.
+   * `owed` là số client đã trả, `paid` là số pending riêng của giao dịch này trả nổi (cũng là `refunded` đã ghi có),
+   * `unpaid` là chênh lệch, được ghi thành nghĩa vụ OPEN; nền tảng không ứng trước và không ghi thành nợ của PT.
+   * Bình thường paid = owed và unpaid = 0.
    */
   owed?: string;
   paid?: string;
@@ -794,41 +787,37 @@ export interface UnactivatedRefundResult {
 }
 
 /**
- * The contract this payment was for cannot be activated by it any more — it was cancelled,
- * rejected, expired or completed while the client was on the bank's page, or it is already
- * active under a DIFFERENT payment. The client gets this transaction's money back in full.
+ * Hợp đồng mà khoản thanh toán này mua không thể được kích hoạt bởi nó nữa: đã bị huỷ, từ chối, hết hạn hoặc
+ * hoàn tất trong lúc client còn ở trang của ngân hàng, hoặc đã active bằng một khoản thanh toán KHÁC.
+ * Client được hoàn đủ tiền của giao dịch này.
  *
- * It exactly reverses settleContractPayment for ONE transaction: that call put the price in
- * escrow and into the three parties' pending buckets (all stamped with the transaction id), so
- * this takes each party's pending that carries that same id (`ownPending` — never the pooled
- * bucket, other contracts' money is out of reach) and credits the client with it. Escrow does
- * not move: the cash never left the platform, the claim on it passed from the parties' pending
- * to the client's wallet — the same as the refund leg of terminateContract.
+ * Đây đúng là phép ngược của settleContractPayment cho MỘT giao dịch: lần settle đó đưa giá vào escrow và vào
+ * pending của ba bên (đều đóng dấu id giao dịch), nên hàm này lấy pending mang cùng id của từng bên
+ * (`ownPending`, không bao giờ là bucket gộp; tiền của hợp đồng khác không với tới được) rồi ghi có cho client.
+ * Escrow không đổi: tiền mặt chưa rời nền tảng, chỉ quyền đòi nó chuyển từ pending của các bên sang ví client,
+ * giống chân hoàn tiền của terminateContract.
  *
- * Why not terminateContract with a "full refund" reason. Its refund line is labelled with the
- * reason ("refund (MUTUAL)", "refund (PT_BANNED)") — every one of them tells a ledger reader a
- * contract that had run was ended by somebody — and it needs usedSessions / rates /
- * alreadyReleased machinery that has no meaning for a contract that never started. Here nothing
- * is computed at all: the refund IS whatever this transaction put into pending, so no formula,
- * rate or rounding can drift from what settlement booked.
+ * Vì sao không dùng terminateContract với lý do "hoàn toàn bộ": dòng hoàn tiền của nó mang nhãn lý do
+ * ("refund (MUTUAL)", "refund (PT_BANNED)"), người đọc sổ sẽ hiểu một hợp đồng đã chạy bị ai đó kết thúc, và nó cần
+ * usedSessions / rates / alreadyReleased vô nghĩa với hợp đồng chưa từng bắt đầu. Ở đây không tính gì cả: số
+ * hoàn CHÍNH LÀ những gì giao dịch này đã đưa vào pending, nên không công thức, tỷ lệ hay làm tròn nào lệch được
+ * khỏi những gì settle đã ghi.
  *
- * The credit's description contains "refund", which is what
- * withdrawal.repository#sumRefundSourcedCredits matches on — the client can withdraw it like
- * any other refund.
+ * Mô tả của dòng credit có chữ "refund" để withdrawal.repository#sumRefundSourcedCredits nhận ra, nên client rút
+ * được như mọi khoản hoàn tiền khác.
  *
- * Exactly once, atomically: the ledger movements, the idempotency key (`CONTRACT_UNACTIVATED_REFUND:
- * <transactionId>`, per TRANSACTION — two different payments for one contract are two refunds)
- * and the transaction's refund marker all commit in the one wallet-locked DB transaction. A
- * failure anywhere rolls the lot back, so a retry always starts clean; a retry after a commit
- * replays the stored result.
+ * Đúng một lần, nguyên tử: các dòng sổ cái, khoá idempotency (`CONTRACT_UNACTIVATED_REFUND:<transactionId>`, theo
+ * từng GIAO DỊCH: hai khoản thanh toán cho một hợp đồng là hai lần hoàn) và dấu hoàn tiền trên giao dịch đều commit
+ * trong cùng một DB transaction đã khoá ví. Lỗi ở đâu thì rollback hết nên retry luôn bắt đầu sạch; retry sau khi
+ * đã commit thì phát lại kết quả đã lưu.
  */
 export async function refundUnactivatedContractPayment(params: {
   transactionId: string;
   parties: ContractParties;
   label: string;
-  /** Machine-readable cause recorded on the transaction, e.g. CONTRACT_NOT_ACTIVATABLE. */
+  /** Nguyên nhân dạng máy đọc được ghi trên giao dịch, ví dụ CONTRACT_NOT_ACTIVATABLE. */
   reason: string;
-  /** The contract's status as user-service reported it — for the admin reading the marker. */
+  /** Trạng thái hợp đồng như user-service báo, cho admin đọc dấu hoàn tiền. */
   contractStatus: string | null;
 }): Promise<UnactivatedRefundResult> {
   const { transactionId, parties, label, reason, contractStatus } = params;
@@ -851,22 +840,20 @@ export async function refundUnactivatedContractPayment(params: {
         }
       }
 
-      // What the client paid, per the transaction itself — the authority for "full amount".
+      // Số client đã trả, theo chính giao dịch, là căn cứ cho "đủ tiền".
       const txn = await ops.tx.paymentTransaction.findUniqueOrThrow({ where: { id: transactionId } });
       const price = new Prisma.Decimal(txn.amount);
       if (price.lessThanOrEqualTo(0)) throw new Error(`transaction ${transactionId} has no positive amount to refund`);
 
-      // Reconcile what came out of pending with what the client is owed, as terminateContract
-      // does. Normally they are equal to the đồng (settlement put exactly `price` there and
-      // nothing has touched this transaction's pending since — it is never released while the
-      // contract is not ACTIVE). Surplus cannot come from this transaction's own rows; it is
-      // booked to REVENUE rather than lost so the invariant holds whatever happens.
+      // Đối chiếu số rút ra khỏi pending với số client được nhận, như terminateContract. Bình thường bằng nhau
+      // đến từng đồng (settle đã đưa đúng `price` vào đó và chưa gì chạm pending của giao dịch này: nó không bao
+      // giờ được release khi hợp đồng chưa ACTIVE). Số thừa không thể đến từ các dòng của giao dịch này; ghi
+      // vào REVENUE thay vì để mất để bất biến vẫn đúng.
       //
-      // A deficit (pending already short — only possible on a ledger damaged by the old pooled
-      // drain) is the client's unpaid obligation (FH-1, D48): the client is credited exactly what
-      // the transaction's own money could fund, the rest is an OPEN obligation for the admin. The
-      // platform does not front it and no PartnerReceivable is created. This is a financial
-      // invariant (D48), not a feature: there is no flag, env or API that brings fronting back.
+      // Số thiếu (pending đã hụt, chỉ xảy ra trên sổ cái bị hỏng bởi kiểu rút gộp cũ) là nghĩa vụ chưa trả với
+      // client: client được ghi có đúng số mà tiền của giao dịch trả nổi, phần còn lại là nghĩa vụ OPEN cho admin.
+      // Nền tảng không ứng và không tạo PartnerReceivable. Đây là bất biến tài chính, không phải tính năng:
+      // không có cờ, env hay API nào đưa việc ứng trước trở lại.
       const residue = drained.minus(price);
       const paid = residue.lessThan(0) ? drained : price;
       let obligationId: string | undefined;
@@ -888,12 +875,11 @@ export async function refundUnactivatedContractPayment(params: {
       }
       const unpaid = price.minus(paid);
 
-      // The marker, in the same DB transaction as the money. Not ACTIVATED — nothing was —
-      // and not REFUNDED either: that status belongs to the admin refund flow (a REFUND child
-      // transaction plus cancel-after-refund) and other code treats it as such. PAID stays true
-      // (the gateway did capture the money); ACTIVATION_FAILED takes it out of the retry sweep's
-      // selection (activationStatus = PENDING) and the metadata says exactly what happened.
-      // Merge, never replace: the frozen rate/party snapshot lives in the same JSON.
+      // Dấu đánh dấu, cùng DB transaction với tiền. Không phải ACTIVATED (có gì được kích hoạt đâu) và cũng
+      // không phải REFUNDED: trạng thái đó thuộc luồng hoàn tiền của admin (giao dịch REFUND con + huỷ sau hoàn)
+      // và code khác hiểu theo nghĩa đó. PAID vẫn đúng (cổng đã thu tiền); ACTIVATION_FAILED đưa nó ra khỏi tập
+      // chọn của sweep retry (activationStatus = PENDING) và metadata ghi rõ chuyện đã xảy ra.
+      // Gộp chứ không thay: snapshot tỷ lệ/các bên đã đóng băng nằm trong cùng JSON.
       const meta = (txn.metadata ?? {}) as Record<string, unknown>;
       await ops.tx.paymentTransaction.update({
         where: { id: transactionId },
@@ -931,48 +917,42 @@ export async function refundUnactivatedContractPayment(params: {
 export interface ReleaseResult {
   released: { pt: string; gym: string; platform: string };
   unit: string;
-  /**
-   * Present only when this call applied a PT holdback (a rate > 0 on a contract that has not ended).
-   * Left off entirely otherwise, so the result — and the copy of it stored for
-   * idempotent replay — for a contract without a holdback is exactly what it was before this
-   * field existed.
-   */
-  /** D77: present only when this session had a late-arrival compensation, deducted from what the parties were released. */
+  /** Chỉ có khi buổi này có bồi thường đi trễ, được trừ khỏi phần release cho các bên. */
   lateArrivalDeducted?: { pt: string; gym: string; platform: string };
+  /**
+   * Chỉ có khi lần gọi này áp dụng PT holdback (tỷ lệ > 0 trên hợp đồng chưa kết thúc). Bỏ hẳn field khi không áp dụng
+   * nên kết quả, và bản lưu để phát lại idempotent, của hợp đồng không có holdback giống hệt trước khi field này tồn tại.
+   */
   ptHoldback?: {
-    /** H = h × (the PT's expected income on this contract) in whole đồng: how much of the PT's earnings is held back. */
+    /** H = h × (thu nhập dự kiến của PT trên hợp đồng) tính theo đồng nguyên: số tiền thu nhập của PT được giữ lại. */
     target: string;
-    /** Taken out of THIS session's PT entitlement (after any D77 deduction) and put in the HOLDBACK bucket. */
+    /** Lấy từ quyền lợi của PT cho buổi NÀY (sau khoản trừ đi-trễ nếu có) và đưa vào bucket HOLDBACK. */
     heldNow: string;
-    /** The pot after this session. */
+    /** Tổng đã giữ sau buổi này. */
     totalHeld: string;
   };
 }
 
 /**
- * Step 2: a session was confirmed by the client, so that slice of the price is earned.
+ * Bước 2: client xác nhận một buổi, phần giá của buổi đó trở thành tiền đã kiếm.
  *
- * Pending falls and available rises by the same amount for each party — written as a PENDING
- * debit plus an AVAILABLE credit sharing one transactionId, so the release is one auditable
- * event rather than two unexplained movements. Escrow does not move: the cash is still held,
- * it merely became withdrawable.
+ * Với mỗi bên, pending giảm và available tăng cùng một số tiền, ghi bằng một dòng debit PENDING và một dòng
+ * credit AVAILABLE chung một transactionId, để release là một sự kiện kiểm toán được thay vì hai chuyển động
+ * không lời giải thích. Escrow không đổi: tiền vẫn được giữ, chỉ là đã rút được.
  *
- * Releasing per session (rather than at the end) keeps each pending bucket exactly equal to
- * the value of the sessions still owed — which is the same pot a refund draws from, so the
- * two mechanisms stay consistent with no extra bookkeeping.
+ * Release theo từng buổi (thay vì ở cuối) giữ mỗi bucket pending bằng đúng giá trị các buổi còn nợ, tức cùng cái hũ
+ * mà hoàn tiền rút từ đó, nên hai cơ chế nhất quán mà không cần sổ phụ.
  *
- * PT holdback (FH-9). When the contract carries a `ptHoldbackRate` h, the PT's entitlement for the session (their share after
- * the D77 late-arrival deduction; a PT no-show session is not released at all, so nothing is held for it) is not released in full
- * until a pot of H = h × (the PT's expected income on the contract) is held: the session puts min(entitlement, H − heldSoFar)
- * into the PT's HOLDBACK bucket and the rest goes to AVAILABLE (contract-money.ts#splitReleaseWithHoldback). Once H is held,
- * nothing more is held. After u sessions the PT has been released exactly max(0, E − H), E being what they earned on them. The
- * gym and the platform are not affected, nor is any other contract. The hold is collected only while the contract is running: a
- * call that arrives after the ending was recorded never holds. The amounts returned in `released` are what
- * REALLY went to available — the first session of a held contract returns 0 for the PT — which
- * is what user-service adds to releasedToPt and hands back at termination as `alreadyReleased`,
- * so the two stay consistent.
+ * PT holdback: khi hợp đồng có `ptHoldbackRate` h, quyền lợi của PT cho buổi (phần của họ sau khoản trừ đi trễ;
+ * buổi PT no-show không được release nên không giữ gì) không được release đủ cho đến khi giữ đủ hũ
+ * H = h × (thu nhập dự kiến của PT trên hợp đồng): buổi đó đưa min(quyền lợi, H − đã giữ) vào bucket HOLDBACK
+ * của PT, phần còn lại vào AVAILABLE (contract-money.ts#splitReleaseWithHoldback). Giữ đủ H rồi thì không giữ
+ * thêm. Sau u buổi PT được release đúng max(0, E − H), E là số đã kiếm trên các buổi đó. Gym, nền tảng và hợp đồng
+ * khác không bị ảnh hưởng. Chỉ giữ khi hợp đồng còn chạy: lời gọi đến sau khi đã ghi kết thúc không bao giờ giữ.
+ * `released` trả đúng số THẬT SỰ vào available (buổi đầu của hợp đồng có holdback trả 0 cho PT), là số
+ * user-service cộng vào releasedToPt và trả lại lúc chấm dứt dưới tên `alreadyReleased`, nên hai bên nhất quán.
  *
- * With no rate (or 0), or once the contract has ended, this posts exactly the rows it always has.
+ * Không có tỷ lệ (hoặc 0), hoặc hợp đồng đã kết thúc, thì ghi đúng các dòng như xưa nay.
  */
 export async function releaseSession(params: {
   transactionId: string;
@@ -981,12 +961,12 @@ export async function releaseSession(params: {
   rates: RateTable;
   parties: ContractParties;
   label: string;
-  /** Business key `SESSION_RELEASE:<sessionId>` — a retry with the same key replays the
-   * first call's result instead of releasing the session's money a second time (plan 1.1). */
+  /** Khoá nghiệp vụ `SESSION_RELEASE:<sessionId>`: gọi lại với cùng khoá thì phát lại kết quả lần đầu
+   * thay vì release tiền của buổi lần thứ hai. */
   idempotencyKey: string;
-  /** The holdback rate frozen onto THIS contract (0..1). Absent or 0: no holdback. */
+  /** Tỷ lệ holdback đã đóng băng vào hợp đồng NÀY (0..1). Không có hoặc 0: không holdback. */
   ptHoldbackRate?: Prisma.Decimal;
-  /** D77 final: the caller confirms the late arrival of this session is verified (see settleLateOpen). */
+  /** Caller xác nhận việc đi trễ của buổi này đã được xác minh (xem settleLateOpen). */
   settleLateOpen?: boolean;
 }): Promise<ReleaseResult> {
   const { transactionId, price, totalSessions, rates, parties, label, idempotencyKey, ptHoldbackRate } = params;
@@ -1000,16 +980,16 @@ export async function releaseSession(params: {
   return walletService.withWallets(wallets.all, transactionId, (ops) =>
     withIdempotentLedgerOp(ops, idempotencyKey, opMeta, async () => {
       const moved = { pt: ZERO, gym: ZERO, platform: ZERO };
-      // FH-2c: a release that arrives after the contract was ended with unresolved sessions must
-      // not spend their reserve — only resolveUnresolvedSession may.
+      // Release đến sau khi hợp đồng đã kết thúc với các buổi chưa phân xử không được tiêu phần dự trữ của chúng;
+      // chỉ resolveUnresolvedSession được tiêu.
       const reserve = await unresolvedReserve(ops, wallets.revenueId, transactionId, rel);
-      // D77: this session's own late-arrival compensation was already paid to the client out of its value.
-      // D77 final: an OPEN late-arrival obligation of this session is paid to the client HERE, from this session's own pending, before the parties are paid.
+      // Bồi thường đi trễ của chính buổi này đã được trả cho client từ giá trị của nó. Nghĩa vụ đi trễ còn MỞ của buổi này
+      // cũng được trả cho client Ở ĐÂY, từ pending riêng của buổi, trước khi trả các bên.
       const lateOpen = await settleLateOpen(ops, { transactionId, wallets, rates, opKey: idempotencyKey, lateKey: lateArrivalKeyFor(idempotencyKey), flag: !!params.settleLateOpen, sessionLimit: rel.unit, reserve, label });
       const lateDeduction = lateOpen.deduction;
       const dueOf = (full: Prisma.Decimal, key: 'pt' | 'gym' | 'platform') =>
         lateDeduction ? Prisma.Decimal.max(full.minus(lateDeduction[key]), ZERO) : full;
-      // Decided once, under the wallet locks: a contract whose ending is already recorded never raises its hold.
+      // Quyết một lần, dưới khoá ví: hợp đồng đã ghi kết thúc thì không bao giờ tăng phần giữ.
       const target = holdbackTarget(price, ptHoldbackRate, rates);
       const holding = target.greaterThan(0) && !(await contractEndingRecorded(ops, transactionId));
       if (holding) await recordHoldbackSnapshot(ops, transactionId, ptHoldbackRate!, target);
@@ -1023,11 +1003,9 @@ export async function releaseSession(params: {
         holdbackPot?: Prisma.Decimal,
       ) => {
         if (amount.lessThanOrEqualTo(0)) return;
-        // Clamp to what THIS CONTRACT still has pending. A contract whose own pending has
-        // already been spent (PT no-shows, a late-arrival compensation, a termination) must
-        // not push a bucket negative — and must not be paid out of a neighbour's pending
-        // either, which is what clamping to the wallet's pooled bucket used to do. Releasing
-        // only what remains keeps the invariant intact and the shortfall visible.
+        // Kẹp vào phần pending CỦA HỢP ĐỒNG NÀY còn lại. Hợp đồng đã tiêu hết pending riêng (PT no-show, bồi thường đi
+        // trễ, chấm dứt) không được đẩy bucket xuống âm, và không được trả từ pending của hàng xóm, điều mà kẹp theo
+        // bucket gộp của ví từng làm. Chỉ release phần còn lại giữ bất biến nguyên vẹn và để phần thiếu hiện ra.
         const reserved = reserve[key];
         const spendable = (await ownPending(ops, walletId, transactionId)).minus(reserved);
         const available = spendable.greaterThan(0) ? spendable : ZERO;
@@ -1037,9 +1015,9 @@ export async function releaseSession(params: {
           return;
         }
 
-        // `moving` is what the party EARNED with this session. All of it leaves "unearned" pending; with a holdback, the part
-        // that tops up the PT's held-back pot goes to the HOLDBACK bucket (earned, not withdrawable) and only the rest reaches
-        // available. Σ of the credits is exactly `moving`, so the books balance whatever the split.
+        // `moving` là phần bên đó KIẾM được ở buổi này. Toàn bộ rời khỏi pending "chưa kiếm"; với holdback, phần bù vào hũ giữ
+        // của PT đi vào bucket HOLDBACK (đã kiếm, không rút được) và chỉ phần còn lại tới available. Tổng các credit đúng bằng
+        // `moving` nên sổ cân đối dù chia thế nào.
         let toAvailable = moving;
         let heldNow = ZERO;
         if (holdbackPot) {
@@ -1070,11 +1048,9 @@ export async function releaseSession(params: {
       }
       await move(wallets.revenueId, dueOf(rel.platform, 'platform'), 'Platform', 'platform');
 
-      // Report what actually moved, not what the formula asked for. The caller adds these
-      // figures to the contract's releasedTo* running totals and hands them back at
-      // termination as `alreadyReleased`: reporting a release that was clamped to nothing would
-      // make termination believe the party had been paid, skip their top-up and — if it then
-      // saw them as over-paid — claw the difference out of their AVAILABLE balance.
+      // Báo số thật sự đã di chuyển, không phải số công thức yêu cầu. Caller cộng các số này vào tổng releasedTo* của hợp đồng
+      // và trả lại lúc chấm dứt dưới tên `alreadyReleased`: báo một lần release bị kẹp về 0 sẽ làm bước chấm dứt tưởng bên đó
+      // đã được trả, bỏ qua phần bù và, nếu thấy họ bị trả dư, thu hồi chênh lệch từ AVAILABLE của họ.
       return {
         unit: rel.unit.toFixed(2),
         released: { pt: moved.pt.toFixed(2), gym: moved.gym.toFixed(2), platform: moved.platform.toFixed(2) },
@@ -1087,39 +1063,35 @@ export async function releaseSession(params: {
 }
 
 export interface NoShowResult {
-  /** What the client was credited: = `paid`. Equal to `owed` unless the contract's own money ran short. */
+  /** Số client được ghi có (= `paid`). Bằng `owed` trừ khi tiền của chính hợp đồng không đủ. */
   compensation: string;
   charged: { pt: string; gym: string; platform: string };
-  /** = `unpaid`, kept under its old name for existing readers. */
+  /** = `unpaid`, giữ tên cũ cho các nơi đang đọc. */
   shortfall: string;
   /**
-   * FH-1 (D48 / N7). `owed` is the compensation the formula asks for, `paid` what the CONTRACT'S OWN
-   * pending could fund (and the only thing credited to the client), `unpaid` the difference. A shortfall
-   * is an OPEN obligation to the client (`obligationId`) — never drawn from the PT's / gym's / platform's
-   * pooled balance, never fronted by the platform, never a PT debt. Normal case: paid = owed, unpaid = 0
-   * and no obligation row exists.
+   * `owed` là khoản bồi thường theo công thức, `paid` là phần pending RIÊNG của hợp đồng trả nổi (và là thứ duy nhất ghi có cho
+   * client), `unpaid` là chênh lệch. Phần thiếu là nghĩa vụ OPEN với client (`obligationId`), không bao giờ rút từ số dư gộp của
+   * PT / gym / nền tảng, không bị nền tảng ứng trước, không phải nợ của PT. Bình thường paid = owed, unpaid = 0 và không có dòng nghĩa vụ.
    */
   owed: string;
   paid: string;
   unpaid: string;
   obligationId?: string;
-  /** D77 final: present when this step paid (part of) the session's OPEN late-arrival obligation to the client from the session's own pending. */
+  /** Có khi bước này đã trả (một phần) nghĩa vụ đi trễ còn MỞ của buổi cho client, từ pending riêng của buổi. */
   lateOpenSettled?: { amount: string; obligationId: string; fromStatus: string; toStatus: string };
   /**
-   * I5/A. Present only when the session ALSO had a D77 late-arrival compensation: the session's total obligation to the client is V (L lies INSIDE V),
-   * so a no-show step only adds V - (L paid + L still owed). `sessionValue` = V, `lateArrival*` = what L already covers, `additional` = what this step owes.
+   * Chỉ có khi buổi CÒN có bồi thường đi trễ L: tổng nghĩa vụ của buổi với client là V (L nằm TRONG V), nên bước no-show chỉ thêm V - (L đã trả + L còn nợ).
+   * `sessionValue` = V, `lateArrival*` = phần L đã bao phủ, `additional` = phần bước này nợ thêm.
    */
   d77?: { sessionValue: string; lateArrivalPaid: string; lateArrivalOpen: string; additional: string; coveredByNoShow?: true; arrivedAfterRelease?: true };
 }
 
 /**
- * Shared body of compensateNoShow / compensateLateArrival: charge the three parties for the client's
- * compensation and credit the client. Runs inside withIdempotentLedgerOp, i.e. under the wallet locks.
+ * Thân dùng chung của compensateNoShow / compensateLateArrival: tính cho ba bên khoản bồi thường của client và ghi có cho client. Chạy trong withIdempotentLedgerOp,
+ * tức dưới các khoá ví.
  *
- * Each party is charged ONLY from this contract's own pending (ownPending, minus the FH-2c reserve
- * of unresolved sessions); the client is credited exactly what was drawn; the rest becomes an OPEN
- * obligation (D48 invariant: no pooled AVAILABLE draw, no platform fronting, no PartnerReceivable —
- * there is no flag that restores any of them).
+ * Mỗi bên CHỈ bị tính từ pending riêng của hợp đồng này (ownPending, trừ phần dự trữ của các buổi chưa phân xử); client được ghi có đúng số đã rút; phần còn lại thành
+ * nghĩa vụ OPEN (bất biến: không rút AVAILABLE gộp, không nền tảng ứng trước, không PartnerReceivable, và không có cờ nào khôi phục được chúng).
  */
 async function chargeCompensation(
   ops: LedgerOps,
@@ -1142,9 +1114,9 @@ async function chargeCompensation(
 
   const charge = async (walletId: string, amount: Prisma.Decimal, key: 'pt' | 'gym' | 'platform') => {
     if (amount.lessThanOrEqualTo(0)) return;
-    // THIS contract's pending only — the money set aside for sessions still owed, and this is one of
-    // them — not the wallet's pooled bucket (which also holds the party's other contracts' unearned
-    // money). Whatever it cannot fund is left unpaid and becomes the client's OPEN obligation below.
+    // Chỉ pending CỦA HỢP ĐỒNG NÀY, tức tiền để dành cho các buổi còn nợ và đây là một trong số đó, không phải bucket gộp của
+    // ví (còn chứa tiền chưa kiếm của các hợp đồng khác của bên đó). Phần nó không trả nổi để lại chưa trả và thành
+    // nghĩa vụ OPEN với client ở dưới.
     const own = (await ownPending(ops, walletId, transactionId)).minus(reserve[key]);
     const held = own.greaterThan(0) ? own : ZERO;
     const taken = held.lessThan(amount) ? held : amount;
@@ -1159,9 +1131,9 @@ async function chargeCompensation(
   await charge(wallets.revenueId, c.platform, 'platform');
 
   const owed = c.compensation;
-  // Escrow does NOT move: the cash never left the platform, the claim on it simply passed from the
-  // parties to the client. Both sides of the invariant fall and rise by the same amount.
-  // The client gets exactly what was drawn.
+  // Escrow KHÔNG đổi: tiền mặt chưa rời nền tảng, chỉ quyền đòi nó chuyển từ các bên sang client. Hai vế của bất biến
+  // giảm và tăng cùng một số tiền.
+  // Client nhận đúng số đã rút.
   const paid = charged.pt.plus(charged.gym).plus(charged.platform);
   if (paid.greaterThan(0)) await ops.credit(wallets.clientId, paid, `${label} — ${p.creditWording}`);
 
@@ -1195,20 +1167,16 @@ async function chargeCompensation(
 }
 
 /**
- * The PT failed to attend. The client is paid one session's value in cash, funded by taking
- * that value back off the three parties in proportion — the platform gives back its
- * commission too, since it earned nothing on a session that never happened.
+ * PT vắng mặt. Client được trả bằng tiền mặt giá trị một buổi, lấy bằng cách thu lại giá trị đó từ ba bên theo tỷ lệ;
+ * nền tảng cũng trả lại hoa hồng vì nó không kiếm được gì từ buổi chưa từng diễn ra.
  *
- * The money comes ONLY from this contract's own pending (FH-1): when it is not enough the client is
- * credited what it could fund and the rest is an OPEN obligation — see chargeCompensation.
+ * Tiền CHỈ lấy từ pending riêng của hợp đồng này: không đủ thì client được ghi có phần nó trả nổi và phần còn lại là
+ * nghĩa vụ OPEN (xem chargeCompensation).
  *
- * The caller must also increment the contract's compensatedSessions by one — never decrement
- * totalSessions (that number, and price, are immutable once the contract is signed; see
- * money-flow plan 1.5). Compensating the client AND leaving the entitlement uncounted would
- * hand them the same session's value twice: once as cash here, once again as an unused
- * session when the contract later settles or terminates. remainingValue() and
- * computeTermination() in contract-money.ts are what actually subtract compensatedSessions
- * back out of "still owed."
+ * Caller phải tự tăng compensatedSessions của hợp đồng thêm một, không bao giờ giảm totalSessions (số này và price là
+ * bất biến sau khi hợp đồng được ký). Bồi thường cho client mà vẫn để quyền lợi không bị đếm sẽ đưa họ giá trị của cùng
+ * một buổi hai lần: một lần bằng tiền mặt ở đây, một lần nữa như buổi chưa dùng khi hợp đồng settle hoặc chấm dứt.
+ * remainingValue() và computeTermination() trong contract-money.ts mới là nơi trừ compensatedSessions ra khỏi "còn nợ".
  */
 export async function compensateNoShow(params: {
   transactionId: string;
@@ -1217,10 +1185,10 @@ export async function compensateNoShow(params: {
   rates: RateTable;
   parties: ContractParties;
   label: string;
-  /** Business key `PT_NO_SHOW:<sessionId>` — a retry with the same key replays the first
-   * call's result instead of compensating the client a second time (plan 1.1). */
+  /** Khoá nghiệp vụ `PT_NO_SHOW:<sessionId>`: gọi lại cùng khoá thì phát lại kết quả lần đầu
+   * thay vì bồi thường cho client lần thứ hai. */
   idempotencyKey: string;
-  /** D77 final: the caller confirms the late arrival of this session is verified (see settleLateOpen). */
+  /** Caller xác nhận việc đi trễ của buổi này đã được xác minh (xem settleLateOpen). */
   settleLateOpen?: boolean;
 }): Promise<NoShowResult> {
   const { transactionId, price, totalSessions, rates, parties, label, idempotencyKey } = params;
@@ -1233,8 +1201,8 @@ export async function compensateNoShow(params: {
 
   return walletService.withWallets(wallets.all, transactionId, (ops) =>
     withIdempotentLedgerOp(ops, idempotencyKey, opMeta, async () => {
-      // I5/A: a session that already had a D77 late-arrival compensation is owed V IN TOTAL (L inside V), never V + L.
-      // D77 final: the OPEN part of L is paid FIRST, in this very operation, from this session's own pending; the rest of V (V - L) follows.
+      // Buổi đã có bồi thường đi trễ thì client được nợ V TỔNG CỘNG (L nằm trong V), không bao giờ V + L.
+      // Phần MỞ của L được trả TRƯỚC, ngay trong thao tác này, từ pending riêng của buổi; phần còn lại của V (V - L) trả sau.
       const sessionId = sessionIdOfKey(idempotencyKey, 'PT_NO_SHOW:');
       const reserve = await unresolvedReserve(ops, wallets.revenueId, transactionId, rel);
       const lateOpen = await settleLateOpen(ops, {
@@ -1250,7 +1218,7 @@ export async function compensateNoShow(params: {
         creditWording: 'compensation for a missed session',
       });
       if (!lateOpen.hasL) return result;
-      // The figures of this step include what it paid of L (so the refund-state view and the caller's bookkeeping see the whole session).
+      // Các con số của bước này gồm cả phần nó đã trả của L (để màn trạng thái hoàn tiền và sổ sách của caller thấy cả buổi).
       const stillOwedL = lateOpen.openBefore.minus(lateOpen.paidNowTotal);
       const owedAll = additional.plus(lateOpen.openBefore);
       const paidAll = new Prisma.Decimal(result.paid).plus(lateOpen.paidNowTotal);
@@ -1279,9 +1247,8 @@ export async function compensateNoShow(params: {
 }
 
 /**
- * Open-room online session — the PT joined the room, but after the grace window past the
- * scheduled start. Half of compensateNoShow's rate (computeLateArrivalCompensation), same
- * own-money-only charge mechanics (chargeCompensation).
+ * Buổi online ở phòng mở: PT vào phòng nhưng sau thời gian ân hạn kể từ giờ bắt đầu. Bằng một nửa mức của
+ * compensateNoShow (computeLateArrivalCompensation), cùng cơ chế chỉ-lấy-tiền-của-hợp-đồng (chargeCompensation).
  */
 export async function compensateLateArrival(params: {
   transactionId: string;
@@ -1290,8 +1257,8 @@ export async function compensateLateArrival(params: {
   rates: RateTable;
   parties: ContractParties;
   label: string;
-  /** Business key `PT_LATE_ARRIVAL:<sessionId>` — a retry with the same key replays the
-   * first call's result instead of compensating the client a second time. */
+  /** Khoá nghiệp vụ `PT_LATE_ARRIVAL:<sessionId>`: gọi lại cùng khoá thì phát lại kết quả
+   * lần đầu thay vì bồi thường cho client lần thứ hai. */
   idempotencyKey: string;
 }): Promise<NoShowResult> {
   const { transactionId, price, totalSessions, rates, parties, label, idempotencyKey } = params;
@@ -1304,19 +1271,19 @@ export async function compensateLateArrival(params: {
 
   return walletService.withWallets(wallets.all, transactionId, (ops) =>
     withIdempotentLedgerOp(ops, idempotencyKey, opMeta, async () => {
-      // I5/C1: L is paid out of the session's OWN money, before it is paid out. Once the session is settled some other way, taking L
-      // from the contract's pending would take another session's money, so nothing is charged and the fact is recorded instead.
+      // L được trả từ tiền CỦA CHÍNH buổi đó, trước khi buổi được trả. Buổi đã settle theo cách khác thì lấy L từ pending của
+      // hợp đồng sẽ là lấy tiền của buổi khác, nên không tính gì và chỉ ghi lại sự việc.
       const sessionId = sessionIdOfKey(idempotencyKey, LATE_ARRIVAL_KEY_PREFIX);
       const prior = sessionId ? await sessionMoneyOps(ops, transactionId, sessionId) : null;
       const noShowRan = !!prior?.noShow;
       const notDelivered = (prior?.resolved?.result as { outcome?: string } | null)?.outcome === 'NOT_DELIVERED';
       if (prior && (noShowRan || notDelivered)) {
-        // The client was (or is) owed the WHOLE session value V by the no-show / not-delivered step, and L lies inside V: nothing more is owed.
+        // Client đã (hoặc đang) được nợ TOÀN BỘ giá trị buổi V bởi bước no-show / không giao, và L nằm trong V: không nợ thêm gì.
         return coveredLateArrivalResult(c.compensation);
       }
       if (prior && (prior.released || prior.resolved)) {
-        // The session was already paid out in full (DELIVERED) before D77 reached the ledger: L cannot come out of the session any more and must not come
-        // out of another session. It is written down as an OPEN obligation to the client; no money moves.
+        // Buổi đã được trả đủ (DELIVERED) trước khi cơ chế này tới sổ cái: L không còn lấy được từ buổi và không được lấy từ buổi
+        // khác. Ghi thành nghĩa vụ OPEN với client; không có tiền nào di chuyển.
         const obligationId = await recordObligation(ops, {
           key: idempotencyKey,
           transactionId,
@@ -1345,7 +1312,7 @@ export async function compensateLateArrival(params: {
   );
 }
 
-/** The result of a late-arrival step that owes the client nothing because the session's no-show / not-delivered step already owes (or paid) V. */
+/** Kết quả của bước đi trễ không nợ client gì vì bước no-show / không giao của buổi đã nợ (hoặc đã trả) V. */
 function coveredLateArrivalResult(_lateValue: Prisma.Decimal): NoShowResult {
   return {
     compensation: ZERO.toFixed(2),
@@ -1359,30 +1326,29 @@ function coveredLateArrivalResult(_lateValue: Prisma.Decimal): NoShowResult {
 }
 
 /**
- * D77 - RECORD-ONLY late-arrival compensation. The PT joined late, but when the contract ended payment-service had never
- * performed the session's `PT_LATE_ARRIVAL:<sessionId>` compensation (user-service asked the ledger first and the key was
- * unknown). The ending must not lose it and must not pay it out of money that is not this session's, so it is written down:
- * an OPEN unpaid obligation to the client (kind LATE_ARRIVAL, owed = the compensation computeLateArrivalCompensation gives,
- * paid = 0, a reason in words) under the ORIGINAL key. NO MONEY MOVES: no wallet is debited or credited, no pending is drawn
- * (not this contract's, a fortiori not a neighbour's), nothing is fronted, no PartnerReceivable is created. It cannot be
- * paid by this operation - a person who decides the client must be paid does it outside the ledger and marks the
- * obligation RESOLVED with a reference (scripts/fh8-adjust.ts), or waives it.
+ * Bồi thường đi trễ CHỈ GHI NHẬN. PT vào trễ, nhưng khi hợp đồng kết thúc payment-service chưa từng thực hiện bồi thường
+ * `PT_LATE_ARRIVAL:<sessionId>` của buổi (user-service hỏi sổ cái trước và khoá chưa tồn tại). Lần kết thúc không được làm
+ * mất nó và không được trả nó bằng tiền không phải của buổi đó, nên nó được ghi lại: một nghĩa vụ chưa trả OPEN với client
+ * (kind LATE_ARRIVAL, owed = số computeLateArrivalCompensation tính, paid = 0, kèm lý do) dưới khoá GỐC. KHÔNG CÓ TIỀN DI CHUYỂN:
+ * không ví nào bị debit hay credit, không rút pending (không của hợp đồng này, càng không của hàng xóm), không ứng trước, không
+ * tạo PartnerReceivable. Thao tác này không tự trả được; người quyết định trả client sẽ trả ngoài sổ cái và đánh dấu nghĩa vụ
+ * RESOLVED kèm tham chiếu (scripts/fh8-adjust.ts), hoặc waive.
  *
- * Idempotent on the SAME key as the real compensation and with the same fingerprint (kind LATE_ARRIVAL): a retry or a
- * concurrent ending replays the stored result and never makes a second obligation; and a real compensateLateArrival that
- * arrives afterwards under that key (a slow call that outlived its caller) replays THIS result - it cannot also pay the
- * client. loadLateArrivalDeductions reads charged = 0 from it, so the session's own release is not reduced.
+ * Idempotent trên CÙNG khoá với bồi thường thật và cùng fingerprint (kind LATE_ARRIVAL): retry hay lần kết thúc đồng thời phát
+ * lại kết quả đã lưu và không bao giờ tạo nghĩa vụ thứ hai; còn một compensateLateArrival thật đến sau dưới khoá đó (lời gọi chậm
+ * hơn timeout của caller) phát lại kết quả NÀY, nên cũng không thể trả client. loadLateArrivalDeductions đọc charged = 0 từ nó
+ * nên release của chính buổi không bị giảm.
  */
 export function recordLateArrivalObligation(params: RecordCompensationObligationParams): Promise<NoShowResult & { recordedOnly: true }> {
   return recordCompensationObligation('LATE_ARRIVAL', params);
 }
 
 /**
- * RECORD-ONLY PT no-show compensation - the same mechanism as {@link recordLateArrivalObligation}, for a `PT_NO_SHOW:<sessionId>`
- * step the ledger never performed before the contract ended (a natural completion never drains its session rows first). Kind NO_SHOW,
- * owed = computeNoShowCompensation (one session's value, rounded up), paid 0, no money moves, same key and same fingerprint as the real
- * compensateNoShow (so a slow real call arriving later replays the record and cannot also pay the client). The caller must NOT count the
- * session in compensatedSessions: nothing was compensated.
+ * Bồi thường PT no-show CHỈ GHI NHẬN, cùng cơ chế với {@link recordLateArrivalObligation}, cho bước `PT_NO_SHOW:<sessionId>` mà sổ cái
+ * chưa thực hiện trước khi hợp đồng kết thúc (hợp đồng hoàn tất tự nhiên không rút các dòng buổi trước). Kind NO_SHOW, owed =
+ * computeNoShowCompensation (giá trị một buổi, làm tròn lên), paid 0, không có tiền di chuyển, cùng khoá và cùng fingerprint với
+ * compensateNoShow thật (nên lời gọi thật đến muộn phát lại bản ghi này và không thể trả client). Caller KHÔNG được đếm buổi đó
+ * vào compensatedSessions: chưa có gì được bồi thường.
  */
 export function recordNoShowObligation(params: RecordCompensationObligationParams): Promise<NoShowResult & { recordedOnly: true }> {
   return recordCompensationObligation('NO_SHOW', params);
@@ -1395,7 +1361,7 @@ export interface RecordCompensationObligationParams {
   rates: RateTable;
   parties: ContractParties;
   label: string;
-  /** `PT_LATE_ARRIVAL:<sessionId>` / `PT_NO_SHOW:<sessionId>` - the very key the compensation used (or would have used). */
+  /** `PT_LATE_ARRIVAL:<sessionId>` / `PT_NO_SHOW:<sessionId>`: đúng khoá mà bồi thường đã dùng (hoặc sẽ dùng). */
   idempotencyKey: string;
   reason: string;
 }
@@ -1418,8 +1384,8 @@ async function recordCompensationObligation(
 
   return walletService.withWallets(wallets.all, transactionId, (ops) =>
     withIdempotentLedgerOp(ops, idempotencyKey, opMeta, async () => {
-      // I5/A: L lies INSIDE the session value V. A record-only no-show only records V - (L paid + L still owed); a record-only late arrival of a session
-      // whose no-show / not-delivered step already owes V records nothing more.
+      // L nằm TRONG giá trị buổi V. No-show chỉ-ghi-nhận chỉ ghi V - (L đã trả + L còn nợ); đi trễ chỉ-ghi-nhận của buổi mà bước
+      // no-show / không giao đã nợ V thì không ghi thêm gì.
       let owed = fullOwed;
       const sessionId = sessionIdOfKey(idempotencyKey, prefix);
       if (sessionId && kind === 'NO_SHOW') {
@@ -1457,11 +1423,10 @@ async function recordCompensationObligation(
 }
 
 /**
- * Owner decision (final): there is NO automatic recovery of a partner's debt by deducting from what they earn - not from
- * this contract, not from any other. `recoverReceivables` was removed; no environment variable or configuration brings it back.
- * Old PartnerReceivable rows (created before D48 by the removed platform-fronting path) are history only: they are never read
- * or changed by any money path. FH-8 (adjustment-operations.service) is the audited tool that records decisions on them.
- * This only warns, once, when somebody still sets the old switch.
+ * Quyết định của chủ dự án (cuối cùng): KHÔNG có việc tự động thu hồi nợ của đối tác bằng cách trừ vào thu nhập của họ, không từ hợp đồng
+ * này, không từ hợp đồng nào khác. `recoverReceivables` đã bị gỡ; không biến môi trường hay cấu hình nào đưa nó trở lại. Các dòng
+ * PartnerReceivable cũ (tạo trước đây bởi cơ chế nền tảng ứng trước đã gỡ) chỉ còn là lịch sử: không đường tiền nào đọc hay sửa chúng.
+ * adjustment-operations.service là công cụ có kiểm toán để ghi quyết định về chúng. Hàm này chỉ cảnh báo, một lần, khi ai đó còn đặt công tắc cũ.
  */
 export function warnIfRemovedReceivableRecoveryFlagSet(env: NodeJS.ProcessEnv = process.env): boolean {
   if (env.RECEIVABLE_RECOVERY_ENABLED === undefined) return false;
@@ -1478,68 +1443,58 @@ export interface TerminationLedgerResult {
   entitlement: { pt: string; gym: string; platform: string };
   topUp: { pt: string; gym: string; platform: string };
   returnedToEscrow: string;
-  /** What the pending buckets could not fund of the refund and the parties' final shares. */
+  /** Phần hoàn tiền mà các bucket pending không trả nổi, và phần cuối cùng của các bên. */
   shortfall: string;
   /**
-   * FH-1 (D48 / N7). What the CLIENT is owed by this ending (refund + any PT-fault holdback
-   * compensation), what the contract's own pending could fund and was credited (`paid`; `refund`
-   * above is the refund part of it), and the difference: an OPEN obligation (`obligationId`), never
-   * fronted by the platform and never a PT debt. Normal case: paid = owed, unpaid = 0, no obligation.
+   * `owed` là số CLIENT được nhận từ lần kết thúc này (hoàn tiền + bồi thường lỗi-PT từ holdback nếu có), `paid` là phần pending riêng của
+   * hợp đồng trả nổi và đã ghi có (`refund` ở trên là phần hoàn tiền trong đó), `unpaid` là chênh lệch: nghĩa vụ OPEN (`obligationId`),
+   * không bị nền tảng ứng và không phải nợ của PT. Bình thường paid = owed, unpaid = 0, không có nghĩa vụ.
    */
   owed: string;
   paid: string;
   unpaid: string;
   obligationId?: string;
   /**
-   * Present only when a party's `alreadyReleased` exceeded its final entitlement (the caller's counter
-   * is ahead of the ledger). The ledger does NOT claw that back out of the party's pooled available
-   * balance any more: it records an OVER_RELEASED incident for the admin and leaves every balance alone.
+   * Chỉ có khi `alreadyReleased` của một bên vượt quyền lợi cuối cùng (bộ đếm của caller đi trước sổ cái). Sổ cái KHÔNG còn thu hồi phần đó
+   * từ số dư available gộp của bên đó: nó ghi một sự cố OVER_RELEASED cho admin và để yên mọi số dư.
    */
   overReleased?: Array<{ party: 'PT' | 'GYM' | 'PLATFORM'; amount: string; obligationId: string }>;
   /**
-   * Present only when the PT had money held back on this contract when it ended (FH-9; the HOLDBACK bucket of the contract's own
-   * payment transaction). Left off entirely otherwise, so the result - and the copy of it stored for idempotent replay - for every
-   * other termination is exactly what it was before this field existed. Kept apart from `shortfall` above so that figure keeps
-   * meaning what its existing readers take it to mean.
+   * Chỉ có khi PT đang có tiền bị giữ trên hợp đồng lúc nó kết thúc (bucket HOLDBACK của giao dịch thanh toán riêng của hợp đồng). Bỏ hẳn
+   * field khi không có nên kết quả, và bản lưu để phát lại idempotent, của mọi lần chấm dứt khác giống hệt trước khi field này tồn tại.
+   * Tách khỏi `shortfall` ở trên để con số đó giữ nguyên nghĩa với những nơi đang đọc nó.
    */
   ptHoldback?: {
-    /** H = h x (the PT's expected income on the contract) in whole dong; 0 when the caller sent no rate. */
+    /** H = h x (thu nhập dự kiến của PT trên hợp đồng) theo đồng nguyên; 0 khi caller không gửi tỷ lệ. */
     target: string;
-    /** What was really held back for the PT on this contract when it ended. */
+    /** Số thật sự đang giữ cho PT trên hợp đồng lúc nó kết thúc. */
     held: string;
-    /** Always 0.00 at termination: nothing is paid to the client out of the hold automatically (owner decision). A verified PT-fault amount is paid later by holdback-review.service. */
+    /** Luôn 0.00 lúc chấm dứt: không tự động trả gì cho client từ tiền giữ (quyết định của chủ dự án). Khoản lỗi-PT đã xác minh được trả sau bởi holdback-review.service. */
     compensation: string;
-    /** Moved from HOLDBACK to the PT's AVAILABLE by this ending: held - stillHeld. */
+    /** Chuyển từ HOLDBACK sang AVAILABLE của PT bởi lần kết thúc này: held - stillHeld. */
     returnedToPt: string;
-    /** Kept in HOLDBACK as a reserve for related items of THIS contract (each has a durable review with a deadline). 0 when nothing is at risk. */
+    /** Vẫn giữ trong HOLDBACK làm dự trữ cho các khoản liên quan của CHÍNH hợp đồng này (mỗi khoản có một mục xem xét bền vững kèm hạn). 0 khi không có rủi ro. */
     stillHeld: string;
-    /** Why `stillHeld` is held, per cause: OPEN_OBLIGATION / UNSECURED_DISPUTE / UNCOMPUTABLE. */
+    /** Lý do `stillHeld` đang được giữ, theo từng nguyên nhân: OPEN_OBLIGATION / UNSECURED_DISPUTE / UNCOMPUTABLE. */
     reserves: Array<{ kind: string; reserve: string; reason: string }>;
   };
   /**
-   * Present only when the termination left unresolved sessions behind (unresolvedSessions > 0).
-   * Left off entirely otherwise, so every other result — and its stored replay copy — is exactly
-   * what it was before this field existed.
+   * Chỉ có khi lần chấm dứt để lại các buổi chưa phân xử (unresolvedSessions > 0). Bỏ hẳn field khi không có nên mọi kết quả khác,
+   * và bản lưu phát lại của nó, giống hệt trước khi field này tồn tại.
    */
   unresolved?: {
     sessions: number;
-    /** What really stays in the three parties' pending for this contract, in whole đồng. */
+    /** Số tiền thật sự còn lại trong pending của ba bên cho hợp đồng này, theo đồng nguyên. */
     amountHeld: string;
-    /** The same amount per party: what each one receives if a session is resolved as delivered. */
+    /** Cùng số tiền đó theo từng bên: mỗi bên nhận bao nhiêu nếu một buổi được phân xử là đã giao. */
     byParty: { pt: string; gym: string; platform: string };
   };
 }
 
 /**
- * B-1 release gate (race, P0). The caller's snapshot of the contract (what it has already released, how many sessions it counts as compensated) is OLDER than what
- * the ledger holds: a session step (release / no-show) reached the ledger after the caller took its numbers. Terminating on a stale snapshot would price the ending
- * on money that has already moved (the 01/11 reproduction: the ending threw "splitThreeWays needs a non-negative total" and left the contract half-ended; before the
- * D77 work the same race produced a REFUND_SHORT). Refused 409 TERMINATE_SNAPSHOT_STALE BEFORE anything is written: the caller must take a fresh snapshot (park / reconcile).
- */
-/**
- * Final safety gate (P0). A payment transaction is terminated ONCE. A terminate that arrives under a DIFFERENT idempotency key after a TERMINATE operation exists for the
- * transaction (a stray caller, a second code path) used to succeed with refund 0 and record a phantom REFUND_SHORT of the whole price (measured 01/11). It is refused 409
- * CONTRACT_ALREADY_TERMINATED before anything is written. The SAME key still replays the first answer (withIdempotentLedgerOp answers it before this check runs).
+ * Chốt an toàn cuối (P0). Một giao dịch thanh toán chỉ được chấm dứt MỘT lần. Lời gọi terminate đến với khoá idempotency KHÁC sau khi đã có thao tác TERMINATE
+ * cho giao dịch (caller lạc, đường code thứ hai) từng thành công với hoàn tiền 0 và ghi một REFUND_SHORT ảo bằng cả giá (đã đo ngày 01/11). Nay bị từ chối 409
+ * CONTRACT_ALREADY_TERMINATED trước khi ghi gì. Cùng khoá thì vẫn phát lại câu trả lời lần đầu (withIdempotentLedgerOp trả lời trước khi kiểm tra này chạy).
  */
 export class ContractAlreadyTerminatedError extends Error {
   readonly status = 409;
@@ -1549,6 +1504,12 @@ export class ContractAlreadyTerminatedError extends Error {
   }
 }
 
+/**
+ * Chặn release (race, P0). Ảnh chụp hợp đồng của caller (đã release bao nhiêu, đếm bao nhiêu buổi đã bồi thường) CŨ hơn những gì sổ cái đang giữ: một bước
+ * của buổi (release / no-show) đã vào sổ cái sau khi caller lấy số. Chấm dứt trên ảnh chụp cũ sẽ định giá lần kết thúc dựa trên tiền đã di chuyển
+ * (đã tái hiện ngày 01/11: lần kết thúc ném "splitThreeWays needs a non-negative total" và để hợp đồng kết thúc dở dang; trước đó cùng race sinh REFUND_SHORT).
+ * Bị từ chối 409 TERMINATE_SNAPSHOT_STALE TRƯỚC khi ghi gì: caller phải lấy ảnh chụp mới (park / đối soát).
+ */
 export class TerminateSnapshotStaleError extends Error {
   readonly status = 409;
   readonly code = 'TERMINATE_SNAPSHOT_STALE';
@@ -1558,9 +1519,9 @@ export class TerminateSnapshotStaleError extends Error {
 }
 
 /**
- * Called UNDER the wallet locks (so no release / no-show can commit while it runs) and AFTER the idempotent replay check (a replay is never refused).
- * The ledger only ever sees MORE than the caller on a race: a release the caller does not know of (sum of RELEASE_SESSION answers > caller's alreadyReleased) or a
- * real (not record-only) no-show the caller has not counted. A caller that knows MORE than the ledger (a contract older than ledger_operations) is left alone.
+ * Gọi DƯỚI các khoá ví (nên không release / no-show nào commit được trong lúc chạy) và SAU bước kiểm tra phát lại idempotent (phát lại không bao giờ bị từ chối).
+ * Sổ cái chỉ có thể thấy NHIỀU HƠN caller khi đua: một release mà caller không biết (tổng các kết quả RELEASE_SESSION > alreadyReleased của caller) hoặc một no-show
+ * thật (không phải chỉ-ghi-nhận) mà caller chưa đếm. Caller biết NHIỀU HƠN sổ cái (hợp đồng cũ hơn bảng ledger_operations) thì để yên.
  */
 async function assertTerminateSnapshotCurrent(
   ops: LedgerOps,
@@ -1577,7 +1538,7 @@ async function assertTerminateSnapshotCurrent(
     seen.platform = seen.platform.plus(rel.platform ?? 0);
   }
   const noShows = await ops.tx.ledgerOperation.findMany({ where: { transactionId, kind: 'NO_SHOW' }, select: { key: true, result: true } });
-  // only a no-show that MOVED money counts (an unfunded one, paid 0, changed no balance: the caller not counting it cannot misprice anything)
+  // chỉ no-show ĐÃ di chuyển tiền mới tính (no-show không có quỹ, paid 0, không đổi số dư nào: caller không đếm nó thì không định giá sai được gì)
   const realNoShows = noShows.filter((n) => {
     const r = n.result as { recordedOnly?: boolean; paid?: string } | null;
     return r?.recordedOnly !== true && Number(r?.paid ?? 0) > 0;
@@ -1592,8 +1553,8 @@ async function assertTerminateSnapshotCurrent(
   }
 }
 
-/** Wording of the client-facing ledger row, per PT-fault reason. Always contains
- * "compensation": withdrawal.repository#sumRefundSourcedCredits matches on that word. */
+/** Câu chữ của dòng sổ cái hiển thị cho client theo từng lý do lỗi PT. Luôn chứa từ
+ * "compensation": withdrawal.repository#sumRefundSourcedCredits khớp theo từ đó. */
 export const PT_FAULT_WORDING: Partial<Record<TerminationReason, string>> = {
   PT_CANCELLED: "the PT's cancellation",
   PT_BANNED: "the PT's removal",
@@ -1601,88 +1562,80 @@ export const PT_FAULT_WORDING: Partial<Record<TerminationReason, string>> = {
 };
 
 /**
- * Step 3: the contract stops, for any of the six reasons.
+ * Bước 3: hợp đồng dừng, vì một trong sáu lý do.
  *
- * One code path serves them all, because the outcome is always the same shape:
+ * Một đường code phục vụ tất cả vì kết quả luôn cùng hình dạng:
  *
- *   final entitlement of a party = rate × (P − refund)
+ *   quyền lợi cuối cùng của một bên = rate × (P − refund)
  *
- * So: refund the client, top each party up from pending to whatever their final entitlement
- * exceeds what they were already released, then empty the contract's pending buckets — the
- * residue is the client's refund money and goes back to escrow's custody on their behalf.
+ * Tức là: hoàn tiền cho client, bù cho mỗi bên từ pending cho đủ phần quyền lợi cuối cùng vượt số đã release, rồi
+ * rút sạch các bucket pending của hợp đồng; phần dư là tiền hoàn của client và quay về dưới sự lưu ký của escrow thay cho họ.
  *
- * PT holdback (FH-9). What the PT has held back on this contract sits in their HOLDBACK bucket (never in pending, so the refund drain
- * cannot reach it). The ending settles it like this, always inside this one operation:
+ * PT holdback: tiền PT bị giữ trên hợp đồng nằm trong bucket HOLDBACK (không bao giờ ở pending nên việc rút khi hoàn tiền không
+ * chạm tới). Lần kết thúc xử lý nó như sau, luôn trong chính thao tác này:
  *
- *   Owner decision (final): NOTHING is paid to the client out of the hold automatically, whatever the reason. A PT ending or cancelling is
- *   NOT a reason to keep holdback: the client is refunded in full from the contract's own funds, and with nothing else outstanding the WHOLE
- *   hold goes straight back to the PT (HOLDBACK -> AVAILABLE) in the same operation. A RESERVE is kept in HOLDBACK only for an existing,
- *   specific, unsecured financial obligation of THIS contract:
- *     - the PT-borne part of its OPEN no-show / late-arrival obligations (what the contract's own pending could not fund),
- *     - the PT's part of an unsecured dispute (unresolved sessions the contract's pending does not cover),
- *     - or up to the WHOLE hold (UNCOMPUTABLE, with the reason) when such a cause exists but its PT share cannot be sized.
- *   Each reserve gets a durable pt_holdback_reviews item (reason, handler, review deadline). PT_BANNED, a restriction,
- *   SERVICE_DISCONTINUED_BY_PLATFORM and a client ending reserve nothing for a "PT fault" either.
- *   The reserve is only ever paid by an admin decision (holdback-review.service: VERIFIED / NOT_VERIFIED, four-eyes, CAS, idempotent
- *   key HOLDBACK_FAULT_COMP:<contractId>:<approvalRef>), never above the verified PT share, never from another contract, never fronted
- *   by the platform, never a receivable; the rest of the reserve returns to the PT.
+ *   Quyết định của chủ dự án (cuối cùng): KHÔNG tự động trả gì cho client từ tiền giữ, bất kể lý do. PT kết thúc hay huỷ KHÔNG phải
+ *   lý do để giữ holdback: client được hoàn đủ từ tiền riêng của hợp đồng, và nếu không còn gì treo thì TOÀN BỘ tiền giữ về thẳng
+ *   PT (HOLDBACK -> AVAILABLE) trong cùng thao tác. Chỉ giữ một khoản DỰ TRỮ trong HOLDBACK cho một nghĩa vụ tài chính cụ thể, hiện
+ *   có, chưa được đảm bảo của CHÍNH hợp đồng này:
+ *     - phần PT gánh của các nghĩa vụ no-show / đi trễ còn MỞ (phần pending riêng của hợp đồng không trả nổi),
+ *     - phần của PT trong một tranh chấp chưa được đảm bảo (các buổi chưa phân xử mà pending của hợp đồng không bao phủ),
+ *     - hoặc tối đa TOÀN BỘ tiền giữ (UNCOMPUTABLE, kèm lý do) khi có nguyên nhân như vậy nhưng không tính nổi phần của PT.
+ *   Mỗi khoản dự trữ có một mục pt_holdback_reviews bền vững (lý do, người xử lý, hạn xem xét). PT_BANNED, bị hạn chế,
+ *   SERVICE_DISCONTINUED_BY_PLATFORM và client tự kết thúc cũng không dự trữ gì cho "lỗi của PT".
+ *   Khoản dự trữ chỉ được trả theo quyết định của admin (holdback-review.service: VERIFIED / NOT_VERIFIED, bốn mắt, CAS, khoá
+ *   idempotency HOLDBACK_FAULT_COMP:<contractId>:<approvalRef>), không bao giờ vượt phần PT đã xác minh, không từ hợp đồng khác,
+ *   không bị nền tảng ứng trước, không phải receivable; phần dự trữ còn lại trả về PT.
  *
- *   final to the PT = entitlement (the reserve, if any, is still held for them until the decision), whichever way the money travels.
+ *   PT nhận cuối cùng = quyền lợi (khoản dự trữ nếu có vẫn giữ cho họ đến khi có quyết định), tiền đi đường nào cũng vậy.
  *
- * It runs inside the same wallet-locked transaction and under the same idempotency key as
- * everything else, so it lands with the refund or not at all, and a replay can never post it
- * twice.
+ * Chạy trong cùng DB transaction đã khoá ví và cùng khoá idempotency với mọi thứ khác, nên nó vào sổ cùng lúc với
+ * hoàn tiền hoặc không vào gì, và phát lại không bao giờ ghi hai lần.
  *
- * Unresolved sessions (`unresolvedSessions` = n). The client leaves while n sessions are neither
- * certainly delivered nor certainly not: the PT reported them and the client has not confirmed,
- * or they are disputed. Refunding them would pay the PT nothing for a session that may have been
- * taught; releasing them would pay for one that may not have been. So their value — n × one
- * session's value, the unit and split releaseSession uses — is taken out of BOTH sides:
+ * Buổi chưa phân xử (`unresolvedSessions` = n). Client rời đi khi n buổi chưa chắc đã giao cũng chưa chắc chưa giao: PT báo đã
+ * dạy mà client chưa xác nhận, hoặc đang tranh chấp. Hoàn cho client thì PT không được gì cho buổi có thể đã dạy; release thì trả
+ * cho buổi có thể chưa dạy. Nên giá trị của chúng (n × giá trị một buổi, cùng đơn vị và cách chia của releaseSession) bị lấy ra khỏi CẢ HAI phía:
  *
- *   refund      = the usual refund on the sessions certainly not delivered (P × (N − u − c − n)/N,
- *                 rounded up; × 90% for CLIENT_CANCELLED)
- *   entitlement = rate × (P − compensation − refund) − that party's share of the held value
- *   held        = n × unit, left in each party's own pending for this contract, untouched
+ *   refund      = hoàn tiền như thường trên các buổi chắc chắn chưa giao (P × (N − u − c − n)/N,
+ *                 làm tròn lên; × 90% với CLIENT_CANCELLED)
+ *   entitlement = rate × (P − compensation − refund) − phần giá trị đang giữ của bên đó
+ *   held        = n × unit, để nguyên trong pending riêng của mỗi bên cho hợp đồng này
  *
- * and refund + Σ entitlement + held = P − compensation, to the đồng. The PT-fault compensation
- * and the holdback top-up are computed on that reduced entitlement, so the unresolved PT share
- * can neither be paid as holdback nor taken as compensation. resolveUnresolvedSession later
- * moves each session's held value to the parties (DELIVERED) or back to the client (NOT_DELIVERED).
+ * và refund + Σ entitlement + held = P − compensation, chính xác đến đồng. Bồi thường lỗi-PT và phần bù holdback tính trên quyền lợi đã
+ * giảm này, nên phần của PT trong các buổi chưa phân xử không thể bị trả thành holdback hay bị lấy làm bồi thường.
+ * resolveUnresolvedSession sau đó chuyển giá trị giữ của từng buổi cho các bên (DELIVERED) hoặc trả lại client (NOT_DELIVERED).
  */
 export async function terminateContract(params: {
   transactionId: string;
   price: Prisma.Decimal;
   totalSessions: number;
   usedSessions: number;
-  /** Cụm A1 — sessions consumed via cash compensation (a PT no-show), not by being trained.
-   * Must reach computeTermination or the value of an already-compensated session is handed
-   * back to the client a second time on cancellation. Defaults to 0. */
+  /** Số buổi đã dùng nhờ bồi thường bằng tiền (PT no-show), không phải do được dạy. Phải tới được computeTermination,
+   * nếu không giá trị của buổi đã bồi thường sẽ bị trả lại client lần thứ hai khi huỷ. Mặc định 0. */
   compensatedSessions?: number;
   /**
-   * Sessions the PT reported delivered that the client has not confirmed yet, or that are under
-   * dispute: neither used nor unused. Their value is excluded from the refund and from every
-   * party's top-up and stays in the three parties' pending for this contract, untouched by the
-   * drain, until resolveUnresolvedSession settles each one. Integer, 0..(N − used − compensated);
-   * anything else throws before money moves. 0 or absent: every posting is what it always was.
+   * Số buổi PT báo đã giao mà client chưa xác nhận, hoặc đang tranh chấp: không phải đã dùng cũng không phải chưa dùng. Giá trị của
+   * chúng bị loại khỏi hoàn tiền và khỏi phần bù của mọi bên, và ở lại trong pending của ba bên cho hợp đồng này, không bị rút, cho đến khi
+   * resolveUnresolvedSession settle từng buổi. Số nguyên, 0..(N − used − compensated); giá trị khác ném lỗi trước khi tiền di chuyển.
+   * 0 hoặc không có: mọi bút toán như xưa nay.
    */
   unresolvedSessions?: number;
-  /** D77 final (Q4): the ids of the held sessions, when the caller knows them (see loadLateArrivalDeductions). */
+  /** Id các buổi đang giữ, nếu caller biết (xem loadLateArrivalDeductions). */
   unresolvedSessionIds?: string[];
   rates: RateTable;
   reason: TerminationReason;
-  /** Already moved to each party's available bucket, session by session. */
+  /** Số đã chuyển sang bucket available của từng bên, theo từng buổi. */
   alreadyReleased: { pt: Prisma.Decimal; gym: Prisma.Decimal; platform: Prisma.Decimal };
   parties: ContractParties;
   label: string;
-  /** Business key `CONTRACT_TERMINATE:<contractId>` — a retry with the same key replays the
-   * first call's result instead of settling the contract a second time (plan 1.1). */
+  /** Khoá nghiệp vụ `CONTRACT_TERMINATE:<contractId>`: gọi lại cùng khoá thì phát lại kết quả lần đầu
+   * thay vì chấm dứt hợp đồng lần thứ hai. */
   idempotencyKey: string;
   /**
-   * The PT holdback rate THIS contract carries (0..1), as snapshotted when it was created.
-   * Absent or zero means the contract carries no holdback, and termination settles exactly as it
-   * did before this parameter existed. It only sizes the PT-fault compensation ceiling and the exposure of unresolved
-   * sessions: what is HELD is read from the ledger (the contract's HOLDBACK rows), never from this rate. There is no fallback to a platform-wide rate here or in
-   * contract-money.ts: the caller passes the contract's own value or nothing.
+   * Tỷ lệ PT holdback CỦA hợp đồng này (0..1), theo snapshot lúc tạo. Không có hoặc 0 nghĩa là hợp đồng không giữ tiền, và chấm dứt
+   * settle đúng như trước khi tham số này tồn tại. Nó chỉ dùng để tính trần bồi thường lỗi-PT và mức rủi ro của các buổi chưa phân xử:
+   * số tiền ĐANG GIỮ đọc từ sổ cái (các dòng HOLDBACK của hợp đồng), không bao giờ từ tỷ lệ này. Không có fallback sang tỷ lệ toàn nền tảng
+   * ở đây hay trong contract-money.ts: caller truyền giá trị của chính hợp đồng hoặc không truyền gì.
    */
   ptHoldbackRate?: Prisma.Decimal;
 }): Promise<TerminationLedgerResult> {
@@ -1694,8 +1647,8 @@ export async function terminateContract(params: {
   );
   const unresolvedCount = unresolvedSessions ?? 0;
   const holdbackPot = holdbackTarget(price, ptHoldbackRate, rates);
-  // Only immutable fields are checked/fingerprinted: usedSessions, compensatedSessions,
-  // unresolvedSessions and alreadyReleased legitimately differ between a call and its retry.
+  // Chỉ kiểm tra/lấy fingerprint các field bất biến: usedSessions, compensatedSessions,
+  // unresolvedSessions và alreadyReleased được phép khác nhau giữa một lời gọi và lần retry của nó.
   const opMeta = contractOpMeta('TERMINATE', { transactionId, price, totalSessions, rates, parties, reason });
   await assertRequestMatchesTransaction({ idempotencyKey, transactionId, price, rates, parties, meta: opMeta });
   const wallets = await resolveWallets(parties);
@@ -1703,14 +1656,14 @@ export async function terminateContract(params: {
 
   return walletService.withWallets(wallets.all, transactionId, (ops) =>
     withIdempotentLedgerOp(ops, idempotencyKey, opMeta, async () => {
-    // Final safety gate: one ending per transaction, whatever the key (under the wallet locks, after the replay check).
+    // Chốt an toàn cuối: mỗi giao dịch chỉ một lần kết thúc, bất kể khoá (dưới khoá ví, sau bước kiểm phát lại).
     if (await contractEndingRecorded(ops, transactionId)) {
       throw new ContractAlreadyTerminatedError('this payment transaction has already been terminated under another idempotency key; nothing was written', { transactionId, idempotencyKey });
     }
-    // B-1 release gate: the caller's numbers must not be older than the ledger (checked under the wallet locks, after the replay check).
+    // Chặn release: số của caller không được cũ hơn sổ cái (kiểm dưới khoá ví, sau bước kiểm phát lại).
     await assertTerminateSnapshotCurrent(ops, transactionId, { alreadyReleased, compensatedSessions: compensatedSessions ?? 0 });
-    // D77: the late-arrival compensations of this contract come from the ledger, read under the wallet locks, so the
-    // figures below (and the preview, which reads the same facts) account for them.
+    // Các khoản bồi thường đi trễ của hợp đồng lấy từ sổ cái, đọc dưới khoá ví, nên các con số bên dưới (và bản xem trước,
+    // đọc cùng dữ kiện) tính đến chúng.
     const lateArrival = await loadLateArrivalDeductions(ops.tx, transactionId, unresolvedCount, unresolvedSessionIds);
     const outcome = computeTermination(
       { price, totalSessions, usedSessions, compensatedSessions, unresolvedSessions, rates, ptHoldbackRate, lateArrival },
@@ -1718,30 +1671,28 @@ export async function terminateContract(params: {
     );
     const topUp = { pt: ZERO, gym: ZERO, platform: ZERO };
     let shortfall = ZERO;
-    // Parties whose caller-supplied `alreadyReleased` is ahead of their final entitlement.
+    // Các bên có `alreadyReleased` do caller gửi lớn hơn quyền lợi cuối cùng.
     const overReleased: Array<{ party: 'PT' | 'GYM' | 'PLATFORM'; amount: Prisma.Decimal }> = [];
-    // Sum of the other parties' positive gaps (what they are still owed on top of what they were released).
+    // Tổng khoảng thiếu dương của các bên khác (số họ còn được nhận thêm ngoài phần đã release).
     let positiveGapTotal = ZERO;
 
-    // The PT holdback, decided under the wallet locks and from the LEDGER, not from the caller: `held` is what the PT really has in
-    // HOLDBACK for this contract (a rate the caller no longer sends cannot make held money disappear).
+    // PT holdback, quyết định dưới khoá ví và từ SỔ CÁI chứ không từ caller: `held` là số PT thật sự có trong HOLDBACK cho hợp đồng này
+    // (tỷ lệ mà caller không còn gửi không làm tiền đang giữ biến mất).
     //
-    // Owner decision (final): NOTHING is paid to the client out of the hold automatically - not because the PT cancelled, was banned,
-    // was restricted or the client complained. A reserve is only KEPT (below) for a specific, unsecured obligation of THIS contract and
-    // decided by an authorised admin through holdback-review.service.ts. So the ending itself never debits HOLDBACK for the client.
+    // Quyết định của chủ dự án (cuối cùng): KHÔNG tự động trả gì cho client từ tiền giữ, dù PT huỷ, bị cấm, bị hạn chế hay client khiếu nại.
+    // Khoản dự trữ chỉ được GIỮ (bên dưới) cho một nghĩa vụ cụ thể, chưa được đảm bảo của CHÍNH hợp đồng này và do admin có thẩm quyền quyết
+    // qua holdback-review.service.ts. Nên lần kết thúc không bao giờ debit HOLDBACK cho client.
     const held = await ptHeld(ops, wallets.ptId, transactionId);
-    // Everything the PT holds counts as already paid to the PT for the top-up below: it is either released to the PT, kept as a reserve
-    // for a related item of THIS contract, or (later, after a verified decision) paid to the client - never topped up a second time.
+    // Mọi thứ PT đang giữ đều tính là đã trả cho PT ở phần bù bên dưới: hoặc được release cho PT, hoặc giữ làm dự trữ cho một khoản liên quan của
+    // CHÍNH hợp đồng này, hoặc (sau này, theo quyết định đã xác minh) trả cho client; không bao giờ bù lần thứ hai.
     const ptAlreadyHas = alreadyReleased.pt.plus(held);
 
     /**
-     * Bring one party from "what they have already been paid" to "what they are finally owed".
-     * A positive gap is topped up out of their pending bucket; a negative gap means they were
-     * released more than they ended up entitled to and the excess is clawed back.
+     * Đưa một bên từ "số đã được trả" tới "số cuối cùng được nợ". Khoảng thiếu dương được bù từ bucket pending
+     * của họ; khoảng thiếu âm nghĩa là họ đã được release nhiều hơn quyền lợi cuối cùng, phần dư ghi thành sự cố.
      *
-     * `reserve` is pending money that must stay behind to be drained into the client's credit
-     * instead — the PT's compensation. It is only ever non-zero when the PT was still owed at
-     * least that much (see the cap above), so it reduces a top-up and never creates a clawback.
+     * `reserve` là tiền pending phải để lại để rút vào khoản ghi có của client, tức bồi thường của PT. Nó chỉ khác 0 khi PT
+     * còn được nhận ít nhất chừng đó (xem trần ở trên), nên nó chỉ làm giảm phần bù và không bao giờ tạo thu hồi.
      */
     const settleParty = async (
       walletId: string | null,
@@ -1750,16 +1701,15 @@ export async function terminateContract(params: {
       key: 'pt' | 'gym' | 'platform',
       reserve: Prisma.Decimal = ZERO,
       keepBack: Prisma.Decimal = ZERO,
-      /** Rounding dust trimmed off this party's top-up so the client's refund stays whole (see trimTopUps). */
+      /** Số lẻ do làm tròn được cắt khỏi phần bù của bên này để hoàn tiền của client vẫn đủ (xem trimTopUps). */
       trimmed: Prisma.Decimal = ZERO,
     ) => {
       if (!walletId) return;
       const gap = entitlement.minus(released).minus(reserve);
       if (gap.greaterThan(0)) positiveGapTotal = positiveGapTotal.plus(gap);
       if (gap.greaterThan(0)) {
-        // `keepBack` is the party's share of the unresolved sessions. It sits in this same
-        // pending pool but is not what the party is owed now, so a top-up that finds the pool
-        // short (a pre-existing shortfall) must never be paid out of it — it reports the gap.
+        // `keepBack` là phần của bên này trong các buổi chưa phân xử. Nó nằm trong cùng hũ pending nhưng không phải số bên đó được nợ
+        // lúc này, nên một phần bù thấy hũ thiếu (thiếu từ trước) không bao giờ được trả từ nó: nó báo khoảng thiếu.
         const pendingHeld = (await ownPending(ops, walletId, transactionId)).minus(reserve).minus(keepBack);
         const available = pendingHeld.greaterThan(0) ? pendingHeld : ZERO;
         const wanted = gap.minus(trimmed);
@@ -1771,24 +1721,21 @@ export async function terminateContract(params: {
         }
         shortfall = shortfall.plus(gap.minus(trimmed).minus(moving));
       } else if (gap.lessThan(0)) {
-        // FH-1 (DQ-5): the caller says this party was released more than it ends up entitled to.
-        // Whatever the books say, the answer is NEVER to take it out of the party pooled AVAILABLE
-        // (that is money earned on other contracts) and NEVER to move it to REVENUE as a forfeit.
-        // Record the discrepancy for the admin; if the money really was paid out, the contract own
-        // pending is short and the client refund shows it as an unpaid obligation below.
+        // Caller nói bên này đã được release nhiều hơn quyền lợi cuối. Sổ sách ghi gì thì câu trả lời KHÔNG BAO GIỜ là rút từ
+        // AVAILABLE gộp của bên đó (đó là tiền kiếm từ hợp đồng khác) và KHÔNG BAO GIỜ chuyển sang REVENUE như phần bị mất.
+        // Ghi lệch cho admin; nếu tiền thật sự đã chi ra thì pending riêng của hợp đồng sẽ thiếu và hoàn tiền của client
+        // hiện ra thành nghĩa vụ chưa trả ở dưới.
         overReleased.push({ party: key === 'pt' ? 'PT' : key === 'gym' ? 'GYM' : 'PLATFORM', amount: gap.abs() });
       }
     };
 
-    // Rounding dust. The three-way split rounds the PT and gym DOWN and gives the platform the
-    // remainder, at every split: the per-session releases (computeSessionRelease), the unresolved hold and the final
-    // entitlement. Those remainders do not add up the same way, so a party can end a whole-dong or two AHEAD of its
-    // final entitlement (the platform) while another is that much BEHIND (PT / gym top-up): the books balance in
-    // total, but the pending left to drain is a few dong short of the refund the formula (and the preview) quotes.
-    // The client is paid first: before any top-up is made, the top-ups are trimmed, in a fixed order (PT, gym,
-    // platform), by exactly what the refund would otherwise be short. The over-release that dust caused is netted
-    // against it, so it does not show up as an incident. Anything beyond that is NOT dust (a real shortfall, or a
-    // caller counter far ahead of the ledger) and is reported as before.
+    // Số lẻ làm tròn. Phép chia ba luôn làm tròn xuống cho PT và gym và đưa phần dư cho nền tảng, ở mọi lần chia: release từng buổi
+    // (computeSessionRelease), phần giữ chưa phân xử và quyền lợi cuối cùng. Các phần dư đó không cộng lại giống nhau, nên một bên có
+    // thể kết thúc DƯ một hai đồng so với quyền lợi cuối (nền tảng) trong khi bên khác THIẾU chừng đó (phần bù PT / gym): tổng vẫn cân
+    // nhưng pending còn lại để rút thiếu vài đồng so với số hoàn mà công thức (và bản xem trước) báo.
+    // Client được trả trước: trước khi bù, các phần bù bị cắt theo thứ tự cố định (PT, gym, nền tảng) đúng bằng số mà hoàn tiền
+    // sẽ thiếu. Phần dư release do số lẻ gây ra được bù trừ vào đó nên không hiện thành sự cố. Phần vượt hơn nữa KHÔNG phải số lẻ
+    // (thiếu thật, hoặc bộ đếm của caller đi trước sổ cái nhiều) và được báo như trước.
     const trim = { pt: ZERO, gym: ZERO, platform: ZERO };
     let trimmedTotal = ZERO;
     {
@@ -1810,8 +1757,8 @@ export async function terminateContract(params: {
         const after = own.minus(topup);
         projectedDrain = projectedDrain.plus(after.greaterThan(wantedHeld) ? after.minus(wantedHeld) : ZERO);
       }
-      // Only dust is absorbed this way (at most 2 dong per session of the contract): a bigger shortage is a real one -
-      // the parties' earned top-ups are not given up for it; it becomes the client's unpaid obligation below.
+      // Chỉ số lẻ được hấp thụ theo cách này (tối đa 2 đồng mỗi buổi của hợp đồng): thiếu lớn hơn là thiếu thật,
+      // phần bù đã kiếm của các bên không bị bỏ vì nó; nó thành nghĩa vụ chưa trả với client ở dưới.
       let short = Prisma.Decimal.min(outcome.refund.minus(projectedDrain), new Prisma.Decimal(2 * totalSessions));
       for (const q of plan) {
         if (short.lessThanOrEqualTo(0)) break;
@@ -1828,7 +1775,7 @@ export async function terminateContract(params: {
     await settleParty(wallets.revenueId, outcome.entitlement.platform, alreadyReleased.platform, 'platform',
       ZERO, outcome.unresolvedHeld.platform, trim.platform);
 
-    // Net the dust: whatever was trimmed off the top-ups is the over-release it came from.
+    // Bù trừ số lẻ: phần bị cắt khỏi các phần bù chính là phần release dư mà nó phát sinh.
     if (trimmedTotal.greaterThan(0)) {
       let net = trimmedTotal;
       for (const o of overReleased) {
@@ -1837,10 +1784,9 @@ export async function terminateContract(params: {
         net = net.minus(cut);
       }
     }
-    // What is left of an over-release is still dust (and not an incident) when it is no more than the whole-dong
-    // remainders the per-session splits can accumulate (at most 2 dong per session of the contract) AND another
-    // party's top-up in this very settlement is the other side of the same rounding. Anything bigger, or without that
-    // counterpart, is a real discrepancy and stays an OVER_RELEASED incident.
+    // Phần release dư còn lại vẫn là số lẻ (không phải sự cố) khi không quá các phần dư nguyên đồng mà việc chia theo từng buổi có thể tích lũy
+    // (tối đa 2 đồng mỗi buổi của hợp đồng) VÀ phần bù của một bên khác trong chính lần settle này là vế đối của cùng phép làm tròn.
+    // Lớn hơn, hoặc không có vế đối đó, là chênh lệch thật và vẫn là sự cố OVER_RELEASED.
     {
       let counterpart = positiveGapTotal.minus(trimmedTotal);
       const dustCeiling = new Prisma.Decimal(2 * totalSessions);
@@ -1853,17 +1799,13 @@ export async function terminateContract(params: {
       for (let i = overReleased.length - 1; i >= 0; i--) if (overReleased[i].amount.lessThanOrEqualTo(0)) overReleased.splice(i, 1);
     }
 
-    // Drain whatever THIS CONTRACT has left in the three pending buckets — that residue is
-    // exactly the client's refund (plus any forfeited share, plus the PT-fault compensation
-    // reserved above), still sitting under the parties' names. Only this contract's: each of
-    // those buckets is a pool that also holds every other contract's, membership's and
-    // referral's unearned money, and draining the pool would refund this client out of
-    // strangers' money and then book the surplus to REVENUE.
+    // Rút những gì HỢP ĐỒNG NÀY còn trong ba bucket pending: phần dư đó chính là tiền hoàn của client (cộng phần bị mất nếu có, cộng
+    // bồi thường lỗi-PT đã dành ở trên), vẫn đang đứng tên các bên. Chỉ của hợp đồng này: mỗi bucket là một hũ còn chứa tiền chưa kiếm của mọi hợp đồng,
+    // membership và giới thiệu khác, và rút cả hũ sẽ hoàn tiền cho client này bằng tiền của người lạ rồi ghi phần dư vào REVENUE.
     //
-    // The unresolved sessions' value is the exception: it stays. Each party's share of it is left
-    // in that party's own pending for this contract (never more than the contract's pending
-    // there actually holds, so a bucket cannot go negative and a shortfall is reported, not
-    // invented). `kept` is what really stayed.
+    // Giá trị các buổi chưa phân xử là ngoại lệ: nó ở lại. Phần của mỗi bên được để trong pending riêng của bên đó cho hợp đồng này
+    // (không bao giờ nhiều hơn số pending của hợp đồng thật sự có ở đó, nên bucket không âm và phần thiếu được báo chứ không bịa ra).
+    // `kept` là số thật sự đã ở lại.
     let drained = ZERO;
     const kept = { pt: ZERO, gym: ZERO, platform: ZERO };
     for (const [id, key] of [[wallets.ptId, 'pt'], [wallets.gymId, 'gym'], [wallets.revenueId, 'platform']] as const) {
@@ -1879,29 +1821,28 @@ export async function terminateContract(params: {
       }
     }
 
-    // What the client can really be paid as REFUND: only what this contract's own pending funded. The PT-fault compensation is
-    // different: it is debited from the HOLDBACK bucket in the same operation, so it is funded by construction (compensation <= held).
+    // Số client thật sự trả được dưới dạng HOÀN TIỀN: chỉ phần pending riêng của hợp đồng này đủ tiền. Bồi thường lỗi-PT thì lấy từ bucket
+    // HOLDBACK cùng thao tác (vì thế đủ tiền theo thiết kế, compensation <= held). Ghi chú: ở bản hiện tại compensationPaid = ZERO,
+    // tức lần kết thúc không tự trả bồi thường từ tiền giữ; khoản đó chỉ được trả theo quyết định của admin.
     const owedToClient = outcome.refund;
     const refundPaid = drained.lessThan(outcome.refund) ? drained : outcome.refund;
     const compensationPaid = ZERO;
 
     if (refundPaid.greaterThan(0)) {
       await ops.credit(wallets.clientId, refundPaid, `${label} — refund (${reason})`);
-      // Escrow does not move. The cash never left the platform; the claim on it passed from
-      // the parties' pending buckets to the client's balance. Only a real payout debits escrow.
+      // Escrow không đổi. Tiền mặt chưa rời nền tảng; quyền đòi nó chuyển từ các bucket pending của các bên sang số dư của
+      // client. Chỉ khoản chi thật mới debit escrow.
     }
 
-    // Every dong drained out of pending must land somewhere, and the client's refund must be fully funded. Reconcile the two.
+    // Mỗi đồng rút khỏi pending phải có chỗ đến, và hoàn tiền của client phải được cấp đủ. Đối chiếu hai vế.
     const residue = drained.minus(outcome.refund);
     let obligationId: string | undefined;
     if (residue.greaterThan(0)) {
-      // Drained more than the client is owed - the surplus is the parties' forfeited share
-      // (a cancellation fee, say) and belongs to the platform, not to nobody.
+      // Rút nhiều hơn client được nợ: phần dư là phần bị mất của các bên (ví dụ phí huỷ) và thuộc về nền tảng, không phải vô chủ.
       await ops.credit(wallets.revenueId, residue, `${label} — forfeited share`, 'AVAILABLE');
     } else if (residue.lessThan(0)) {
-      // Drained less than the client is owed: this contract's own pending was already short.
-      // The client was credited what could be drawn; the rest is an OPEN obligation (FH-1),
-      // not fronted by the platform, not a PT debt - and NOT paid out of the PT's held money (that is not a PT-fault item).
+      // Rút ít hơn client được nợ: pending riêng của hợp đồng này vốn đã thiếu. Client được ghi có phần rút được; phần còn lại
+      // là nghĩa vụ OPEN, không bị nền tảng ứng, không phải nợ của PT, và KHÔNG trả từ tiền giữ của PT (đó không phải khoản lỗi-PT).
       obligationId = await recordObligation(ops, {
         key: idempotencyKey,
         transactionId,
@@ -1929,23 +1870,23 @@ export async function terminateContract(params: {
     const paidToClient = refundPaid.plus(compensationPaid);
     const unpaidToClient = owedToClient.minus(paidToClient);
 
-    // Facts for the later operations, written only when sessions were left unresolved (zero amounts: no balance moves). The count
-    // lets resolveUnresolvedSession refuse a session beyond the ones this termination left open, and lets the holdback release
-    // know that the contract is not reconciled until every one of them is decided.
+    // Dữ kiện cho các thao tác sau, chỉ ghi khi còn buổi chưa phân xử (số tiền 0: không số dư nào đổi). Số đếm cho phép
+    // resolveUnresolvedSession từ chối buổi nằm ngoài các buổi lần kết thúc này để mở, và cho việc release holdback biết
+    // hợp đồng chưa đối soát xong cho đến khi mọi buổi đã được quyết.
     const keptTotal = kept.pt.plus(kept.gym).plus(kept.platform);
     if (unresolvedCount > 0) {
       await ops.credit(wallets.revenueId, ZERO, `${label}${UNRESOLVED_HELD_MARKER}${unresolvedCount}`, 'PENDING');
     }
 
-    // The rest of the PT's held money goes back to the PT now - except a RESERVE for what THIS contract could still make the PT bear and
-    // that nothing else of this contract already secures (owner decision, Decision 1 + 2). The reserve is sized, per cause, on the PT's
-    // own share only, never more than what is held, and each cause leaves a durable review item (reason, amount, review-by deadline):
-    //   - (none for the ending itself: PT_CANCELLED / PT_REPEATED_NO_SHOW reserve nothing - the client is refunded in full from this
-    //     contract's own funds, so there is no unsecured obligation. UNCOMPUTABLE below covers a specific cause that cannot be sized.)
-    //   - OPEN_OBLIGATION: the PT-borne part of each OPEN unpaid obligation of THIS contract (what this contract's pending could not fund).
-    //   - UNSECURED_DISPUTE: the PT's share of an unresolved session that this contract's pending does not cover. When the session value is
-    //     held in pending (the normal case) the client's refund is already secured there, so nothing is kept in HOLDBACK for it.
-    // Nothing is forfeited automatically, nothing is held for anything unrelated: with no cause, ALL of the hold is released here.
+    // Phần tiền giữ còn lại của PT về lại PT ngay, trừ một khoản DỰ TRỮ cho những gì HỢP ĐỒNG NÀY còn có thể khiến PT phải gánh mà chưa có gì
+    // khác của hợp đồng đảm bảo. Dự trữ được tính theo từng nguyên nhân, chỉ trên phần của PT, không bao giờ nhiều hơn số đang giữ, và
+    // mỗi nguyên nhân để lại một mục xem xét bền vững (lý do, số tiền, hạn xem xét):
+    //   - (không có cho chính lần kết thúc: PT_CANCELLED / PT_REPEATED_NO_SHOW không dự trữ gì vì client được hoàn đủ từ tiền riêng của hợp
+    //     đồng nên không có nghĩa vụ nào chưa được đảm bảo. UNCOMPUTABLE bên dưới lo trường hợp có nguyên nhân cụ thể mà không tính nổi.)
+    //   - OPEN_OBLIGATION: phần PT gánh của mỗi nghĩa vụ chưa trả còn MỞ của HỢP ĐỒNG NÀY (phần pending của hợp đồng không trả nổi).
+    //   - UNSECURED_DISPUTE: phần của PT trong buổi chưa phân xử mà pending của hợp đồng không bao phủ. Khi giá trị buổi đang giữ
+    //     trong pending (trường hợp bình thường) thì hoàn tiền của client đã được đảm bảo ở đó nên không giữ gì trong HOLDBACK cho nó.
+    // Không tự động tịch thu gì, không giữ cho thứ không liên quan: không có nguyên nhân thì TOÀN BỘ tiền giữ được release ở đây.
     let reserveLeft = held;
     const reserves: Array<{ kind: HoldbackReviewKind; reserve: Prisma.Decimal; reason: string; relatedRef: string | null }> = [];
     const addReserve = (kind: HoldbackReviewKind, want: Prisma.Decimal, reason: string, relatedRef: string | null = null) => {
@@ -1954,11 +1895,11 @@ export async function terminateContract(params: {
       reserves.push({ kind, reserve: take, reason, relatedRef });
       reserveLeft = reserveLeft.minus(take);
     };
-    // Owner closeout (final): a PT-fault ending (PT_CANCELLED / PT_REPEATED_NO_SHOW) is NOT a cause by itself. The client is refunded in full
-    // from the contract's own funds at the ending, so there is no potential fault amount to keep: with no specific, unsecured obligation
-    // below, ALL of the hold goes back to the PT here, whatever the reason.
-    // UNCOMPUTABLE: a specific cause exists (an OPEN PT-borne obligation or unresolved sessions) but its PT share cannot be sized because the
-    // contract's frozen rates are not usable; then up to the whole hold is kept, with the reason, until an admin decides.
+    // Chốt của chủ dự án: kết thúc do lỗi PT (PT_CANCELLED / PT_REPEATED_NO_SHOW) tự nó KHÔNG phải nguyên nhân. Client được hoàn đủ từ tiền riêng
+    // của hợp đồng lúc kết thúc nên không có khoản lỗi tiềm năng nào để giữ: không có nghĩa vụ cụ thể chưa được đảm bảo ở dưới thì TOÀN BỘ tiền giữ
+    // về PT ở đây, bất kể lý do.
+    // UNCOMPUTABLE: có nguyên nhân cụ thể (nghĩa vụ PT gánh còn MỞ hoặc buổi chưa phân xử) nhưng không tính nổi phần của PT vì tỷ lệ đã
+    // đóng băng của hợp đồng không dùng được; khi đó giữ tối đa toàn bộ số tiền giữ, kèm lý do, đến khi admin quyết định.
     const sizeable = ratesUsable(rates);
     if (!sizeable && held.greaterThan(0)) {
       const open0 = await ops.tx.contractUnpaidObligation.count({
@@ -1980,14 +1921,14 @@ export async function terminateContract(params: {
       }
     }
     if (reserveLeft.greaterThan(0) && unresolvedCount > 0 && sizeable) {
-      // wanted = the PT's share the ending set out to keep in pending for those sessions; kept = what this contract's pending really kept.
+      // wanted = phần của PT mà lần kết thúc định giữ trong pending cho các buổi đó; kept = số pending của hợp đồng thật sự đã giữ.
       const unsecured = Prisma.Decimal.max(outcome.unresolvedHeld.pt.minus(kept.pt), ZERO);
       addReserve('UNSECURED_DISPUTE', unsecured, `${unresolvedCount} unresolved session(s): this contract's pending does not cover the PT's share (${unsecured.toFixed(2)})`);
     }
     const reservedTotal = held.minus(reserveLeft);
     for (const r of reserves) await createHoldbackReview(ops, { transactionId, ...r });
-    // Never pay the PT out of HOLDBACK more than they were still to be paid in total (an anomaly would stay held and be reported,
-    // never over-credited); in every normal ending the cap is not reached.
+    // Không bao giờ trả PT từ HOLDBACK nhiều hơn tổng số họ còn được trả (bất thường thì giữ lại và báo, không ghi có quá);
+    // mọi lần kết thúc bình thường không chạm trần này.
     const ptStillOwed = Prisma.Decimal.max(outcome.entitlement.pt.minus(alreadyReleased.pt), ZERO);
     const releasable = Prisma.Decimal.min(held.minus(reservedTotal), ptStillOwed);
     const returnedToPt = await releaseHeldToAvailable(ops, wallets.ptId, transactionId, label, releasable);
@@ -2009,9 +1950,8 @@ export async function terminateContract(params: {
       unpaid: unpaidToClient.toFixed(2),
       ...(obligationId ? { obligationId } : {}),
       ...(overReleasedOut.length > 0 ? { overReleased: overReleasedOut } : {}),
-      // Spread in rather than assigned, so the key does not exist at all when no holdback was
-      // in force: an explicit `undefined` would vanish when the result is stored as JSON for
-      // replay, and the first call would then differ from every retry of it.
+      // Spread thay vì gán, để key không tồn tại khi không có holdback: `undefined` tường minh sẽ biến mất khi kết quả được lưu thành JSON
+      // để phát lại, và lần gọi đầu sẽ khác mọi lần retry của nó.
       ...(held.greaterThan(0)
         ? {
             ptHoldback: {
@@ -2039,42 +1979,42 @@ export async function terminateContract(params: {
 }
 
 export interface ReleaseHoldbackResult {
-  /** What went from the PT's HOLDBACK to their AVAILABLE balance by THIS call. 0 when nothing was held or the release is not due. */
+  /** Số chuyển từ HOLDBACK sang AVAILABLE của PT bởi lần gọi NÀY. 0 khi không có gì giữ hoặc chưa đến hạn release. */
   released: string;
-  /** What the contract still has in HOLDBACK after this call. */
+  /** Số hợp đồng còn trong HOLDBACK sau lần gọi này. */
   heldAfter: string;
-  /** The contract's ending is recorded in the ledger (a release is never due before that). */
+  /** Lần kết thúc của hợp đồng đã được ghi trong sổ cái (release không bao giờ đến hạn trước đó). */
   ended: boolean;
-  /** Ended AND no reserve of this contract is still waiting: the held money is due, and after this call none is left. */
+  /** Đã kết thúc VÀ không còn khoản dự trữ nào của hợp đồng đang chờ: tiền giữ đến hạn trả, và sau lần gọi này không còn gì. */
   reconciled: boolean;
-  /** When not reconciled: what keeps the rest held (only THIS contract's own items). */
+  /** Khi chưa đối soát xong: cái gì đang giữ phần còn lại (chỉ các mục của CHÍNH hợp đồng này). */
   blockedBy?: { notEnded?: true; openReviews: Array<{ kind: string; reserve: string; reviewBy: string; overdue: boolean }> };
 }
 
 /**
- * The release of what is still held for the PT on a contract - the sweep's call (FH-9; Z4).
+ * Release phần tiền còn giữ cho PT trên một hợp đồng, do sweep gọi.
  *
- * Due ONLY when the contract has ended (its TERMINATE is recorded in the ledger) AND none of its reserves is still waiting. A reserve is
- * a durable review item written by the ending (OPEN_OBLIGATION / UNSECURED_DISPUTE / UNCOMPUTABLE):
- *   - OPEN_OBLIGATION closes by itself once that obligation is no longer owed (resolved / waived / paid and verified);
- *   - UNSECURED_DISPUTE closes by itself once every held session of the contract is decided;
- *   - UNCOMPUTABLE closes ONLY by an admin decision (holdback-review.service) - the sweep never decides them, so it can never
- *     pay or release money that somebody still has to judge.
- * Then ALL of the held money goes to the PT's AVAILABLE, in one pair of rows. Never early (an active contract's call changes nothing and
- * says why), never twice (the amount is derived from the contract's own HOLDBACK rows, which the release empties, so a second or a
- * concurrent call finds nothing), never from or for another contract.
+ * Chỉ đến hạn khi hợp đồng đã kết thúc (TERMINATE của nó đã ghi trong sổ cái) VÀ không còn khoản dự trữ nào đang chờ. Dự trữ là một mục xem xét
+ * bền vững do lần kết thúc ghi (OPEN_OBLIGATION / UNSECURED_DISPUTE / UNCOMPUTABLE):
+ *   - OPEN_OBLIGATION tự đóng khi nghĩa vụ đó không còn nợ (đã resolve / waive / trả và xác minh);
+ *   - UNSECURED_DISPUTE tự đóng khi mọi buổi đang giữ của hợp đồng đã được quyết;
+ *   - UNCOMPUTABLE CHỈ đóng bằng quyết định của admin (holdback-review.service); sweep không bao giờ quyết chúng nên không thể
+ *     trả hay release tiền mà vẫn cần ai đó phán xét.
+ * Khi đó TOÀN BỘ tiền giữ về AVAILABLE của PT, bằng một cặp dòng. Không bao giờ sớm (lời gọi trên hợp đồng đang chạy không đổi gì và
+ * nói lý do), không bao giờ hai lần (số tiền suy từ các dòng HOLDBACK của chính hợp đồng mà lần release làm rỗng, nên lần gọi thứ hai hay
+ * đồng thời không thấy gì), không từ hay cho hợp đồng khác.
  *
- * Z4: the ending itself already released everything that was not reserved, inside the TERMINATE operation, and the sweep only picks up
- * the rest. The amount is read from the ledger and written to the ledger in one transaction, so nothing can be released but not recorded.
+ * Lần kết thúc đã release mọi thứ không bị dự trữ ngay trong thao tác TERMINATE, sweep chỉ nhặt phần còn lại. Số tiền đọc từ sổ cái và
+ * ghi vào sổ cái trong một transaction, nên không thể release mà không ghi nhận.
  *
- * A final answer (ended, nothing waiting) is stored under the business key (`HOLDBACK_RELEASE:<contractId>`) so a replay returns the
- * same amount; an answer that is not final is never stored (the next sweep must be able to release the rest).
+ * Câu trả lời cuối (đã kết thúc, không còn gì chờ) được lưu dưới khoá nghiệp vụ (`HOLDBACK_RELEASE:<contractId>`) để phát lại trả cùng số tiền;
+ * câu trả lời chưa cuối thì không bao giờ được lưu (lần sweep sau phải release được phần còn lại).
  */
 export async function releasePtHoldback(params: {
   transactionId: string;
   parties: ContractParties;
   label: string;
-  /** Business key `HOLDBACK_RELEASE:<contractId>`. */
+  /** Khoá nghiệp vụ `HOLDBACK_RELEASE:<contractId>`. */
   idempotencyKey: string;
 }): Promise<ReleaseHoldbackResult> {
   const { transactionId, parties, label, idempotencyKey } = params;
@@ -2090,7 +2030,7 @@ export async function releasePtHoldback(params: {
     const heldBefore = await ptHeld(ops, wallets.ptId, transactionId);
     const unresolved = await unresolvedRemaining(ops, wallets.revenueId, transactionId);
 
-    // Close the reserves whose cause has cleared; whatever is still waiting blocks the release.
+    // Đóng các khoản dự trữ mà nguyên nhân đã hết; cái nào còn chờ thì chặn việc release.
     const reviews = await ops.tx.ptHoldbackReview.findMany({ where: { transactionId, status: 'OPEN' }, orderBy: { createdAt: 'asc' } });
     const waiting: typeof reviews = [];
     const closable: string[] = [];
@@ -2142,24 +2082,23 @@ export async function releasePtHoldback(params: {
 
 export interface ResolveUnresolvedResult {
   outcome: 'DELIVERED' | 'NOT_DELIVERED';
-  /** One session's value, the unit releaseSession uses. */
+  /** Giá trị một buổi, cùng đơn vị mà releaseSession dùng. */
   unit: string;
   /**
-   * What ACTUALLY moved. DELIVERED: each party's share PENDING → AVAILABLE (client 0).
-   * NOT_DELIVERED: each party's share out of its pending (pt/gym/platform) and, in `client`, the
-   * sum credited to the client's wallet.
+   * Số THẬT SỰ đã di chuyển. DELIVERED: phần của mỗi bên từ PENDING sang AVAILABLE (client 0).
+   * NOT_DELIVERED: phần của mỗi bên ra khỏi pending của họ (pt/gym/platform) và, trong `client`, tổng số ghi có vào ví client.
    */
   moved: { pt: string; gym: string; platform: string; client: string };
-  /** D77: present only when the session had a late-arrival compensation, deducted from what was held for it. */
+  /** Chỉ có khi buổi có bồi thường đi trễ, được trừ khỏi phần đã giữ cho nó. */
   lateArrivalDeducted?: { pt: string; gym: string; platform: string };
   /**
-   * What the contract's own pending could not fund of the session's value (unit − Σ moved), so a
-   * short ledger is visible rather than papered over. "0.00" on a healthy ledger.
+   * Phần giá trị của buổi mà pending riêng của hợp đồng không trả nổi (unit − Σ moved), để sổ cái thiếu hiện ra
+   * thay vì bị che đi. "0.00" khi sổ cái lành mạnh.
    */
   shortfall: string;
 }
 
-/** Refused before any money moves; the route maps it to 409. */
+/** Bị từ chối trước khi tiền di chuyển; route map sang 409. */
 export class UnresolvedSessionError extends Error {
   constructor(public readonly code: 'NO_UNRESOLVED_HELD' | 'ALL_UNRESOLVED_RESOLVED', message: string) {
     super(message);
@@ -2167,44 +2106,32 @@ export class UnresolvedSessionError extends Error {
 }
 
 /**
- * One session that was left unresolved when its contract ended (terminateContract's
- * `unresolvedSessions`) has been decided. The value held for it is one session's value —
- * `unit = floor(P / N)` split three ways exactly as releaseSession splits it — sitting in the
- * parties' pending for this contract.
+ * Một buổi bị để lại chưa phân xử khi hợp đồng kết thúc (`unresolvedSessions` của terminateContract) nay đã được quyết.
+ * Giá trị đang giữ cho nó là giá trị một buổi, `unit = floor(P / N)`, chia ba đúng như releaseSession chia, nằm trong
+ * pending của các bên cho hợp đồng này.
  *
- *   DELIVERED      The session was taught: each party's share goes PENDING → AVAILABLE, the same
- *                  rows releaseSession writes, including the recovery of any debt the PT or gym
- *                  owes the platform out of what was just earned. NO PT holdback is applied, and
- *                  `ptHoldbackRate` (accepted so the caller can send the same body as for
- *                  release-session) is only validated: the contract is over, and the termination
- *                  that left this session open already paid the held-back pot out (as it does for
- *                  every non-PT-fault ending) and recorded that. Holding the PT's share again
- *                  would strand it in a contract that has no further session to release it, and
- *                  would pay the PT less than the same session confirmed before the exit did.
- *   NOT_DELIVERED  The session was not taught: the three shares are taken out of the parties'
- *                  pending and credited to the client in ONE separate ledger row whose
- *                  description says "refund" (withdrawal.repository#sumRefundSourcedCredits
- *                  matches the word, so the client can withdraw it). Escrow does not move — the
- *                  cash never left; the claim passed from the parties to the client.
+ *   DELIVERED      Buổi đã được dạy: phần của mỗi bên đi PENDING → AVAILABLE, cùng các dòng mà releaseSession ghi, kể cả việc
+ *                  thu hồi nợ PT hay gym nợ nền tảng từ số vừa kiếm. KHÔNG áp PT holdback, và `ptHoldbackRate` (nhận để
+ *                  caller gửi cùng body như release-session) chỉ được kiểm tra hợp lệ: hợp đồng đã xong, và lần kết thúc
+ *                  để mở buổi này đã trả hũ tiền giữ ra (như mọi lần kết thúc không do lỗi PT) và đã ghi lại. Giữ phần của PT
+ *                  thêm lần nữa sẽ kẹt nó trong hợp đồng không còn buổi nào để release, và trả PT ít hơn cùng một buổi
+ *                  được xác nhận trước khi client rời đi.
+ *   NOT_DELIVERED  Buổi không được dạy: ba phần bị rút khỏi pending của các bên và ghi có cho client trong MỘT dòng sổ cái riêng
+ *                  có mô tả chứa "refund" (withdrawal.repository#sumRefundSourcedCredits khớp theo từ này nên client rút được).
+ *                  Escrow không đổi: tiền mặt chưa rời đi; quyền đòi nó chuyển từ các bên sang client.
  *
- * Guarantees.
- *  · Own money only: every amount is clamped to `ownPending` — the rows carrying THIS contract's
- *    transaction id — so a neighbouring contract's, membership's or referral's pending is out of
- *    reach, and no bucket can go negative. What the contract cannot fund is reported in
- *    `shortfall`, never invented, never fronted.
- *  · Exactly once per session, one way only: the business key `UNRESOLVED_SESSION:<sessionId>`
- *    goes through withIdempotentLedgerOp, so a retry — or the same session resolved the other
- *    way — gets the first result back and posts nothing.
- *  · Only for a contract that really was ended with unresolved sessions, and only as many as it
- *    was ended with: terminateContract leaves two zero-amount marker rows in the platform's
- *    pending bucket (the count held, and one per resolution). Without them this call is refused
- *    (409 upstream) — otherwise it could eat the pending of an ACTIVE contract's undelivered
- *    sessions, or of a second session nobody left open.
- *  · Rounding. Everything here is whole đồng and equals what releaseSession would have moved for
- *    the session. The sub-đồng left over from P / N is not part of the held value; it went to the
- *    parties with the exit settlement, so after all sessions are resolved a client's total can be
- *    at most one đồng per NOT_DELIVERED session below what classifying the session as unused from
- *    the start would have refunded — never more, never invented from another party.
+ * Đảm bảo.
+ *  · Chỉ tiền của chính hợp đồng: mọi số tiền bị kẹp vào `ownPending` (các dòng mang id giao dịch CỦA hợp đồng này) nên pending của
+ *    hợp đồng, membership hay giới thiệu bên cạnh không với tới được và không bucket nào âm. Phần hợp đồng không trả nổi báo ở
+ *    `shortfall`, không bịa ra, không ứng trước.
+ *  · Đúng một lần cho mỗi buổi, một chiều duy nhất: khoá nghiệp vụ `UNRESOLVED_SESSION:<sessionId>` đi qua withIdempotentLedgerOp, nên
+ *    retry, hoặc cùng buổi được phân xử theo chiều ngược lại, nhận lại kết quả đầu tiên và không ghi gì.
+ *  · Chỉ cho hợp đồng thật sự đã kết thúc với buổi chưa phân xử, và chỉ bấy nhiêu buổi: terminateContract để lại hai dòng marker số tiền 0
+ *    trong bucket pending của nền tảng (số buổi đang giữ, và một dòng cho mỗi lần phân xử). Thiếu chúng thì lời gọi này bị từ chối (409
+ *    ở phía trên); nếu không nó có thể ăn pending của các buổi chưa giao của một hợp đồng ĐANG CHẠY, hoặc của buổi thứ hai không ai để mở.
+ *  · Làm tròn. Mọi thứ ở đây là đồng nguyên và bằng đúng số releaseSession sẽ chuyển cho buổi đó. Phần lẻ dưới một đồng của P / N không thuộc
+ *    giá trị đang giữ; nó đã vào các bên cùng lần settle lúc rời đi, nên sau khi mọi buổi được phân xử, tổng của client có thể thấp hơn nhiều nhất
+ *    một đồng cho mỗi buổi NOT_DELIVERED so với việc phân loại buổi đó là chưa dùng ngay từ đầu; không bao giờ nhiều hơn, không bịa từ bên khác.
  */
 export async function resolveUnresolvedSession(params: {
   transactionId: string;
@@ -2213,12 +2140,12 @@ export async function resolveUnresolvedSession(params: {
   rates: RateTable;
   parties: ContractParties;
   label: string;
-  /** Business key `UNRESOLVED_SESSION:<sessionId>`. */
+  /** Khoá nghiệp vụ `UNRESOLVED_SESSION:<sessionId>`. */
   idempotencyKey: string;
   outcome: 'DELIVERED' | 'NOT_DELIVERED';
-  /** Validated only — see DELIVERED above. */
+  /** Chỉ được kiểm tra hợp lệ, xem DELIVERED ở trên. */
   ptHoldbackRate?: Prisma.Decimal;
-  /** D77 final: the caller confirms the late arrival of this session is verified (see settleLateOpen). */
+  /** Caller xác nhận việc đi trễ của buổi này đã được xác minh (xem settleLateOpen). */
   settleLateOpen?: boolean;
 }): Promise<ResolveUnresolvedResult> {
   const { transactionId, price, totalSessions, rates, parties, label, idempotencyKey, outcome, ptHoldbackRate } = params;
@@ -2249,8 +2176,8 @@ export async function resolveUnresolvedSession(params: {
       }
 
       const moved = { pt: ZERO, gym: ZERO, platform: ZERO };
-      // D77: the held value of a session that had a late-arrival compensation is (share - the party's portion of it).
-      // D77 final: an OPEN late-arrival obligation of this session is paid to the client HERE, out of the value held for it, before the rest is resolved.
+      // Giá trị đang giữ của buổi có bồi thường đi trễ là (phần chia - phần của bên đó trong khoản bồi thường).
+      // Nghĩa vụ đi trễ còn MỞ của buổi này được trả cho client Ở ĐÂY, từ giá trị đang giữ cho nó, trước khi phần còn lại được phân xử.
       const lateOpen = await settleLateOpen(ops, { transactionId, wallets, rates, opKey: idempotencyKey, lateKey: lateArrivalKeyFor(idempotencyKey), flag: !!params.settleLateOpen, sessionLimit: rel.unit, reserve: NO_AMOUNTS(), label, afterEndingOk: true });
       const lateDeduction = lateOpen.deduction;
       const dueOf = (full: Prisma.Decimal, key: 'pt' | 'gym' | 'platform') =>
@@ -2307,7 +2234,7 @@ export async function resolveUnresolvedSession(params: {
   );
 }
 
-/** Reads both buckets of a wallet without locking — for display and reconciliation only. */
+/** Đọc các bucket của ví mà không khoá, chỉ để hiển thị và đối soát. */
 export async function readWallet(ownerType: 'CLIENT' | 'PT' | 'GYM' | 'PLATFORM', ownerId: string) {
   const w = await walletService.getOrCreateWallet(ownerType, ownerId);
   return {

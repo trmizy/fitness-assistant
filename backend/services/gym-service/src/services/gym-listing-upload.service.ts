@@ -1,27 +1,20 @@
 /**
- * Branch photo upload (plan §12.2, §12.13 item 11, B5/B6) - the same pipeline as user-service's PT physique upload,
- * built on the partner S3 pipeline (bucket `gymini-partner-private`, prefix `listing-photos/<gymId>/`).
+ * Tải ảnh chi nhánh (plan §12.2, §12.13 mục 11, B5/B6) — cùng pipeline với upload ảnh thể hình PT của user-service,
+ * dựng trên pipeline S3 của partner (bucket `gymini-partner-private`, tiền tố `listing-photos/<gymId>/`).
  *
- *   presign   -> a PartnerUploadIntent + a presigned POST (size range 1..8 MB and Content-Type signed into the policy,
- *                key chosen by the SERVER: listing-photos/<gymId>/<uuid>)
- *   confirm   -> the intent is claimed with a conditional UPDATE (confirmed_at IS NULL AND not expired); a replay or a
- *                race is 409. The object is HEADed for metadata, read IN FULL (<= 8 MB) and judged on its REAL bytes:
- *                magic bytes, sha256 (never a client hash), then decoded by sharp (limitInputPixels 40 MP,
- *                failOn 'error'), auto-rotated, resized to <= 2048 px and RE-ENCODED to WebP. Re-encoding strips
- *                EXIF/GPS and kills polyglot files. The normalized object becomes the photo's file, the original
- *                is deleted. A failure at any step deletes the object(s); the claimed intent can never be used again.
- *   The photo row is written with INSERT ... ON CONFLICT DO NOTHING RETURNING on the (gym_id, content_hash) partial
- *   unique index, never by catching a unique violation: the same file uploaded twice (even concurrently) answers with
- *   the SAME photoId and the surplus object is deleted.
+ *   presign   -> một PartnerUploadIntent + presigned POST (khoảng kích thước 1..8 MB và Content-Type được ký vào policy, khóa do SERVER chọn: listing-photos/<gymId>/<uuid>)
+ *   confirm   -> intent được claim bằng UPDATE có điều kiện (confirmed_at IS NULL VÀ chưa hết hạn); phát lại hay race đều là 409. Đối tượng được HEAD lấy metadata, đọc ĐẦY ĐỦ (<= 8 MB) và được đánh giá trên byte THẬT: magic bytes, sha256 (không bao giờ dùng hash do client gửi), rồi giải mã bằng sharp (limitInputPixels 40 MP, failOn 'error'), tự xoay, thu nhỏ còn <= 2048 px và MÃ HÓA LẠI sang WebP. Mã hóa lại xóa EXIF/GPS và vô hiệu tệp polyglot. Đối tượng đã chuẩn hóa thành tệp của ảnh, bản gốc bị xóa. Lỗi ở bước nào cũng xóa đối tượng; intent đã claim không bao giờ dùng lại được.
+ *   Dòng ảnh được ghi bằng INSERT ... ON CONFLICT DO NOTHING RETURNING trên unique index một phần (gym_id, content_hash), không bao giờ bằng cách bắt lỗi unique: cùng một tệp tải hai lần (kể cả đồng thời) trả về CÙNG photoId và đối tượng thừa bị xóa.
  *
- * Photos are created STAGED. Nothing here makes a photo public - an approved revision does (or, for a branch that has
- * never been public, its first approval: publishStagedGymPhotosTx).
+ * Ảnh được tạo ở trạng thái STAGED. Không gì ở đây làm ảnh công khai — một revision đã duyệt mới làm (hoặc, với chi
+ * nhánh chưa từng công khai, lần duyệt đầu tiên của nó: publishStagedGymPhotosTx).
  *
- * The same presign / confirm serve a DRAFT branch (the add-branch wizard's Photos step, whose disk route is retired),
- * and an ADMIN (who uploads, then puts the photo in the listing with a direct edit).
+ * Cùng presign / confirm phục vụ chi nhánh DRAFT (bước Ảnh của wizard thêm chi nhánh, vì route ghi đĩa đã gỡ), và ADMIN
+ * (tải lên, rồi đưa ảnh vào tin đăng bằng một lần sửa trực tiếp).
  *
- * `partner_upload_intents` has no status column (the user-service twin has PENDING/CONFIRMING/CONFIRMED/REJECTED), so
- * "PENDING -> CONFIRMING" is the atomic claim of `confirmed_at`; a claim that never finished is cleaned by the sweep.
+ * `partner_upload_intents` không có cột status (bản song sinh của user-service có
+ * PENDING/CONFIRMING/CONFIRMED/REJECTED), nên "PENDING -> CONFIRMING" là việc claim nguyên tử `confirmed_at`; claim
+ * chưa xong thì sweep dọn.
  */
 import { randomUUID, createHash } from 'node:crypto';
 import sharp from 'sharp';
@@ -37,17 +30,17 @@ export const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
 export const MAX_PIXELS = 40_000_000;
 export const MAX_EDGE_PX = 2048;
 export const INTENT_TTL_MS = 10 * 60 * 1000;
-/** A caller may have this many unconfirmed, unexpired presigns lying around per branch (spam guard). */
+/** Mỗi chi nhánh, một caller được có tối đa chừng này presign chưa xác nhận và chưa hết hạn (chặn spam). */
 const MAX_OPEN_INTENTS = 20;
 const ALLOWED = ['image/jpeg', 'image/png', 'image/webp'] as const;
 
-/** Magic bytes of the three formats allowed. Judges the real bytes, never the declared type or the file name. */
+/** Magic bytes của ba định dạng được phép. Đánh giá byte thật, không bao giờ theo loại khai báo hay tên tệp. */
 export function detectImageType(b: Uint8Array): (typeof ALLOWED)[number] | null {
   const t = detectContentType(b);
   return t && (ALLOWED as readonly string[]).includes(t) ? (t as (typeof ALLOWED)[number]) : null;
 }
 
-/** Decode -> orient -> shrink -> WebP. Throws on anything that is not a clean, small-enough image. */
+/** Giải mã -> xoay đúng chiều -> thu nhỏ -> WebP. Ném lỗi với mọi thứ không phải ảnh sạch, đủ nhỏ. */
 export async function normalizeImage(input: Buffer): Promise<{ data: Buffer; width: number; height: number }> {
   const { data, info } = await sharp(input, { limitInputPixels: MAX_PIXELS, failOn: 'error' })
     .rotate()
@@ -68,7 +61,7 @@ async function dropObject(key: string | null | undefined): Promise<void> {
   }
 }
 
-/** Who is uploading: the owner of the branch (any status, DRAFT included) or an admin (any branch). */
+/** Ai đang tải lên: chủ của chi nhánh (mọi trạng thái, kể cả DRAFT) hoặc admin (mọi chi nhánh). */
 export type UploadActor = { kind: 'OWNER'; userId: string; ownerId: string } | { kind: 'ADMIN'; userId: string };
 
 async function resolveGym(gymId: string, actor: UploadActor) {
@@ -77,10 +70,10 @@ async function resolveGym(gymId: string, actor: UploadActor) {
     : requireGymExists(prisma, gymId, { allowDraft: true });
 }
 
-/** Photos that count against the branch right now: STAGED + PUBLISHED. */
+/** Ảnh tính vào hạn mức của chi nhánh lúc này: STAGED + PUBLISHED. */
 const livePhotos = (gymId: string) => prisma.gymPhoto.count({ where: { gymId, status: { in: ['STAGED', 'PUBLISHED'] } } });
 
-/** The caps of §B5/B6: a DRAFT branch (the wizard) holds at most 20 photos; any other branch at most 40 STAGED ones. */
+/** Hạn mức §B5/B6: chi nhánh DRAFT (wizard) tối đa 20 ảnh; chi nhánh khác tối đa 40 ảnh STAGED. */
 async function assertRoom(gym: { id: string; status: string }) {
   if (gym.status === 'DRAFT') {
     if ((await livePhotos(gym.id)) >= MAX_GYM_PHOTOS) {
@@ -94,7 +87,7 @@ async function assertRoom(gym: { id: string; status: string }) {
   }
 }
 
-/** The wizard's reorder / cover endpoints exist for a DRAFT branch only; every other branch edits photos through its revision payload. */
+/** Các endpoint sắp xếp / ảnh bìa của wizard chỉ có cho chi nhánh DRAFT; chi nhánh khác sửa ảnh qua payload revision. */
 function assertDraft(gym: { status: string }) {
   if (gym.status !== 'DRAFT') {
     throw new ListingError(409, 'GYM_NOT_DRAFT', 'Chi nhánh đã gửi duyệt nên ảnh được sắp xếp trong bản sửa tin đăng, không dùng thao tác này.');
@@ -149,13 +142,13 @@ export const gymListingUploadService = {
   async confirm(gymId: string, actor: UploadActor, uploadId: string) {
     const storage = listingPhotoStorage();
     const gym = await resolveGym(gymId, actor);
-    // The same answer for "no such intent", "somebody else's intent" and "another branch's intent".
+    // Cùng một câu trả lời cho "không có intent này", "intent của người khác" và "intent của chi nhánh khác".
     const intent = await prisma.partnerUploadIntent.findFirst({
       where: { id: uploadId, gymId, kind: 'PHOTO', createdBy: actor.userId, objectKey: { startsWith: listingPhotoKeys.prefixOf(gymId) } },
     });
     if (!intent) throw new ListingError(404, 'UPLOAD_NOT_FOUND', 'Không tìm thấy lượt tải ảnh này');
 
-    // Claim it. Two confirms racing, or a replay, leave exactly one winner.
+    // Claim nó. Hai confirm đua nhau, hay phát lại, chỉ còn đúng một bên thắng.
     const claimed = await prisma.partnerUploadIntent.updateMany({
       where: { id: uploadId, confirmedAt: null, expiresAt: { gt: new Date() } },
       data: { confirmedAt: new Date() },
@@ -189,15 +182,15 @@ export const gymListingUploadService = {
       }
       if (!body || body.length === 0) throw invalid('Chưa thấy tệp ảnh nào được tải lên cho lượt này.', 'IMAGE_MISSING');
 
-      // 1. magic bytes on the real bytes; the declared type (what S3 stored) must agree with them
+      // 1. magic bytes trên byte thật; loại khai báo (thứ S3 đã lưu) phải khớp với chúng
       const real = detectImageType(body);
       if (!real) throw invalid('Tệp không phải ảnh JPEG, PNG hoặc WebP hợp lệ.');
       if (head.contentType && head.contentType !== real) throw invalid('Loại tệp không khớp với nội dung ảnh.');
 
-      // 2. hash of the real bytes - never a client-supplied value
+      // 2. hash của byte thật — không bao giờ dùng giá trị do client gửi
       const contentHash = createHash('sha256').update(body).digest('hex');
 
-      // 3. decode + normalize (strips EXIF/GPS, bounded size)
+      // 3. giải mã + chuẩn hóa (xóa EXIF/GPS, kích thước có giới hạn)
       let normalized: { data: Buffer; width: number; height: number };
       try {
         normalized = await normalizeImage(body);
@@ -209,9 +202,9 @@ export const gymListingUploadService = {
       await storage.putObject({ key: finalKey, body: normalized.data, contentType: 'image/webp' });
       finalWritten = true;
 
-      // 4. the row: INSERT ... ON CONFLICT DO NOTHING RETURNING (no error handling by catching P2002).
-      // A DRAFT branch's photos are an ordered gallery from the start (first = cover, flags normalised again at the
-      // first approval); on any other branch a STAGED photo has no position until a revision puts it in the listing.
+      // 4. dòng dữ liệu: INSERT ... ON CONFLICT DO NOTHING RETURNING (không xử lý bằng cách bắt P2002). Ảnh của chi
+      // nhánh DRAFT là một thư viện có thứ tự ngay từ đầu (đầu tiên = bìa, cờ được chuẩn hóa lại ở lần duyệt đầu); với
+      // chi nhánh khác, ảnh STAGED chưa có vị trí cho tới khi một revision đưa nó vào tin đăng.
       const position = gym.status === 'DRAFT' ? await livePhotos(gymId) : 0;
       const insertOnce = () =>
         prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
@@ -236,7 +229,7 @@ export const gymListingUploadService = {
           resultId = existing.id;
           deduplicated = true;
         }
-        // else: the winner vanished between our two statements (retired / discarded) - insert again
+        // nếu không: bên thắng biến mất giữa hai câu lệnh của ta (đã gỡ / hủy) — chèn lại
       }
       if (!resultId) throw new ListingError(409, 'UPLOAD_CONFLICT', 'Không lưu được ảnh. Vui lòng thử lại.');
 
@@ -256,10 +249,10 @@ export const gymListingUploadService = {
   },
 
   /**
-   * PUT /owner/gyms/:id/listing/photos/reorder {photoIds} - the add-branch wizard's order of its STAGED photos. Only a DRAFT
-   * branch (any other uses the revision payload): 409 GYM_NOT_DRAFT. `photoIds` must be EXACTLY the branch's STAGED photos
-   * (422 PHOTO_SET_MISMATCH otherwise); sort_order becomes 0..n-1 in that order, the current cover stays the cover (the first
-   * photo when there is none).
+   * PUT /owner/gyms/:id/listing/photos/reorder {photoIds} — thứ tự các ảnh STAGED của wizard thêm chi nhánh. Chỉ chi
+   * nhánh DRAFT (chi nhánh khác dùng payload revision): 409 GYM_NOT_DRAFT. `photoIds` phải CHÍNH XÁC là các ảnh STAGED
+   * của chi nhánh (nếu không 422 PHOTO_SET_MISMATCH); sort_order thành 0..n-1 theo thứ tự đó, ảnh bìa hiện tại giữ làm
+   * bìa (ảnh đầu tiên khi chưa có).
    */
   async reorderDraftPhotos(gymId: string, ownerId: string, photoIds: string[]) {
     const rows = await prisma.$transaction(async (tx) => {
@@ -280,7 +273,7 @@ export const gymListingUploadService = {
     return { photos: await Promise.all(rows.map(toPhotoView)) };
   },
 
-  /** PATCH /owner/gyms/:id/listing/photos/:photoId/cover - exactly one STAGED photo of a DRAFT branch is the cover. */
+  /** PATCH /owner/gyms/:id/listing/photos/:photoId/cover — đúng một ảnh STAGED của chi nhánh DRAFT là ảnh bìa. */
   async setDraftCover(gymId: string, ownerId: string, photoId: string) {
     const rows = await prisma.$transaction(async (tx) => {
       const gym = await requireOwnedListingGym(tx, gymId, ownerId, { anyStatus: true });
@@ -296,10 +289,10 @@ export const gymListingUploadService = {
   },
 
   /**
-   * Deletes a photo that is not public yet. A STAGED photo in an open DRAFT is taken out of that draft (draft
-   * version +1); one in a PENDING revision cannot go (409) - withdraw first. PUBLISHED photos leave only through
-   * an approved revision. On a DRAFT branch (the wizard) the remaining photos are renumbered and a cover is kept.
-   * Lock order: open revision -> photo (the same order the apply transaction uses).
+   * Xóa ảnh chưa công khai. Ảnh STAGED trong DRAFT đang mở được gỡ khỏi bản nháp đó (version bản nháp +1); ảnh nằm
+   * trong revision PENDING thì không xóa được (409) — phải rút lại trước. Ảnh PUBLISHED chỉ rời đi qua một revision đã
+   * duyệt. Với chi nhánh DRAFT (wizard) các ảnh còn lại được đánh số lại và vẫn giữ một ảnh bìa. Thứ tự khóa: revision
+   * đang mở -> ảnh (cùng thứ tự với transaction apply).
    */
   async deleteStaged(gymId: string, ownerId: string, photoId: string) {
     const s3Key = await prisma.$transaction(async (tx) => {

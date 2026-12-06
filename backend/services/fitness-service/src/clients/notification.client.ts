@@ -1,21 +1,18 @@
 /**
- * Real-time notification push, reusing the exact cross-service chain
- * user-service's notification.service.ts already uses (fitness-service has
- * no user-facing socket connection of its own): a plain HTTP POST to
- * chat-service's internal endpoint, which emits a socket.io event to the
- * user's room. No new infrastructure (no queue/bus) — matches the spec's
- * "không thêm Kafka hoặc dịch vụ hạ tầng lớn cho chức năng này".
+ * Đẩy thông báo thời gian thực, dùng lại đúng chuỗi cross-service mà notification.service.ts của
+ * user-service đã dùng (fitness-service không có kết nối socket hướng người dùng riêng): một
+ * HTTP POST thường tới endpoint nội bộ của chat-service, nơi phát một sự kiện socket.io tới phòng
+ * của người dùng. Không có hạ tầng mới (không queue/bus) — khớp "không thêm Kafka hoặc dịch vụ
+ * hạ tầng lớn cho chức năng này" của spec.
  *
- * `pushCycleAssessmentNotification` below is real-time-only (the disclosed
- * gap this doc comment used to describe): delivered if the user is
- * connected, not retrievable later. Roadmap P4.1 "Notifications/reminders"
- * (§27) closes that gap for its own 5 new event types via
- * `createPersistentNotification` — a real cross-service WRITE into
- * user-service's own `Notification` table (via its new internal
- * `/internal/notifications` endpoint), which itself still does the same
- * real-time push AND persists a real, listable row.
- * `pushCycleAssessmentNotification` is intentionally left unchanged
- * (out of scope for this pass — not one of §27's 6 notification types).
+ * `pushCycleAssessmentNotification` bên dưới chỉ là thời gian thực (khoảng trống mà doc này
+ * từng mô tả): được gửi nếu người dùng đang kết nối, không lấy lại được sau. Roadmap P4.1
+ * "Notifications/reminders" (§27) đóng khoảng trống đó cho 5 loại sự kiện mới của nó qua
+ * `createPersistentNotification` — một lần GHI cross-service thật vào bảng `Notification` của
+ * chính user-service (qua endpoint nội bộ `/internal/notifications` mới), vốn vẫn làm cùng
+ * lần đẩy thời gian thực VÀ lưu một dòng thật, liệt kê được.
+ * `pushCycleAssessmentNotification` cố ý để nguyên (ngoài phạm vi lượt này — không phải một
+ * trong 6 loại thông báo của §27).
  */
 import axios from "axios";
 import { logger } from "@gym-coach/shared";
@@ -25,20 +22,18 @@ const USER_SERVICE_URL =
   process.env.USER_SERVICE_URL ||
   (process.env.NODE_ENV === "production" ? "http://user-service:3004" : "http://localhost:3004");
 const CHAT_SERVICE_URL = process.env.CHAT_SERVICE_URL || "http://chat-service:3005";
-// chat-service's /internal/push-notification validates against
-// INTERNAL_API_SECRET || INTERNAL_SERVICE_SECRET (see its app.ts) - mirror the
-// same precedence here so local dev (where the two are configured to
-// DIFFERENT real values) and Lambda (where only INTERNAL_SERVICE_SECRET is
-// ever set) both land on a value the receiving side actually accepts.
-// BUG FIX (found Phase 13C-A, fixed Phase 14A/14B): this used to read ONLY
-// INTERNAL_API_SECRET, which no Lambda here has ever been configured with -
-// every call was silently sending an empty string as the auth header,
-// always rejected by chat-service, always swallowed by the catch below.
-// An earlier pass here had this flipped to INTERNAL_SERVICE_SECRET first,
-// which the sibling user-service callers proved live (2026-10-08) breaks
-// local dev, where the two are configured to different real values and
-// chat-service's receiving side only ever checked INTERNAL_API_SECRET -
-// aligned here to match that proven-correct order.
+// /internal/push-notification của chat-service kiểm theo
+// INTERNAL_API_SECRET || INTERNAL_SERVICE_SECRET (xem app.ts của nó) - phản chiếu cùng
+// thứ tự ưu tiên ở đây để dev cục bộ (nơi hai giá trị được cấu hình thành HAI giá trị thật
+// KHÁC nhau) và Lambda (nơi chỉ có INTERNAL_SERVICE_SECRET được đặt) đều rơi vào một giá trị mà
+// phía nhận thật sự chấp nhận.
+// BUG FIX (tìm ra Phase 13C-A, sửa Phase 14A/14B): trước đây chỉ đọc INTERNAL_API_SECRET, thứ
+// chưa Lambda nào ở đây từng được cấu hình - mọi lời gọi đều lặng lẽ gửi chuỗi rỗng làm header
+// auth, luôn bị chat-service từ chối, luôn bị catch bên dưới nuốt.
+// Một lượt trước từng đảo thành INTERNAL_SERVICE_SECRET trước, điều mà các caller anh em của
+// user-service chứng minh trực tiếp (2026-10-08) làm hỏng dev cục bộ, nơi hai giá trị được cấu
+// hình khác nhau và phía nhận của chat-service chỉ từng kiểm INTERNAL_API_SECRET -
+// được căn lại ở đây khớp thứ tự đã chứng minh là đúng đó.
 const CHAT_INTERNAL_SECRET =
   process.env.INTERNAL_API_SECRET || process.env.INTERNAL_SERVICE_SECRET || "";
 
@@ -48,9 +43,9 @@ export async function pushCycleAssessmentNotification(
   decision: string,
 ): Promise<void> {
   if (!CHAT_INTERNAL_SECRET) {
-    // A missing secret is a configuration bug, not "chat-service is down" -
-    // must stay observable and must never be sent as an empty/undefined
-    // auth header (chat-service would just reject it anyway).
+    // Thiếu secret là một lỗi cấu hình, không phải "chat-service sập" -
+    // phải còn quan sát được và không bao giờ được gửi như một header auth rỗng/undefined
+    // (chat-service dù sao cũng từ chối).
     logger.error(
       "[training-cycle] INTERNAL_SERVICE_SECRET/INTERNAL_API_SECRET not configured - skipping assessment-ready push to chat-service",
     );
@@ -66,11 +61,10 @@ export async function pushCycleAssessmentNotification(
           entityType: "TRAINING_CYCLE",
           entityId: cycleId,
           text: `Chu kỳ tập luyện của bạn đã được đánh giá: ${decision}`,
-          // Drive-by fix (found while adding CYCLE_REASSESSMENT_READY
-          // below): "/training-cycles/:id" has never been a real frontend
-          // route (frontend/web has no such path — the cycle-assessment
-          // review UI lives on /client/workout), so this real-time push's
-          // click-through was silently dead ever since it was written.
+          // Sửa tiện tay (phát hiện khi thêm CYCLE_REASSESSMENT_READY bên dưới):
+          // "/training-cycles/:id" chưa từng là route frontend thật (frontend/web không có
+          // đường dẫn đó — UI review assessment của cycle nằm ở /client/workout), nên click-through
+          // của lần đẩy thời gian thực này bị chết âm thầm từ khi được viết.
           link: `/client/workout`,
           createdAt: new Date().toISOString(),
         },
@@ -83,17 +77,17 @@ export async function pushCycleAssessmentNotification(
   } catch (error) {
     const err = error as { message?: string; response?: { status?: number } };
     if (err?.response?.status === 401) {
-      // Secret configured but rejected - the shared value is out of sync
-      // between this service and chat-service. A real defect; must stay
-      // observable, never collapsed into the generic "unreachable" case.
+      // Secret đã cấu hình nhưng bị từ chối - giá trị dùng chung đã lệch giữa service
+      // này và chat-service. Một lỗi thật; phải còn quan sát được, không bao giờ bị gộp vào
+      // trường hợp "không tới được" chung.
       logger.error(
         { status: err.response.status, userId, cycleId },
         "[training-cycle] chat-service rejected internal auth - INTERNAL_SERVICE_SECRET/INTERNAL_API_SECRET may be out of sync",
       );
       return;
     }
-    // Best-effort — a missed real-time notification must never fail the
-    // evaluate request itself (the assessment is already persisted).
+    // Best-effort — một thông báo thời gian thực bị lỡ không bao giờ được làm lỗi chính
+    // request evaluate (assessment đã được lưu).
     logger.warn(
       { err: err?.message, userId, cycleId },
       "[training-cycle] assessment-ready notification push failed",
@@ -110,14 +104,12 @@ export type WorkoutNotificationEventType =
   | "CYCLE_REASSESSMENT_READY";
 
 /**
- * Roadmap P4.1 "Notifications/reminders" (§27) — persists a real,
- * listable notification (via user-service's own `notificationService.
- * create`, which itself still does the real-time push AND respects the
- * recipient's own preference toggles — never duplicated here). Best-
- * effort: a missed reminder must never fail the request/job that
- * triggered it (the underlying state change — a reschedule, a plan
- * assignment — is already real and persisted regardless of whether the
- * notification succeeds).
+ * Roadmap P4.1 "Notifications/reminders" (§27) — lưu một thông báo thật, liệt kê được
+ * (qua `notificationService.create` của chính user-service, vốn vẫn làm lần đẩy thời gian
+ * thực VÀ tôn trọng các công tắc tùy chọn của chính người nhận — không bao giờ nhân đôi ở
+ * đây). Best-effort: một lời nhắc bị lỡ không bao giờ được làm lỗi request/job đã kích hoạt
+ * nó (thay đổi trạng thái bên dưới — dời lịch, gán plan — đã thật và đã lưu bất kể thông
+ * báo có thành công không).
  */
 export async function createPersistentNotification(params: {
   userId: string;
@@ -176,9 +168,9 @@ export async function createPersistentNotification(params: {
 }
 
 /**
- * STRICT persistent delivery for at-least-once producers (the Plan Review outbox). Unlike createPersistentNotification above it
- * THROWS on any failure, so the caller leaves the event undelivered and retries; `dedupeKey` makes the retry (or a crash between
- * "delivered" and "marked delivered") harmless — user-service stores one row per key and answers success for a replay.
+ * Giao bền vững STRICT cho các producer at-least-once (outbox của Plan Review). Khác createPersistentNotification
+ * ở trên, nó THROW với mọi lỗi, để caller để sự kiện chưa giao và thử lại; `dedupeKey` làm việc thử lại (hoặc một crash giữa
+ * "đã giao" và "đã đánh dấu đã giao") vô hại — user-service lưu một dòng cho mỗi key và trả thành công cho một lần phát lại.
  */
 export async function deliverPlanReviewNotification(params: {
   userId: string;

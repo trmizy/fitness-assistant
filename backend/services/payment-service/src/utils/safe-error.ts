@@ -1,10 +1,8 @@
 import { logger } from '@gym-coach/shared';
 
 /**
- * W12 - payment-service never puts a raw `err.message` (Prisma text, host names, SQL, stack hints) into an HTTP body.
- * Every failure code the internal / payment / wallet routes can answer with maps to ONE fixed Vietnamese sentence here;
- * the real message goes to the log only. HTTP status, `code` and the `{ success:false, error:{ code, message } }`
- * envelope are decided by the route and are not touched by this file.
+ * payment-service không bao giờ đưa `err.message` thô (văn bản Prisma, tên host, SQL, gợi ý stack) vào body HTTP. Mọi mã lỗi mà các route internal / payment / wallet có thể trả đều map sang MỘT câu tiếng Việt cố định ở đây; thông điệp thật chỉ
+ * vào log. Status HTTP, `code` và phong bì `{ success:false, error:{ code, message } }` do route quyết định và file này không đụng.
  */
 export const GENERIC_FAILURE_MESSAGE = 'Hệ thống gặp lỗi khi xử lý. Hãy thử lại sau.';
 
@@ -31,12 +29,12 @@ const MESSAGES: Record<string, string> = {
   INTERNAL_ERROR: GENERIC_FAILURE_MESSAGE,
 };
 
-/** The fixed client-facing sentence for a failure code (generic sentence for an unknown code). */
+/** Câu cố định dành cho client của một mã lỗi (câu chung cho mã lạ). */
 export function failureMessage(code: string): string {
   return MESSAGES[code] ?? GENERIC_FAILURE_MESSAGE;
 }
 
-/** Message of a service-owned 4xx error (a thrown `{ status 400..499 }` with its own Vietnamese text) is kept; anything else gets the fixed sentence. */
+/** Thông điệp của lỗi 4xx do service sở hữu (một `{ status 400..499 }` được ném kèm văn bản tiếng Việt riêng) được giữ; mọi thứ khác nhận câu cố định. */
 export function withdrawalErrorResponse(e: unknown, context: string): { status: number; body: { success: false; error: { code: string; message: string } } } {
   const err = (e ?? {}) as { status?: unknown; code?: unknown; message?: unknown };
   const status = typeof err.status === 'number' ? err.status : 500;

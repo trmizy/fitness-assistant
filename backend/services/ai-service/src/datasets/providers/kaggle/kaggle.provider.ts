@@ -1,21 +1,21 @@
 /**
- * Kaggle fitness dataset provider.
+ * Provider dataset fitness của Kaggle.
  *
- * ⚠️  ANALYTICS / DEMO USE ONLY ⚠️
+ * ⚠️  CHỈ DÙNG CHO PHÂN TÍCH / DEMO ⚠️
  *
- * Kaggle datasets have varying licenses. Check each dataset's license page
- * before using in any commercial or redistributed product:
+ * Các dataset Kaggle có giấy phép khác nhau. Kiểm tra trang giấy phép của từng dataset
+ * trước khi dùng trong bất kỳ sản phẩm thương mại hay phân phối lại nào:
  *   https://www.kaggle.com/datasets
  *
- * This provider must NEVER be used as a source of live nutrition truth.
- * Intended use cases:
- *   - Development seed data
- *   - Analytics experiments
- *   - Test fixtures for ML/AI pipelines
+ * Provider này KHÔNG BAO GIỜ được dùng làm nguồn sự thật dinh dưỡng chạy thật.
+ * Mục đích dự kiến:
+ *   - Dữ liệu seed khi phát triển
+ *   - Thử nghiệm phân tích
+ *   - Fixture test cho pipeline ML/AI
  *
- * Datasets must be downloaded manually via the Kaggle CLI or API
- * and placed in data/datasets/kaggle/<dataset-name>/
- * See DATASETS.md for examples and download instructions.
+ * Dataset phải được tải thủ công qua Kaggle CLI hoặc API
+ * và đặt trong data/datasets/kaggle/<tên-dataset>/
+ * Xem DATASETS.md để có ví dụ và hướng dẫn tải.
  */
 
 import fs from "node:fs";

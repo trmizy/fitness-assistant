@@ -3,9 +3,8 @@ import { getInternalUser } from "../clients/auth-service.client";
 import { sendPush } from "../clients/user-service.client";
 
 /**
- * Mobile E2/E3 — the phone pushes chat-service asks user-service to send: an incoming call
- * (and the "missed" notice that replaces it), and a new chat message. Best-effort throughout:
- * nothing here may delay or fail a call or a message.
+ * Các push điện thoại mà chat-service nhờ user-service gửi: cuộc gọi đến (và thông báo "nhỡ" thay thế nó)
+ * và tin nhắn chat mới. Toàn bộ làm hết sức, không đảm bảo: không thứ gì ở đây được làm chậm hay làm hỏng một cuộc gọi hay tin nhắn.
  */
 
 const INTERNAL_SECRET =
@@ -13,7 +12,7 @@ const INTERNAL_SECRET =
   process.env.INTERNAL_API_SECRET ||
   "dev_internal_service_secret_change_in_production";
 
-/** A CHAT call rings this long (call.handler.ts's ring timeout); the push must not outlive it. */
+/** Cuộc gọi CHAT đổ chuông chừng này giây (timeout đổ chuông ở call.handler.ts); push không được sống lâu hơn. */
 export const CALL_RING_SECONDS = 30;
 
 const conversationLink = (conversationId: string) => `/client/messages/${conversationId}`;
@@ -34,7 +33,7 @@ export function incomingCallPush(call: {
     kind: "CALL",
     link: call.conversationId ? conversationLink(call.conversationId) : undefined,
     data: { callSessionId: call.id, ...(call.conversationId ? { conversationId: call.conversationId } : {}) },
-    // Same tag as the missed notice, so that one replaces this one in the shade.
+    // Cùng tag với thông báo nhỡ nên thông báo nhỡ thay thế cái này trên thanh thông báo.
     tag: `call-${call.id}`,
     ttlSeconds: CALL_RING_SECONDS,
   };
@@ -57,7 +56,7 @@ export function missedCallPush(call: {
   };
 }
 
-/** One line, at most 120 characters — a notification preview, not the message. */
+/** Một dòng, tối đa 120 ký tự: bản xem trước của thông báo, không phải cả tin nhắn. */
 export function messagePreview(content: string): string {
   const flat = content.replace(/\s+/g, " ").trim();
   return flat.length > 120 ? `${flat.slice(0, 119)}…` : flat;
@@ -76,16 +75,16 @@ export function chatMessagePush(
     kind: "CHAT",
     link: conversationLink(conversationId),
     data: { conversationId },
-    // A busy conversation keeps one entry in the shade showing its latest message.
+    // Cuộc trò chuyện sôi nổi chỉ giữ một mục trên thanh thông báo, hiện tin mới nhất.
     tag: `chat-${conversationId}`,
   };
 }
 
-// Display names change rarely; one auth-service lookup per sender per few minutes is plenty.
+// Tên hiển thị hiếm khi đổi; mỗi người gửi tra auth-service một lần mỗi vài phút (cache 5 phút) là đủ.
 const NAME_TTL_MS = 5 * 60_000;
 const nameCache = new Map<string, { name: string | null; at: number }>();
 
-/** "First Last" from auth-service, or null when it has none / cannot be reached. */
+/** "Họ Tên" lấy từ auth-service, hoặc null khi không có tên / không liên lạc được. */
 export async function displayName(userId: string): Promise<string | null> {
   const hit = nameCache.get(userId);
   if (hit && Date.now() - hit.at < NAME_TTL_MS) return hit.name;
@@ -96,12 +95,13 @@ export async function displayName(userId: string): Promise<string | null> {
     const full = `${u?.firstName ?? ""} ${u?.lastName ?? ""}`.trim();
     name = full || null;
   } catch {
-    // fall through — the caller has its own fallback
+    // bỏ qua lỗi: nơi gọi có giá trị dự phòng riêng
   }
   nameCache.set(userId, { name, at: Date.now() });
   return name;
 }
 
+// Bắn push không chờ; lỗi chỉ ghi warning
 function fire(payload: PushPayload) {
   sendPush(payload, INTERNAL_SECRET).catch((err) =>
     logger.warn({ err: (err as Error).message, userId: payload.userId, kind: payload.kind }, "[push-relay] push not sent"),
@@ -119,7 +119,7 @@ export function pushMissedCall(call: Parameters<typeof missedCallPush>[0], calle
   fire(missedCallPush(call, callerName));
 }
 
-/** Every participant except the sender gets one push. */
+/** Mọi người tham gia trừ người gửi đều nhận một push. */
 export async function pushNewMessage(params: {
   conversationId: string;
   senderId: string;

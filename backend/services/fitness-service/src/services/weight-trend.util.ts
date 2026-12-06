@@ -1,21 +1,19 @@
 /**
- * Pure rolling weight-trend computation — kept dependency-free and DB-free
- * so it's directly unit-testable with node:test (this repo's established
- * convention; see cycle-metrics.engine.test.ts for the same pattern in
- * this service).
+ * Tính xu hướng cân nặng rolling thuần — giữ không phụ thuộc thư viện và không
+ * DB để unit test trực tiếp bằng node:test (quy ước đã có của repo này; xem
+ * cycle-metrics.engine.test.ts cho cùng mẫu trong service này).
  *
- * Root-cause context (real-time body profile refactor, spec §8): a single
- * day's weight reading is noisy (water, meal timing, measurement
- * conditions — see BODYCOMP-002 in docs/research/fitness-nutrition-evidence.md)
- * and must never by itself drive an adaptive nutrition decision. This
- * computes a smoothed `trendWeight` plus a confidence label from however
- * many readings actually exist in the trailing window, using thresholds
- * from cycleThresholds.weightTrend (never hard-coded here — spec §26).
+ * Bối cảnh gốc (refactor hồ sơ cơ thể thời gian thực, spec §8): cân nặng của một
+ * ngày đơn lẻ nhiễu (nước, giờ ăn, điều kiện đo — xem BODYCOMP-002 trong
+ * docs/research/fitness-nutrition-evidence.md) và không bao giờ được tự mình
+ * quyết định một điều chỉnh dinh dưỡng thích ứng. Hàm này tính một `trendWeight`
+ * đã làm mượt cùng nhãn độ tin cậy từ số lần đo thật sự có trong cửa sổ gần nhất,
+ * dùng ngưỡng từ cycleThresholds.weightTrend (không bao giờ hard-code ở đây —
+ * spec §26).
  *
- * This is an ENGINEERING HEURISTIC (a smoothing window), not a scientific
- * model of true body-weight change — it must never be described to users
- * or the AI as more precise than that. See PRODUCT_HEURISTIC labeling in
- * docs/research/fitness-nutrition-evidence.md.
+ * Đây là HEURISTIC KỸ THUẬT (một cửa sổ làm mượt), không phải mô hình khoa học về
+ * thay đổi cân nặng thật — không bao giờ được mô tả cho người dùng hay AI là chính xác hơn
+ * thế. Xem nhãn PRODUCT_HEURISTIC trong docs/research/fitness-nutrition-evidence.md.
  */
 
 export type TrendConfidence = "LOW" | "MEDIUM" | "HIGH";
@@ -32,17 +30,19 @@ export interface WeightTrendConfig {
 }
 
 export interface WeightTrendResult {
-  /** Simple moving average over the in-window samples, or null if there are
-   * none at all — never fabricated. */
+  /** Trung bình trượt đơn giản trên các mẫu trong cửa sổ, hoặc null nếu hoàn
+     * toàn không có — không bao giờ bịa. */
   trendWeight: number | null;
-  /** The single most recent in-window reading — distinct from trendWeight;
-   * see spec §8's latestWeight vs trendWeight distinction. */
+  /** Lần đo MỚI NHẤT trong cửa sổ — khác trendWeight; xem phân biệt
+     * latestWeight với trendWeight ở spec §8. */
   latestWeight: number | null;
   sampleCount: number;
   confidence: TrendConfidence;
   windowDays: number;
 }
 
+// Xu hướng = trung bình các lần đo trong cửa sổ trendWindowDays gần nhất (làm tròn 0.1 kg).
+// Độ tin cậy: ít hơn minWeightSamples => LOW; từ highConfidenceSamples trở lên => HIGH; ở giữa => MEDIUM.
 export function computeWeightTrend(
   samples: readonly WeightSample[],
   asOf: Date,

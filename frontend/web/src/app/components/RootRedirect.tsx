@@ -5,25 +5,25 @@ import { ROLE_HOME } from "../config/landing";
 import { useGymOwnerAccessState } from "../hooks/useGymOwnerAccessState";
 import { APPLICANT_STATES } from "../services/partnerApplication";
 
-// Public website home for guests. Lazy: signed-in users never download it (Root already provides the <Suspense>).
+// Trang chủ website công khai cho khách. Lazy: người đã đăng nhập không bao giờ tải nó (Root đã có sẵn <Suspense>).
 const PublicHomeEntry = lazy(() => import("../pages/public-site/PublicHomeEntry").then((m) => ({ default: m.PublicHomeEntry })));
 
 /**
- * Decides what "/" shows, based on whether a session survived.
+ * Quyết định "/" hiển thị gì, tuỳ phiên đăng nhập có còn hay không.
  *
- * - Signed in: go straight to the role's home (gym owner applicants: to their application). This is unchanged and
- *   matters because the app can boot at "/" with a perfectly valid stored session — pushing those users to a login
- *   form made them type their password again ("it logs me out every time I close the app").
- * - Guest: the public website home page (canonical URL "/"; the old /gioi-thieu redirects here). It used to be a hard
- *   `<Navigate to="/login" replace />`; the site header's "Đăng nhập" / "Bắt đầu" buttons lead on to /login and /register.
+ * - Đã đăng nhập: đi thẳng tới trang chủ của role (ứng viên chủ gym: tới hồ sơ đăng ký). Giữ nguyên như cũ và quan
+ *   trọng vì app có thể khởi động ở "/" với phiên đã lưu hoàn toàn hợp lệ — đẩy họ tới form login làm họ phải gõ lại
+ *   mật khẩu ("mỗi lần đóng app là bị đăng xuất").
+ * - Khách: trang chủ website công khai (URL chuẩn "/"; /gioi-thieu cũ redirect về đây). Trước đây là
+ *   `<Navigate to="/login" replace />` cứng; nút "Đăng nhập" / "Bắt đầu" ở header của site dẫn tiếp tới /login và /register.
  *
- * Safe to read `isAuthenticated` synchronously here: session restore resolves before the
- * router renders anything (AppProvider holds the splash until then), so this is a settled
- * answer rather than a still-loading one.
+ * Đọc `isAuthenticated` đồng bộ ở đây là an toàn: việc khôi phục phiên xong trước khi router render gì
+ * (AppProvider giữ splash đến lúc đó), nên đó là câu trả lời đã chốt chứ không phải đang tải.
  */
 export function RootRedirect() {
   const { isAuthenticated, role } = useApp();
   // Chủ phòng gym: đích phụ thuộc trạng thái hồ sơ (ứng viên chưa duyệt không có dashboard vận hành).
+  // Hook này chỉ bật query khi role là gym_owner nên không thêm request cho role khác.
   const access = useGymOwnerAccessState();
   if (isAuthenticated && role === "gym_owner") {
     if (access.isLoading) return null;

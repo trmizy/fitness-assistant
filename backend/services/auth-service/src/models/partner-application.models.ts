@@ -4,6 +4,7 @@ import { z } from "zod";
 // và số — để một tài khoản đối tác không yếu hơn tài khoản khách hàng.
 const PASSWORD_COMPLEXITY = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/;
 
+// Token (từ link email) và setupToken (phiên đặt mật khẩu) đều chỉ kiểm độ dài 20..200 ký tự ở đây; tính hợp lệ do service kiểm bằng hash trong DB.
 export const partnerApplicationStartSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
 });

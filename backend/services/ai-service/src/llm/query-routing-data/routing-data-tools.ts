@@ -1,7 +1,7 @@
 /**
- * Phase 4.7R6 — pure helpers for the independent query-routing annotation workflow
- * (schema validation, duplicate / near-duplicate / family-leakage audit, blind export, agreement, adjudication, family split).
- * No I/O, no model calls. These helpers never produce labels; labels come only from human annotators.
+ * Phase 4.7R6 - các hàm thuần cho quy trình gán nhãn truy vấn độc lập
+ * (kiểm tra schema, kiểm toán trùng / gần trùng / rò rỉ giữa các họ, xuất blind, độ đồng thuận, phân xử, chia theo họ).
+ * Không I/O, không gọi model. Các hàm này không bao giờ tạo nhãn; nhãn chỉ đến từ người gán nhãn.
  */
 import crypto from "node:crypto";
 
@@ -32,7 +32,7 @@ export function jaccard(a: string, b: string): number {
   let i = 0; for (const w of A) if (B.has(w)) i++;
   return i / (A.size + B.size - i);
 }
-/** documented near-duplicate threshold (token Jaccard over accent-folded words) */
+/** ngưỡng gần-trùng được ghi lại (Jaccard token trên từ đã bỏ dấu) */
 export const NEAR_DUPLICATE_THRESHOLD = 0.8;
 
 const PII_PATTERNS: Array<[string, RegExp]> = [
@@ -80,7 +80,7 @@ export function findNearDuplicates(rows: AnnotationRow[], threshold = NEAR_DUPLI
   return out;
 }
 
-/** rows (candidate evaluation set) whose text equals / nearly equals any sentence of a reference set (e.g. V1–V5) */
+/** các dòng (tập đánh giá ứng viên) có văn bản bằng / gần bằng bất kỳ câu nào của tập tham chiếu (vd V1-V5) */
 export function findLeakage(rows: AnnotationRow[], refs: string[], threshold = NEAR_DUPLICATE_THRESHOLD): Array<{ id: string; kind: "exact" | "near"; sim: number }> {
   const refFold = new Set(refs.map(fold));
   const out: Array<{ id: string; kind: "exact" | "near"; sim: number }> = [];
@@ -95,7 +95,7 @@ export function findLeakage(rows: AnnotationRow[], refs: string[], threshold = N
 
 export type Split = "train" | "calibration" | "test";
 const h = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
-/** deterministic family-level split: every row of one family lands in exactly one split */
+/** chia tất định theo họ: mọi dòng của một họ rơi vào đúng một phần chia */
 export function assignFamilySplit(familyIds: string[], ratios = { train: 0.7, calibration: 0.15 }): Record<string, Split> {
   const ids = [...new Set(familyIds)].sort((a, b) => h(a).localeCompare(h(b)));
   const out: Record<string, Split> = {};

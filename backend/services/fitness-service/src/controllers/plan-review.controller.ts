@@ -6,13 +6,13 @@ import { planReviewService } from "../services/plan-review";
 import { kickPlanReviewNotifications } from "../services/plan-review/plan-review.notifier";
 import { PLAN_REVIEW_STATUSES } from "../services/plan-review/plan-review.engine";
 
-// Identity comes ONLY from the verified session (req.user). Nothing in a body/query/param can name the caller or their role.
-// `.strict()` rejects unknown keys, so a smuggled clientUserId / role / status is a 400, not silently ignored.
+// Danh tính CHỈ lấy từ session đã xác thực (req.user). Không gì trong body/query/param được nêu tên người gọi hay vai trò của họ.
+// `.strict()` từ chối khóa lạ, nên một clientUserId / role / status được lén thêm vào là 400, không bị bỏ qua âm thầm.
 const submitSchema = z
   .object({
     ptUserId: z.string().min(1).max(100),
     programId: z.string().uuid().optional(),
-    /** The monotonic program version the caller saw (e.g. an AI-chat confirmation card): a newer plan => 409, never a silent send. */
+    /** Phiên bản program đơn điệu mà caller đã thấy (vd thẻ xác nhận trong AI chat): plan mới hơn => 409, không bao giờ gửi lặng lẽ. */
     expectedVersion: z.number().int().min(1).optional(),
     expectedContentHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     clientNote: z.string().max(1000).nullish(),
@@ -118,7 +118,7 @@ export const planReviewController = {
     }
   },
 
-  /** POST /plan-reviews/:id/start — PT opens the request (PENDING_REVIEW → IN_REVIEW). */
+  /** POST /plan-reviews/:id/start — PT mở request (PENDING_REVIEW → IN_REVIEW). */
   async start(req: AuthRequest, res: Response) {
     try {
       res.json({ request: await planReviewService.start(actor(req), req.params.id) });

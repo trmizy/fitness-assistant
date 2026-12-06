@@ -8,18 +8,18 @@ import {
 } from "./pt-deactivation-relay.service";
 
 /**
- * Money-flow redesign plan 2.6 — retries whatever `relayPtActiveStateChange` left FAILED.
- * Same shape as user-service's session-settlement-sweep.service.ts and payment-service's
- * reconciliation.service.ts: a module-level `running` guard against overlapping ticks, one
- * failure per row isolated so it cannot stop the rest of the batch.
+ * Thử lại các dòng mà `relayPtActiveStateChange` để lại ở trạng thái FAILED.
+ * Cùng dạng với session-settlement-sweep.service.ts của user-service và reconciliation.service.ts của
+ * payment-service: biến `running` ở mức module chặn các lượt chạy chồng nhau, và lỗi của một dòng được
+ * cô lập để không dừng cả lô.
  *
- * PT-lock slice 1: a retry re-sends the SAME command row (same seq) instead of creating a fresh
- * row each time — so the old row is the one that gets closed — and a row for which a newer
- * lock/unlock exists is retired as SUPERSEDED rather than sent (see pt-deactivation-relay.service.ts).
- * Rows are taken oldest-seq first. A row stuck in PENDING (the process died between creating it and
- * recording the answer) is picked up once it has been quiet for PENDING_STALE_MS.
+ * Thử lại gửi lại ĐÚNG dòng lệnh đó (cùng seq) thay vì tạo dòng mới mỗi lần, nên dòng cũ mới là dòng được đóng;
+ * dòng đã có lệnh khoá/mở mới hơn thì được đóng là SUPERSEDED, không gửi (xem pt-deactivation-relay.service.ts).
+ * Lấy dòng có seq cũ nhất trước. Dòng kẹt ở PENDING (tiến trình chết giữa lúc tạo và lúc ghi kết quả) sẽ được
+ * nhặt lại khi đã yên tĩnh quá PENDING_STALE_MS.
  */
 
+// Mặc định: quét mỗi 5 phút; dòng PENDING quá 2 phút không đổi thì coi là kẹt; mỗi lượt xử lý tối đa 50 dòng.
 const INTERVAL_MS = Number(process.env.PT_DEACTIVATION_SWEEP_INTERVAL_MS ?? 5 * 60 * 1000);
 const PENDING_STALE_MS = Number(process.env.PT_DEACTIVATION_PENDING_STALE_MS ?? 2 * 60 * 1000);
 const BATCH_SIZE = 50;

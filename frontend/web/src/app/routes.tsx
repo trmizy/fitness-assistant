@@ -355,7 +355,7 @@ export const router = createBrowserRouter([
       },
 
       // ── Khiếu nại của tôi (M12): hồ sơ tranh chấp buổi tập mà khách / PT là một bên. Cùng vỏ AppShell và cùng cổng vai trò với /client,
-      //    nhưng KHÔNG qua cổng thiết lập hồ sơ tập luyện (INT-11, Ngài duyệt 05/11): một bên của vụ việc phải xem được hồ sơ của mình ngay. ──
+      //    nhưng KHÔNG qua cổng thiết lập hồ sơ tập luyện (INT-11, đã duyệt 05/11): một bên của vụ việc phải xem được hồ sơ của mình ngay. ──
       {
         path: "disputes",
         element: (

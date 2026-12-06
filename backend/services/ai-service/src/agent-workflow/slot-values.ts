@@ -2,41 +2,26 @@ import { normalizeAgentText, parseBudgetFromText } from "../services/fitness-age
 import type { SlotParseResult } from "./types";
 
 /**
- * Deterministic-first slot-value parsing (docs/conversational-ai-coach-
- * workflow-design.md §Slot extraction — "deterministic first"). These cover
- * the simple, high-frequency shapes a real reply to a targeted question
- * takes (a bare number+unit, a day list, an enum choice). A bounded LLM
- * extractor for genuinely free-form phrasing is intentionally NOT built
- * this pass — see the design doc's own disclosed scope boundary — but the
- * SlotParseResult contract these return is exactly what a future bounded
- * extractor would also have to produce, so adding one later is additive.
+ * Parse giá trị slot theo kiểu xác định-trước (docs/conversational-ai-coach-workflow-design.md §Slot extraction: "deterministic first"). Phủ các dạng đơn giản, tần suất cao của một câu trả lời thật cho câu hỏi có đích (một số trần + đơn vị, danh sách ngày, lựa chọn enum). Bộ trích LLM có giới hạn cho cách diễn đạt tự do thực sự cố ý KHÔNG được dựng ở đợt này:
+ * xem ranh giới phạm vi đã công bố của design doc: nhưng hợp đồng SlotParseResult mà chúng trả đúng là cái bộ trích có giới hạn sau này cũng phải tạo ra, nên thêm nó về sau là phần bổ sung.
  */
 
-// Codex Conversational AI Coach Evaluation #1, §29/§45 — "72 kg... à
-// không 70 kg" returned 72 (the first number), not the corrected/final
-// value. When a message contains MORE than one weight-shaped number AND a
-// correction cue between them, prefer the number AFTER the cue (the final
-// value) rather than blindly taking the first match. This is a single-
-// message self-correction; a SEPARATE correction reply after a
-// confirmation card is already shown (a second message, e.g. "Không, 70
-// kg.") is a different case handled at the orchestrator level
-// (orchestrator.ts's confirmation-turn correction detection) — that case
-// needs no help from this regex since it only ever contains ONE number.
+// Codex Conversational AI Coach Evaluation #1, §29/§45: "72 kg... à không 70 kg" từng trả 72 (số đầu tiên), không phải giá trị đã sửa/cuối cùng. Khi một tin nhắn chứa NHIỀU hơn một số dạng cân nặng VÀ có dấu hiệu sửa giữa chúng, ưu tiên số SAU dấu hiệu (giá trị cuối) thay vì lấy mù quáng khớp đầu tiên.
+// Đây là tự sửa trong một tin nhắn; một câu trả lời sửa TÁCH RIÊNG sau khi thẻ xác nhận đã hiện (tin nhắn thứ hai, ví dụ "Không, 70 kg.") là trường hợp khác được xử lý ở mức orchestrator (phát hiện sửa ở lượt xác nhận của orchestrator.ts): trường hợp đó không cần regex này vì nó chỉ chứa MỘT số.
 const CORRECTION_CUE_RE = /\b(khong|a khong|y la|doi thanh|sua lai|thanh)\b/;
 
-/** A bare number, optionally followed by "kg"/"cân", within a sane human
- * body-weight range. Rejects anything ambiguous rather than guessing —
- * "khoảng 10" alone (no unit, no context) is NOT parsed as a weight here;
- * the caller decides whether to treat a bare number as an answer based on
- * which slot is actually expected. */
-// Cues that label a number as the TARGET weight / the CURRENT weight (text is diacritic-stripped by normalizeAgentText).
+/**
+ * Một số trần, tuỳ chọn theo sau bởi "kg"/"cân", trong khoảng cân nặng cơ thể người hợp lý. Từ chối mọi thứ mơ hồ thay vì đoán: "khoảng 10" đứng một mình (không đơn vị, không ngữ cảnh) KHÔNG được parse thành cân nặng ở đây; nơi gọi quyết định có coi số trần là câu trả lời hay không dựa vào slot nào thực sự đang được chờ.
+ */
+// Dấu hiệu gắn nhãn một số là cân nặng MỤC TIÊU / HIỆN TẠI (văn bản đã bỏ dấu bởi normalizeAgentText).
 const TARGET_CUE_RE = /(muc tieu|muon xuong|muon giam|muon len|muon tang|xuong con|xuong|giam con|len den|len toi|target)/;
 const CURRENT_CUE_RE = /(hien tai|hien nay|\bhien\b|\bdang\b|can nang|\bnang\b)/;
 
 type WeightCandidate = { value: number; index: number; hasUnit: boolean };
 
-/** Weight-shaped numbers of a message, minus the ones that are obviously something else: the "73" of "1m73" (a height
- * fragment), "173cm", "22 tuoi". Without this "1m73, muon xuong 72kg" answered the target slot with 73. */
+/**
+ * Các số dạng cân nặng của một tin nhắn, trừ những cái rõ ràng là thứ khác: "73" của "1m73" (mảnh chiều cao), "173cm", "22 tuoi". Thiếu việc này "1m73, muon xuong 72kg" trả lời slot mục tiêu bằng 73.
+ */
 function weightCandidates(s: string): WeightCandidate[] {
   return [...s.matchAll(/(\d{2,3}(?:[.,]\d)?)\s*(kg|ky|can)?/g)]
     .map((m) => ({ value: Number(m[1].replace(",", ".")), index: m.index ?? 0, hasUnit: Boolean(m[2]), end: (m.index ?? 0) + m[0].length }))
@@ -45,7 +30,7 @@ function weightCandidates(s: string): WeightCandidate[] {
     .map(({ value, index, hasUnit }) => ({ value, index, hasUnit }));
 }
 
-/** The number whose nearest preceding words (back to the previous number) carry the cue. */
+/** Số có các từ đứng ngay trước nó (ngược tới số trước) mang dấu hiệu. */
 function pickByCue(s: string, cands: WeightCandidate[], cue: RegExp): WeightCandidate | undefined {
   const cued = cands.filter((c) => {
     const before = s.slice(0, c.index);
@@ -84,7 +69,7 @@ export function parseTargetWeightKg(raw: string): SlotParseResult<number> {
   return parseWeightWithCue(raw, TARGET_CUE_RE);
 }
 
-/** cm height, e.g. "170", "1m70", "170cm". */
+/** Chiều cao cm, ví dụ "170", "1m70", "170cm". */
 export function parseHeightCm(raw: string): SlotParseResult<number> {
   const s = normalizeAgentText(raw);
   const meters = s.match(/(\d)\s*m\s*(\d{2})/); // "1m70"
@@ -154,46 +139,25 @@ export function parseExperienceLevel(raw: string): SlotParseResult<"BEGINNER" | 
   return { ok: false, reason: "unrecognized", clarifyingQuestion: "Bạn đang ở mức nào: mới tập, trung bình hay nâng cao?" };
 }
 
-/** "T2-T4-T6", "thứ 2, thứ 4", "3 buổi" (a bare count, not specific days —
- * returned as a count-derived spread starting Monday, matching the existing
- * fallback fitness-agent.service.ts::proposePlanBundle already uses for
- * `trainingDaysPerWeek` without specific days). */
+/**
+ * "T2-T4-T6", "thứ 2, thứ 4", "3 buổi" (một số lượng trần, không phải ngày cụ thể: trả về dàn đều theo số lượng bắt đầu từ Thứ 2, khớp phương án dự phòng mà fitness-agent.service.ts::proposePlanBundle đã dùng cho `trainingDaysPerWeek` không có ngày cụ thể).
+ */
 const THU_WORD_DAY: Record<string, number> = { hai: 2, ba: 3, tu: 4, nam: 5, sau: 6, bay: 7 };
 
 export function parseTrainingDays(raw: string): SlotParseResult<number[]> {
   const s = normalizeAgentText(raw);
   const days = new Set<number>();
-  // "T2", "T4", "T6" — each day has its own "T" prefix.
+  // "T2", "T4", "T6": mỗi ngày có tiền tố "T" riêng.
   for (const m of s.matchAll(/\bt([2-7])\b/g)) days.add(Number(m[1]) - 1);
-  // Codex Evaluation #1 §30 — "thứ 2 4 6" only captured the first day
-  // because the old single pattern required a "t"/"thu" prefix on EVERY
-  // digit; a real Vietnamese speaker states "thứ" once and lists several
-  // day numbers after it. Capture the whole contiguous digit/space/comma
-  // run following one "thu" and pull every day number out of it.
+  // Codex Evaluation #1 §30: "thứ 2 4 6" chỉ bắt ngày đầu vì pattern đơn cũ đòi tiền tố "t"/"thu" ở MỖI chữ số; người nói tiếng Việt thật nói "thứ" một lần rồi liệt kê nhiều số ngày. Bắt cả đoạn liên tục chữ số/khoảng trắng/dấu phẩy theo sau MỘT "thu" và rút mọi số ngày ra khỏi nó.
   //
-  // Codex Evaluation #2 (Remediation #2) — this still failed on "thứ 2 -
-  // thứ 4 - thứ 6" -> [1] for two independent reasons: (a) the run's
-  // character class didn't include "-", so a hyphen ended the run right
-  // after the first digit; (b) `.match()` only ever finds the FIRST "thu"
-  // occurrence, so a message that repeats the "thu" cue before every day
-  // (rather than stating it once, as "thu 2 4 6" does) never got past day
-  // one. Fixed by adding "-" to the run's character class AND iterating
-  // every "thu ..." occurrence with `matchAll`, unioning the days found in
-  // each — this covers "one thu, many days" and "thu repeated per day"
-  // uniformly. The run still stops at the first letter it meets, so a
-  // trailing unrelated number is never absorbed: "tập thứ 2, khoảng 60
-  // phút" -> the run after "thu" is "2, " (stops at "k" of "khoang"), so
-  // day 2 only — the "60" is never reachable. This is NOT blind
-  // digit-extraction: every digit here is still anchored to its own "thu"
-  // cue via matchAll, never pulled from anywhere else in the sentence.
+  // Codex Evaluation #2 (Remediation #2): vẫn lỗi với "thứ 2 - thứ 4 - thứ 6" -> [1] vì hai lý do độc lập: (a) lớp ký tự của đoạn không có "-", nên dấu gạch nối kết thúc đoạn ngay sau chữ số đầu; (b) `.match()` chỉ tìm lần xuất hiện "thu" ĐẦU TIÊN, nên một tin nhắn lặp dấu hiệu "thu" trước mỗi ngày (thay vì nêu một lần như "thu 2 4 6") không qua nổi ngày một.
+  // Sửa bằng cách thêm "-" vào lớp ký tự của đoạn VÀ lặp mọi lần xuất hiện "thu ..." bằng `matchAll`, hợp các ngày tìm được ở mỗi lần: phủ đồng nhất "một thu, nhiều ngày" và "thu lặp mỗi ngày". Đoạn vẫn dừng ở chữ cái đầu tiên nó gặp, nên một số không liên quan ở cuối không bao giờ bị nuốt: "tập thứ 2, khoảng 60 phút" -> đoạn sau "thu" là "2, " (dừng ở "k" của "khoang"),
+  // nên chỉ ngày 2: "60" không bao giờ với tới được. Đây KHÔNG phải rút chữ số mù: mỗi chữ số ở đây vẫn neo vào dấu hiệu "thu" của chính nó qua matchAll, không bao giờ lấy từ chỗ khác trong câu.
   for (const m of s.matchAll(/\bthu\s*([2-7][2-7\s,-]*)/g)) {
     for (const d of m[1].match(/[2-7]/g) ?? []) days.add(Number(d) - 1);
   }
-  // Spelled-out weekday names ("thứ hai", "thứ tư", "thứ sáu", ...) — each
-  // still requires its own "thu" cue immediately before it (a bare "ba"/
-  // "sau" elsewhere in the sentence is never treated as a day), same
-  // safety property as the digit form above. Canonical mapping mirrors
-  // the digit form exactly: "thu hai" == "thu 2" == T2 == index 1, etc.
+  // Tên thứ viết bằng chữ ("thứ hai", "thứ tư", "thứ sáu", ...): mỗi cái vẫn đòi dấu hiệu "thu" của chính nó ngay trước (một "ba"/"sau" trần ở chỗ khác trong câu không bao giờ bị coi là ngày), cùng tính chất an toàn như dạng chữ số ở trên. Ánh xạ chuẩn khớp đúng dạng chữ số: "thu hai" == "thu 2" == T2 == chỉ số 1, v.v.
   for (const m of s.matchAll(/\bthu\s+(hai|ba|tu|nam|sau|bay)\b/g)) {
     days.add(THU_WORD_DAY[m[1]] - 1);
   }
@@ -207,11 +171,9 @@ export function parseTrainingDays(raw: string): SlotParseResult<number[]> {
   return { ok: false, reason: "unrecognized", clarifyingQuestion: "Bạn tập được mấy ngày/tuần, hoặc cụ thể là những ngày nào (VD: T2-T4-T6)?" };
 }
 
-/** A plain session-COUNT ("3 buổi/tuần", "3", "3 ngày") — distinct from
- * parseTrainingDays, which returns specific weekday indices. Used where a
- * workflow only needs "how many sessions per week", not which ones (e.g.
- * CREATE_WORKOUT_PLAN — the deterministic generator picks its own split by
- * day COUNT, per-weekday scheduling is a separate, later concern). */
+/**
+ * Một SỐ LƯỢNG buổi trần ("3 buổi/tuần", "3", "3 ngày"): khác parseTrainingDays, trả các chỉ số thứ cụ thể. Dùng khi workflow chỉ cần "bao nhiêu buổi mỗi tuần", không cần buổi nào (ví dụ CREATE_WORKOUT_PLAN: bộ sinh xác định tự chọn cách chia theo SỐ ngày; xếp lịch theo từng thứ là mối quan tâm riêng, về sau).
+ */
 export function parseSessionsPerWeek(raw: string): SlotParseResult<number> {
   const s = normalizeAgentText(raw);
   const match = s.match(/(\d)\s*(?:buoi|ngay|sessions?|days?)?/);
@@ -223,10 +185,9 @@ export function parseSessionsPerWeek(raw: string): SlotParseResult<number> {
   return { ok: true, value };
 }
 
-/** "chia 4 bữa", "3 bữa/ngày" — CREATE_NUTRITION_PLAN's one genuinely-asked
- * slot (GenerateNutritionPlanRequestSchema bounds mealsPerDay to 2-6, same
- * range enforced here so an out-of-range answer re-asks instead of being
- * silently clamped at the API boundary). */
+/**
+ * "chia 4 bữa", "3 bữa/ngày": slot duy nhất được hỏi thật của CREATE_NUTRITION_PLAN (GenerateNutritionPlanRequestSchema giới hạn mealsPerDay trong 2-6, cùng khoảng được ép ở đây để câu trả lời ngoài khoảng bị hỏi lại thay vì bị chặn cắt lặng lẽ ở ranh giới API).
+ */
 export function parseMealsPerDay(raw: string): SlotParseResult<number> {
   const s = normalizeAgentText(raw);
   const match = s.match(/(\d)\s*(?:bua|meals?)?/);
@@ -264,12 +225,7 @@ export function parseMinutes(raw: string): SlotParseResult<number> {
     const extraMinutes = hourMatch[2] ? Number(hourMatch[2]) : 0;
     const value = Math.round(hours * 60 + extraMinutes);
     if (Number.isFinite(value)) {
-      // A syntactically valid hour-phrase whose value falls outside the
-      // domain's session-length range ("0 giờ", "10 giờ" -> 600 minutes)
-      // is a clarifying failure, never silently clamped into range — same
-      // domain constraint (10-240) as the plain-minutes path below, just
-      // reported explicitly instead of falling through to a vaguer
-      // "no_number_found".
+      // Một cụm giờ đúng cú pháp mà giá trị nằm ngoài khoảng độ dài buổi của miền ("0 giờ", "10 giờ" -> 600 phút) là lỗi cần làm rõ, không bao giờ bị chặn cắt vào khoảng một cách lặng lẽ: cùng ràng buộc miền (10-240) như đường số phút thuần bên dưới, chỉ là được báo tường minh thay vì rơi xuống "no_number_found" mơ hồ hơn.
       if (value >= 10 && value <= 240) return { ok: true, value };
       return { ok: false, reason: "out_of_range", clarifyingQuestion: "Thời lượng đó có vẻ chưa hợp lý — bạn nhập lại (phút) giúp mình nhé?" };
     }
@@ -283,7 +239,7 @@ export function parseMinutes(raw: string): SlotParseResult<number> {
   return { ok: true, value };
 }
 
-// Same floor as fitness-agent-intent.ts (MONEY_MIN_VND): a bare small number ("2", "60") is a day count / minutes, never money.
+// Cùng sàn với fitness-agent-intent.ts (MONEY_MIN_VND): một số nhỏ trần ("2", "60") là số ngày / số phút, không bao giờ là tiền.
 const BUDGET_MIN_VND = 10_000;
 const BUDGET_MAX_VND = 100_000_000;
 
@@ -294,18 +250,12 @@ function validateBudgetVnd(value: number): SlotParseResult<number> {
   return { ok: true, value };
 }
 
-/** VND budget: "1.5 triệu", "1500k", "2tr", "1.500.000", "1tr5". Mirrors
- * fitness-agent-intent.ts's own budget regex for the simple unit-suffixed
- * case, factored out here so both call sites share one parser instead of
- * drifting.
+/**
+ * Ngân sách VND: "1.5 triệu", "1500k", "2tr", "1.500.000", "1tr5". Phản chiếu regex ngân sách của chính fitness-agent-intent.ts cho trường hợp đơn giản có hậu tố đơn vị, tách ra đây để hai nơi gọi dùng một parser thay vì lệch nhau.
  *
- * Codex Evaluation #1 §15/§31/§39 found two real misreads:
- * "1.500.000" (Vietnamese dot-thousands notation) was read as the decimal
- * 1.5 with no unit -> rounded to 2 VND; "1tr5" (spoken shorthand for "một
- * triệu năm [trăm nghìn]" = 1.5 million) was read as literal "1" + unit
- * "tr5" (no match) falling through to a bare "5" -> 5 VND. Both are fixed
- * below by checking the more specific Vietnamese-only notations BEFORE the
- * generic unit-suffix pattern. */
+ * Codex Evaluation #1 §15/§31/§39 tìm thấy hai lần đọc sai thật: "1.500.000" (ký hiệu hàng nghìn kiểu Việt Nam dùng dấu chấm) bị đọc là số thập phân 1.5 không có đơn vị -> làm tròn thành 2 VND; "1tr5" (nói tắt "một triệu năm [trăm nghìn]" = 1,5 triệu) bị đọc là "1" literal + đơn vị "tr5" (không khớp) rồi rơi xuống "5" trần -> 5 VND.
+ * Cả hai được sửa bên dưới bằng cách kiểm các ký hiệu chỉ-có-ở-tiếng-Việt cụ thể hơn TRƯỚC pattern hậu tố đơn vị tổng quát.
+ */
 export function parseBudgetVnd(raw: string): SlotParseResult<number> {
   const s = normalizeAgentText(raw);
 
@@ -321,10 +271,7 @@ export function parseBudgetVnd(raw: string): SlotParseResult<number> {
     return validateBudgetVnd(base + extra);
   }
 
-  // "1.500.000" / "1,500,000" — two-or-more 3-digit groups after a
-  // separator is Vietnamese/thousands-grouping notation, never a decimal
-  // (a real decimal like "1.5 triệu" only ever has ONE separator group and
-  // is handled by the generic pattern below, which requires a unit).
+  // "1.500.000" / "1,500,000": hai nhóm 3 chữ số trở lên sau dấu phân cách là ký hiệu nhóm hàng nghìn kiểu Việt/nhóm nghìn, không bao giờ là số thập phân (một số thập phân thật như "1.5 triệu" chỉ có MỘT nhóm sau dấu phân cách và được pattern tổng quát bên dưới xử lý, vốn đòi có đơn vị).
   const thousandsGrouped = s.match(/\b(\d{1,3}(?:[.,]\d{3}){2,})\b/);
   if (thousandsGrouped) {
     return validateBudgetVnd(Number(thousandsGrouped[1].replace(/[.,]/g, "")));
@@ -336,7 +283,7 @@ export function parseBudgetVnd(raw: string): SlotParseResult<number> {
   const fromSentence = parseBudgetFromText(s);
   if (fromSentence !== undefined) return validateBudgetVnd(fromSentence);
 
-  // Otherwise a bare number is a budget only when it is big enough to be money (the direct answer "1500000").
+  // Còn lại, một số trần chỉ là ngân sách khi đủ lớn để là tiền (câu trả lời trực tiếp "1500000").
   const numbers = [...s.matchAll(/(?<![\d.,])(\d+(?:[.,]\d+)?)(?![\d.,])/g)].map((m) => Number(m[1].replace(",", ".")));
   if (numbers.length === 0) return { ok: false, reason: "no_number_found", clarifyingQuestion: "Ngân sách của bạn khoảng bao nhiêu (VD: 1.5 triệu)?" };
   const bare = numbers.find((n) => Number.isFinite(n) && n >= BUDGET_MIN_VND && n <= BUDGET_MAX_VND);

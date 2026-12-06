@@ -1,6 +1,5 @@
 /**
- * DISPUTE CASE slice 1 - the PURE rules (no database, no network). docs/DISPUTE_CASE_DESIGN_V2_1.md §1.2, §1.2.3, §1.4.1, §1.5.
- * Everything that decides something lives here so a unit test can pin it; the service only wires it to rows.
+ * Các quy tắc THUẦN của hồ sơ tranh chấp (không DB, không mạng). docs/DISPUTE_CASE_DESIGN_V2_1.md. Mọi thứ quyết định điều gì đó nằm ở đây để một unit test cố định được; service chỉ nối nó với các dòng dữ liệu.
  */
 
 // ── Finding -> outcome (§1.4.1 item 8: derived by a rule, never typed by a person) ────────────────────────────────
@@ -15,9 +14,9 @@ export type FindingKind =
 export type Outcome = "COMPLETED" | "CANCELLED" | "PT_NO_SHOW_CONFIRMED";
 
 /**
- * The only mapping from a finding to a ruling outcome. `null` = the finding produces NO proposal:
- *  - INSUFFICIENT_EVIDENCE: the case goes to POLICY_PENDING and nothing is decided on its own (§1.4.4);
- *  - NOT_A_DISPUTE: DESIGN_REQUIRED (no outcome of the three fits; the owner has not decided what happens to such a session).
+ * Ánh xạ DUY NHẤT từ một phát hiện sang kết quả phán quyết. `null` = phát hiện KHÔNG sinh đề xuất:
+ *  - INSUFFICIENT_EVIDENCE: hồ sơ sang POLICY_PENDING và không gì được tự quyết;
+ *  - NOT_A_DISPUTE: DESIGN_REQUIRED (không kết quả nào trong ba loại khớp; chủ sản phẩm chưa quyết điều gì xảy ra với buổi như vậy).
  */
 export function outcomeForFinding(finding: FindingKind): Outcome | null {
   switch (finding) {
@@ -76,9 +75,8 @@ export function canTransition(from: CaseStatus, to: CaseStatus): boolean {
 }
 
 /**
- * The targets the generic `transition` endpoint accepts. The others are reached only by the action that earns them:
- * FINDING_RECORDED / POLICY_PENDING by recording a finding, PROPOSED / AWAITING_APPROVAL by a proposal, DECISION_APPROVED and the
- * return from AWAITING_APPROVAL to ASSESSING by a four-eyes approval or rejection.
+ * Các đích mà endpoint `transition` chung chấp nhận. Các đích khác chỉ tới được bằng hành động tạo ra nó: FINDING_RECORDED / POLICY_PENDING bằng ghi một phát hiện, PROPOSED / AWAITING_APPROVAL bằng một đề xuất,
+ * DECISION_APPROVED và việc quay từ AWAITING_APPROVAL về ASSESSING bằng một lần duyệt hoặc từ chối bốn mắt.
  */
 export const MANUAL_TARGETS: readonly CaseStatus[] = ["COLLECTING", "AWAITING_PARTIES", "ASSESSING", "TECH_RECONCILIATION", "REJECTED_INTAKE"];
 export const MANUAL_FROM_BLOCKED: readonly CaseStatus[] = ["PROPOSED", "AWAITING_APPROVAL"];
@@ -87,8 +85,8 @@ export function canTransitionManually(from: CaseStatus, to: CaseStatus): boolean
   return MANUAL_TARGETS.includes(to) && !MANUAL_FROM_BLOCKED.includes(from) && canTransition(from, to);
 }
 
-/** States in which a party (client / PT) may add a statement or an evidence record (§1.6.1 collecting window). */
-/** the appeal (review request) window, from the recorded CONCLUSION notice to the party */
+/** Các trạng thái mà một bên (client / PT) được thêm lời khai hoặc bản ghi bằng chứng (cửa sổ thu thập). */
+/** cửa sổ kháng cáo (yêu cầu xét lại), từ thông báo KẾT LUẬN đã ghi cho bên đó */
 export const APPEAL_WINDOW_DAYS = 14;
 export const PARTY_SUBMIT_STATUSES: readonly CaseStatus[] = ["COLLECTING", "AWAITING_PARTIES", "ASSESSING", "POLICY_PENDING"];
 /** States in which the investigator may record claims / issues / shares. */
@@ -101,9 +99,8 @@ export type CaseType = "PT_DELIVERY" | "PT_CLIENT_NO_SHOW_CLAIM" | "PT_NO_SHOW_C
 export const CLASSIFIABLE_TYPES: readonly CaseType[] = ["PT_DELIVERY", "PT_CLIENT_NO_SHOW_CLAIM", "PT_NO_SHOW_CLAIM"];
 
 /**
- * PT_NO_SHOW_REPORTED -> PT_NO_SHOW_CLAIM. DISPUTED follows Session.disputeType. A DISPUTED session with NO disputeType (a row from before
- * the column existed) has no derivable type: it becomes the PROVISIONAL LEGACY_UNCLASSIFIED (never a guessed real type); the investigator
- * classifies it later and no finding / proposal exists until then. Any other session status returns null (intake refuses).
+ * PT_NO_SHOW_REPORTED -> PT_NO_SHOW_CLAIM. DISPUTED theo Session.disputeType. Buổi DISPUTED KHÔNG có disputeType (dòng từ trước khi có cột) không suy ra được loại: nó thành LEGACY_UNCLASSIFIED TẠM THỜI (không bao giờ đoán một loại thật);
+ * điều tra viên phân loại sau và tới đó chưa có phát hiện / đề xuất nào. Trạng thái buổi khác trả null (tiếp nhận từ chối).
  */
 export function deriveCaseType(sessionStatus: string, disputeType: string | null | undefined): CaseType | null {
   if (sessionStatus === "PT_NO_SHOW_REPORTED") return "PT_NO_SHOW_CLAIM";
@@ -128,7 +125,7 @@ export function deriveCaseType(sessionStatus: string, disputeType: string | null
 export type FinancialState =
   | "LEDGER_POSTED_FULL"
   | "OBLIGATION_PAID_VERIFIED"
-  /** D77 final: the obligation was paid to the client by a real ledger entry inside the session's own settlement (PAID_VIA_LEDGER). Group F1. NOT a bank transfer. */
+  /** Nghĩa vụ đã được trả cho client bằng một bút toán sổ cái thật trong chính tất toán của buổi (PAID_VIA_LEDGER). Nhóm F1. KHÔNG phải chuyển khoản ngân hàng. */
   | "OBLIGATION_PAID_VIA_LEDGER"
   | "NO_MONEY_EFFECT"
   | "OBLIGATION_WAIVED"
@@ -141,14 +138,14 @@ export type FinancialState =
   | "LEGACY_NEEDS_VERIFICATION"
   | "UNAVAILABLE";
 export type FinancialGroup = "F1" | "F2" | "F3" | "UNAVAILABLE";
-/** NO_RECORDED_SETTLEMENT = the session has no settlement row for any of the four money steps. It is NEVER NO_MONEY_EFFECT (that needs a decision that has no money step). */
+/** NO_RECORDED_SETTLEMENT = buổi không có dòng tất toán nào cho bốn bước tiền. KHÔNG BAO GIỜ là NO_MONEY_EFFECT (cần một quyết định không có bước tiền). */
 export type CaseFinancialGroup = FinancialGroup | "NO_RECORDED_SETTLEMENT";
-/** Inside the F3 queue: a real debt / step in progress (OUTSTANDING) versus a historical record that only needs a person to verify (VERIFICATION_REQUIRED). */
+/** Trong hàng đợi F3: khoản nợ / bước đang chạy thật (OUTSTANDING) so với bản ghi lịch sử chỉ cần một người xác minh (VERIFICATION_REQUIRED). */
 export type F3Kind = "OUTSTANDING" | "VERIFICATION_REQUIRED";
 
 const F1: readonly FinancialState[] = ["LEDGER_POSTED_FULL", "OBLIGATION_PAID_VERIFIED", "OBLIGATION_PAID_VIA_LEDGER"];
 
-/** The wording for people of the states that need one apart from their code. PAID_VIA_LEDGER is "paid into the Gymini wallet" - it never says a bank transferred it. */
+/** Cách diễn đạt cho người dùng với các trạng thái cần cách nói riêng ngoài mã. PAID_VIA_LEDGER là "đã trả vào ví Gymini", không bao giờ nói ngân hàng đã chuyển. */
 export const FINANCIAL_STATE_LABEL_VI: Partial<Record<FinancialState, string>> = {
   OBLIGATION_PAID_VIA_LEDGER: "Đã trả vào ví Gymini",
 };
@@ -168,17 +165,15 @@ export function groupOf(state: FinancialState): FinancialGroup {
   return "UNAVAILABLE";
 }
 
-/** What payment-service's ledger lookup said about one key. `obligation.status` is the live status of the unpaid obligation, if any. */
+/** Điều tra cứu sổ cái của payment-service nói về một khoá. `obligation.status` là trạng thái sống của nghĩa vụ chưa trả, nếu có. */
 export type LedgerLookup =
   | { status: "UNAVAILABLE" }
   | { status: "ABSENT" }
   | { status: "FOUND"; obligation?: { status: string } | null };
 
 /**
- * One money step (one session_settlements row + what the ledger knows about its key) -> one FinancialState.
- * The settlement row alone decides every state in which the step is not done yet; only a SETTLED row needs the ledger (to see the
- * obligation). An obligation status this table does not know (historical RESOLVED / PAID_EXTERNALLY, or a new one) is LEGACY_NEEDS_VERIFICATION:
- * it stays in the F3 queue as VERIFICATION_REQUIRED (not an open debt, not verified as paid) and the view never calls it paid.
+ * Một bước tiền (một dòng session_settlements + điều sổ cái biết về khoá của nó) -> một FinancialState. Dòng tất toán một mình quyết định mọi trạng thái mà bước chưa xong; chỉ dòng SETTLED mới cần sổ cái (để xem nghĩa vụ).
+ * Trạng thái nghĩa vụ mà bảng này không biết (RESOLVED / PAID_EXTERNALLY lịch sử, hoặc cái mới) là LEGACY_NEEDS_VERIFICATION: nó ở lại hàng đợi F3 là VERIFICATION_REQUIRED (không phải khoản nợ đang mở, cũng không được xác minh là đã trả) và view không bao giờ gọi nó là đã trả.
  */
 export function classifyFinancialItem(settlementStatus: string, ledger: LedgerLookup): FinancialState {
   switch (settlementStatus) {
@@ -220,9 +215,8 @@ export function classifyFinancialItem(settlementStatus: string, ledger: LedgerLo
 }
 
 /**
- * The case's group = the worst over ALL items. F3 (still owed / to reconcile) outranks everything, even UNAVAILABLE: F3 is already the
- * worst a known item can be. UNAVAILABLE (the ledger could not be read, never "0") outranks F2 and F1, because an unreadable item may
- * be anything. No item at all -> NO_RECORDED_SETTLEMENT (no settlement recorded for the session), never a group and never NO_MONEY_EFFECT.
+ * Nhóm của hồ sơ = nhóm TỆ NHẤT trong MỌI mục. F3 (còn nợ / cần đối soát) cao hơn mọi thứ, kể cả UNAVAILABLE: F3 đã là mức tệ nhất mà một mục đã biết có thể đạt. UNAVAILABLE (sổ cái không đọc được, không bao giờ "0") cao hơn F2 và F1, vì một mục không đọc được
+ * có thể là bất cứ gì. Không có mục nào -> NO_RECORDED_SETTLEMENT (buổi không có tất toán nào), không bao giờ là một nhóm và không bao giờ NO_MONEY_EFFECT.
  */
 export function worstGroup(states: readonly FinancialState[]): CaseFinancialGroup {
   if (states.length === 0) return "NO_RECORDED_SETTLEMENT";
@@ -245,7 +239,7 @@ export const GROUP_LABEL_VI: Readonly<Record<CaseFinancialGroup, string>> = {
 /** Label of an item / of an F3 queue that holds ONLY historical records to verify. */
 export const VERIFICATION_REQUIRED_LABEL_VI = "Cần xác minh — không phải nợ đang mở, cũng chưa xác minh đã trả";
 
-/** Case-level F3 kind: OUTSTANDING when any item is a real step / debt, VERIFICATION_REQUIRED when the F3 queue holds only historical records. */
+/** F3 cấp hồ sơ: OUTSTANDING khi có mục nào là bước / khoản nợ thật, VERIFICATION_REQUIRED khi hàng đợi F3 chỉ chứa bản ghi lịch sử. */
 export function caseF3Kind(states: readonly FinancialState[]): F3Kind | undefined {
   const kinds = states.map(f3KindOf).filter((k): k is F3Kind => !!k);
   if (kinds.length === 0) return undefined;
@@ -298,8 +292,8 @@ export interface ChangeCheckInput {
   /** (source, subject) slots whose live source no longer hashes to the latest stored row and that nobody has re-collected yet */
   staleLive: readonly string[];
   /**
-   * F5: (source, subject) slots whose LIVE source cannot be read right now although the stored head holds real data. That is neither "unchanged" nor "changed": it is
-   * unknown, so an approval/execution is refused (fail-closed) with a retryable code and nothing needs an acknowledgement; it clears when the source answers again.
+   * Các slot (nguồn, chủ đề) mà nguồn SỐNG không đọc được lúc này dù đầu đã lưu có dữ liệu thật. Đó không phải "không đổi" cũng không phải "đã đổi": là không biết, nên việc duyệt/thực thi bị từ chối (fail-closed) kèm mã có thể thử lại
+   * và không gì cần xác nhận; nó hết khi nguồn trả lời lại.
    */
   unreadableLive?: readonly string[];
 }
@@ -333,8 +327,8 @@ export function diffAgainstSnapshot(i: ChangeCheckInput): ChangeCheckResult {
 }
 
 /**
- * Is a recorded change acknowledged? Needs the approver's flag AND an investigator ACK event written at/after the last change. A live
- * source change that is not stored yet (staleLive) can never be acknowledged: it must be re-collected first so it has a write time.
+ * Một thay đổi đã ghi có được xác nhận chưa? Cần cờ của người duyệt VÀ một event ACK của điều tra viên ghi tại / sau lần đổi cuối. Một thay đổi nguồn sống chưa được lưu (staleLive) không bao giờ xác nhận được:
+ * phải thu thập lại trước để có thời điểm ghi.
  */
 export function changeAcknowledged(
   r: ChangeCheckResult,
@@ -370,7 +364,7 @@ export interface EvidenceVisibilityRow {
 }
 
 const PARTY_ROLES = ["CLIENT", "PT"] as const;
-/** Slice 2 / S2.3: what the admin reads next to an evidence row about HOW the system came to hold it (it never says "observed" for something the server did not witness). */
+/** Điều admin đọc bên cạnh một dòng bằng chứng về việc hệ thống giữ nó bằng cách nào (không bao giờ nói "đã quan sát" cho thứ server không chứng kiến). */
 export const PROVENANCE_LABEL_VI: Readonly<Record<string, string>> = {
   SERVER_OBSERVED: "Máy chủ chứng kiến / đọc trực tiếp từ hệ thống",
   SELF_REPORTED_SERVER_RECORDED: "Người dùng tự quét/khai, máy chủ chỉ ghi lại — check-in gym không chứng minh buổi dạy PT đã diễn ra",
@@ -385,7 +379,7 @@ export const PROVENANCE_LABEL_VI: Readonly<Record<string, string>> = {
 };
 export const provenanceLabelVi = (p: string): string => PROVENANCE_LABEL_VI[p] ?? p;
 
-/** Slice 2 / S2.8: the row is an evidence FILE that evidence-storage wrote and hashed (column SERVER_VERIFIED AND the storedFile marker the service writes). */
+/** Dòng là một FILE bằng chứng mà evidence-storage đã ghi và băm (cột SERVER_VERIFIED VÀ dấu storedFile mà service ghi). */
 export function isServerStoredFile(row: { verificationStatus?: string | null; payload?: unknown }): boolean {
   const f = (row.payload as { storedFile?: { serverVerified?: unknown; scope?: unknown; sha256?: unknown } } | null | undefined)?.storedFile;
   return row.verificationStatus === "SERVER_VERIFIED" && !!f && f.serverVerified === true && f.scope === "FILE_BYTES_ONLY" && typeof f.sha256 === "string";
@@ -393,18 +387,17 @@ export function isServerStoredFile(row: { verificationStatus?: string | null; pa
 export const isPartySubmitted = (row: { submittedRole: string | null }) => !!row.submittedRole && (PARTY_ROLES as readonly string[]).includes(row.submittedRole);
 
 /**
- * The verification status a row really has: whatever a Client/PT submitted is CLIENT_CLAIMED_UNVERIFIED even if the column (default on an
- * old row) says otherwise - the hash they declare is their own claim, no file reached the server.
+ * Trạng thái xác minh mà một dòng thật sự có: bất cứ thứ gì Client/PT nộp là CLIENT_CLAIMED_UNVERIFIED kể cả khi cột (mặc định trên dòng cũ) nói khác; hash họ khai là lời khẳng định của chính họ, không file nào tới server.
  */
 export function effectiveVerificationStatus(row: { submittedRole: string | null; verificationStatus?: string | null; payload?: unknown }): string {
-  // Slice 2 / S2.8: a file the SERVER stored and hashed is SERVER_VERIFIED - for the FILE BYTES only (payload.storedFile.scope), never for what the party says about it.
+  // File do SERVER lưu và băm là SERVER_VERIFIED, chỉ cho các BYTE của FILE (payload.storedFile.scope), không bao giờ cho điều bên đó nói về nó.
   if (isPartySubmitted(row)) return isServerStoredFile(row) ? "SERVER_VERIFIED" : "CLIENT_CLAIMED_UNVERIFIED";
   return row.verificationStatus ?? "NOT_APPLICABLE";
 }
 
 /**
- * Hardening P0. May the investigator hand this evidence row to the other side? NEVER when a Client/PT submitted it, when it is not
- * server-verified (CLIENT_CLAIMED_UNVERIFIED), or when its sensitivity is not NORMAL. Returns the refusal reason, or null when sharing is allowed.
+ * Điều tra viên có được giao dòng bằng chứng này cho bên kia không. KHÔNG BAO GIỜ khi do Client/PT nộp, khi chưa được server xác minh (CLIENT_CLAIMED_UNVERIFIED), hoặc khi độ nhạy không phải NORMAL.
+ * Trả lý do từ chối, hoặc null khi được chia sẻ.
  */
 export function shareRefusalReason(row: EvidenceVisibilityRow): "PARTY_SUBMITTED" | "UNVERIFIED" | "NOT_NORMAL_SENSITIVITY" | null {
   if (isPartySubmitted(row)) return "PARTY_SUBMITTED";
@@ -425,12 +418,11 @@ export interface ShareRow {
 }
 
 /**
- * What a party may read of one evidence row:
- *  - its OWN submissions, and only they: a Client/PT-submitted row is never visible to the other side (not its payload, its metadata, nor its
- *    hash) and a share row pointing at it, from whenever, changes nothing;
- *  - system-collected evidence marked NORMAL;
- *  - any other row only if it is shareable (shareRefusalReason null) AND was shared with the viewer's role.
- * Never SENSITIVE / RESTRICTED system evidence (financial split, settlements, audit trail).
+ * Điều một bên được đọc về một dòng bằng chứng:
+ *  - bài nộp của CHÍNH họ, và chỉ chúng: dòng do Client/PT nộp không bao giờ hiển thị cho bên kia (không payload, không metadata, không hash) và một dòng chia sẻ trỏ tới nó, từ lúc nào cũng vậy, không đổi gì;
+ *  - bằng chứng do hệ thống thu thập được đánh dấu NORMAL;
+ *  - dòng khác chỉ khi chia sẻ được (shareRefusalReason null) VÀ đã được chia sẻ với vai trò của người xem.
+ * Không bao giờ bằng chứng hệ thống SENSITIVE / RESTRICTED (phần chia tài chính, tất toán, audit trail).
  */
 export function evidenceVisibleToParty(row: EvidenceVisibilityRow, viewer: { userId: string; role: PartyRole }, shares: readonly ShareRow[]): boolean {
   if (isPartySubmitted(row)) return row.submittedBy === viewer.userId || row.submittedRole === viewer.role;
@@ -450,7 +442,7 @@ export function statementVisibleToParty(row: StatementVisibilityRow, viewer: { u
 
 /** B-1 (§1.3.3): the reason every proposal of a session that has (had) a PT_LATE_ARRIVAL step carries for its execution step. */
 export const D77_BLOCK_REASON = "D77_COMBINATION_UNRESOLVED";
-/** @deprecated Slice 1 constant. No read or write answer uses it any more: the real execution axis (execStatus / history) is returned instead. Kept only so old imports compile. */
+/** @deprecated Hằng số giai đoạn 1. Không câu trả lời đọc hay ghi nào còn dùng nó; trục thực thi thật (execStatus / lịch sử) được trả thay. Giữ lại chỉ để import cũ còn biên dịch được. */
 export const EXECUTION_BLOCKED_SLICE1 = "BLOCKED: SLICE_2_NOT_ENABLED";
 /** Cross-service evidence sources that Slice 1 does not read. */
 export const SOURCE_NOT_INTEGRATED = "SOURCE_NOT_INTEGRATED — DESIGN_REQUIRED (Slice 2)";

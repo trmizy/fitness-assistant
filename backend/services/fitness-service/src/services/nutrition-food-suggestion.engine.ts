@@ -7,29 +7,25 @@ import {
 
 import { foodDisplayName } from "../utils/localizeFood";
 /**
- * AI Nutrition Cycle Engine (Gymini) — spec §XII (food-first UX: translate
- * remaining macros into real food, not just numbers) and §XIII (low-budget
- * Vietnamese-first food preference). Deterministic — no LLM call (spec §L:
- * a beginner opening the Nutrition dashboard must never trigger an LLM call
- * just to see "what should I eat next").
+ * AI Nutrition Cycle Engine (Gymini) — spec §XII (UX thực phẩm trước: đổi macro còn lại thành
+ * món ăn thật, không chỉ là con số) và §XIII (ưu tiên món Việt giá thấp). Tất định — không gọi
+ * LLM (spec §L: người mới mở dashboard Dinh dưỡng không bao giờ được kích hoạt một lần gọi
+ * LLM chỉ để xem "ăn gì tiếp").
  *
- * Reuses the existing `Food` catalog + its curated Vietnamese alias layer
- * (prisma/data/food_aliases.vi.json — confirmed to already cover every
- * term used below) via foodRepository.searchByName, rather than a new food
- * database or hard-coded nutrition numbers.
+ * Dùng lại catalog `Food` sẵn có + lớp alias tiếng Việt đã tuyển chọn
+ * (prisma/data/food_aliases.vi.json — đã xác nhận phủ mọi từ dùng bên dưới) qua
+ * foodRepository.searchByName, thay vì một CSDL thực phẩm mới hay số dinh dưỡng hard-code.
  *
- * Region personalization (Smart Substitute follow-up) reorders these SAME
- * budget-gated pools by the user's region (see
- * vietnamese-region-food.config.ts) — it never bypasses the budget tier,
- * it only changes which affordable option comes first.
+ * Cá nhân hóa vùng miền (bước tiếp của Smart Substitute) sắp xếp lại CHÍNH các pool đã chặn
+ * theo ngân sách này theo vùng của người dùng (xem vietnamese-region-food.config.ts) — không
+ * bao giờ vượt bậc ngân sách, chỉ đổi lựa chọn rẻ nào đứng đầu.
  */
 
 export type BudgetLevel = "LOW" | "NORMAL" | "FLEXIBLE";
 
-// Deliberately common, inexpensive, widely-available Vietnamese staples for
-// LOW; NORMAL/FLEXIBLE progressively add higher-cost options (salmon, beef,
-// shrimp) per spec §XIII's explicit "không mặc định recommend salmon/
-// avocado/whey" rule for LOW budget.
+// Các món Việt chủ lực phổ biến, rẻ, dễ kiếm cho LOW; NORMAL/FLEXIBLE thêm dần các
+// lựa chọn đắt hơn (cá hồi, bò, tôm) theo quy tắc tường minh của spec §XIII "không mặc
+// định recommend salmon/avocado/whey" cho ngân sách LOW.
 export const PROTEIN_QUERIES: Record<BudgetLevel, string[]> = {
   LOW: ["trứng", "đậu hũ", "ức gà", "thịt heo nạc", "cá basa"],
   NORMAL: ["ức gà", "trứng", "thịt heo nạc", "cá basa", "đậu hũ"],
@@ -40,9 +36,9 @@ export const CARB_QUERIES: Record<BudgetLevel, string[]> = {
   NORMAL: ["cơm trắng", "khoai lang", "yến mạch"],
   FLEXIBLE: ["cơm gạo lứt", "yến mạch", "khoai lang"],
 };
-// Smart Substitute "chay" (vegetarian/vegan) pool — lacto-ovo includes
-// trứng/sữa-derived items, vegan excludes them entirely. Same catalog, no
-// new data source: every term here is already in food_aliases.vi.json.
+// Pool "chay" (vegetarian/vegan) của Smart Substitute — lacto-ovo gồm các món có
+// trứng/sữa, vegan loại hẳn chúng. Cùng catalog, không có nguồn dữ liệu mới: mọi từ ở đây
+// đã có trong food_aliases.vi.json.
 export const VEGETARIAN_QUERIES = {
   LACTO_OVO: ["đậu hũ", "trứng", "đậu đen", "đậu xanh", "nấm", "đậu nành"],
   VEGAN: ["đậu hũ", "đậu đen", "đậu xanh", "nấm", "đậu nành", "đậu lăng"],
@@ -53,9 +49,9 @@ const MAX_OPTIONS = 3;
 const DEFAULT_REALISTIC_MAX_G = 300;
 const MIN_ITEM_QUANTITY_G = 30;
 
-/** "Ăn chay (có trứng/sữa)" / "Thuần chay" from UserProfile.dietaryPreference
- * (ProfilePage.tsx's own option list) — substring match, case/diacritic-
- * sensitive but tolerant of the exact two labels already in production. */
+/** "Ăn chay (có trứng/sữa)" / "Thuần chay" từ UserProfile.dietaryPreference
+ * (danh sách lựa chọn của ProfilePage.tsx) — so khớp chuỗi con, phân biệt hoa thường/dấu
+ * nhưng chịu được đúng hai nhãn đã có trên production. */
 export function dietaryPreferenceToVegetarianMode(
   dietaryPreference: string | null | undefined,
 ): "LACTO_OVO" | "VEGAN" | null {
@@ -90,31 +86,26 @@ function roundTo(value: number, step: number): number {
   return Math.round(value / step) * step;
 }
 
-// Found while seeding real USDA data for the first time in this
-// environment (2026-09-07): `searchByName`'s plain alphabetical order
-// regularly surfaces a branded restaurant item or an infant-food entry
-// ahead of the plain generic ingredient — e.g. "cá basa" (catfish)
-// alphabetically led with "CRACKER BARREL, farm raised catfish platter"
-// before any plain "Fish, catfish, ..." row, and "trứng" (egg) with
-// "Babyfood, cereal, egg yolks and bacon, junior". Neither is a
-// reasonable "here's an egg" or "here's a piece of fish" suggestion.
-// USDA's own naming convention makes both reliably detectable: branded
-// items are ALL-CAPS before the first comma, infant food starts with
-// "Baby"/"Babyfood". Composite dishes that merely CONTAIN the query
-// ingredient (not as their primary category) also skew long — "Beef,
-// tofu, and vegetables excluding carrots, broccoli, and dark-green
-// leafy; no potatoes, soy-based sauce" for "đậu hũ" — so among whatever
-// survives the two exclusions, the SHORTEST name is preferred, which in
-// practice is reliably the plain single-ingredient entry.
+// Tìm ra khi seed dữ liệu USDA thật lần đầu ở môi trường này (2026-09-07): thứ tự
+// bảng chữ cái thuần của `searchByName` thường đưa một món có thương hiệu của nhà hàng
+// hay một món thức ăn trẻ em lên trước nguyên liệu chung thông thường — vd "cá basa"
+// (catfish) theo bảng chữ cái dẫn đầu bằng "CRACKER BARREL, farm raised catfish platter"
+// trước mọi dòng "Fish, catfish, ..." thường, và "trứng" (egg) bằng "Babyfood, cereal,
+// egg yolks and bacon, junior". Cả hai đều không phải gợi ý hợp lý cho "một quả trứng"
+// hay "một miếng cá". Quy ước đặt tên của chính USDA làm cả hai nhận diện được đáng tin:
+// món có thương hiệu là IN HOA toàn bộ trước dấu phẩy đầu tiên, thức ăn trẻ em bắt đầu
+// bằng "Baby"/"Babyfood". Các món hỗn hợp chỉ CHỨA nguyên liệu truy vấn (không phải danh
+// mục chính) cũng thường dài — "Beef, tofu, and vegetables excluding carrots, ..." cho
+// "đậu hũ" — nên trong những gì còn lại sau hai phép loại, tên NGẮN NHẤT được ưu tiên,
+// thực tế đáng tin là mục nguyên liệu đơn thông thường.
 function isBrandedOrInfantFood(name: string): boolean {
   if (/^baby/i.test(name)) return true;
   const firstSegment = (name.split(",")[0] ?? name).trim();
   const hasLowercase = /[a-z]/.test(firstSegment);
   const upperCount = firstSegment.match(/[A-Z]/g)?.length ?? 0;
-  // No lowercase letters at all AND at least 2 uppercase ones — USDA's own
-  // branded-product convention ("CRACKER BARREL, ...", "HORMEL ALWAYS
-  // TENDER, ..."). A plain category word like "Beef"/"Fish"/"Egg" always
-  // has lowercase letters after its capital, so this never false-flags it.
+  // Không có chữ thường nào VÀ ít nhất 2 chữ hoa — quy ước sản phẩm có thương hiệu của
+  // USDA ("CRACKER BARREL, ...", "HORMEL ALWAYS TENDER, ..."). Một từ danh mục thường như
+  // "Beef"/"Fish"/"Egg" luôn có chữ thường sau chữ hoa đầu, nên không bao giờ bị gắn cờ nhầm.
   return !hasLowercase && upperCount >= 2;
 }
 
@@ -122,11 +113,10 @@ function pickBestCandidate(candidates: any[]): any[] {
   const usable = candidates.filter((f) => f.isSupplement !== true && !isBrandedOrInfantFood(f.name ?? ""));
   const pool = usable.length > 0 ? usable : candidates.filter((f) => f.isSupplement !== true);
   return [...pool].sort((a, b) => {
-    // Prefer USDA's own "NFS" (Not Further Specified) marker — its
-    // explicit generic-representative-of-this-category entry — before
-    // falling back to plain shortest name. Matches
-    // prisma/seed_food_aliases.ts's identical ranking, which decides
-    // which up-to-50 rows even become aliases in the first place.
+    // Ưu tiên dấu "NFS" (Not Further Specified) của chính USDA — mục đại diện
+    // chung tường minh cho danh mục đó — trước khi rơi về tên ngắn nhất thường. Khớp
+    // cách xếp hạng giống hệt của prisma/seed_food_aliases.ts, nơi quyết định tối đa
+    // 50 dòng nào thậm chí trở thành alias ngay từ đầu.
     const aNfs = /,\s*NFS$/i.test(a.name ?? "") ? 0 : 1;
     const bNfs = /,\s*NFS$/i.test(b.name ?? "") ? 0 : 1;
     if (aNfs !== bNfs) return aNfs - bNfs;
@@ -134,11 +124,10 @@ function pickBestCandidate(candidates: any[]): any[] {
   });
 }
 
-// A Vietnamese alias term can have up to 50 real Food rows linked to it
-// (see MAX_ALIASES_PER_TERM in seed_food_aliases.ts); fetching fewer than
-// that here would silently truncate the pool BEFORE this file's own
-// ranking ever sees the best candidates — alphabetical order (searchByName's
-// own orderBy) has no reason to put the best one in the first N.
+// Một từ alias tiếng Việt có thể có tới 50 dòng Food thật liên kết (xem
+// MAX_ALIASES_PER_TERM trong seed_food_aliases.ts); lấy ít hơn thế ở đây sẽ cắt cụt pool
+// âm thầm TRƯỚC khi phần xếp hạng của chính file này thấy các ứng viên tốt nhất — thứ tự
+// bảng chữ cái (orderBy của searchByName) không có lý do gì đặt cái tốt nhất vào N đầu.
 const CANDIDATE_FETCH_LIMIT = 100;
 
 export async function firstUsableFood(query: string, exclude?: Set<string>): Promise<any | null> {
@@ -147,10 +136,10 @@ export async function firstUsableFood(query: string, exclude?: Set<string>): Pro
   return ranked.find((f: any) => !exclude?.has(f.id)) ?? null;
 }
 
-/** All usable candidates for a query (branded/infant-food excluded, best
- * — NFS then shortest plain-ingredient-looking name — first), e.g. to
- * sort by protein density for the "higher protein" substitute —
- * firstUsableFood only ever returns the single top match. */
+/** Mọi ứng viên dùng được cho một truy vấn (loại món có thương hiệu/thức ăn trẻ em,
+ * tốt nhất — NFS rồi tên trông như nguyên liệu đơn ngắn nhất — đứng đầu), vd để sắp
+ * theo mật độ protein cho phép thay thế "nhiều đạm hơn" — firstUsableFood chỉ trả đúng
+ * một kết quả đầu. */
 export async function usableFoodCandidates(query: string): Promise<any[]> {
   const results = await foodRepository.searchByName(query, CANDIDATE_FETCH_LIMIT);
   return pickBestCandidate(results);
@@ -167,19 +156,17 @@ export function macrosForQuantity(food: any, quantityG: number) {
 }
 
 /**
- * Builds up to MAX_OPTIONS concrete food combos that roughly cover a user's
- * remaining calories/protein for the day — never just "you have 450 kcal
- * and 35g protein left" (spec §XII). Each option pairs one protein source
- * with one carb source, sized to the remaining targets and clamped to a
- * realistic single-meal serving.
+ * Dựng tối đa MAX_OPTIONS combo món cụ thể phủ xấp xỉ calo/protein còn lại của người dùng
+ * trong ngày — không bao giờ chỉ "bạn còn 450 kcal và 35g protein" (spec §XII). Mỗi lựa
+ * chọn ghép một nguồn protein với một nguồn carb, định lượng theo mục tiêu còn lại và kẹp
+ * về một khẩu phần một bữa thực tế.
  *
- * `region` (optional, UserProfile.region) reorders the protein pool by
- * regional preference (see vietnamese-region-food.config.ts) — it never
- * changes WHICH foods are eligible for the budget tier, only which
- * affordable one comes first, and adds a short regional prep-style note.
- * `vegetarianMode` (from UserProfile.dietaryPreference) swaps the whole
- * protein pool for the vegetarian/vegan one when the user has that set —
- * previously dead data, never read by this engine before.
+ * `region` (tùy chọn, UserProfile.region) sắp xếp lại pool protein theo ưu tiên vùng
+ * (xem vietnamese-region-food.config.ts) — không bao giờ đổi những món NÀO đủ điều kiện
+ * cho bậc ngân sách, chỉ đổi món rẻ nào đứng đầu, và thêm một ghi chú ngắn về cách chế biến
+ * vùng miền.
+ * `vegetarianMode` (từ UserProfile.dietaryPreference) thay cả pool protein bằng pool ăn
+ * chay/thuần chay khi người dùng đặt vậy — trước đây là dữ liệu chết, engine này chưa từng đọc.
  */
 export async function buildFoodSuggestions(
   remainingCalories: number,

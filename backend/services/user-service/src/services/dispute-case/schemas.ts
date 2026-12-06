@@ -2,8 +2,7 @@ import { z } from "zod";
 import { CLAIM_MOVES } from "./rules";
 
 /**
- * Request bodies of the dispute-case endpoints. Every schema is `.strict()`: a field nobody declared (an `outcome`, an `amount`, a `userId`)
- * is refused instead of ignored, so a client cannot believe it set something the server computes or takes from the token.
+ * Body request của các endpoint dispute-case. Mọi schema đều `.strict()`: trường không ai khai báo (`outcome`, `amount`, `userId`) bị từ chối thay vì bỏ qua, để client không tin rằng mình đã đặt thứ mà server tính hoặc lấy từ token.
  */
 const text = (max: number) => z.string().trim().min(1).max(max);
 const uuid = z.string().uuid();
@@ -81,8 +80,8 @@ export const approvalBody = z
   .strict();
 
 /**
- * D-NEW-12 guard. ONE contract per call (the case's own contract - never taken from the body), the result, at least one evidence row OF THIS CASE and the reasoning.
- * Strict: no list of cases / contracts, no "all", no date. The identity of the proposer / approver comes from the token.
+ * Chốt chặn D-NEW-12. MỘT hợp đồng mỗi lần gọi (hợp đồng của chính hồ sơ, không bao giờ lấy từ body), kết quả, ít nhất một dòng bằng chứng CỦA HỒ SƠ NÀY và lập luận.
+ * Strict: không danh sách hồ sơ / hợp đồng, không "tất cả", không ngày. Danh tính người đề xuất / người duyệt lấy từ token.
  */
 export const policyEligibilityBody = z
   .object({
@@ -93,7 +92,7 @@ export const policyEligibilityBody = z
   })
   .strict();
 
-/** Contract-level review (no Case): the evidence is a list of REFERENCES the server resolves, never free text. Strict: no case id, no list of contracts, no amount. */
+/** Review cấp hợp đồng (không Case): bằng chứng là danh sách THAM CHIẾU mà server tự tra, không bao giờ văn bản tự do. Strict: không id hồ sơ, không danh sách hợp đồng, không số tiền. */
 export const contractPolicyEvidenceRef = z.object({ kind: z.enum(["PT_TERMS_ACCEPTANCE", "CONTRACT_AUDIT_LOG"]), id: uuid }).strict();
 export const contractPolicyReviewBody = z
   .object({
@@ -203,7 +202,7 @@ export const appealDecisionBody = z
     result: z.enum(["UPHELD", "NEW_FINDING"]),
     reasoning: text(8000),
     finding: z.enum(["VERIFIED_DELIVERED", "VERIFIED_CLIENT_ABSENT", "VERIFIED_PT_ABSENT", "VERIFIED_NOT_DELIVERED_NO_FAULT", "INSUFFICIENT_EVIDENCE", "NOT_A_DISPUTE"]).optional(),
-    // E5: a MONEY consequence may carry the ESTABLISHED amount (whole dong) and the responsible party - both or neither; validated against the finding in the service, never free text.
+    // Hệ quả TIỀN có thể mang số tiền ĐÃ XÁC LẬP (đồng nguyên) và bên chịu trách nhiệm: cả hai hoặc không cái nào; được kiểm với phát hiện trong service, không bao giờ văn bản tự do.
     consequences: z
       .array(
         z
@@ -232,5 +231,5 @@ export const emptyBody = z.object({}).strict();
 /** Only the three real types: LEGACY_UNCLASSIFIED is never a target. */
 export const classifyBody = z.object({ type: z.enum(["PT_DELIVERY", "PT_CLIENT_NO_SHOW_CLAIM", "PT_NO_SHOW_CLAIM"]) }).strict();
 
-/** Slice 2: the decision id only SELECTS among the case's approvals (the executor re-reads and re-checks everything); no outcome / amount / user id is accepted. */
+/** id quyết định chỉ CHỌN trong các lần duyệt của hồ sơ (executor đọc lại và kiểm lại mọi thứ); không nhận outcome / số tiền / user id. */
 export const executeBody = z.object({ decisionId: uuid.optional() }).strict();

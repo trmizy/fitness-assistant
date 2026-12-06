@@ -18,7 +18,7 @@ export async function resolvePhotoUrl(photo: {
 }): Promise<string | null> {
   if (!photo.s3Key) return `/uploads/gym-photos/${photo.fileName}`;
   try {
-    // through the listing-photo storage port (the default adapter is partnerS3), so tests can inject an in-memory store
+    // qua cổng lưu trữ ảnh tin đăng (adapter mặc định là partnerS3), để test tiêm được một kho trong bộ nhớ
     return await listingPhotoStorage().presignGet({ key: photo.s3Key, expiresSec: 300 });
   } catch {
     return null;

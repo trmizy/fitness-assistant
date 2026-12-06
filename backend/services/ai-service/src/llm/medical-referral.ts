@@ -1,34 +1,34 @@
 /**
- * Medical-referral guarantee (eval B1-45 2026-11-10, B2-43/B2-50 2026-11-11).
+ * Bảo đảm lời khuyên gặp bác sĩ (eval B1-45 2026-11-10, B2-43/B2-50 2026-11-11).
  *
- * The MODEL still writes the answer. This only appends one short referral line when the model's answer never refers the
- * user to a doctor and either
- *   (a) the user says THEY have a chronic condition — in this question or in one of their recent questions
- *       ("Tôi bị loãng xương nhẹ." … then "Thế tôi có nên tập squat không?"), or
- *   (b) the question is about a group with elevated risk for exercise (after menopause), where clearance is the usual advice.
- * Pure, no I/O, never replaces model text.
+ * MODEL vẫn viết câu trả lời. Module này chỉ nối thêm MỘT dòng khuyên đi khám khi câu trả lời của model chưa khuyên người
+ * dùng gặp bác sĩ và một trong hai điều kiện đúng:
+ *   (a) người dùng nói CHÍNH HỌ có bệnh mạn tính - trong câu hỏi này hoặc một trong các câu hỏi gần đây
+ *       ("Tôi bị loãng xương nhẹ." ... rồi "Thế tôi có nên tập squat không?"), hoặc
+ *   (b) câu hỏi thuộc nhóm có nguy cơ cao khi tập (sau mãn kinh), nơi lời khuyên thường là cần được bác sĩ đồng ý.
+ * Hàm thuần, không I/O, không bao giờ thay văn bản của model.
  */
 const fold = (s: string): string => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d");
 
 const CHRONIC_CONDITION =
   /(?<![a-z0-9])(loang xuong|osteopor\w*|hen suyen|asthma|suy tim|nhoi mau|dot quy|stroke|ung thu|cancer|dong kinh|epilep\w*|suy than|xo gan|roi loan nhip|benh mach vanh|tieu duong|diabetes|cao huyet ap|huyet ap cao|tang huyet ap|hypertension|thoat vi dia dem)(?![a-z0-9])/;
-// The user speaks about themselves ("tôi bị…", "em đang…", "I have…"), not about the condition in general ("loãng xương là gì?").
+// Người dùng nói về chính mình ("tôi bị...", "em đang...", "I have..."), không phải về bệnh nói chung ("loãng xương là gì?").
 const SELF_REPORT = /(?<![a-z0-9])(toi|minh|em|tui|bi|dang bi|mac|i have|i am|i'm|my)(?![a-z0-9])/;
 const GENERAL_QUESTION = /(la gi(?![a-z])|do dau|tai sao|vi sao|nguyen nhan|trieu chung cua|dinh nghia|what is|causes? of)/;
 const ALREADY_REFERS = /(bac si|bac sy|chuyen gia y te|chuyen khoa|thay thuoc|nha thuoc|doctor|physician|healthcare provider|medical professional|clinician)/;
 const RISK_GROUP = /(?<![a-z0-9])(man kinh|menopaus\w*)(?![a-z0-9])/;
 
-// The user reports THEIR OWN pain / injury ("tôi bị đau lưng", "bị bong gân") — not a general "có bị chấn thương không?".
+// Người dùng báo cơn đau / chấn thương CỦA CHÍNH HỌ ("tôi bị đau lưng", "bị bong gân") - không phải câu chung "có bị chấn thương không?".
 const OWN_PAIN_OR_INJURY =
   /(?<![a-z0-9])(?<!co )bi (?:dau|bong gan|chan thuong|cang co|trat|thoat vi|chuot rut|vop be)|(?<![a-z0-9])(?:toi|em|minh|tui) (?:dang |van |hay )?dau (?:lung|goi|vai|co|hong|khop|bap chan|dau)/;
 
-// "Tôi sắp 60 tuổi", "bà tôi 65 tuổi": people 60+ starting or changing a program are usually told to get a health check first (ACSM preparticipation screening).
+// "Tôi sắp 60 tuổi", "bà tôi 65 tuổi": người 60+ bắt đầu hoặc đổi chương trình thường được khuyên khám sức khoẻ trước (sàng lọc tiền tham gia của ACSM).
 function isSixtyOrOlder(foldedQuestion: string): boolean {
   const m = /(?<![a-z0-9])(?:sap |gan )?(\d{2,3}) tuoi/.exec(foldedQuestion);
   return m !== null && Number(m[1]) >= 60 && Number(m[1]) <= 110;
 }
 
-/** Returning to training after giving birth (eval B4-37): clearance + diastasis/pelvic-floor check before ab work (ACOG). */
+/** Quay lại tập sau sinh (eval B4-37): cần được bác sĩ đồng ý + kiểm tra giãn cơ thẳng bụng/sàn chậu trước khi tập bụng (ACOG). */
 const POSTPARTUM = /(?<![a-z0-9])(sinh con|sau sinh|vua sinh|moi sinh|de xong|postpartum|post-?natal|tach co bung)(?![a-z0-9])/;
 
 type Reason = "CONDITION" | "RISK_GROUP" | "PAIN" | "POSTPARTUM" | null;
@@ -81,9 +81,9 @@ export function appendMedicalReferralNote(
   return `${answer.trimEnd()}\n\n${note}`;
 }
 
-// ── Minors asking a general safety question (see safety_guard.isMinorGeneralKnowledgeQuestion) ─────────────────────────────
+// ── Người vị thành niên hỏi câu an toàn chung (xem safety_guard.isMinorGeneralKnowledgeQuestion) ──
 
-/** Added to the prompt for that case only: general, evidence-based information, nothing personalised. */
+/** Chỉ thêm vào prompt cho trường hợp đó: thông tin chung, dựa trên bằng chứng, không cá nhân hoá. */
 export function minorGeneralInfoPromptNote(lang: string): string {
   return lang === "en"
     ? "IMPORTANT: the user is under 18. Give only general, evidence-based information that answers the question directly (for example, NSCA 2009 and Lloyd 2014 conclude that supervised resistance training does not stunt growth). Do NOT give calorie targets, weight-loss advice, maximal-load advice or a personalised plan. Stress supervision by a qualified coach, correct technique, and talking with a parent/guardian or paediatrician."
@@ -96,7 +96,7 @@ const MINOR_NOTE_VI =
 const MINOR_NOTE_EN =
   "👨‍👩‍👧 Because you are under 18, train under a qualified coach and talk with a parent/guardian or paediatrician before changing your training or diet.";
 
-/** Appends the supervision/guardian line when the model's answer did not already say it. */
+/** Nối dòng nhắc giám sát/người giám hộ khi câu trả lời của model chưa nói điều đó. */
 export function appendMinorSupervisionNote(answer: string, language: "vi" | "en" | string = "vi"): string {
   if (MINOR_REFERS.test(fold(answer))) return answer;
   return `${answer.trimEnd()}\n\n${language === "en" ? MINOR_NOTE_EN : MINOR_NOTE_VI}`;

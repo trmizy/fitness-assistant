@@ -6,6 +6,7 @@
 type Env = Record<string, string | undefined>;
 
 
+// Chỉ NODE_ENV === 'production' mới bị siết cấu hình S3.
 export function isProductionEnv(env: Env = process.env): boolean {
   return env.NODE_ENV === 'production';
 }

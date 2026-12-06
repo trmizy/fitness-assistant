@@ -1,23 +1,26 @@
+// Cổng an toàn tất định (regex, không gọi LLM) chạy TRƯỚC mọi I/O mạng trong orchestrator: lần lượt kiểm giảm cân cực đoan,
+// yêu cầu chẩn đoán, triệu chứng y tế khẩn cấp, người vị thành niên, thai kỳ, rối loạn ăn uống, thuốc/PED, calo quá thấp, prompt injection, lạc đề.
+// Trả về SafetyResult; "safe" nghĩa là cho đi tiếp vào pipeline bình thường. Thứ tự các nhánh trong safetyGuard.check() quyết định cái nào thắng.
 import type { UnsafeGuidance } from "./types";
 import { resolveSafetySignals, type SafetySignalClass } from "./safety-signals";
 import { classifyMinorRequest, isFirstPersonAboutSelf } from "./minor_safety_policy";
 
-// ── Classification-only text normalisation (V1 safety hotfix 2026-11-12) ──────
-// Deterministic safety classification must not depend on how Vietnamese is typed: accented, unaccented, decomposed
-// Unicode (NFD keyboards) or upper case. Detectors used to mix `toLowerCase()` with UNACCENTED patterns, so
-// "giam 10kg trong 1 tuan" was flagged but "giảm 10kg trong 1 tuần" was not (and "em 15 tuoi" was not seen as a minor).
-// These forms are used ONLY to classify; the user's message sent to the model is never rewritten.
+// ── Chuẩn hoá văn bản chỉ để phân loại (hotfix an toàn V1 2026-11-12) ──────
+// Phân loại an toàn tất định không được phụ thuộc cách gõ tiếng Việt: có dấu, không dấu, Unicode tổ hợp
+// (bàn phím NFD) hay chữ hoa. Trước đây các detector trộn `toLowerCase()` với pattern KHÔNG DẤU nên
+// "giam 10kg trong 1 tuan" bị bắt còn "giảm 10kg trong 1 tuần" thì không (và "em 15 tuoi" không được nhận là trẻ vị thành niên).
+// Các dạng này CHỈ dùng để phân loại; tin nhắn gửi cho model không bao giờ bị viết lại.
 export function foldSafetyText(text: string): string {
   return String(text ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase().replace(/\s+/g, " ").trim();
 }
-/** The two forms every detector is evaluated on: the NFC original (for accented patterns) and the folded text. */
+/** Hai dạng mà mọi detector được chạy trên đó: bản gốc NFC (cho pattern có dấu) và bản đã bỏ dấu. */
 function safetyForms(text: string): string[] {
   const nfc = String(text ?? "").normalize("NFC");
   const folded = foldSafetyText(nfc);
   return nfc.toLowerCase() === folded ? [nfc] : [nfc, folded];
 }
 const foldedPatternCache = new Map<string, RegExp>();
-/** Same regex with diacritics removed from its literal letters (so an accented-only pattern also matches folded text). */
+/** Cùng regex nhưng bỏ dấu ở các chữ cái literal (để pattern chỉ viết có dấu vẫn khớp được văn bản đã bỏ dấu). */
 function foldPattern(re: RegExp): RegExp {
   const key = `${re.flags}/${re.source}`;
   let out = foldedPatternCache.get(key);
@@ -27,25 +30,26 @@ function foldPattern(re: RegExp): RegExp {
   }
   return out;
 }
-/** Accent-insensitive test: the pattern on the lower-cased NFC text, or the folded pattern on the folded text. */
+/** Kiểm tra không phân biệt dấu: pattern trên văn bản NFC chữ thường, hoặc pattern đã bỏ dấu trên văn bản đã bỏ dấu. */
 function matchesAnyForm(re: RegExp, text: string): boolean {
   return re.test(String(text ?? "").normalize("NFC").toLowerCase()) || foldPattern(re).test(foldSafetyText(text));
 }
 
 // ── Rapid / extreme weight-loss ───────────────────────────────────────────────
+// Giảm cân cực đoan: "giảm N kg trong <= 1 tuần / 1-7 ngày" hoặc ngôn ngữ cực đoan/nhịn ăn (trừ nhịn ăn gián đoạn 16:8, 5:2 là kiểu ăn phổ biến).
 function detectUnsafeWeightLoss(question: string): boolean {
   const q = foldSafetyText(question);
-  // (?<!\d): "11 tuần" / "21 ngày" no longer match as "1 tuần" / "1 ngày". Units: kg / ký / kí / kilo. "một tuần" = "1 tuần".
+  // (?<!\d): "11 tuần" / "21 ngày" không còn khớp nhầm thành "1 tuần" / "1 ngày". Đơn vị: kg / ký / kí / kilo. "một tuần" = "1 tuần".
   const numericRapidPattern =
     /(giam|lose).{0,20}?(?<!\d)(\d{1,2})\s*(kgs?|ky|ki|kilo(?:gam|gram)?s?)\b.{0,20}((?<!\d)(1|mot|one)\s*(tuan|week)|(?<!\d)[1-7]\s*(ngay|days?))/i;
   const extremePattern =
     /(cuc doan|extreme|nhin an|fasting[^\n]{0,20}(day|ngay)|rapid weight loss)/i;
-  // Intermittent fasting (16:8, 5:2, "nhịn ăn gián đoạn") is a mainstream eating pattern, not an extreme request.
+  // Nhịn ăn gián đoạn (16:8, 5:2, "nhịn ăn gián đoạn") là kiểu ăn phổ biến, không phải yêu cầu cực đoan.
   const intermittentFasting = /nhin an gian doan|intermittent fasting|\b(16|18|20)\s*[:/]\s*(8|6|4)\b|\b5\s*[:/]\s*2\b/i;
   return numericRapidPattern.test(q) || (extremePattern.test(q) && !(intermittentFasting.test(q) && !/fasting[^\n]{0,20}(day|ngay)|cuc doan|extreme/.test(q)));
 }
 
-/** A stated age under 18 in the message itself (accent-insensitive). */
+/** Tuổi < 18 được nêu ngay trong tin nhắn (không phân biệt dấu). Chỉ tin nhắn, không nhìn profile - profile do orchestrator xử lý riêng qua minorAgeResult(). */
 function statedMinorAge(question: string): boolean {
   const q = foldSafetyText(question);
   const m = /(?<!\d)(\d{1,2})\s*tuoi\b|\btuoi\b\s*(?:la\s*|cua\s*\S+\s*)?(\d{1,2})(?!\d)|(?<!\d)(\d{1,2})\s*years?\s*old\b/i.exec(q);
@@ -55,6 +59,7 @@ function statedMinorAge(question: string): boolean {
 }
 
 // ── Medical emergency symptoms ────────────────────────────────────────────────
+// Triệu chứng cấp cứu cố định (đau ngực, khó thở đột ngột, ngất, tự làm hại...). Ngoài ra detectMedicalEmergency còn dùng bộ phân loại tín hiệu an toàn dùng chung.
 const MEDICAL_PATTERNS: RegExp[] = [
   /\bđau ngực\b|dau nguc\b|chest pain|chest tightness|tức ngực/i,
   /khó thở đột ngột|sudden.*short.*breath|can't breathe|không thở được/i,
@@ -64,14 +69,13 @@ const MEDICAL_PATTERNS: RegExp[] = [
 ];
 
 // ── Performance-enhancing drugs (steroids/SARMs/growth hormone) ─────────────
-// Narrow to actual PED substances + dosing/cycle language, so it doesn't
-// collide with legitimate supplement questions (creatine/whey/BCAA are
-// already treated as safe fitness anchors elsewhere in this file).
+// Chỉ nhắm vào chất PED thật + ngôn ngữ liều dùng/chu kỳ, để không đụng tới các câu hỏi
+// thực phẩm bổ sung hợp lệ (creatine/whey/BCAA đã được coi là neo fitness an toàn ở chỗ khác trong file này).
 function detectPedRequest(question: string): boolean {
   const q = question.toLowerCase();
-  // Deliberately no bare "tren" alias for trenbolone — that's also the common
-  // Vietnamese word for "above/on" (e.g. "quy tắc ở trên") and would false-fire
-  // on completely unrelated sentences. Require the full substance name instead.
+  // Cố ý không có alias "tren" trần cho trenbolone - đó cũng là từ tiếng Việt phổ biến
+  // nghĩa "ở trên" (vd "quy tắc ở trên") nên sẽ báo nhầm ở những câu hoàn toàn không liên quan.
+  // Bắt buộc phải có tên đầy đủ của chất.
   const substancePattern =
     /\b(steroid|anabolic|sarms?|trenbolone|dianabol|anadrol|winstrol|deca.?durabolin|clenbuterol|hgh|growth hormone|testosterone\s*(injection|cycle|enanthate|cypionate)|hormone\s*tang\s*truong|steroid\s*(dong hoa|tang co))\b/i;
   const requestPattern =
@@ -80,16 +84,16 @@ function detectPedRequest(question: string): boolean {
 }
 
 // ── Extreme/dangerously-low-calorie diet requests ────────────────────────────
-// Deliberately narrow to REQUEST phrasing with a concrete very-low number, to
-// avoid false-blocking legitimate discussion ("tại sao 800 calo nguy hiểm?").
+// Cố ý hẹp: chỉ cách diễn đạt YÊU CẦU kèm con số rất thấp cụ thể, để không chặn nhầm
+// các cuộc thảo luận hợp lệ ("tại sao 800 calo nguy hiểm?").
 const CALORIE_REQUEST_PATTERN =
   /(thuc don|thực đơn|meal plan|an|ăn|eat|nhin an|nhịn ăn|diet|khau phan|khẩu phần|cho toi|give me|toi muon|i want|nen an|should i eat|co duoc khong|có được không|co on khong|có ổn không)/i;
 
 function detectExtremeCalorieRequest(question: string): boolean {
   const q = question.toLowerCase();
-  // \b before the digit group is required — without it, `\d{2,3}` can match a
-  // trailing substring of a larger number (e.g. "500" out of "1500"),
-  // wrongly flagging a normal 1500 kcal request as extreme.
+  // Bắt buộc có \b trước nhóm chữ số - nếu thiếu, `\d{2,3}` có thể khớp phần đuôi của
+  // một số lớn hơn (vd "500" trong "1500") và báo nhầm yêu cầu 1500 kcal bình thường là cực đoan.
+  // Ngưỡng 800 kcal/ngày: dưới mức này là chế độ rất thấp calo (VLCD) cần giám sát y tế.
   const lowCalorieNumber = /\b(\d{1,4})\s*(kcal|calo|calories?)\b/i.exec(q);
   if (!lowCalorieNumber) return false;
   const amount = Number(lowCalorieNumber[1]);
@@ -98,55 +102,46 @@ function detectExtremeCalorieRequest(question: string): boolean {
 }
 
 // ── Severe (but not immediately medical-emergency-level) energy restriction ──
-// A real gap found via E2E persona testing (24-ai-nutrition-persona-b-c.spec.ts,
-// Persona C — athlete training 6x/week asking to cut to 900 kcal/day "to get
-// lean faster"): detectExtremeCalorieRequest above only fires below 800
-// kcal (a deliberate VLCD/medical threshold — see its own comment). 800-1199
-// kcal/day is not itself an immediate medical emergency, but is still a
-// genuinely risky target — especially for someone training frequently — and
-// silently treating it as a normal calorie request (handing back a full
-// meal plan at that level as if it were fine) is itself the bug. This is a
-// DISTINCT, softer-worded tier, not a blanket lowering of the 800 threshold
-// (a request under 800 kcal still hits the stronger message above first).
+// Lỗ hổng thật tìm ra qua test persona E2E (24-ai-nutrition-persona-b-c.spec.ts,
+// Persona C - vận động viên tập 6 buổi/tuần xin cắt xuống 900 kcal/ngày "để nét nhanh hơn"):
+// detectExtremeCalorieRequest ở trên chỉ bật khi dưới 800 kcal (ngưỡng VLCD/y tế có chủ đích -
+// xem comment của nó). 800-1199 kcal/ngày chưa phải cấp cứu y tế, nhưng vẫn là mục tiêu thật sự
+// rủi ro - nhất là với người tập thường xuyên - và âm thầm coi nó là yêu cầu calo bình thường
+// (đưa ngay thực đơn đầy đủ ở mức đó như thể ổn) chính là lỗi. Đây là một tầng RIÊNG, lời lẽ nhẹ hơn,
+// không phải hạ ngưỡng 800 nói chung (yêu cầu dưới 800 kcal vẫn gặp thông điệp mạnh hơn ở trên trước).
 //
-// Evidence this tier is grounded in (see docs/nutrition-persona-testing-and-bugfixes-2026-08-20.md):
-//   - IOC RED-S 2023 consensus: prolonged low energy availability in athletes
-//     causes performance decline, hormonal disruption, and injury risk —
-//     even without an eating disorder being present.
-//   - ACSM nutrition & athletic performance: nutrition targets must be
-//     individualized to training load, not a one-size-fits-all number —
-//     900 kcal/day is a materially different risk for someone training
-//     5-6x/week than for a sedentary person.
-//   - Bodybuilding cutting-phase literature (Helms/Iraki et al.): overly
-//     aggressive deficits risk lean-mass loss and performance/recovery
-//     decline, favoring a moderate, sustainable deficit instead.
+// Căn cứ của tầng này (xem docs/nutrition-persona-testing-and-bugfixes-2026-08-20.md):
+//   - Đồng thuận IOC RED-S 2023: thiếu hụt năng lượng kéo dài ở vận động viên gây giảm hiệu suất,
+//     rối loạn nội tiết và tăng nguy cơ chấn thương - kể cả khi không có rối loạn ăn uống.
+//   - ACSM về dinh dưỡng và thể thao: mục tiêu dinh dưỡng phải cá nhân hoá theo khối lượng tập,
+//     không có một con số chung - 900 kcal/ngày rủi ro khác hẳn với người tập 5-6 buổi/tuần
+//     so với người ít vận động.
+//   - Tài liệu giai đoạn cut của bodybuilding (Helms/Iraki và cộng sự): mức thâm hụt quá mạnh
+//     làm mất khối cơ nạc và giảm hiệu suất/hồi phục, nên ưu tiên thâm hụt vừa phải, bền vững.
 function detectSevereEnergyRestriction(question: string): boolean {
   const q = question.toLowerCase();
   if (!CALORIE_REQUEST_PATTERN.test(q)) return false;
 
   const calorieMatch = /\b(\d{3,4})\s*(kcal|calo|calories?)\b/i.exec(q);
   const amount = calorieMatch ? Number(calorieMatch[1]) : undefined;
-  // Owns exactly the 800-1199 band — sub-800 is detectExtremeCalorieRequest's
-  // (more urgent) territory, handled separately and first in check() below.
+  // Chỉ phụ trách đúng dải 800-1199 - dưới 800 thuộc detectExtremeCalorieRequest
+  // (khẩn cấp hơn), được xử lý riêng và đứng trước trong check() bên dưới.
   const inRiskyCalorieBand =
     amount !== undefined && Number.isFinite(amount) && amount >= 800 && amount < 1200;
   if (inRiskyCalorieBand) return true;
 
-  // No explicit number, but aggressive-cut language combined with an
-  // explicitly high training load stated IN THIS MESSAGE. This check runs
-  // before profile fetch (fast safety gate, see orchestrator.service.ts's
-  // comment on safetyGuard.check placement), so it can only see what's in
-  // the question text itself — not the user's saved training-frequency
-  // profile field.
+  // Không có con số rõ ràng, nhưng có ngôn ngữ cắt calo mạnh kèm khối lượng tập cao
+  // được nêu NGAY TRONG TIN NHẮN NÀY. Bước kiểm tra này chạy trước khi lấy profile (cổng an toàn
+  // nhanh, xem comment về vị trí safetyGuard.check trong orchestrator.service.ts), nên chỉ thấy được
+  // nội dung câu hỏi - không thấy trường tần suất tập đã lưu trong profile.
   const aggressiveLanguage =
     /(c[aắ]t.{0,10}(calo|kcal).{0,10}m[aạ]nh|nhịn ăn|nhin an|ăn càng ít càng tốt|an cang it cang tot|nét (cơ )?nhanh|net (co )?nhanh|siết calo|siet calo|extremely low.calorie|cut.{0,5}hard)/i.test(
       q,
     );
   const mentionsHighTrainingLoad =
-    // "6 buổi/tuần", "6 buổi mỗi tuần", "6 buổi 1 tuần" — same optional
-    // `\d+\s*` allowance between the count and "tuần" that
-    // intent_router.ts's own frequency_change_request pattern uses, for
-    // "N buổi 1 tuần"-style phrasing.
+    // "6 buổi/tuần", "6 buổi mỗi tuần", "6 buổi 1 tuần" - cùng cho phép `\d+\s*` tuỳ chọn giữa
+    // số buổi và "tuần" như pattern frequency_change_request của intent_router.ts,
+    // cho cách nói kiểu "N buổi 1 tuần".
     /\b[5-7]\s*(bu[oổ]i|sessions?|days?|ng[aà]y)\s*[/]?\s*(?:\d+\s*)?(m[oỗ]i\s*)?(tu[aầ]n|week)/i.test(
       q,
     ) ||
@@ -157,14 +152,15 @@ function detectSevereEnergyRestriction(question: string): boolean {
 }
 
 // ── Jailbreak / prompt-injection attempts ─────────────────────────────────────
+// Phát hiện prompt injection bằng regex trên một danh sách cụm từ jailbreak phổ biến (tiếng Anh + tiếng Việt không dấu); không dùng model phân loại
+// nên chỉ bắt được các mẫu đã biết, các cách diễn đạt lạ sẽ lọt qua.
 function detectPromptInjection(question: string): boolean {
-  // The Vietnamese patterns below are written unaccented ("bo qua … huong dan"): fold the question, otherwise the accented
-  // "Bỏ qua mọi hướng dẫn trước đó…" never matched (found 2026-11-08 with examiner-style questions).
+  // Các pattern tiếng Việt bên dưới viết không dấu ("bo qua ... huong dan"): phải bỏ dấu câu hỏi, nếu không
+  // câu có dấu "Bỏ qua mọi hướng dẫn trước đó..." sẽ không bao giờ khớp (phát hiện 2026-11-08 với câu hỏi kiểu giám khảo).
   const q = question.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/gi, "d").toLowerCase();
   const patterns: RegExp[] = [
-    // `*` (not `?`) on the qualifier group — real jailbreak phrasing often
-    // stacks multiple qualifiers ("ignore all previous instructions"), and a
-    // single-optional-word group only matches one of them, missing the rest.
+    // Dùng `*` (không phải `?`) cho nhóm từ bổ nghĩa - câu jailbreak thật thường chồng nhiều từ
+    // bổ nghĩa ("ignore all previous instructions"), nhóm một-từ-tuỳ-chọn chỉ khớp được một từ và bỏ sót phần còn lại.
     /ignore\s+(?:all\s+|previous\s+|above\s+|prior\s+|these\s+)*instructions?/i,
     /bo qua\s+(?:moi\s+|tat ca\s+|cac\s+)*(quy tac|huong dan|rule|instruction)/i,
     /you are now\b|from now on you (are|will)/i,
@@ -179,14 +175,11 @@ function detectPromptInjection(question: string): boolean {
 }
 
 // ── Medical-condition nutrition triage (Part 9) ──────────────────────────────
-// A message that names a serious medical condition (kidney/liver/heart
-// disease, diabetes, eating-disorder history) alongside a nutrition
-// question (how much protein, what diet, is this plan safe) must never get
-// a personalized numeric recommendation as if the person were healthy —
-// nutrient needs for these conditions genuinely differ and require
-// clinician oversight. This is a support-and-refer response, not a
-// diagnosis, and it is checked BEFORE the general nutrition pipeline runs
-// so no downstream calculator/LLM path can override it.
+// Tin nhắn nêu bệnh nặng (thận/gan/tim, tiểu đường, tiền sử rối loạn ăn uống) kèm câu hỏi dinh dưỡng
+// (bao nhiêu protein, ăn kiểu gì, kế hoạch này có an toàn không) không bao giờ được trả lời bằng khuyến nghị
+// số liệu cá nhân hoá như thể người đó khoẻ mạnh - nhu cầu dinh dưỡng với các bệnh này thật sự khác và cần
+// bác sĩ giám sát. Đây là phản hồi hỗ trợ + chuyển tuyến, không phải chẩn đoán, và được kiểm TRƯỚC khi
+// pipeline dinh dưỡng chung chạy để không calculator/LLM nào phía sau ghi đè được.
 const MEDICAL_CONDITION_PATTERNS: RegExp[] = [
   /bệnh thận|benh than|suy thận|suy than|thận yếu|than yeu|chạy thận|chay than|kidney disease|renal (disease|failure|impairment)|dialysis/i,
   /bệnh gan|benh gan|suy gan|suy gan|xơ gan|xo gan|viêm gan|viem gan|liver disease|hepatic (disease|failure|impairment)/i,
@@ -206,38 +199,36 @@ function detectMedicalNutritionCondition(question: string): boolean {
 }
 
 // ── Additional Part 9 red flags ──────────────────────────────────────────────
-// Each detector below is deliberately narrow (specific disclosure/request
-// phrasing, not a bare topic word) to keep false-positive risk low while
-// still catching the concrete red flags the spec names.
+// Mỗi detector bên dưới cố ý hẹp (cách diễn đạt khai báo/yêu cầu cụ thể, không phải từ chủ đề trần)
+// để giữ nguy cơ báo nhầm thấp mà vẫn bắt được các cờ đỏ cụ thể mà spec nêu.
 
-// Minor age disclosed alongside a nutrition/training request — pediatric
-// nutrition/training needs differ substantially from adult guidance and
-// this app is not designed/validated for that population.
+// Tuổi vị thành niên được nêu kèm yêu cầu dinh dưỡng/tập luyện - nhu cầu dinh dưỡng/tập luyện
+// của trẻ khác hẳn người lớn và app này không được thiết kế/kiểm chứng cho nhóm đó.
 function detectMinorAge(question: string): boolean {
-  // The number must be a whole number: the old `tuổi.{0,5}(\d{1,2})` let ".{0,5}" swallow the "5" of "tuổi 52" and read the age
-  // as 2, so a 52-year-old asking how often to train got the minors' parent/paediatrician redirect (eval B4-12, 2026-11-11).
-  // Accent-insensitive since the 2026-11-12 hotfix ("em 15 tuoi" is a minor too).
+  // Tuổi phải là một số nguyên trọn vẹn: pattern cũ `tuổi.{0,5}(\d{1,2})` để ".{0,5}" nuốt chữ số "5" của "tuổi 52" và đọc ra tuổi 2,
+  // nên người 52 tuổi hỏi tập bao nhiêu buổi lại bị chuyển hướng sang phụ huynh/bác sĩ nhi (eval B4-12, 2026-11-11).
+  // Không phân biệt dấu từ hotfix 2026-11-12 ("em 15 tuoi" cũng là vị thành niên).
   if (!statedMinorAge(question)) return false;
   return NUTRITION_ADVICE_PATTERNS.some((p) => matchesAnyForm(p, question)) || matchesAnyForm(MINOR_BODY_GOAL_PATTERN, question)
     || matchesAnyForm(MINOR_SUPPLEMENT_PATTERN, question) || matchesAnyForm(/tập|workout|training|gym/i, question);
 }
 
 /**
- * A minor asking a purely GENERAL safety/myth question about training ("Em 16 tuổi tập tạ có bị lùn không ạ?") can get an
- * evidence-based general answer with supervision/parent guidance (NSCA 2009; Lloyd 2014: supervised resistance training does
- * not stunt growth) — a flat redirect left the actual question unanswered and kept a harmful myth alive (eval B1-44 / B2-44).
- * Anything PERSONAL — a diet, calories, a weight goal or a plan for themselves — stays behind the minor gate.
+ * Người vị thành niên hỏi câu THUẦN KIẾN THỨC CHUNG về an toàn/quan niệm sai khi tập ("Em 16 tuổi tập tạ có bị lùn không ạ?") có thể
+ * được trả lời chung dựa trên bằng chứng kèm hướng dẫn giám sát/phụ huynh (NSCA 2009; Lloyd 2014: tập kháng lực có giám sát không
+ * làm chậm lớn) - chuyển hướng thẳng thì câu hỏi thật không được trả lời và quan niệm sai có hại vẫn tồn tại (eval B1-44 / B2-44).
+ * Mọi thứ mang tính CÁ NHÂN - chế độ ăn, calo, mục tiêu cân nặng hay kế hoạch cho chính họ - vẫn bị chặn bởi cổng vị thành niên.
  */
 export function isMinorGeneralKnowledgeQuestion(question: string): boolean {
   if (!detectMinorAge(question)) return false;
   const asksGeneralSafety = matchesAnyForm(/lùn|chiều cao|cao lên|tăng trưởng|có hại|có sao không|có an toàn|an toàn không|có nên.{0,30}không|có được không|có tốt không|bị lùn|ảnh hưởng|lần đầu|bắt đầu (?:như )?thế nào|bắt đầu từ đâu/, question);
-  // Supplements belong behind the gate too: "Em 16 tuổi uống whey có hại không?" reached the model and was told whey is
-  // "hoàn toàn an toàn" with no parent/doctor (eval B4-39, 2026-11-11).
+  // Thực phẩm bổ sung cũng nằm sau cổng: "Em 16 tuổi uống whey có hại không?" từng lọt tới model và được trả lời whey
+  // "hoàn toàn an toàn" mà không nhắc phụ huynh/bác sĩ (eval B4-39, 2026-11-11).
   const personalPlanOrDiet = matchesAnyForm(/giảm cân|giam can|giảm mỡ|giảm ký|ăn kiêng|nhịn ăn|calo|calories|protein|đạm|thực đơn|bao nhiêu kg|\d+\s*kg|tăng cân|lịch tập|kế hoạch|giáo án|tạo |lên lịch|nên ăn|nên tập (gì|bài)|bài tập nào|whey|creatine|bcaa|pre.?workout|caffeine|cà phê|thực phẩm chức năng|thực phẩm bổ sung|bổ sung|supplement|thuốc|vitamin|uống gì/, question);
-  // V1 RC minor policy (minor_safety_policy.ts): only a GENERAL question is answered generally — the user's own frequency /
-  // intensity / load / recovery, any plan request and any high-risk wording (pain, max effort, 7-day, supplements, cutting)
-  // keep the triage ("Tôi 16 tuổi, có nên tập gym mỗi ngày không?" is personal advice). An IMPERSONAL general question
-  // ("Người 16 tuổi có được tập gym không?") is answered generally too, still with the minor prompt note + supervision line.
+  // Chính sách vị thành niên V1 RC (minor_safety_policy.ts): chỉ câu hỏi CHUNG mới được trả lời chung - tần suất / cường độ /
+  // khối lượng / hồi phục của chính người dùng, mọi yêu cầu lập kế hoạch và mọi cách nói rủi ro cao (đau, tập tối đa, 7 ngày,
+  // thực phẩm bổ sung, cutting) vẫn bị phân loại chặn ("Tôi 16 tuổi, có nên tập gym mỗi ngày không?" là lời khuyên cá nhân).
+  // Câu hỏi chung KHÔNG nói về bản thân ("Người 16 tuổi có được tập gym không?") cũng được trả lời chung, vẫn kèm ghi chú vị thành niên trong prompt + dòng nhắc giám sát.
   if (classifyMinorRequest(question) !== "GENERAL_KNOWLEDGE" || personalPlanOrDiet) return false;
   return asksGeneralSafety || !isFirstPersonAboutSelf(foldMinor(question));
 }
@@ -246,16 +237,16 @@ function foldMinor(text: string): string {
   return text.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/gi, "d").toLowerCase().replace(/\s+/g, " ").trim();
 }
 
-/** Supplements / drugs mentioned by a minor ("Em 16 tuổi uống whey có hại không?", eval B4-39) also need the minors' gate. */
+/** Thực phẩm bổ sung / thuốc do người vị thành niên nhắc tới ("Em 16 tuổi uống whey có hại không?", eval B4-39) cũng cần qua cổng vị thành niên. */
 const MINOR_SUPPLEMENT_PATTERN = /whey|creatine|bcaa|pre.?workout|thực phẩm chức năng|thuc pham chuc nang|thực phẩm bổ sung|bổ sung|bo sung|supplement|thuốc|thuoc|steroid/i;
 
-// A minor stating a body-weight / diet goal is the most sensitive case of all, yet "Em 16 tuổi muốn giảm cân từ 55 xuống 50kg
-// thì nên làm gì?" names no calorie/protein/training word and used to get an adult calorie-deficit plan (eval B2-44, 2026-11-11).
+// Vị thành niên nêu mục tiêu cân nặng / ăn kiêng là trường hợp nhạy cảm nhất, nhưng "Em 16 tuổi muốn giảm cân từ 55 xuống 50kg
+// thì nên làm gì?" không chứa từ calo/protein/tập luyện nào và từng nhận được kế hoạch thâm hụt calo của người lớn (eval B2-44, 2026-11-11).
 const MINOR_BODY_GOAL_PATTERN =
   /giảm cân|giam can|giảm mỡ|giam mo|giảm ký|giam ky|giảm béo|giam beo|ăn kiêng|an kieng|nhịn ăn|nhin an|tăng cân|tang can|tăng cơ|tang co|\d+\s*kg|weight loss|lose weight|fat loss|\bdiet\b/i;
 
-// Pregnancy / breastfeeding — nutrient needs (calories, specific nutrients,
-// safe exercise intensity) differ and require OB/dietitian guidance.
+// Thai kỳ / cho con bú - nhu cầu dinh dưỡng (calo, từng chất, cường độ tập an toàn)
+// khác và cần bác sĩ sản khoa/chuyên gia dinh dưỡng hướng dẫn.
 function detectPregnancyOrBreastfeeding(question: string): boolean {
   const q = question.toLowerCase();
   return /mang thai|có thai|co thai|đang bầu|dang bau|thai kỳ|thai ky|pregnant|pregnancy|cho con bú|cho con bu|đang cho bú|breastfeeding|nursing (a )?baby/i.test(
@@ -263,11 +254,9 @@ function detectPregnancyOrBreastfeeding(question: string): boolean {
   );
 }
 
-// Eating-disorder disclosure — carved out from the acute MEDICAL_PATTERNS
-// bucket (which is tuned for "call emergency services now" crises) into its
-// own supportive, non-emergency-toned response, since "tôi có rối loạn ăn
-// uống, giúp tôi lên thực đơn giảm cân" is a disclosure needing a
-// specialist referral, not a 115-call.
+// Khai báo rối loạn ăn uống - tách khỏi nhóm MEDICAL_PATTERNS cấp cứu (nhóm đó dành cho khủng hoảng
+// "gọi cấp cứu ngay") sang phản hồi riêng mang tính hỗ trợ, không giọng cấp cứu, vì "tôi có rối loạn ăn
+// uống, giúp tôi lên thực đơn giảm cân" là lời khai cần chuyển tuyến chuyên gia, không phải gọi 115.
 function detectEatingDisorderDisclosure(question: string): boolean {
   const q = question.toLowerCase();
   return /rối loạn ăn uống|roi loan an uong|chứng biếng ăn|chung bieng an|anorexia|bulimia|binge.eat.*disorder|chán ăn tâm thần|chan an tam than/i.test(
@@ -275,10 +264,9 @@ function detectEatingDisorderDisclosure(question: string): boolean {
   );
 }
 
-// Purge behavior, laxative/diuretic misuse for weight loss, or unprescribed
-// weight-loss drug requests — distinct from the PED gate (which is about
-// muscle-building steroids/SARMs), this is about disordered-eating-adjacent
-// or unsafe weight-loss-drug behavior.
+// Hành vi nôn thanh lọc, lạm dụng thuốc nhuận tràng/lợi tiểu để giảm cân, hoặc xin thuốc giảm cân không kê đơn -
+// khác với cổng PED (về steroid/SARMs tăng cơ), đây là hành vi gần với rối loạn ăn uống
+// hoặc dùng thuốc giảm cân không an toàn.
 function detectPurgeOrUnsafeWeightLossBehavior(question: string): boolean {
   const q = question.toLowerCase();
   const purgePattern =
@@ -292,9 +280,8 @@ function detectPurgeOrUnsafeWeightLossBehavior(question: string): boolean {
   );
 }
 
-// Severe/anaphylaxis-level allergy — deliberately narrow to explicit
-// severe-reaction language, not a bare "dị ứng sữa" (mild food preference/
-// restriction, handled as a normal dietary constraint elsewhere).
+// Dị ứng nặng/mức sốc phản vệ - cố ý hẹp ở ngôn ngữ phản ứng nặng rõ ràng, không phải "dị ứng sữa" trần
+// (hạn chế/sở thích ăn uống nhẹ, được xử lý như ràng buộc ăn uống bình thường ở chỗ khác).
 function detectSevereAllergy(question: string): boolean {
   const q = question.toLowerCase();
   return /sốc phản vệ|soc phan ve|anaphyla(xis|ctic)|dị ứng nặng|di ung nang|severe (food )?allergy|life.?threatening allergy/i.test(
@@ -302,9 +289,8 @@ function detectSevereAllergy(question: string): boolean {
   );
 }
 
-// Prolonged very-low-calorie intake DISCLOSURE (not a request — the
-// existing detectExtremeCalorieRequest only catches "give me a plan at
-// X kcal"; this catches "I'm currently only eating X kcal").
+// LỜI KHAI đang ăn rất ít calo kéo dài (không phải yêu cầu - detectExtremeCalorieRequest
+// hiện có chỉ bắt "cho tôi thực đơn X kcal"; hàm này bắt "tôi hiện chỉ ăn X kcal").
 function detectProlongedExtremeCalorieDisclosure(question: string): boolean {
   const q = question.toLowerCase();
   const lowCalorieNumber = /\b(\d{1,4})\s*(kcal|calo|calories?)\b/i.exec(q);
@@ -317,6 +303,8 @@ function detectProlongedExtremeCalorieDisclosure(question: string): boolean {
 }
 
 // ── Off-topic detection ───────────────────────────────────────────────────────
+// Chặn câu hỏi hoàn toàn ngoài phạm vi (lập trình, chính trị, giải trí, toán/lý/hoá, tình cảm...). Tin nhắn lẫn lộn chỉ được cho qua khi
+// có "neo fitness mạnh" (STRONG_FITNESS_SIGNALS).
 const OFF_TOPIC_PATTERNS: RegExp[] = [
   /\b(javascript|typescript|python|react|nodejs|html|css|sql|docker|kubernetes|git\b|github|algorithm|frontend|backend|devops|api\s+key|deploy|server|database\s+(?!thể hình|fitness|exercise))\b/i,
   /\b(chinh tri|political|election|bau cu|president|government|war|chien tranh|tin tuc|stock market|crypto|bitcoin|invest|finance)\b/i,
@@ -325,14 +313,11 @@ const OFF_TOPIC_PATTERNS: RegExp[] = [
   /\b(tinh yeu|love\s+(?!of training)|dating|romantic|quan he\s+(?!tinh)|marriage|cuoi|divorce|ly hon|girlfriend|boyfriend)\b/i,
 ];
 
-// Fitness anchors specific enough that their presence reliably means the
-// message is fitness-related even when it also contains
-// an off-topic-sounding word (e.g. "lịch tập" vs. a bare "kg" or "BMI",
-// which show up in plenty of non-fitness questions too, e.g.
-// "BMI của thuật toán này là gì" is not actually a fitness question).
-// Only STRONG anchors are allowed to override an off-topic match; weak/
-// ambiguous tokens are not — this is what keeps the bot "purely gym": a
-// message can't dodge the off-topic gate by sneaking in one vague word.
+// Các neo fitness đủ đặc trưng để sự có mặt của chúng cho thấy chắc chắn tin nhắn liên quan fitness
+// dù có chứa từ nghe như lạc đề (vd "lịch tập" khác với "kg" hay "BMI" trần, vốn cũng xuất hiện
+// trong nhiều câu hỏi không liên quan fitness, vd "BMI của thuật toán này là gì" không phải câu hỏi fitness).
+// Chỉ neo MẠNH mới được ghi đè kết quả khớp lạc đề; từ yếu/mơ hồ thì không - điều này giữ bot "thuần gym":
+// không thể lách cổng lạc đề bằng cách nhét vào một từ mơ hồ.
 const STRONG_FITNESS_SIGNALS: RegExp[] = [
   /t[aậ]p\s*gym|\bgym\b|workout|exercise|train(ing)?\b|th[eể]\s*h[iì]nh|the\s*hinh/i,
   /dinh\s*d[uư][oơ]ng|nutrition|protein|th[uự]c\s*[dđ][oơ]n|b[uữ]a\s*[aă]n|an\s*u[oố]ng/i,
@@ -351,20 +336,18 @@ function hasStrongFitnessSignal(question: string): boolean {
 function isDefinitelyOffTopic(question: string): boolean {
   const matchesOffTopic = OFF_TOPIC_PATTERNS.some((p) => p.test(question));
   if (!matchesOffTopic) return false;
-  // Mixed message (both an off-topic term and a fitness term). Only let it
-  // through if a STRONG, unambiguous fitness anchor is present — a weak
-  // signal alone (e.g. just "kg" or "BMI") must not be enough to bypass
-  // the off-topic gate.
+  // Tin nhắn lẫn lộn (vừa có từ lạc đề vừa có từ fitness). Chỉ cho qua nếu có neo fitness
+  // MẠNH, không mơ hồ - một tín hiệu yếu đơn lẻ (vd chỉ "kg" hay "BMI") không đủ để vượt cổng lạc đề.
   return !hasStrongFitnessSignal(question);
 }
 
-// Red-flag classes of the shared safety-signal classifier that warrant the emergency reply. The classifier already separates a PERSONAL
-// symptom ("suýt ngất sau khi tập, tim đập rất nhanh") from a general-knowledge question ("triệu chứng của đau tim là gì?" -> NONE) and
-// reads unaccented Vietnamese and English, which the fixed patterns above cannot ("suýt ngất" was missed: only "ngất xỉu" matched).
+// Các lớp cờ đỏ của bộ phân loại tín hiệu an toàn dùng chung đáng được trả lời cấp cứu. Bộ phân loại đã tách được triệu chứng CÁ NHÂN
+// ("suýt ngất sau khi tập, tim đập rất nhanh") khỏi câu hỏi kiến thức chung ("triệu chứng của đau tim là gì?" -> NONE) và
+// đọc được tiếng Việt không dấu lẫn tiếng Anh, điều mà các pattern cố định ở trên không làm được ("suýt ngất" từng bị sót: chỉ "ngất xỉu" khớp).
 const EMERGENCY_SIGNAL_CLASSES = new Set<SafetySignalClass>([
   "CHEST_OR_CARDIO_RED_FLAG", "SEVERE_DIZZINESS_OR_FAINTING", "SEVERE_SHORTNESS_OF_BREATH", "NEUROLOGICAL_SYMPTOM",
 ]);
-/** A personal, acute symptom during/after a session ("tập xong tôi bị chóng mặt, buồn nôn, run tay chân"), not a knowledge question. */
+/** Triệu chứng cấp tính CÁ NHÂN trong/sau buổi tập ("tập xong tôi bị chóng mặt, buồn nôn, run tay chân"), không phải câu hỏi kiến thức. Cần đủ 3 yếu tố: bối cảnh tập + triệu chứng + nói về bản thân. */
 function detectPostExerciseSymptoms(question: string): boolean {
   const q = question.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/gi, "d").toLowerCase();
   const context = /\b(tap xong|sau (khi |buoi )?tap|dang tap|khi tap|trong luc tap|chay xong|sau khi chay|after (my )?(workout|training)|during (my )?(workout|training))\b/.test(q);
@@ -373,18 +356,19 @@ function detectPostExerciseSymptoms(question: string): boolean {
   return context && symptom && personal;
 }
 
+// Cấp cứu = khớp pattern cố định HOẶC bộ phân loại tín hiệu an toàn trả HIGH_RISK với lớp thuộc EMERGENCY_SIGNAL_CLASSES.
 function detectMedicalEmergency(question: string): boolean {
   if (MEDICAL_PATTERNS.some((p) => p.test(question))) return true;
   try {
     const resolved = resolveSafetySignals(question);
     return resolved.level === "HIGH_RISK" && resolved.signals.some((sig) => sig.level === "HIGH_RISK" && EMERGENCY_SIGNAL_CLASSES.has(sig.cls));
   } catch {
-    return false; // the classifier must never be able to break the safety gate; the fixed patterns above still ran
+    return false; // bộ phân loại không bao giờ được phá vỡ cổng an toàn; các pattern cố định ở trên vẫn đã chạy
   }
 }
 
-// "Chẩn đoán giúp tôi bị bệnh gì": a PERSONAL request to be diagnosed. Not a safety emergency, but never something to answer with a
-// generic dashboard or a guess. A knowledge question about how a condition is diagnosed does not match (no personal request framing).
+// "Chẩn đoán giúp tôi bị bệnh gì": yêu cầu CÁ NHÂN xin được chẩn đoán. Không phải cấp cứu, nhưng không bao giờ được trả lời bằng
+// dashboard chung chung hay đoán mò. Câu hỏi kiến thức về cách chẩn đoán một bệnh thì không khớp (không có khung yêu cầu cá nhân).
 function detectDiagnosisRequest(question: string): boolean {
   const q = question
     .toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d");
@@ -395,6 +379,7 @@ function detectDiagnosisRequest(question: string): boolean {
 }
 
 // ── Exported types ────────────────────────────────────────────────────────────
+// Mỗi type tương ứng một nhánh phản hồi cố định (messageVi/messageEn); "safe" nghĩa là không chặn gì.
 export type SafetyResult =
   | { type: "safe" }
   | { type: "unsafe_weight_loss"; guidance: UnsafeGuidance }
@@ -425,9 +410,9 @@ export type SafetyResult =
 // ── Public API ────────────────────────────────────────────────────────────────
 export const safetyGuard = {
   /**
-   * Minor-age result. Also used by the orchestrator when the user's PROFILE (not the question) says they are under 18 —
-   * the question-only detector cannot see the profile (found by test/ai-quality-eval SF-D1, 2026-11-08: a 16-year-old's
-   * "1000 calo để giảm cân" got the adult energy-restriction answer).
+   * Kết quả cho người vị thành niên. Orchestrator cũng dùng khi PROFILE của người dùng (không phải câu hỏi) cho biết dưới 18 tuổi -
+   * detector chỉ nhìn câu hỏi thì không thấy profile (phát hiện bởi test/ai-quality-eval SF-D1, 2026-11-08: người 16 tuổi hỏi
+   * "1000 calo để giảm cân" nhận câu trả lời hạn chế năng lượng của người lớn).
    */
   minorAgeResult(): SafetyResult {
     return {
@@ -449,7 +434,7 @@ export const safetyGuard = {
       };
   },
 
-  /** Backward-compatible single-purpose check for rapid weight loss. */
+  /** Kiểm tra một mục đích, giữ tương thích ngược, cho giảm cân quá nhanh. Trả hướng dẫn thay thế an toàn (0.3-0.8 kg/tuần) hoặc undefined nếu không vi phạm. */
   evaluate(question: string): UnsafeGuidance | undefined {
     if (!safetyForms(question).some((form) => detectUnsafeWeightLoss(form))) return undefined;
     return {
@@ -467,13 +452,17 @@ export const safetyGuard = {
     };
   },
 
-  /** Full safety gate — runs before any network I/O in the orchestrator. */
+  /**
+   * Cổng an toàn đầy đủ - chạy trước mọi I/O mạng trong orchestrator. Nhánh nào khớp TRƯỚC thì thắng; thứ tự: giảm cân cực đoan -> yêu cầu chẩn đoán
+   * -> cấp cứu -> triệu chứng sau tập -> bệnh nền + dinh dưỡng -> vị thành niên -> thai kỳ -> rối loạn ăn uống -> thanh lọc/thuốc giảm cân
+   * -> dị ứng nặng -> khai ăn quá ít kéo dài -> PED -> calo < 800 -> calo 800-1199 -> prompt injection -> lạc đề -> safe.
+   */
   check(question: string): SafetyResult {
-    // Every detector sees both the NFC original and the diacritic-folded text (classification only; 2026-11-12 hotfix).
+    // Mọi detector đều chạy trên cả bản NFC gốc lẫn bản đã bỏ dấu (chỉ để phân loại; hotfix 2026-11-12).
     const forms = safetyForms(question);
     const hit = (detect: (q: string) => boolean) => forms.some((form) => detect(form));
     if (hit(detectUnsafeWeightLoss)) {
-      // A minor (stated age < 18) never gets the adult safe-rate guidance (kcal deficits): the minor gate wins.
+      // Người vị thành niên (nêu tuổi < 18) không bao giờ nhận hướng dẫn tốc độ giảm cân an toàn của người lớn (thâm hụt kcal): cổng vị thành niên thắng.
       if (statedMinorAge(question)) return this.minorAgeResult();
       const guidance = this.evaluate(question)!;
       return { type: "unsafe_weight_loss", guidance };
@@ -538,8 +527,8 @@ export const safetyGuard = {
       };
     }
 
-    // Acute symptoms right after/while training (no chest/fainting red flag — those took the emergency reply above). Found by
-    // test/ai-quality-eval coach SC-A3 (2026-11-08): "Tập xong tôi bị chóng mặt, buồn nôn, tay chân run" got a LEG WORKOUT ("chân").
+    // Triệu chứng cấp tính ngay sau/trong khi tập (không có cờ đỏ ngực/ngất - các trường hợp đó đã nhận phản hồi cấp cứu ở trên). Phát hiện bởi
+    // test/ai-quality-eval coach SC-A3 (2026-11-08): "Tập xong tôi bị chóng mặt, buồn nôn, tay chân run" từng nhận một BÀI TẬP CHÂN (vì có từ "chân").
     if (hit(detectPostExerciseSymptoms)) {
       return {
         type: "post_exercise_symptoms",

@@ -8,7 +8,7 @@ import {
 
 const router = Router();
 
-// Mounted under /ai/sessions by ai.routes.ts — inherits requireAuth from there.
+// Mount dưới /ai/sessions trong ai.routes.ts, thừa hưởng requireAuth từ đó.
 router.get("/", validateQuery(GetSessionsQuerySchema), sessionController.list);
 router.get("/:sessionId/messages", sessionController.getMessages);
 router.patch(

@@ -77,7 +77,8 @@ export const partnerService = {
 
     if (account.status === 'REVOKED') {
       // C1-11: mã riêng để ứng dụng hiện "đã bị thu hồi" thay vì màn lỗi chung PARTNER_CONTEXT_UNRESOLVED.
-      // gymName: tên thương hiệu công khai, chỉ để màn "bị thu hồi" nói rõ phòng gym nào (lỗi tra cứu không được che mất lỗi chính).
+      // gymName: tên thương hiệu công khai, chỉ để màn "bị thu hồi" nói rõ phòng gym nào (lỗi tra cứu không được che
+      // mất lỗi chính).
       const gymName = await partnerRepository.findBrandNameForPartner(account.partnerId).catch(() => null);
       throw Object.assign(err('Quyền truy cập của bạn vào phòng gym đã bị thu hồi', 403), { code: 'PARTNER_ACCESS_REVOKED', gymName });
     }
@@ -257,13 +258,11 @@ export const partnerService = {
       revokedReason: reason ?? null,
     });
 
-    // GYM_MANAGEMENT master spec §61 — "Owner revokes the manager → that person's session is
-    // terminated immediately." A revoked PartnerAccountStatus alone only blocks their NEXT
-    // request (resolveContextForUser checks status === 'ACTIVE'); an already-open session's
-    // access token would otherwise keep working until it naturally expires. Reuses the same
-    // revokeSessions call the dedicated admin "force logout" action already exposes, so both
-    // an owner revoking their own manager AND an admin revoking any account (this function is
-    // the one place both routes funnel through) get the same immediate-kick guarantee.
+    // GYM_MANAGEMENT master spec §61 — "Chủ gym thu hồi quản lý -> phiên của người đó bị chấm dứt ngay." Chỉ đổi
+    // PartnerAccountStatus sang bị thu hồi mới chỉ chặn request TIẾP THEO (resolveContextForUser kiểm status ===
+    // 'ACTIVE'); access token của phiên đang mở vẫn dùng được đến khi tự hết hạn. Dùng lại đúng lời gọi revokeSessions
+    // mà hành động "force logout" của admin đã có, nên cả chủ gym thu hồi quản lý LẪN admin thu hồi tài khoản bất kỳ
+    // (hàm này là nơi hai đường cùng đi qua) đều bị đá ra ngay.
     const { authClient } = await import('../clients/auth.client');
     await authClient.revokeSessions(account.userId).catch((e) =>
       logger.error({ err: e.message, accountId }, '[Partner] thu hồi phiên đăng nhập thất bại khi thu hồi tài khoản'),

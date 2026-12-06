@@ -54,17 +54,13 @@ function resolveGoal(
   }
 }
 
-// Experience-based surplus/deficit rates — see docs/research/nutrition-ai-product-and-expert-review.md
-// #5 (Iraki/Helms/Fitschen bodybuilding off-season review) and ACSM
-// individualization guidance. A single flat rate for every experience
-// level was a real gap flagged in that doc's "rule chưa implement" list:
-// advanced lifters were getting the same +10% surplus / -15% deficit as
-// total beginners, which the literature explicitly warns against
-// (advanced lifters should use smaller, more conservative rates — more
-// muscle-building headroom for beginners, more restraint for advanced).
-// Percentages below are single deterministic points picked from within
-// each literature-cited range (not the range's edges) so this stays a
-// calculator, not a guess.
+// Tỉ lệ thặng dư/thâm hụt theo kinh nghiệm - xem docs/research/nutrition-ai-product-and-expert-review.md
+// #5 (tổng quan off-season bodybuilding của Iraki/Helms/Fitschen) và hướng dẫn cá nhân hoá của ACSM. Một tỉ lệ phẳng cho mọi
+// trình độ từng là lỗ hổng thật được nêu trong danh sách "rule chưa implement" của tài liệu đó:
+// người tập nâng cao nhận cùng mức thặng dư +10% / thâm hụt -15% như người mới hoàn toàn, điều mà y văn cảnh báo rõ
+// (người nâng cao nên dùng tỉ lệ nhỏ, thận trọng hơn - người mới có nhiều dư địa xây cơ hơn, người nâng cao cần kiềm chế hơn).
+// Các phần trăm bên dưới là những điểm tất định chọn từ BÊN TRONG mỗi khoảng được trích dẫn (không phải biên của khoảng)
+// để file này vẫn là một bộ tính toán, không phải đoán mò.
 const MUSCLE_GAIN_SURPLUS_PCT: Record<
   NonNullable<UserProfile["experienceLevel"]> | "UNKNOWN",
   number
@@ -85,13 +81,10 @@ const FAT_LOSS_DEFICIT_PCT: Record<
   UNKNOWN: 0.15, // no experienceLevel on profile — keep prior flat default
 };
 
-// Protein g/kg by experience level — ISSN protein position stand's overall
-// 1.4-2.2g/kg range, refined by experience per
-// docs/research/nutrition-ai-product-and-expert-review.md #1/#5. Only
-// applied to muscle_gain/fat_loss (the two goals the source literature
-// this is grounded in actually addresses — "beginner tăng cơ" /
-// "advanced/cutting/athlete") so maintenance/recomposition keep their
-// existing goal-based defaults unchanged when no clearer guidance exists.
+// Protein g/kg theo trình độ - khoảng tổng thể 1.4-2.2 g/kg của ISSN protein position stand, tinh chỉnh theo trình độ theo
+// docs/research/nutrition-ai-product-and-expert-review.md #1/#5. Chỉ áp dụng cho muscle_gain/fat_loss (hai mục tiêu mà y văn
+// nền tảng thực sự đề cập - "beginner tăng cơ" / "advanced/cutting/athlete") nên duy trì/recomposition giữ nguyên mặc định
+// theo mục tiêu sẵn có khi không có hướng dẫn rõ hơn.
 const EXPERIENCE_PROTEIN_MULTIPLIER: Partial<
   Record<NonNullable<UserProfile["experienceLevel"]>, number>
 > = {
@@ -129,9 +122,9 @@ function applyStatedTargets(t: NutritionTargets, intent: InputIntent, weight: nu
 }
 
 /**
- * The inputs behind the maintenance ESTIMATE (same estimateBmr/ACTIVITY_FACTOR as calculateBase — no second formula), so a chat
- * answer to "con số 2370 kcal của tôi được tính thế nào?" can show the engine's own numbers (added by test/ai-quality-eval,
- * 2026-11-08: the model answered "Harris-Benedict hoặc Mifflin-St Jeor" with no figure).
+ * Các đầu vào đằng sau ước lượng mức DUY TRÌ (cùng estimateBmr/ACTIVITY_FACTOR với calculateBase - không có công thức thứ hai), để câu trả lời
+ * chat cho "con số 2370 kcal của tôi được tính thế nào?" có thể hiện chính số liệu của engine (thêm bởi test/ai-quality-eval,
+ * 2026-11-08: model từng trả lời "Harris-Benedict hoặc Mifflin-St Jeor" mà không có con số nào).
  */
 export function explainMaintenanceEstimate(profile: UserProfile): { bmr?: number; formula: string; activityFactor: number; maintenanceCalories?: number } {
   const activityFactor = profile.activityLevel ? ACTIVITY_FACTOR[profile.activityLevel] : 1.375;

@@ -2,13 +2,15 @@ import { NextFunction, Request, Response } from 'express';
 import { ZodSchema } from 'zod';
 
 /**
- * Vòng 4 / Phase B — brand/gym/plan create-update routes forwarded req.body straight to the
- * service layer with little to no validation (see brand/gym/plan.schemas.ts for what each one
- * was missing). This runs a Zod schema at the route layer, before any controller/service code
- * sees the body: on failure, responds 400 with the schema's own Vietnamese, field-naming
- * message instead of letting bad data (price=-100000, durationDays=0, blank name, ...) reach
- * Prisma; on success, req.body is replaced with the parsed data (trimmed strings, coerced
- * types) so downstream code gets exactly what the schema validated.
+ * Vòng 4 / Phase B — các route tạo/sửa brand/gym/plan từng chuyển req.body thẳng xuống tầng service với rất ít hoặc
+ * không có kiểm tra
+ * (xem brand/gym/plan.schemas.ts để biết mỗi cái từng thiếu gì). Middleware này chạy Zod schema ở tầng route, trước khi
+ * controller/service
+ * thấy body: nếu sai thì trả 400 kèm thông điệp tiếng Việt, có tên trường của chính schema, thay vì để dữ liệu xấu
+ * (price=-100000,
+ * durationDays=0, tên rỗng, ...) xuống tới Prisma; nếu đúng thì req.body được thay bằng dữ liệu đã parse (chuỗi đã
+ * trim, kiểu đã ép)
+ * để code phía sau nhận đúng thứ schema đã kiểm.
  */
 export function validateBody(schema: ZodSchema) {
   return (req: Request, res: Response, next: NextFunction) => {

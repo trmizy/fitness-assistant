@@ -6,14 +6,14 @@ import { getDatasetConfig } from "../utils/datasetConfig";
 import type { ExerciseItem, ExerciseSearchResult } from "../types";
 
 /**
- * Exercise Catalog Service — unified entry point for exercise queries.
+ * Exercise Catalog Service - điểm vào thống nhất cho các truy vấn bài tập.
  *
- * Source priority (highest to lowest):
- *   1. free-exercise-db (local, always available after seeding)
- *   2. wger (remote API, enabled by default)
- *   3. ExerciseDB (optional, requires EXERCISEDB_ENABLED=true + API key)
+ * Thứ tự ưu tiên nguồn (cao -> thấp):
+ *   1. free-exercise-db (cục bộ, luôn có sau khi seed)
+ *   2. wger (API từ xa, mặc định bật)
+ *   3. ExerciseDB (tuỳ chọn, cần EXERCISEDB_ENABLED=true + API key)
  *
- * Results are deduplicated by exercise name (first occurrence wins).
+ * Kết quả được khử trùng theo tên bài tập (lần xuất hiện đầu thắng).
  */
 export const exerciseCatalogService = {
   /**

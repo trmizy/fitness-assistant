@@ -1,14 +1,14 @@
+// Schema zod validate request cho workout/nutrition/import/template. Giới hạn số lấy từ WORKOUT_LIMITS và cycleThresholds, không hard-code ở đây.
 import { z } from "zod";
 import { WORKOUT_LIMITS } from "../utils/workout-validation";
 import { cycleThresholds } from "../config/cycle-thresholds.config";
 
 const L = WORKOUT_LIMITS;
 
-// Advanced/professional-athlete set-logging fields (WorkoutSet.setType,
-// .side). Plain string enums validated here at the app layer rather than a
-// DB enum, matching this codebase's existing convention for
-// WorkoutSchedule.status. "Top set"/"back-off set" naming follows common
-// powerlifting-coaching practice (not a peer-reviewed classification) — see
+// Các field log set nâng cao/vận động viên chuyên nghiệp (WorkoutSet.setType,
+// .side). Là string enum thường được validate ở tầng app thay vì enum DB, khớp quy ước có sẵn
+// của codebase này cho WorkoutSchedule.status. Cách đặt tên "Top set"/"back-off set" theo thực
+// hành coaching powerlifting phổ biến (không phải một phân loại có bình duyệt) — xem
 // docs/advanced-set-logging.md.
 export const SET_TYPES = ["WARMUP", "WORKING", "TOP", "BACKOFF", "FAILURE"] as const;
 export const SET_SIDES = ["LEFT", "RIGHT", "BOTH"] as const;
@@ -66,7 +66,7 @@ export const importAiPlanSchema = z.object({
   weeklySchedule: z
     .array(aiPlanDaySchema)
     .min(1, "weeklySchedule must not be empty"),
-  /** true (default) = archive existing programs + delete their incomplete schedules before importing */
+  /** true (mặc định) = archive các program hiện có + xóa các lịch chưa hoàn thành của chúng trước khi import */
   replaceExisting: z.boolean().default(true).optional(),
 });
 
@@ -163,7 +163,7 @@ export const createWorkoutSchema = z
     exercises: z
       .array(
         z.object({
-          // Note: existing datasets use non-UUID ids such as seed_ex_001
+          // Lưu ý: các dataset có sẵn dùng id không phải UUID như seed_ex_001
           exerciseId: z.string().min(1, "Exercise ID is required"),
           programExerciseId: z.string().min(1).optional().nullable(),
           sets: z
@@ -256,14 +256,12 @@ export const updateWorkoutSetSchema = z.object({
 });
 
 // Hardening pass §3 — POST /workouts/schedules/:id/exercises/:programExerciseId/complete
-// previously took no body at all, so it always logged the PLANNED
-// exerciseId/weight/reps regardless of what the user actually entered in
-// WorkoutLogPage's "Ghi chép" card, and a session-only exercise swap
-// (SwapExerciseModal) was silently lost the moment the exercise was marked
-// complete via this (the common, schedule-linked) path — only the rarely-hit
-// ad-hoc createWorkout path ever recorded what was truly performed. All
-// fields optional and additive: omitting the body preserves the exact old
-// behavior (falls back to the planned values), never a breaking change.
+// trước đây không nhận body nào, nên luôn log exerciseId/tạ/rep của KẾ HOẠCH bất kể người dùng
+// thật sự nhập gì trong thẻ "Ghi chép" của WorkoutLogPage, và việc đổi bài chỉ trong buổi
+// (SwapExerciseModal) bị mất lặng lẽ ngay khi bài được đánh dấu hoàn thành qua đường này (đường
+// phổ biến, gắn với lịch) — chỉ đường createWorkout ad-hoc hiếm gặp mới ghi lại những gì thật sự
+// đã làm. Mọi field đều tùy chọn và bổ sung: bỏ body thì giữ đúng hành vi cũ (rơi về giá trị kế
+// hoạch), không bao giờ là thay đổi phá vỡ.
 export const completeScheduleExerciseSchema = z.object({
   exerciseId: z.string().uuid().optional(),
   weight: z.number().nonnegative().optional(),
@@ -272,12 +270,11 @@ export const completeScheduleExerciseSchema = z.object({
   rir: z.number().int().min(0).max(5).optional(),
   bodyWeightAtSetKg: z.number().positive().max(500).optional(),
   notes: z.string().max(500).optional(),
-  // TIME / TIME_LOAD / DISTANCE_TIME logging modes (openGym P0-completion
-  // pass — docs/OPENGYM_P0_COMPLETION_REPORT.md). Additive, same pattern as
-  // every field above: omitting them preserves the exact old behavior.
-  // Genuinely separate columns from `weight`/`reps` — a plank's duration
-  // must never be silently stored as "kg" (a real bug this pass found and
-  // fixed; see the report's "Bugs found" section for the mechanism).
+  // Các chế độ log TIME / TIME_LOAD / DISTANCE_TIME (openGym P0-completion
+  // pass — docs/OPENGYM_P0_COMPLETION_REPORT.md). Bổ sung, cùng mẫu với mọi field ở trên:
+  // bỏ chúng thì giữ đúng hành vi cũ. Là các cột thật sự riêng biệt với `weight`/`reps` —
+  // thời lượng plank không bao giờ được lưu lặng lẽ thành "kg" (một lỗi thật mà lượt này tìm ra và
+  // sửa; xem mục "Bugs found" của báo cáo về cơ chế).
   durationSeconds: z.number().int().positive().max(36000).optional(),
   distanceMeters: z.number().nonnegative().max(1000000).optional(),
 });
@@ -294,13 +291,12 @@ export const createNutritionSchema = z.object({
 });
 
 export const upsertNutritionGoalSchema = z.object({
-  // Safety-floor audit (2026-09-07): this was `.positive()` — no floor at
-  // all, so a client's own manual goal edit was the ONE path with weaker
-  // protection than even the (separately, also-inconsistent) PT-modify
-  // path. See nutrition-goal-macro-validator.ts's assertCalorieFloor doc
-  // comment for the full three-way inconsistency this closes; the
-  // service-level check there is the authoritative one with the
-  // actionable Vietnamese message, this is just the request-shape check.
+  // Safety-floor audit (2026-09-07): trước đây là `.positive()` — không có sàn nào,
+  // nên việc client tự sửa goal thủ công là ĐƯỜNG DUY NHẤT được bảo vệ yếu hơn cả đường
+  // PT-modify (vốn cũng không nhất quán riêng). Xem doc của assertCalorieFloor trong
+  // nutrition-goal-macro-validator.ts về toàn bộ ba chỗ không nhất quán mà việc này đóng lại;
+  // check ở tầng service là check có thẩm quyền, kèm thông báo tiếng Việt hành động được, còn
+  // đây chỉ là check hình dạng request.
   calories: z
     .number()
     .int()
@@ -312,9 +308,8 @@ export const upsertNutritionGoalSchema = z.object({
   carbs: z.number().positive(),
   fat: z.number().positive(),
   waterMl: z.number().int().positive().optional().nullable(),
-  // "RECOMMENDED" (app-calculated, default) | "CUSTOM" (user hand-entered).
-  // Optional so existing callers that never send this keep working exactly
-  // as before.
+  // "RECOMMENDED" (do app tính, mặc định) | "CUSTOM" (người dùng tự nhập tay).
+  // Tùy chọn để các caller hiện có không bao giờ gửi nó vẫn chạy y như trước.
   goalMode: z.enum(["RECOMMENDED", "CUSTOM"]).optional(),
 });
 
@@ -324,8 +319,8 @@ export type CompleteScheduleExerciseDto = z.infer<typeof completeScheduleExercis
 
 // Roadmap P2 "Canonical import framework" + P2.1 "Hevy import" + P2.2
 // "Strong import" (docs/features/CANONICAL_IMPORT_FRAMEWORK_IMPACT_ANALYSIS.md,
-// docs/features/STRONG_IMPORT_IMPACT_ANALYSIS.md). One shape for every
-// provider's preview request — the body never varies by source.
+// docs/features/STRONG_IMPORT_IMPACT_ANALYSIS.md). Một dạng cho request preview của
+// mọi nhà cung cấp — body không bao giờ đổi theo nguồn.
 export const previewImportSchema = z.object({
   fileName: z.string().min(1).max(200),
   csvContent: z.string().min(1).max(15 * 1024 * 1024), // matches the route-scoped body-size limit

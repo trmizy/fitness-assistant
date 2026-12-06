@@ -4,9 +4,9 @@ import { profileRepository } from "../repositories/profile.repository";
 import type { AuthRequest } from "./auth.middleware";
 
 /**
- * N13A-10: PATCH /profile/me/accepting-clients is a trainer-only switch. A plain client used to get 200 and an
- * audit row claiming "PT_ACCEPTING_CLIENTS_OFF". The check is on the caller's own profile (verified token
- * identity), and the body must be well-formed so a bad payload is a 400, not a Prisma 500.
+ * PATCH /profile/me/accepting-clients là công tắc chỉ dành cho PT. Trước đây client thường vẫn nhận 200 và còn có một dòng
+ * audit "PT_ACCEPTING_CLIENTS_OFF". Việc kiểm tra dựa trên profile của chính người gọi (id lấy từ token đã xác minh), và body
+ * phải đúng dạng để payload sai trả 400 chứ không thành lỗi 500 của Prisma.
  */
 export async function requirePtForAcceptingClients(req: AuthRequest, res: Response, next: NextFunction) {
   try {

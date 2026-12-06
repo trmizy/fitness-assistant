@@ -22,9 +22,9 @@ import { adminGymListingService } from '../services/gym-listing-apply.service';
 import { gymListingUploadService } from '../services/gym-listing-upload.service';
 
 /**
- * HTTP layer of the branch-listing workflow. Success bodies follow gym-service's own convention `{ success: true, data }`;
- * error bodies are `{ success:false, error:{ code, message }, message, ...extra }` - the shape the old mobile builds
- * already read (`message`) plus the machine code the new clients switch on.
+ * Tầng HTTP của quy trình tin đăng chi nhánh. Body thành công theo quy ước của gym-service `{ success: true, data }`;
+ * body lỗi là `{ success:false, error:{ code, message }, message, ...extra }` — dạng mà bản mobile cũ đã đọc
+ * (`message`) cộng thêm mã máy mà client mới rẽ nhánh theo.
  */
 export function sendListingError(res: Response, e: unknown): void {
   if (e instanceof ListingError) {
@@ -53,7 +53,7 @@ export const ok = (res: Response, data: unknown, status = 200) => res.status(sta
 const gymIdOf = (req: Request) => req.params.id;
 
 export const gymListingController = {
-  // ── OWNER (the router has already required the OWNER partner role and the operational gate) ──
+  // ── OWNER (router đã yêu cầu vai trò OWNER của partner và cổng vận hành) ──
   get: wrap(async (req, res) => ok(res, await gymListingService.getListing(gymIdOf(req), principalId(req)))),
   createDraft: wrap(async (req, res) => {
     const body = parseOrThrow(createDraftBodySchema, req.body);
@@ -98,7 +98,7 @@ export const gymListingController = {
     ok(res, await gymListingUploadService.deleteStaged(gymIdOf(req), principalId(req), req.params.photoId));
   }),
 
-  // ── ADMIN (the router has already required role ADMIN) ───────────────────────────────────────
+  // ── ADMIN (router đã yêu cầu vai trò ADMIN) ──
   adminList: wrap(async (req, res) => {
     const q = req.query;
     ok(
