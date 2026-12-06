@@ -7,6 +7,8 @@ const emptyStringToUndefined = (value: unknown) =>
 const optionalCoercedNumber = (schema: z.ZodNumber) =>
   z.preprocess(emptyStringToUndefined, z.coerce.number().pipe(schema).optional());
 
+export const MIN_DAILY_CALORIES_TARGET = 1200;
+
 // ── Request schemas ──────────────────────────────────────────────────────────
 
 export const GenerateNutritionPlanRequestSchema = z.object({
@@ -21,8 +23,13 @@ export const GenerateNutritionPlanRequestSchema = z.object({
     })
     .default(1),
   mealsPerDay: z.coerce.number().int().min(2).max(6).default(3),
+  // Sàn 1200 kcal khớp NutritionGoal: fitness-service/src/config/cycle-thresholds.config.ts
+  // (nutritionAdaptive.minPrescriptionCalories) và assertCalorieFloor chặn mục tiêu calo thấp hơn 1200 khi lưu goal.
+  // Trước đây ở đây là 500 nên AI có thể sinh thực đơn dưới sàn an toàn mà goal không bao giờ cho lưu.
   dailyCaloriesTarget: optionalCoercedNumber(
-    z.number().int().min(500).max(10000),
+    z.number().int().min(MIN_DAILY_CALORIES_TARGET, {
+      message: `Mục tiêu calo tối thiểu là ${MIN_DAILY_CALORIES_TARGET} kcal/ngày.`,
+    }).max(10000),
   ),
   dietPreference: z.string().max(100).optional(),
   budgetLevel: z.string().max(50).optional(),
