@@ -128,8 +128,15 @@ export function pickCatalogFood<T extends CatalogFoodHit>(foods: T[], term: stri
   // 2026-11-09) because it is the shortest name. Composite rows are kept only when the user's own words ask for that kind of dish.
   const COMPOSITE = /\b(soup|sauce|juice|drink|beverage|pie|cake|cookie|candy|pudding|dressing|dip|chips|baby food|babyfood|frozen|dinner|sandwich|pizza|casserole|salad|cereal|bar|spread|paste|ketchup|puree|smoothie|shake)\b/i;
   const WANTS_COMPOSITE = /(canh|súp|soup|nước|sốt|xốt|bánh|kẹo|kem|sinh tố|salad|gỏi|pizza|sandwich|ngũ cốc|mứt|tương)/i;
-  const plain = WANTS_COMPOSITE.test(term) ? foods : foods.filter(f => !COMPOSITE.test(catalogEnglishName(f)));
-  const pool = plain.length ? plain : foods;
+  // A cooking fat is never the food itself: "cá hồi áp chảo" resolved to "Fish oil, salmon" (alias "dầu cá hồi", the shortest
+  // English name) = 4510 kcal for 500 g on AWS DEV (2026-12-06). Oils/fats stay only when the user names one.
+  const FAT_ONLY = /\b(oil|oils|lard|shortening|margarine|tallow|ghee)\b/i;
+  const WANTS_FAT = /(dầu|mỡ|bơ thực vật|oil|lard|ghee)/i;
+  const noFat = WANTS_FAT.test(term) ? foods : foods.filter(f => !FAT_ONLY.test(catalogEnglishName(f)));
+  const plain = WANTS_COMPOSITE.test(term) ? noFat : noFat.filter(f => !COMPOSITE.test(catalogEnglishName(f)));
+  // Only fats matched a food the user did not call a fat: no match (honest "not found") beats a 4510 kcal "salmon".
+  if (!noFat.length) return null;
+  const pool = plain.length ? plain : noFat;
   const unspecified = pool.find(f => /ns as to cooking method/i.test(catalogEnglishName(f)));
   return unspecified ?? [...pool].sort((a, b) => catalogEnglishName(a).length - catalogEnglishName(b).length)[0];
 }

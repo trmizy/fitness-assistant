@@ -3479,7 +3479,9 @@ export const fitnessAgent = {
     const action = await prisma.fitnessAgentAction.findFirst({ where: { id: actionId, userId: identity.userId } });
     if (!action) throw fail("Action not found", 404);
     await ownSession(identity, action.sessionId);
-    if (action.kind !== "CREATE_WORKOUT_PLAN" && action.kind !== "CREATE_NUTRITION_PLAN" && action.kind !== "PT_CLIENT_ACTION_PROPOSAL") throw fail("Action cannot be dismissed", 400);
+    // NUTRITION_LOG_MEAL (2026-12-06): a meal-log proposal for the wrong food could only wait 15 min to expire — the
+    // card's "Để sau" kept it confirmable. "Không ghi" must really cancel it.
+    if (action.kind !== "CREATE_WORKOUT_PLAN" && action.kind !== "CREATE_NUTRITION_PLAN" && action.kind !== "PT_CLIENT_ACTION_PROPOSAL" && action.kind !== "NUTRITION_LOG_MEAL") throw fail("Action cannot be dismissed", 400);
     // ONE atomic conditional UPDATE competes with confirm's PENDING -> EXECUTING
     // claim. The response is derived from the state that actually won, never
     // from what was requested: dismiss must not say "nothing was saved" when
@@ -3497,6 +3499,7 @@ export const fitnessAgent = {
       }).catch((err: any) => logger.warn({ err: err?.message }, "[pt-copilot] dismissal audit not recorded"));
       return { type: "ACTION_RESULT", message: "Đã bỏ qua đề xuất này — mình không gửi và không thay đổi gì cho client." };
     }
+    if (won && action.kind === "NUTRITION_LOG_MEAL") return { type: "ACTION_RESULT", message: "Đã bỏ qua — mình không ghi bữa ăn này." };
     if (won) return { type: "ACTION_RESULT", message: "Đã bỏ qua bản nháp này — chưa lưu gì vào hệ thống." };
     const latest = await prisma.fitnessAgentAction.findFirst({ where: { id: action.id, userId: identity.userId }, select: { status: true } });
     if (latest?.status === "COMPLETED") return { type: "ACTION_RESULT", message: "Bản này đã được lưu vào hệ thống trước đó nên không thể bỏ qua." };

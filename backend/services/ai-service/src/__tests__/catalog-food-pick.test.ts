@@ -34,6 +34,16 @@ test('"NS as to cooking method" is preferred through the English name', () => {
   assert.equal(pickCatalogFood(foods, "ức gà")?.id, "ns");
 });
 
+test("a cooking oil is never picked for a dish (\"cá hồi áp chảo\" -> salmon oil, AWS DEV 2026-12-06) unless the user names an oil", () => {
+  const foods = [
+    { id: "salmon-oil", name: "Dầu cá hồi", nameEn: "Fish oil, salmon", calories: 902, protein: 0, carbs: 0, fats: 100 },
+    { id: "salmon", name: "Cá hồi nướng", nameEn: "Fish, salmon, Atlantic, farmed, cooked, dry heat", ...m },
+  ];
+  assert.equal(pickCatalogFood(foods, "cá hồi")?.id, "salmon");
+  assert.equal(pickCatalogFood(foods, "dầu cá hồi")?.id, "salmon-oil");
+  assert.equal(pickCatalogFood([foods[0]], "cá hồi"), null, "only an oil matched a non-oil mention: not found, never the oil");
+});
+
 test("rows from an older fitness (English name only, no nameEn) are read as before", () => {
   const foods = [
     { id: "soup", name: "Soup, tomato", ...m },

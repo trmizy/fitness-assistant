@@ -321,7 +321,8 @@ test("L1: dismissing a draft cancels it server-side (truthful 'bỏ qua'), later
   assert.match(String((res as any).message), /chưa lưu gì/);
   assert.equal((await prisma.fitnessAgentAction.findUnique({ where: { id: w!.id } }))!.status, "CANCELLED");
   assert.equal(await fitnessAgent.tryTurn("Ngày chân nhẹ hơn.", identity, sessionId), null, "a dismissed draft must not receive later turns");
-  const other = await prisma.fitnessAgentAction.create({ data: { userId, sessionId, recommendationId: null, kind: "NUTRITION_LOG_MEAL", risk: "LOW", payload: {}, expiresAt: new Date(Date.now() + 60000) } });
+  // NUTRITION_LOG_MEAL became dismissable on 2026-12-06 (meal-log-dismiss.test.ts); CYCLE_CANCEL stays refused.
+  const other = await prisma.fitnessAgentAction.create({ data: { userId, sessionId, recommendationId: null, kind: "CYCLE_CANCEL", risk: "HIGH", payload: {}, expiresAt: new Date(Date.now() + 60000) } });
   await assert.rejects(() => fitnessAgent.dismissDraft(identity, other.id), /cannot be dismissed/);
 });
 

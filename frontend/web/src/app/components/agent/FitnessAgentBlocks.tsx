@@ -234,8 +234,12 @@ export function FitnessAgentBlock({ block, sessionId, onReply, onQuickReply }: {
         <p>🏋️ {block.summary?.dayTitle ?? "Buổi tập hôm nay"}</p>
       </div>}
       <p>{block.note}</p>
-      <button className={button} disabled={busy || completed || (!!block.expiresAt && new Date(block.expiresAt) < new Date())} onClick={() => void run(() => fitnessAgentService.confirm(block.actionId!))}>{busy ? "Đang xử lý…" : completed ? "Đã xác nhận" : "Xác nhận"}</button>
-      {dismissed
+      {/* A meal-log proposal is cancelled for real on "Bỏ qua" (the server refuses to save it afterwards); other generic
+          cards keep the local-only "Để sau" postponement. */}
+      <button className={button} disabled={busy || completed || (block.kind === "NUTRITION_LOG_MEAL" && dismissed) || (!!block.expiresAt && new Date(block.expiresAt) < new Date())} onClick={() => void run(() => fitnessAgentService.confirm(block.actionId!))}>{busy ? "Đang xử lý…" : completed ? "Đã xác nhận" : "Xác nhận"}</button>
+      {block.kind === "NUTRITION_LOG_MEAL"
+        ? !completed && <button className="min-h-11 px-3 text-sm text-zinc-400" disabled={busy || dismissed} onClick={() => void dismissDraft()}>{dismissed ? "Đã bỏ qua — không ghi bữa này" : "Bỏ qua"}</button>
+        : dismissed
         ? <p className="text-xs text-zinc-400">Đã để sau — chưa thực hiện gì. Bạn vẫn có thể bấm Xác nhận khi sẵn sàng.</p>
         : !completed && <button className="min-h-11 px-3" disabled={busy} onClick={() => setDismissed(true)}>Để sau</button>}
     </div>}
