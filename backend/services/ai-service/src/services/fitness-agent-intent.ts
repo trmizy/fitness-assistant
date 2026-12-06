@@ -56,6 +56,9 @@ const PLACE_FIRST_REJECT = new Set(["gym", "nha", "phong", "day", "do", "dau", "
 const PLACE_STOP = new Set(["voi", "de", "cho", "ma", "va", "nhe", "nha", "nhi", "khong", "gia", "ngan", "duoi", "khoang", "tu", "vao", "giam", "tang", "tap",
   "pt", "huan", "online", "offline", "truc", "buoi", "phut", "trieu", "tr", "k", "nghin", "luc", "sang", "chieu", "toi", "thi", "la", "can", "muon", "tim", "budget",
   "under", "hoac", "hay", "duoc", "co", "nao", "gym", "phong", "tuan", "ngay", "gio", "thang", "cn", "t2", "t3", "t4", "t5", "t6", "t7"]);
+// Đuôi lịch sự/đệm cuối câu ("ở Gò Vấp giúp mình nhé"): chỉ bị cắt khi đứng CUỐI tên, và không cắt tên thật kết thúc bằng các từ này.
+const PLACE_POLITE_TAIL = new Set(["giup", "minh", "nhe", "nha", "voi", "di", "a", "ha", "nghe", "cho", "toi", "em", "anh", "chi", "nhi", "nhen", "ne"]);
+const PLACE_PROTECTED_TAIL = /(?:^|\s)(?:ho chi minh|cu chi|dong anh|ben nghe)$/;
 const PLACE_ALIAS: Record<string, string> = { hcm: "ho chi minh", tphcm: "ho chi minh", "tp hcm": "ho chi minh", "sai gon": "ho chi minh", sg: "ho chi minh", hn: "ha noi", dn: "da nang" };
 
 /** A place the client named in a PT search ("tìm PT ở Gò Vấp", "gần Thủ Đức", "ở quận 7") — returned accent-free, never a guess:
@@ -79,11 +82,43 @@ export function parsePlacePhrase(text: string): string | undefined {
     }
     while (taken.length && /^(?:quan|q|phuong|p|huyen)$/.test(taken[taken.length - 1])) taken.pop(); // a dangling "quan"
     if (!taken.length) continue;
+    while (taken.length > 1 && PLACE_POLITE_TAIL.has(taken[taken.length - 1]) && !PLACE_PROTECTED_TAIL.test(taken.join(" "))) taken.pop(); // "go vap giup minh" -> "go vap"
     const place = taken.join(" ");
     const aliased = PLACE_ALIAS[place] ?? place;
     if (aliased.length >= 2 && aliased.length <= 60) return aliased;
   }
   return undefined;
+}
+
+const DAY_WORD: Record<string, number> = { hai: 2, ba: 3, tu: 4, nam: 5, sau: 6, bay: 7 };
+const DAY_WORD_END = String.raw`(?=\s*(?:[,/;.!?]|$)|\s+(?:va|and|cho|nhe|nha|giup|moi|hang)\b)`;
+// Một số theo sau dãy ngày mà thực ra là lượng/giá ("thu 2 5 buoi", "t2 90 phut", "thu 2, 4,5 trieu") thì KHÔNG phải ngày.
+const DAY_NUMBER_IS_QUANTITY = /^(?:[.,]\d+)?\s*(?:phut|min|minutes|buoi|k|tr|trieu|nghin|ngan|kg|ngay|tuan|gio|thang|lan|m|%)\b/;
+const DAY_HEAD = /(?:\bt|\bthu\s*)([2-7])\b|\bthu\s*(hai|ba|tu|nam|sau|bay)\b/g;
+const DAY_CONTINUATION = new RegExp(String.raw`^(\s*[,/;]\s*|\s+va\s+|\s+)(?:t|thu\s*)?(?:([2-7])\b|(hai|ba|tu|nam|sau|bay)\b${DAY_WORD_END})`);
+
+/** Weekday numbers (2..7 = Mon..Sat) from a normalized sentence: "t2", "thu 2", "thu 2,4,6", "thu 2/4/6", "thu 2 4 6", "t2,4,6", "thu hai, tu, sau".
+ * Digits in a price/duration/count ("90 phut", "500k", "1tr", "5 buoi", "4,5 trieu") are never days. Sunday is handled by the caller. */
+export function parseWeekdayNumbers(s: string): number[] {
+  const out: number[] = [];
+  for (const head of s.matchAll(DAY_HEAD)) {
+    out.push(head[1] ? Number(head[1]) : DAY_WORD[head[2]]);
+    let rest = s.slice(head.index! + head[0].length);
+    for (;;) {
+      const next = DAY_CONTINUATION.exec(rest);
+      if (!next) break;
+      const [whole, separator, digit, word] = next;
+      if (digit !== undefined) {
+        if (DAY_NUMBER_IS_QUANTITY.test(rest.slice(whole.length))) break;
+        out.push(Number(digit));
+      } else {
+        if (/^\s+$/.test(separator)) break; // words need a comma / slash / "va": "thu hai tu van" is not Mon+Wed
+        out.push(DAY_WORD[word]);
+      }
+      rest = rest.slice(whole.length);
+    }
+  }
+  return out;
 }
 
 /** Only explicit user constraints are extracted (goal/days/sessionMinutes/budgetVnd/mode). Missing
@@ -97,7 +132,7 @@ export function parseConstraintPhrase(text: string): Partial<AgentPreferences> {
   else if (/tang co|muscle gain|hypertrophy/.test(s)) preferences.goal = "MUSCLE_GAIN";
   else if (/duy tri|maintenance/.test(s)) preferences.goal = "MAINTENANCE";
   else if (/thanh tich|athletic|strength/.test(s)) preferences.goal = "ATHLETIC_PERFORMANCE";
-  const days = [...s.matchAll(/(?:\bt|thu\s*)([2-7])\b/g)].map(m => Number(m[1]) - 1);
+  const days = parseWeekdayNumbers(s).map(n => n - 1);
   if (/chu nhat|\bcn\b/.test(s)) days.push(7);
   if (days.length) preferences.days = [...new Set(days)];
   const minutes = s.match(/\b(\d{2,3})\s*(?:phut|minutes|min)\b/);
