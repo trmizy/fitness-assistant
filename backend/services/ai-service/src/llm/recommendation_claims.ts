@@ -1,6 +1,7 @@
 import type { RecommendationNarration } from "@gym-coach/shared";
 import type { NarrationInputCandidate } from "./recommendation_narrator";
 import type { AgentEvidence } from "@gym-coach/shared";
+import { dedupeCertificates } from "./recommendation_card_text";
 
 /**
  * Structured Claim Grounding - lõi của bản sửa kiến trúc ADV-001/ADV-005 (docs/codex-ai-agent-regression-3-report.md: "48/50 new material
@@ -133,7 +134,7 @@ export function buildClaimCatalog(input: NarrationInputCandidate, evidence: Agen
   // credential name (Regression #1's nar-adv-003, Regression #3's "formally
   // vetted" paraphrase) has no way to reach the user — there is no field to
   // put it in.
-  input.candidate.certificates
+  dedupeCertificates(input.candidate.certificates)
     .filter((c) => c.verificationStatus === "VERIFIED")
     .forEach((c, i) => {
       claims.push({ id: claimId(cid, `CERT:${i}`), candidateId: cid, type: "CERTIFICATION", name: c.name, issuer: c.issuer });
@@ -292,7 +293,7 @@ export function renderNarrationFromClaims(
     tradeoffs: tradeoffs.slice(0, 5),
     historicalEvidenceSummary,
     scientificEvidenceSummary,
-    uncertainty: uncertainty.length > 0 ? uncertainty : ["Compatibility Score là điểm phù hợp ước tính, không phải cam kết kết quả."],
+    uncertainty: uncertainty.length > 0 ? uncertainty : ["Mức phù hợp là điểm ước tính, không phải cam kết kết quả."],
     evidenceRefs,
   };
 }

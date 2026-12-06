@@ -44,6 +44,7 @@ import { inputParser } from "../llm/input_parser";
 import { recommendationEngine } from "../llm/recommendation_engine";
 import { narrateRecommendations, extractGoalIntentGrounding } from "../llm/recommendation_narrator";
 import { narrateProgramRecommendations } from "../llm/program_recommendation_narrator";
+import { dedupeCertificates, localizeHistoryNote, uniqueStrings } from "../llm/recommendation_card_text";
 import { runWorkflowTurn, registerWorkflow, RESUME_SENTINEL } from "../agent-workflow/orchestrator";
 import { workflowStateRepository } from "../agent-workflow/workflow-state.repository";
 import { createRoadmapWorkflow } from "../agent-workflow/workflows/roadmap.workflow";
@@ -866,12 +867,16 @@ async function buildAndPersistRecommendation(
     const narrationById = new Map(narrationResult.narrations.map(n => [n.candidateId, n]));
     const candidates = ranked.map(({ pt, compatibility }) => {
       const narration = narrationById.get(pt.id) ?? null;
+      const history = localizeHistoryNote(pt.history);
       return {
         ...pt, compatibility,
-        why: narration ? [narration.summary, ...narration.strengths] : [
+        certificates: dedupeCertificates(pt.certificates),
+        history,
+        // summary thường chính là strengths[0] (câu "Mức phù hợp tổng thể…") → uniqueStrings để thẻ không hiện hai lần.
+        why: uniqueStrings(narration ? [narration.summary, ...narration.strengths] : [
           "Chuyên môn phù hợp mục tiêu đã chọn", "Có lịch trống và gói trong giới hạn ngân sách",
-          pt.history.note,
-        ],
+          history.note,
+        ]),
         narration,
       };
     });
@@ -913,15 +918,16 @@ async function buildAndPersistRecommendation(
       return {
         ...program,
         compatibility,
-        why: narration ? [narration.summary, ...narration.strengths] : [
+        why: uniqueStrings(narration ? [narration.summary, ...narration.strengths] : [
           "Mục tiêu, trình độ, thiết bị và số ngày phù hợp với dữ liệu hồ sơ hiện tại.",
           "Thời lượng ước tính nằm trong giới hạn bạn đã đưa ra.",
           "Chưa có cohort kết quả đủ tin cậy cho từng template chương trình; điểm này không phải dự đoán kết quả cá nhân.",
-        ],
+        ]),
         narration,
+        // note rỗng: giao diện đã hiện "Chưa đủ bằng chứng lịch sử." khi count = 0; câu tiếng Anh cũ chỉ lặp ý.
         history: {
           count: 0,
-          note: "No sufficiently grounded program-template outcome cohort is available yet.",
+          note: "",
           dataOrigin: program.dataOrigin,
         },
       };
@@ -938,7 +944,7 @@ async function buildAndPersistRecommendation(
     similarityVersion: FITNESS_SCORING.similarityVersion, evidenceIds: evidence.map(e => e.id), historicalJourneyIds: [], result: block as any,
   } });
   return { answer: candidates.length
-    ? "Đây là các lựa chọn phù hợp từ dữ liệu Gymini. Compatibility Score là điểm phù hợp, không phải xác suất thành công. Mở từng thẻ để xem lý do và nguồn bằng chứng."
+    ? "Đây là các lựa chọn phù hợp từ dữ liệu Gymini. Mức phù hợp là điểm phù hợp, không phải xác suất thành công. Mở từng thẻ để xem lý do và nguồn bằng chứng."
     : "Chưa có lựa chọn phù hợp với đúng các điều kiện hiện tại. Bạn có thể nới ngân sách, đổi lịch hoặc hình thức tập rồi thử lại, hoặc xem toàn bộ huấn luyện viên tại mục **Huấn luyện viên** của ứng dụng (/client/coaches) để tự so sánh.", blocks: [block] };
 }
 
