@@ -97,7 +97,8 @@ test("desiredFoodName: resolves the SPECIFIC named food (\"cá hồi\" -> salmon
   });
   assert.equal(result.candidates.length, 1, "a named food resolves to exactly one candidate, not a ranked pool");
   assert.ok(
-    result.candidates[0].foodName.toLowerCase().includes("salmon"),
+    // foodName is the user-facing Vietnamese display name since 2026-12-06 (foods.name_vi); English if not translated.
+    /salmon|cá hồi/.test(result.candidates[0].foodName.toLowerCase()),
     `expected a salmon food for "cá hồi", got: ${result.candidates[0].foodName}`,
   );
   // Calorie-equivalent quantity math is the SAME formula as the pool path —
@@ -239,7 +240,7 @@ test("region personalization: NAM region reorders REPLACE candidates toward cá 
   // national default's first candidate happened to be.
   const namFirst = nam.candidates[0].foodName.toLowerCase();
   assert.ok(
-    namFirst.includes("catfish") || namFirst.includes("shrimp"),
+    /catfish|shrimp|cá basa|cá tra|tôm/.test(namFirst),
     `expected NAM's first candidate to be catfish/shrimp, got: ${namFirst}`,
   );
 });

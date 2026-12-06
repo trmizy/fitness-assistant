@@ -11,6 +11,9 @@ export const foodRepository = {
       where: {
         OR: [
           { name: { contains: q, mode: "insensitive" } },
+          // Vietnamese display name (foods-name-vi-seed): accented and unaccented spellings both match.
+          { nameVi: { contains: q, mode: "insensitive" } },
+          { nameViNormalized: { contains: normalized, mode: "insensitive" } },
           {
             aliases: {
               some: {
@@ -29,7 +32,7 @@ export const foodRepository = {
         ],
       },
       take: limit,
-      orderBy: { name: "asc" },
+      orderBy: [{ nameVi: "asc" }, { name: "asc" }],
     });
   },
 
@@ -65,8 +68,8 @@ export const foodRepository = {
     };
     const orderBy =
       options?.sortBy && options.sortBy !== "name"
-        ? [{ [options.sortBy]: "desc" as const }, { name: "asc" as const }]
-        : { name: "asc" as const };
+        ? [{ [options.sortBy]: "desc" as const }, { nameVi: "asc" as const }, { name: "asc" as const }]
+        : [{ nameVi: "asc" as const }, { name: "asc" as const }];
     const [rows, total] = await Promise.all([
       prisma.food.findMany({
         where,

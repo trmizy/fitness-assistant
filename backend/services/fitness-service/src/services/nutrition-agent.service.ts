@@ -4,6 +4,7 @@ import { findFoodSubstitute, type SubstituteMode } from "./nutrition-food-substi
 import { dietaryPreferenceToVegetarianMode, type BudgetLevel } from "./nutrition-food-suggestion.engine";
 import { isVietnameseRegion } from "../config/vietnamese-region-food.config";
 import { normalizeVietnamese } from "../utils/normalizeVietnamese";
+import { localizeProgramFoods } from "../utils/localizeFood";
 import { nutritionService } from "./nutrition.service";
 
 /**
@@ -55,16 +56,26 @@ function mealLabel(dayNumber: number, mealType: string): string {
 
 type ItemMatch = { item: any; meal: any; day: any };
 
+/** The displayed (Vietnamese) name or the USDA English name — a user may still say either. */
+function itemMatchesMention(item: any, normalizedMention: string): boolean {
+  if (!normalizedMention) return false;
+  return [item.customFoodName || item.food?.name || "", item.food?.nameEn || ""].some((raw: string) => {
+    const name = normalizeVietnamese(raw);
+    return Boolean(name) && (name.includes(normalizedMention) || normalizedMention.includes(name));
+  });
+}
+
 export const nutritionAgentService = {
   async substituteMealItem(userId: string, input: SubstituteMealItemInput) {
     const mention = input.currentFoodMention?.trim();
     if (!mention) return { status: "INVALID_INPUT" as const, message: "Thiếu tên món ăn cần đổi." };
     const mode: SubstituteMode = input.mode ?? "REPLACE";
 
-    const program = await prisma.nutritionProgram.findFirst({
+    // Localized (Vietnamese display names) so the names matched and echoed back are the ones the user sees in the plan.
+    const program = localizeProgramFoods(await prisma.nutritionProgram.findFirst({
       where: { userId, status: "ACTIVE" },
       include: { days: { include: { meals: { include: { items: { include: { food: true } } } } } } },
-    });
+    }));
     if (!program) {
       return { status: "NO_ACTIVE_PROGRAM" as const, message: "Bạn chưa có thực đơn nào đang áp dụng để đổi món." };
     }
@@ -76,9 +87,7 @@ export const nutritionAgentService = {
         for (const meal of day.meals) {
           if (meal.id !== input.resolvedMealId) continue;
           for (const item of meal.items) {
-            const name = normalizeVietnamese(item.customFoodName || item.food?.name || "");
-            const normalizedMention = normalizeVietnamese(mention);
-            if (name.includes(normalizedMention) || normalizedMention.includes(name)) matches.push({ item, meal, day });
+            if (itemMatchesMention(item, normalizeVietnamese(mention))) matches.push({ item, meal, day });
           }
         }
       }
@@ -88,8 +97,7 @@ export const nutritionAgentService = {
       for (const day of program.days) {
         for (const meal of day.meals) {
           for (const item of meal.items) {
-            const name = normalizeVietnamese(item.customFoodName || item.food?.name || "");
-            if (name.includes(normalizedMention) || normalizedMention.includes(name)) matches.push({ item, meal, day });
+            if (itemMatchesMention(item, normalizedMention)) matches.push({ item, meal, day });
           }
         }
       }

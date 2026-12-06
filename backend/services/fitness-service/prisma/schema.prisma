@@ -373,6 +373,11 @@ model Food {
   id       String  @id @default(uuid())
   fdcId    Int     @unique @map("fdc_id")
   name     String
+  // Vietnamese display name (2026-12-06, src/data/foods_name_vi.json, loaded by foods-name-vi-seed.service.ts). `name` stays
+  // the USDA English name: keyword rules (serving caps, everyday-food screen, exclusions, AI catalog filters) read it. User-
+  // facing responses show nameVi through localizeFood(); nameViNormalized (no diacritics, lower case) serves search.
+  nameVi           String? @map("name_vi")
+  nameViNormalized String? @map("name_vi_normalized")
   calories Float
   protein  Float   @default(0)
   carbs    Float   @default(0)

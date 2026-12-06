@@ -175,6 +175,9 @@ test("CREATE_NUTRITION_PLAN golden flow (real DB): asks only for mealsPerDay, qu
     const r6 = await fitnessAgent.execute(identity, actionId, true);
     assert.equal((r6 as any).type, "ACTION_RESULT");
     assert.equal(calls.save.length, 1, "must persist exactly once");
+    // 2026-12-06 (REAL HTTP/API): three chat saves left three ACTIVE programs — the saved menu must replace the one in use.
+    assert.equal(calls.save[0].forceArchive, true, "a confirmed chat menu must archive the previously ACTIVE program");
+    assert.match((r6 as any).message, /Đã lưu thực đơn mới/);
     assert.deepEqual(calls.save[0].weeklySchedule[0].meals[0].items[0].name, "Ức gà", "must persist the REVISED content the user actually saw, not the original fish-containing draft");
     const finalAction = await prisma.fitnessAgentAction.findUnique({ where: { id: actionId } });
     assert.equal(finalAction!.status, "COMPLETED");
@@ -287,6 +290,36 @@ test("CREATE_NUTRITION_PLAN no-repeat E2E (real DB): a mealsPerDay stated up fro
     assert.equal((pendingAction!.payload as any).mealsPerDay, 5);
   } finally {
     await prisma.fitnessAgentAction.deleteMany({ where: { userId } });
+    await prisma.chatSession.delete({ where: { id: session.id } });
+  }
+});
+
+// 2026-12-06 (REAL HTTP/API, Nova Pro throttled): the failure reply carried the raw provider error ("LLM call failed:
+// ThrottlingException: …"), and every later "Thực đơn xong chưa?" went to the model and repeated the nutrition-target block.
+test("CREATE_NUTRITION_PLAN: a FAILED generation is reported in plain words, and later polls say so instead of repeating the targets", async () => {
+  const { plans } = stubNutritionFixtures();
+  const userId = `agent-workflow-nutrition-failed-${randomUUID()}`;
+  const session = await seedSession(userId);
+  const identity = { userId } as any;
+  try {
+    await fitnessAgent.tryTurn("Tạo thực đơn cho tôi", identity, session.id);
+    await fitnessAgent.tryTurn("3 bữa", identity, session.id);
+    const action = await prisma.fitnessAgentAction.findFirst({ where: { userId, kind: "CREATE_NUTRITION_PLAN" } });
+    const planId = (action!.payload as any).planId as string;
+    plans.set(planId, { ...plans.get(planId), status: PlanStatus.FAILED, failReason: "LLM call failed: ThrottlingException: Too many requests, please wait before trying again." });
+
+    const r1 = await fitnessAgent.tryTurn("Thực đơn xong chưa?", identity, session.id);
+    assert.match(r1!.answer, /chưa tạo được thực đơn/);
+    assert.match(r1!.answer, /quá tải/);
+    assert.doesNotMatch(r1!.answer, /Throttling|LLM call failed|Exception/);
+
+    const r2 = await fitnessAgent.tryTurn("Thực đơn xong chưa?", identity, session.id);
+    assert.ok(r2, "a poll right after a failed generation must be answered, not handed to the model");
+    assert.match(r2!.answer, /chưa thành công/);
+    assert.doesNotMatch(r2!.answer, /kcal|Dinh Dưỡng Mục Tiêu/);
+  } finally {
+    await prisma.fitnessAgentAction.deleteMany({ where: { userId } });
+    await prisma.agentWorkflowSession.deleteMany({ where: { userId } });
     await prisma.chatSession.delete({ where: { id: session.id } });
   }
 });

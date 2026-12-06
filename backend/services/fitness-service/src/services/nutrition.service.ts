@@ -1,3 +1,4 @@
+import { localizeProgramFoods, planItemDisplayName } from "../utils/localizeFood";
 import { nutritionRepository } from "../repositories/nutrition.repository";
 import type { CreateNutritionDto } from "../models/fitness.models";
 import type { UpsertNutritionGoalDto } from "../models/fitness.models";
@@ -104,7 +105,7 @@ function normalizePlanMealItem(item: any) {
     logItemId: null,
     foodId: item.foodId ?? item.food?.id ?? null,
     customFoodName: item.customFoodName ?? null,
-    foodName: item.customFoodName || item.food?.name || "Mon an",
+    foodName: planItemDisplayName(item) || "Món ăn",
     quantity: item.quantity ?? 100,
     unit: item.unit ?? "g",
     calories: item.calories ?? 0,
@@ -291,7 +292,7 @@ export const nutritionService = {
       },
       orderBy: { createdAt: "desc" },
     });
-    return program;
+    return localizeProgramFoods(program);
   },
 
   async updateProgram(id: string, userId: string, data: any) {
@@ -682,7 +683,7 @@ export const nutritionService = {
       ),
     );
 
-    const program = await prisma.nutritionProgram.findFirst({
+    const program = localizeProgramFoods(await prisma.nutritionProgram.findFirst({
       where: { userId, status: "ACTIVE" },
       include: {
         days: {
@@ -701,7 +702,7 @@ export const nutritionService = {
         },
       },
       orderBy: { createdAt: "desc" },
-    });
+    }));
 
     const dayStart = new Date(logDateOnly);
     const dayEnd = new Date(logDateOnly);

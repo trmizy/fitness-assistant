@@ -15,6 +15,7 @@ import { validateNutritionPlanInvariants } from "./nutrition-plan-invariant.serv
 import { repairNutritionPlanQuantities } from "./nutrition-plan-repair";
 import { filterFoodsByExclusions, findExclusionViolations, isKnownExclusionKey } from "./nutrition-food-constraints";
 import { catalogTiers, withVietnameseDisplayNames } from "./nutrition-everyday-foods";
+import { nutritionPlanName } from "./nutrition-plan-name";
 
 type AiFood = {
   id: string;
@@ -708,7 +709,7 @@ async function autoSaveCompletedNutritionPlan(
       headers: serviceHeaders(userId, internalSecret),
       body: {
         sourcePlanId: planId,
-        sourcePlanName: `Ke hoach dinh duong - ${goal}`,
+        sourcePlanName: nutritionPlanName(goal),
         goal: content.goal,
         durationWeeks: content.durationWeeks,
         mealsPerDay: content.mealsPerDay,
@@ -1148,7 +1149,18 @@ export function buildNutritionPlanFromTemplate(params: {
     return targetGrams / perGram;
   }
 
+  /** pool[start % n] within the first 6 candidates, skipping foods already used as a main today. */
+  function pickRotating(pool: AiFood[], start: number, used: Set<string>): AiFood | undefined {
+    const n = Math.max(1, Math.min(6, pool.length)); // 6 = DIVERSITY_POOL_SIZE (declared per meal below)
+    for (let k = 0; k < n; k += 1) {
+      const food = pool[(start + k) % n];
+      if (food && !used.has(food.id)) return food;
+    }
+    return pool[start % n];
+  }
+
   const weeklySchedule = Array.from({ length: 7 }, (_, dayIndex) => {
+    const usedPrimaryToday = new Set<string>();
     const meals = Array.from({ length: mealsPerDay }, (_, mealIndex) => {
       const templateMeal = template.meals[mealIndex] ?? template.meals[0];
       const wantedFoodId = templateMeal?.items?.[0]?.foodId;
@@ -1169,29 +1181,28 @@ export function buildNutritionPlanFromTemplate(params: {
         wantedFood && wantedFood.protein >= 15 && isCapFriendly(wantedFood)
           ? wantedFood
           : undefined;
+      // Week rotation (REAL HTTP 2026-12-06: lunch was tilapia + white rice + olive oil on all 7 days, breakfast rice
+      // noodles + soybean oil on all 7). Two causes, both fixed here:
+      // - The LLM writes a ONE-day template; its suggested food used to be honored for that meal on every day. It is now
+      //   honored on day 1 and joins the rotation pool for the other days.
+      // - The carb/fat index was (day * mealsPerDay + meal) % n: with a 3-food pool and 3 meals a day that is always
+      //   `meal`, so each meal got the same food all week. (day + meal) % n changes a meal's food every day for any n >= 2
+      //   and keeps the meals of one day on different foods when n >= mealsPerDay.
+      const rotation = dayIndex + mealIndex;
+      const proteinPool = wantedFoodUsable
+        ? [wantedFoodUsable, ...proteinFoods.filter((f) => f.id !== wantedFoodUsable.id)]
+        : proteinFoods;
       const primary =
-        wantedFoodUsable ??
-        proteinFoods[
-          (dayIndex + mealIndex) %
-            Math.max(1, Math.min(DIVERSITY_POOL_SIZE, proteinFoods.length))
-        ] ??
-        fallbackFoods[
-          (dayIndex + mealIndex) % Math.max(1, fallbackFoods.length)
-        ];
+        (dayIndex === 0 ? wantedFoodUsable : undefined) ??
+        pickRotating(proteinPool, rotation, usedPrimaryToday) ??
+        fallbackFoods[rotation % Math.max(1, fallbackFoods.length)];
+      usedPrimaryToday.add(primary.id);
       const secondary =
-        carbFoods[
-          (dayIndex * mealsPerDay + mealIndex) %
-            Math.max(1, Math.min(DIVERSITY_POOL_SIZE, carbFoods.length))
-        ] ??
-        fallbackFoods[
-          (dayIndex * mealsPerDay + mealIndex + 1) %
-            Math.max(1, fallbackFoods.length)
-        ];
+        carbFoods[rotation % Math.max(1, Math.min(DIVERSITY_POOL_SIZE, carbFoods.length))] ??
+        fallbackFoods[(rotation + 1) % Math.max(1, fallbackFoods.length)];
       const tertiary =
-        fatFoods[
-          (dayIndex * mealsPerDay + mealIndex) %
-            Math.max(1, Math.min(DIVERSITY_POOL_SIZE, fatFoods.length))
-        ] ?? secondary;
+        // Different day stride from the carb role, so a carb is not always paired with the same fat (bún + dầu ô liu every time).
+        fatFoods[(2 * dayIndex + mealIndex + 1) % Math.max(1, Math.min(DIVERSITY_POOL_SIZE, fatFoods.length))] ?? secondary;
 
       // Sizing order matters: secondary (carb role) and tertiary (fat
       // role) are computed FIRST, sized purely from the carb/fat targets,

@@ -241,6 +241,8 @@ exports.Prisma.FoodScalarFieldEnum = {
   id: 'id',
   fdcId: 'fdcId',
   name: 'name',
+  nameVi: 'nameVi',
+  nameViNormalized: 'nameViNormalized',
   calories: 'calories',
   protein: 'protein',
   carbs: 'carbs',

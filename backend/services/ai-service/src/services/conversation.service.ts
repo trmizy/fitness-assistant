@@ -12,6 +12,7 @@ import type { GeneratePlanRequest as PlanGenerateRequest } from "../schemas/plan
 import { ApiError, LlmGenerationError } from "../errors/api-error";
 import { parseWorkoutAdjustment, resolveExercisesPerDay } from "./revision/workout-adjustment-constraints";
 import { isCleanDayLabel } from "./revision/vietnamese-text-guard";
+import { nutritionPlanName } from "./nutrition-plan-name";
 
 // Quick-workout exercise schema, simpler than the full multi-week plan.
 const QuickExerciseSchema = z.object({
@@ -393,7 +394,7 @@ Return ONLY a JSON array of exercises. No markdown, no explanation.
       actorUserId: userId,
       kind: "NUTRITION_PLAN",
       idempotencyKey: idempotencyKey ?? `auto:${randomUUID()}`,
-      planCreate: { userId, name: `Ke hoach dinh duong - ${goal}`, goal, durationWeeks, mealsPerDay },
+      planCreate: { userId, name: nutritionPlanName(goal), goal, durationWeeks, mealsPerDay },
       job: {
         ...jobParams,
         restrictions: params.restrictions ?? [],

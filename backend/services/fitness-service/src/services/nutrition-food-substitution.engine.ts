@@ -10,6 +10,7 @@ import {
 } from "./nutrition-food-suggestion.engine";
 import { orderByRegionPriority, REGION_PREP_STYLE_VI, type VietnameseRegion } from "../config/vietnamese-region-food.config";
 
+import { foodDisplayName } from "../utils/localizeFood";
 /**
  * AI Nutrition Cycle Engine (Gymini) — Smart Substitute variants (spec §XIV,
  * Production Hardening report §16 "remaining Smart Substitute variants").
@@ -135,7 +136,7 @@ async function resolveDistinctCandidates(
     if (results.length >= limit) break;
     const food = await firstUsableFood(query, excludeIds);
     if (!food) continue;
-    if (food.name?.toLowerCase() === excludeFoodName.toLowerCase()) continue;
+    if (sameFoodName(food, excludeFoodName)) continue;
     excludeIds.add(food.id);
     results.push(food);
   }
@@ -155,7 +156,7 @@ async function findHigherProteinCandidates(
     const candidates = await usableFoodCandidates(query);
     for (const food of candidates) {
       if (excludeIds.has(food.id)) continue;
-      if (food.name?.toLowerCase() === req.currentFoodName.toLowerCase()) continue;
+      if (sameFoodName(food, req.currentFoodName)) continue;
       if ((food.protein ?? 0) <= currentProteinPer100g) continue; // must be a genuine improvement
       pool.push(food);
       excludeIds.add(food.id);
@@ -163,6 +164,12 @@ async function findHigherProteinCandidates(
   }
   pool.sort((a, b) => (b.protein ?? 0) - (a.protein ?? 0));
   return pool.slice(0, limit);
+}
+
+/** The same food, by its English (USDA) or Vietnamese display name. */
+function sameFoodName(food: { name?: string | null; nameVi?: string | null }, other: string): boolean {
+  const o = other.trim().toLowerCase();
+  return Boolean(o) && (food.name?.trim().toLowerCase() === o || food.nameVi?.trim().toLowerCase() === o);
 }
 
 const MAX_CANDIDATES = 3;
@@ -187,7 +194,7 @@ export async function findFoodSubstitute(req: SubstituteRequest): Promise<Substi
     return {
       role,
       mode: req.mode,
-      candidates: [{ foodId: food.id, foodName: food.name, quantityG, ...macrosForQuantity(food, quantityG) }],
+      candidates: [{ foodId: food.id, foodName: foodDisplayName(food), quantityG, ...macrosForQuantity(food, quantityG) }],
       note: buildNote(req.region),
     };
   }
@@ -224,7 +231,7 @@ export async function findFoodSubstitute(req: SubstituteRequest): Promise<Substi
     const quantityG = Math.max(20, Math.min(Math.round(rawQtyG / 10) * 10, maxQtyG));
     return {
       foodId: food.id,
-      foodName: food.name,
+      foodName: foodDisplayName(food),
       quantityG,
       ...macrosForQuantity(food, quantityG),
     };

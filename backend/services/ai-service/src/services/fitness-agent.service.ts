@@ -1,3 +1,4 @@
+import { withReason } from "./generation-fail-reason";
 import { randomUUID } from "node:crypto";
 import { isPtRosterAdherenceQuestion, parseRosterWindow, formatRosterOverview } from "./pt-copilot-roster";
 import { isPtProposalRequest, pickProposalClient, buildClientProposals, proposalLines } from "./pt-copilot-proposals";
@@ -1696,13 +1697,18 @@ export const fitnessAgent = {
         }
         const savedViolations = findExclusionViolations(planContent, ((payload as NutritionDraftPayload).constraints?.exclusions ?? []).map((e) => e.key));
         if (savedViolations.length > 0) throw new Error(`Thực đơn chứa thực phẩm đã loại trừ (${savedViolations.slice(0, 3).join(", ")}) nên không được lưu`);
+        // forceArchive: the saved menu REPLACES the one in use, like the web save dialog's default ("Thay thế kế hoạch đang
+        // áp dụng") and like a saved workout plan. Without it every "tạo thực đơn" + confirm added one more ACTIVE program
+        // (REAL HTTP 2026-12-06: 3 saves -> 3 ACTIVE programs) while every screen only ever shows the newest one.
         const result = await fitnessAgentDeps.tools.saveNutritionPlanFromAiPlan(identity, {
           sourcePlanId: plan.id, sourcePlanName: plan.name, goal: plan.goal, durationWeeks: plan.durationWeeks,
-          mealsPerDay: plan.mealsPerDay, repeatEnabled: false,
+          mealsPerDay: plan.mealsPerDay, repeatEnabled: false, forceArchive: true,
           weeklySchedule: planContent.weeklySchedule, dailyCaloriesTarget: planContent.dailyCaloriesTarget,
           proteinTargetGrams: planContent.proteinTargetGrams, carbTargetGrams: planContent.carbTargetGrams, fatTargetGrams: planContent.fatTargetGrams,
         });
-        block = { type: "ACTION_RESULT", message: (result as any).message || "Đã lưu thực đơn vào hệ thống dinh dưỡng.", nextUrl: "/client/nutrition" };
+        // fitness-service answers { success, data: { alreadyExists, ... } }; its English `message` is not shown to the user.
+        const saved = ((result as any)?.data ?? result) as { alreadyExists?: boolean };
+        block = { type: "ACTION_RESULT", message: saved?.alreadyExists ? "Thực đơn này đã được lưu trước đó." : "Đã lưu thực đơn mới, thay cho thực đơn đang áp dụng.", nextUrl: "/client/nutrition" };
       } catch (err: any) {
         retryable = true;
         block = { type: "ACTION_RESULT", message: `Không lưu được thực đơn — ${err?.message ?? "lỗi không xác định"}.`, nextUrl: "/client/nutrition" };
@@ -2559,7 +2565,7 @@ export const fitnessAgent = {
       if (!plan) return { answer: "Mình không tìm thấy lịch tập vừa tạo — bạn thử nhờ mình tạo lại nhé.", blocks: [] };
       if (plan.status === PlanStatus.FAILED) {
         await prisma.fitnessAgentAction.update({ where: { id: action.id }, data: { payload: { ...payload, phase: "FAILED" } as any, status: "CANCELLED" } });
-        return { answer: `AI chưa tạo được lịch tập lúc này${plan.failReason ? ` (${plan.failReason})` : ""}. Bạn có thể nhờ mình tạo lại.`, blocks: [] };
+        return { answer: `AI chưa tạo được lịch tập lúc này${withReason(plan.failReason)}. Bạn có thể nhờ mình tạo lại.`, blocks: [] };
       }
       if (plan.status !== PlanStatus.COMPLETED) {
         return { answer: "AI vẫn đang tạo lịch tập — bạn đợi thêm khoảng 1 phút rồi nhắn lại nhé.", blocks: [] };
@@ -3153,7 +3159,7 @@ export const fitnessAgent = {
       if (!plan) return { answer: "Mình không tìm thấy kế hoạch dinh dưỡng vừa tạo — bạn thử nhờ mình tạo lại nhé.", blocks: [] };
       if (plan.status === PlanStatus.FAILED) {
         await prisma.fitnessAgentAction.update({ where: { id: action.id }, data: { payload: { ...payload, phase: "FAILED" } as any, status: "CANCELLED" } });
-        return { answer: `Mình chưa tạo được thực đơn lúc này${plan.failReason ? ` (${plan.failReason})` : ""}. Bạn có thể nhờ mình tạo lại.`, blocks: [] };
+        return { answer: `Mình chưa tạo được thực đơn lúc này${withReason(plan.failReason)}. Bạn nhắn "tạo thực đơn cho tôi" để mình thử lại nhé.`, blocks: [] };
       }
       if (plan.status !== PlanStatus.COMPLETED) {
         return { answer: "Thực đơn vẫn đang được tính toán — bạn đợi thêm khoảng 1 phút rồi nhắn lại nhé.", blocks: [] };
@@ -3236,12 +3242,35 @@ export const fitnessAgent = {
    *      if no OTHER task (PT/program search, another action) happened since
    *      — so a stale draft can't swallow a later unrelated turn;
    *   3. a bare "đổi lại"-style message with >1 domain drafts -> ask. */
+  /** No pending draft, but the user asks "xong chưa?" about a draft whose generation just FAILED (already reported once and
+   * CANCELLED). REAL HTTP 2026-12-06: every later "Thực đơn xong chưa?" went to the model and came back as the whole
+   * nutrition-target block again, poll after poll. Answer the actual state instead. Only a poll-shaped, non-mutating
+   * message and only a draft that failed in this session in the last 30 minutes, with no newer draft. */
+  async answerPollAfterFailedDraft(question: string, identity: AgentIdentity, sessionId: string): Promise<{ answer: string; blocks: AgentBlock[] } | null> {
+    if (mayStartMutation(classifyAgentTurnAct(question))) return null;
+    if (!/\b(xong|chua|san sang|ket qua|dau roi|kiem tra)\b/.test(normalizeAgentText(question))) return null;
+    const latest = await prisma.fitnessAgentAction.findFirst({
+      where: { userId: identity.userId, sessionId, kind: { in: [...DRAFT_KINDS] } },
+      orderBy: { createdAt: "desc" },
+    });
+    if (!latest || latest.status !== "CANCELLED" || (latest.payload as { phase?: string } | null)?.phase !== "FAILED") return null;
+    if (Date.now() - new Date(latest.updatedAt).getTime() > 30 * 60_000) return null;
+    const domain = DRAFT_DOMAIN_OF_KIND[latest.kind];
+    if (domain === "NUTRITION") {
+      return { answer: "Lần tạo thực đơn vừa rồi chưa thành công nên chưa có thực đơn mới để xem. Bạn nhắn \"tạo thực đơn cho tôi\" để mình thử lại nhé.", blocks: [] };
+    }
+    if (domain === "WORKOUT") {
+      return { answer: "Lần tạo lịch tập vừa rồi chưa thành công nên chưa có lịch mới để xem. Bạn nhắn \"tạo lịch tập cho tôi\" để mình thử lại nhé.", blocks: [] };
+    }
+    return null;
+  },
+
   async routePendingDraftTurn(question: string, identity: AgentIdentity, sessionId: string): Promise<{ answer: string; blocks: AgentBlock[] } | null> {
     const drafts = await prisma.fitnessAgentAction.findMany({
       where: { userId: identity.userId, sessionId, kind: { in: [...DRAFT_KINDS] }, status: "PENDING", expiresAt: { gt: new Date() } },
       orderBy: { createdAt: "desc" },
     });
-    if (!drafts.length) return null;
+    if (!drafts.length) return this.answerPollAfterFailedDraft(question, identity, sessionId);
     // Workflow boundary (V1 RC 2026-11-12): a pending draft changes only on a real revision. A QUESTION or HYPOTHETICAL turn
     // ("Nếu tập 6 buổi thì sao?", "Tập 5 buổi có nhiều không?") used to regenerate the reviewed draft. Such a turn may only
     // POLL a draft that is still being generated ("xong chưa?") — that path reads status and never revises — otherwise the

@@ -9,10 +9,14 @@ export type FitnessServiceJobName =
   | "workout-unfinished-reminder"
   // One-off / on-demand (never scheduled): load the curated Vietnamese everyday-food catalog into this database. The
   // jobs Lambda is the only path into Aurora inside the VPC; idempotent, so re-running after a catalog change is safe.
-  | "seed-everyday-foods";
+  | "seed-everyday-foods"
+  // One-off / on-demand: Vietnamese display names for the whole food catalog (foods.name_vi). With
+  // { "rewriteUserData": true } it also renames stored English-era text (see foods-name-vi-seed.service.ts).
+  | "seed-foods-name-vi";
 
 export interface FitnessServiceJobEvent {
   job?: FitnessServiceJobName | string;
+  rewriteUserData?: boolean;
 }
 
 export async function runFitnessServiceJob(event: FitnessServiceJobEvent) {
@@ -31,6 +35,13 @@ export async function runFitnessServiceJob(event: FitnessServiceJobEvent) {
       const result = await seedEverydayFoods(prisma);
       logger.info(result, "Everyday-food catalog seeded");
       return result;
+    }
+    case "seed-foods-name-vi": {
+      const { seedFoodsNameVi } = await import("./services/foods-name-vi-seed.service");
+      const { prisma } = await import("./repositories/prisma");
+      const result = await seedFoodsNameVi(prisma, { rewriteUserData: event.rewriteUserData === true });
+      logger.info({ ...result, missingFdcIds: result.missingFdcIds.slice(0, 50) }, "Food Vietnamese names seeded");
+      return { ...result, missingFdcIds: result.missingFdcIds.slice(0, 50), missingCount: result.missingFdcIds.length };
     }
     default:
       throw Object.assign(new Error(`Unknown fitness-service job: ${event.job ?? ""}`), {

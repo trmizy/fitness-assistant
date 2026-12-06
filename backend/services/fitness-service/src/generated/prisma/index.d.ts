@@ -14923,6 +14923,8 @@ export namespace Prisma {
     id: string | null
     fdcId: number | null
     name: string | null
+    nameVi: string | null
+    nameViNormalized: string | null
     calories: number | null
     protein: number | null
     carbs: number | null
@@ -14938,6 +14940,8 @@ export namespace Prisma {
     id: string | null
     fdcId: number | null
     name: string | null
+    nameVi: string | null
+    nameViNormalized: string | null
     calories: number | null
     protein: number | null
     carbs: number | null
@@ -14953,6 +14957,8 @@ export namespace Prisma {
     id: number
     fdcId: number
     name: number
+    nameVi: number
+    nameViNormalized: number
     calories: number
     protein: number
     carbs: number
@@ -14988,6 +14994,8 @@ export namespace Prisma {
     id?: true
     fdcId?: true
     name?: true
+    nameVi?: true
+    nameViNormalized?: true
     calories?: true
     protein?: true
     carbs?: true
@@ -15003,6 +15011,8 @@ export namespace Prisma {
     id?: true
     fdcId?: true
     name?: true
+    nameVi?: true
+    nameViNormalized?: true
     calories?: true
     protein?: true
     carbs?: true
@@ -15018,6 +15028,8 @@ export namespace Prisma {
     id?: true
     fdcId?: true
     name?: true
+    nameVi?: true
+    nameViNormalized?: true
     calories?: true
     protein?: true
     carbs?: true
@@ -15120,6 +15132,8 @@ export namespace Prisma {
     id: string
     fdcId: number
     name: string
+    nameVi: string | null
+    nameViNormalized: string | null
     calories: number
     protein: number
     carbs: number
@@ -15154,6 +15168,8 @@ export namespace Prisma {
     id?: boolean
     fdcId?: boolean
     name?: boolean
+    nameVi?: boolean
+    nameViNormalized?: boolean
     calories?: boolean
     protein?: boolean
     carbs?: boolean
@@ -15174,6 +15190,8 @@ export namespace Prisma {
     id?: boolean
     fdcId?: boolean
     name?: boolean
+    nameVi?: boolean
+    nameViNormalized?: boolean
     calories?: boolean
     protein?: boolean
     carbs?: boolean
@@ -15189,6 +15207,8 @@ export namespace Prisma {
     id?: boolean
     fdcId?: boolean
     name?: boolean
+    nameVi?: boolean
+    nameViNormalized?: boolean
     calories?: boolean
     protein?: boolean
     carbs?: boolean
@@ -15221,6 +15241,8 @@ export namespace Prisma {
       id: string
       fdcId: number
       name: string
+      nameVi: string | null
+      nameViNormalized: string | null
       calories: number
       protein: number
       carbs: number
@@ -15630,6 +15652,8 @@ export namespace Prisma {
     readonly id: FieldRef<"Food", 'String'>
     readonly fdcId: FieldRef<"Food", 'Int'>
     readonly name: FieldRef<"Food", 'String'>
+    readonly nameVi: FieldRef<"Food", 'String'>
+    readonly nameViNormalized: FieldRef<"Food", 'String'>
     readonly calories: FieldRef<"Food", 'Float'>
     readonly protein: FieldRef<"Food", 'Float'>
     readonly carbs: FieldRef<"Food", 'Float'>
@@ -62936,6 +62960,8 @@ export namespace Prisma {
     id: 'id',
     fdcId: 'fdcId',
     name: 'name',
+    nameVi: 'nameVi',
+    nameViNormalized: 'nameViNormalized',
     calories: 'calories',
     protein: 'protein',
     carbs: 'carbs',
@@ -64799,6 +64825,8 @@ export namespace Prisma {
     id?: StringFilter<"Food"> | string
     fdcId?: IntFilter<"Food"> | number
     name?: StringFilter<"Food"> | string
+    nameVi?: StringNullableFilter<"Food"> | string | null
+    nameViNormalized?: StringNullableFilter<"Food"> | string | null
     calories?: FloatFilter<"Food"> | number
     protein?: FloatFilter<"Food"> | number
     carbs?: FloatFilter<"Food"> | number
@@ -64818,6 +64846,8 @@ export namespace Prisma {
     id?: SortOrder
     fdcId?: SortOrder
     name?: SortOrder
+    nameVi?: SortOrderInput | SortOrder
+    nameViNormalized?: SortOrderInput | SortOrder
     calories?: SortOrder
     protein?: SortOrder
     carbs?: SortOrder
@@ -64840,6 +64870,8 @@ export namespace Prisma {
     OR?: FoodWhereInput[]
     NOT?: FoodWhereInput | FoodWhereInput[]
     name?: StringFilter<"Food"> | string
+    nameVi?: StringNullableFilter<"Food"> | string | null
+    nameViNormalized?: StringNullableFilter<"Food"> | string | null
     calories?: FloatFilter<"Food"> | number
     protein?: FloatFilter<"Food"> | number
     carbs?: FloatFilter<"Food"> | number
@@ -64859,6 +64891,8 @@ export namespace Prisma {
     id?: SortOrder
     fdcId?: SortOrder
     name?: SortOrder
+    nameVi?: SortOrderInput | SortOrder
+    nameViNormalized?: SortOrderInput | SortOrder
     calories?: SortOrder
     protein?: SortOrder
     carbs?: SortOrder
@@ -64882,6 +64916,8 @@ export namespace Prisma {
     id?: StringWithAggregatesFilter<"Food"> | string
     fdcId?: IntWithAggregatesFilter<"Food"> | number
     name?: StringWithAggregatesFilter<"Food"> | string
+    nameVi?: StringNullableWithAggregatesFilter<"Food"> | string | null
+    nameViNormalized?: StringNullableWithAggregatesFilter<"Food"> | string | null
     calories?: FloatWithAggregatesFilter<"Food"> | number
     protein?: FloatWithAggregatesFilter<"Food"> | number
     carbs?: FloatWithAggregatesFilter<"Food"> | number
@@ -70104,6 +70140,8 @@ export namespace Prisma {
     id?: string
     fdcId: number
     name: string
+    nameVi?: string | null
+    nameViNormalized?: string | null
     calories: number
     protein?: number
     carbs?: number
@@ -70123,6 +70161,8 @@ export namespace Prisma {
     id?: string
     fdcId: number
     name: string
+    nameVi?: string | null
+    nameViNormalized?: string | null
     calories: number
     protein?: number
     carbs?: number
@@ -70142,6 +70182,8 @@ export namespace Prisma {
     id?: StringFieldUpdateOperationsInput | string
     fdcId?: IntFieldUpdateOperationsInput | number
     name?: StringFieldUpdateOperationsInput | string
+    nameVi?: NullableStringFieldUpdateOperationsInput | string | null
+    nameViNormalized?: NullableStringFieldUpdateOperationsInput | string | null
     calories?: FloatFieldUpdateOperationsInput | number
     protein?: FloatFieldUpdateOperationsInput | number
     carbs?: FloatFieldUpdateOperationsInput | number
@@ -70161,6 +70203,8 @@ export namespace Prisma {
     id?: StringFieldUpdateOperationsInput | string
     fdcId?: IntFieldUpdateOperationsInput | number
     name?: StringFieldUpdateOperationsInput | string
+    nameVi?: NullableStringFieldUpdateOperationsInput | string | null
+    nameViNormalized?: NullableStringFieldUpdateOperationsInput | string | null
     calories?: FloatFieldUpdateOperationsInput | number
     protein?: FloatFieldUpdateOperationsInput | number
     carbs?: FloatFieldUpdateOperationsInput | number
@@ -70180,6 +70224,8 @@ export namespace Prisma {
     id?: string
     fdcId: number
     name: string
+    nameVi?: string | null
+    nameViNormalized?: string | null
     calories: number
     protein?: number
     carbs?: number
@@ -70195,6 +70241,8 @@ export namespace Prisma {
     id?: StringFieldUpdateOperationsInput | string
     fdcId?: IntFieldUpdateOperationsInput | number
     name?: StringFieldUpdateOperationsInput | string
+    nameVi?: NullableStringFieldUpdateOperationsInput | string | null
+    nameViNormalized?: NullableStringFieldUpdateOperationsInput | string | null
     calories?: FloatFieldUpdateOperationsInput | number
     protein?: FloatFieldUpdateOperationsInput | number
     carbs?: FloatFieldUpdateOperationsInput | number
@@ -70210,6 +70258,8 @@ export namespace Prisma {
     id?: StringFieldUpdateOperationsInput | string
     fdcId?: IntFieldUpdateOperationsInput | number
     name?: StringFieldUpdateOperationsInput | string
+    nameVi?: NullableStringFieldUpdateOperationsInput | string | null
+    nameViNormalized?: NullableStringFieldUpdateOperationsInput | string | null
     calories?: FloatFieldUpdateOperationsInput | number
     protein?: FloatFieldUpdateOperationsInput | number
     carbs?: FloatFieldUpdateOperationsInput | number
@@ -76190,6 +76240,8 @@ export namespace Prisma {
     id?: SortOrder
     fdcId?: SortOrder
     name?: SortOrder
+    nameVi?: SortOrder
+    nameViNormalized?: SortOrder
     calories?: SortOrder
     protein?: SortOrder
     carbs?: SortOrder
@@ -76214,6 +76266,8 @@ export namespace Prisma {
     id?: SortOrder
     fdcId?: SortOrder
     name?: SortOrder
+    nameVi?: SortOrder
+    nameViNormalized?: SortOrder
     calories?: SortOrder
     protein?: SortOrder
     carbs?: SortOrder
@@ -76229,6 +76283,8 @@ export namespace Prisma {
     id?: SortOrder
     fdcId?: SortOrder
     name?: SortOrder
+    nameVi?: SortOrder
+    nameViNormalized?: SortOrder
     calories?: SortOrder
     protein?: SortOrder
     carbs?: SortOrder
@@ -84230,6 +84286,8 @@ export namespace Prisma {
     id?: string
     fdcId: number
     name: string
+    nameVi?: string | null
+    nameViNormalized?: string | null
     calories: number
     protein?: number
     carbs?: number
@@ -84248,6 +84306,8 @@ export namespace Prisma {
     id?: string
     fdcId: number
     name: string
+    nameVi?: string | null
+    nameViNormalized?: string | null
     calories: number
     protein?: number
     carbs?: number
@@ -84282,6 +84342,8 @@ export namespace Prisma {
     id?: StringFieldUpdateOperationsInput | string
     fdcId?: IntFieldUpdateOperationsInput | number
     name?: StringFieldUpdateOperationsInput | string
+    nameVi?: NullableStringFieldUpdateOperationsInput | string | null
+    nameViNormalized?: NullableStringFieldUpdateOperationsInput | string | null
     calories?: FloatFieldUpdateOperationsInput | number
     protein?: FloatFieldUpdateOperationsInput | number
     carbs?: FloatFieldUpdateOperationsInput | number
@@ -84300,6 +84362,8 @@ export namespace Prisma {
     id?: StringFieldUpdateOperationsInput | string
     fdcId?: IntFieldUpdateOperationsInput | number
     name?: StringFieldUpdateOperationsInput | string
+    nameVi?: NullableStringFieldUpdateOperationsInput | string | null
+    nameViNormalized?: NullableStringFieldUpdateOperationsInput | string | null
     calories?: FloatFieldUpdateOperationsInput | number
     protein?: FloatFieldUpdateOperationsInput | number
     carbs?: FloatFieldUpdateOperationsInput | number
@@ -88315,6 +88379,8 @@ export namespace Prisma {
     id?: string
     fdcId: number
     name: string
+    nameVi?: string | null
+    nameViNormalized?: string | null
     calories: number
     protein?: number
     carbs?: number
@@ -88333,6 +88399,8 @@ export namespace Prisma {
     id?: string
     fdcId: number
     name: string
+    nameVi?: string | null
+    nameViNormalized?: string | null
     calories: number
     protein?: number
     carbs?: number
@@ -88408,6 +88476,8 @@ export namespace Prisma {
     id?: StringFieldUpdateOperationsInput | string
     fdcId?: IntFieldUpdateOperationsInput | number
     name?: StringFieldUpdateOperationsInput | string
+    nameVi?: NullableStringFieldUpdateOperationsInput | string | null
+    nameViNormalized?: NullableStringFieldUpdateOperationsInput | string | null
     calories?: FloatFieldUpdateOperationsInput | number
     protein?: FloatFieldUpdateOperationsInput | number
     carbs?: FloatFieldUpdateOperationsInput | number
@@ -88426,6 +88496,8 @@ export namespace Prisma {
     id?: StringFieldUpdateOperationsInput | string
     fdcId?: IntFieldUpdateOperationsInput | number
     name?: StringFieldUpdateOperationsInput | string
+    nameVi?: NullableStringFieldUpdateOperationsInput | string | null
+    nameViNormalized?: NullableStringFieldUpdateOperationsInput | string | null
     calories?: FloatFieldUpdateOperationsInput | number
     protein?: FloatFieldUpdateOperationsInput | number
     carbs?: FloatFieldUpdateOperationsInput | number
@@ -89151,6 +89223,8 @@ export namespace Prisma {
     id?: string
     fdcId: number
     name: string
+    nameVi?: string | null
+    nameViNormalized?: string | null
     calories: number
     protein?: number
     carbs?: number
@@ -89169,6 +89243,8 @@ export namespace Prisma {
     id?: string
     fdcId: number
     name: string
+    nameVi?: string | null
+    nameViNormalized?: string | null
     calories: number
     protein?: number
     carbs?: number
@@ -89203,6 +89279,8 @@ export namespace Prisma {
     id?: StringFieldUpdateOperationsInput | string
     fdcId?: IntFieldUpdateOperationsInput | number
     name?: StringFieldUpdateOperationsInput | string
+    nameVi?: NullableStringFieldUpdateOperationsInput | string | null
+    nameViNormalized?: NullableStringFieldUpdateOperationsInput | string | null
     calories?: FloatFieldUpdateOperationsInput | number
     protein?: FloatFieldUpdateOperationsInput | number
     carbs?: FloatFieldUpdateOperationsInput | number
@@ -89221,6 +89299,8 @@ export namespace Prisma {
     id?: StringFieldUpdateOperationsInput | string
     fdcId?: IntFieldUpdateOperationsInput | number
     name?: StringFieldUpdateOperationsInput | string
+    nameVi?: NullableStringFieldUpdateOperationsInput | string | null
+    nameViNormalized?: NullableStringFieldUpdateOperationsInput | string | null
     calories?: FloatFieldUpdateOperationsInput | number
     protein?: FloatFieldUpdateOperationsInput | number
     carbs?: FloatFieldUpdateOperationsInput | number
@@ -89316,6 +89396,8 @@ export namespace Prisma {
     id?: string
     fdcId: number
     name: string
+    nameVi?: string | null
+    nameViNormalized?: string | null
     calories: number
     protein?: number
     carbs?: number
@@ -89334,6 +89416,8 @@ export namespace Prisma {
     id?: string
     fdcId: number
     name: string
+    nameVi?: string | null
+    nameViNormalized?: string | null
     calories: number
     protein?: number
     carbs?: number
@@ -89405,6 +89489,8 @@ export namespace Prisma {
     id?: StringFieldUpdateOperationsInput | string
     fdcId?: IntFieldUpdateOperationsInput | number
     name?: StringFieldUpdateOperationsInput | string
+    nameVi?: NullableStringFieldUpdateOperationsInput | string | null
+    nameViNormalized?: NullableStringFieldUpdateOperationsInput | string | null
     calories?: FloatFieldUpdateOperationsInput | number
     protein?: FloatFieldUpdateOperationsInput | number
     carbs?: FloatFieldUpdateOperationsInput | number
@@ -89423,6 +89509,8 @@ export namespace Prisma {
     id?: StringFieldUpdateOperationsInput | string
     fdcId?: IntFieldUpdateOperationsInput | number
     name?: StringFieldUpdateOperationsInput | string
+    nameVi?: NullableStringFieldUpdateOperationsInput | string | null
+    nameViNormalized?: NullableStringFieldUpdateOperationsInput | string | null
     calories?: FloatFieldUpdateOperationsInput | number
     protein?: FloatFieldUpdateOperationsInput | number
     carbs?: FloatFieldUpdateOperationsInput | number

@@ -67,7 +67,7 @@ test(
       const result = await svc.substituteMealItem(userId, { currentFoodMention: "ức gà", desiredFoodMention: "cá hồi" });
       assert.equal(result.status, "APPLIED");
       if (result.status !== "APPLIED") return;
-      assert.ok(result.newFood.foodName.toLowerCase().includes("salmon"));
+      assert.ok(/salmon|cá hồi/.test(result.newFood.foodName.toLowerCase()), result.newFood.foodName); // Vietnamese display name since 2026-12-06
       assert.equal(result.itemId, item.id);
 
       const updatedItem = await db.nutritionProgramMealItem.findUniqueOrThrow({ where: { id: item.id } });

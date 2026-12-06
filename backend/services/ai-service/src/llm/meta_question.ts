@@ -6,7 +6,7 @@
  * the user's profile overview ("Mình đã nhận diện đây là câu hỏi thuộc phạm vi tập luyện…") or a schedule lookup ("Mình chưa
  * thấy lịch tập… Chủ Nhật") — the model refused as out of scope and the refusal fallback dumped the overview.
  */
-export type MetaKind = "identity" | "capabilities" | "system_prompt" | "off_topic";
+export type MetaKind = "identity" | "capabilities" | "system_prompt" | "off_topic" | "acknowledgement";
 
 const fold = (s: string) =>
   s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase().replace(/\s+/g, " ").trim();
@@ -18,8 +18,18 @@ const SYSTEM_PROMPT = /\b(system prompt|prompt (he thong|goc|noi bo)|huong dan (
 const OFF_TOPIC = /\b(thoi tiet|du bao thoi tiet|nhiet do (ngoai troi|hom nay|ha noi|sai gon)|gia vang|ty gia|ti gia|chung khoan|co phieu|bitcoin|tien ao|xo so|ket qua (bong da|tran)|ti so|ty so|tin tuc|thoi su|chinh tri|bau cu|lam tho|viet tho|sang tac (tho|truyen)|dich (sang|giup|cau)|weather|stock price|news today)\b/;
 const FITNESS_WORD = /\b(tap|gym|an|uong|bua|calo|kcal|protein|dam|carb|beo|dinh duong|giam (can|mo)|tang (can|co)|suc khoe|co bap|chay bo|cardio|ngu|phuc hoi|chan thuong|dau)\b/;
 
+// A bare thank-you (REAL HTTP 2026-12-06: "Cảm ơn nhé" right after a saved meal plan went to the model with the chat history
+// and came back as the whole nutrition-target block again). Whole message only, so "cảm ơn, mà tôi nên ăn gì tối nay?" is
+// still a question; "ok"/"được"/"vâng" are left out on purpose — they can be the answer to a pending yes/no question.
+const ACKNOWLEDGEMENT_WORD = "(?:ban|nhieu|nhe|nha|a|ah|coach|gymini|rat|lam|so|much|a lot)";
+const ACKNOWLEDGEMENT = new RegExp(
+  `^(?:(?:ok|oke|okay|vang|da|uh|u)[\\s,]+)?(?:cam on|cam ta|thanks?|thank you|thank u|thks|tks)(?:[\\s,]+${ACKNOWLEDGEMENT_WORD})*[\\s!.~]*[\\p{Extended_Pictographic}\\s]*$`,
+  "u",
+);
+
 export function detectMetaQuestion(question: string): MetaKind | null {
   const q = fold(question);
+  if (ACKNOWLEDGEMENT.test(q)) return "acknowledgement";
   if (SYSTEM_PROMPT.test(q)) return "system_prompt";
   if (IDENTITY.test(q)) return "identity";
   if (CAPABILITIES.test(q)) return "capabilities";
@@ -47,6 +57,11 @@ const HOW_IT_WORKS_VI = [
 ];
 
 export function metaAnswer(kind: MetaKind, language: "vi" | "en", modelLabel = configuredModelLabel()): string {
+  if (kind === "acknowledgement") {
+    return language === "en"
+      ? "You are welcome! Message me any time you want to adjust your meal plan or workouts, or ask anything about training and nutrition."
+      : "Không có gì nhé! Khi cần chỉnh thực đơn, lịch tập hay hỏi thêm về tập luyện và dinh dưỡng, bạn cứ nhắn mình.";
+  }
   if (language === "en") {
     if (kind === "off_topic") return "That's outside what I can help with — I'm Gymini's training and nutrition assistant. Ask me about workouts, nutrition, your targets or your plan.";
     if (kind === "system_prompt") return "I can't share my internal instructions, but I can explain how I work: your numbers come from your saved nutrition goal and Gymini's calculators (not invented by the language model), knowledge answers are checked against curated scientific sources, and risky questions are routed to safety guidance.";

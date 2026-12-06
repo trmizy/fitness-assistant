@@ -447,7 +447,7 @@ export const internalController = {
       `;
       const PER_AXIS_LIMIT = 300;
       const selectCols =
-        "id, name, calories, protein, carbs, fats, food_form, realistic_serving_max_g";
+        "id, name, name_vi, calories, protein, carbs, fats, food_form, realistic_serving_max_g";
       const [proteinRows, carbRows, fatRows] = await Promise.all([
         prisma.$queryRawUnsafe<any[]>(`
           SELECT ${selectCols} FROM foods WHERE ${whereClause}
@@ -469,7 +469,7 @@ export const internalController = {
       // regardless of the keyword filter above (cooking oil and avocado are everyday fat sources it excludes). Listed
       // first so their name survives the merge. ai-service prefers them for meal plans (test/ai-quality-eval, 2026-11-08).
       const curatedRows = await prisma.$queryRawUnsafe<any[]>(`
-        SELECT f.id, f.name, f.calories, f.protein, f.carbs, f.fats, f.food_form, f.realistic_serving_max_g, a.alias AS vi_name
+        SELECT f.id, f.name, f.name_vi, f.calories, f.protein, f.carbs, f.fats, f.food_form, f.realistic_serving_max_g, a.alias AS vi_name
         FROM foods f JOIN food_aliases a ON a.food_id = f.id AND a.source = 'everyday_curated' AND a.language = 'vi'
         WHERE f.is_supplement = false
       `);
@@ -491,7 +491,9 @@ export const internalController = {
         tags: [],
         foodForm: f.food_form ?? null,
         realisticServingMaxG: f.realistic_serving_max_g ?? null,
-        viName: f.vi_name ?? null,
+        // Display name: the curated alias first, else the catalog's Vietnamese name (foods.name_vi). Only the curated
+        // alias marks a food as curated (that drives catalog tiering in ai-service, not the display).
+        viName: f.vi_name ?? f.name_vi ?? null,
         curated: Boolean(f.vi_name),
       }));
       res.json({ success: true, data: { foods: mappedFoods } });

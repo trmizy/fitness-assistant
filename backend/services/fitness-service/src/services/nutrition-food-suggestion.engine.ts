@@ -5,6 +5,7 @@ import {
   type VietnameseRegion,
 } from "../config/vietnamese-region-food.config";
 
+import { foodDisplayName } from "../utils/localizeFood";
 /**
  * AI Nutrition Cycle Engine (Gymini) — spec §XII (food-first UX: translate
  * remaining macros into real food, not just numbers) and §XIII (low-budget
@@ -224,7 +225,7 @@ export async function buildFoodSuggestions(
       caloriesUsedByProtein = proteinMacros.calories;
       items.push({
         foodId: proteinFood.id,
-        foodName: proteinFood.name,
+        foodName: foodDisplayName(proteinFood),
         quantityG: proteinQtyG,
         ...proteinMacros,
       });
@@ -237,7 +238,7 @@ export async function buildFoodSuggestions(
       const carbQtyG = roundTo(Math.min(Math.max(rawQtyG, MIN_ITEM_QUANTITY_G), maxQtyG), 10);
       items.push({
         foodId: carbFood.id,
-        foodName: carbFood.name,
+        foodName: foodDisplayName(carbFood),
         quantityG: carbQtyG,
         ...macrosForQuantity(carbFood, carbQtyG),
       });

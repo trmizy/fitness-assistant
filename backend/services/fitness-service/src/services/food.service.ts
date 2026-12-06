@@ -1,6 +1,7 @@
 import axios from "axios";
 import { foodRepository } from "../repositories/food.repository";
 import { boundedInt } from "./exercise.service";
+import { localizeFood } from "../utils/localizeFood";
 
 async function fetchPexelsImage(foodName: string): Promise<string | null> {
   const key = process.env.PEXELS_API_KEY;
@@ -32,7 +33,7 @@ export const foodService = {
       }),
     );
 
-    return foods;
+    return foods.map(localizeFood);
   },
 
   // Product Completeness pass — Food Library browse page (§18/§19 of the
@@ -74,7 +75,7 @@ export const foodService = {
       isSupplement,
       hasImage,
     });
-    return { foods: data, pagination: { page, limit, total } };
+    return { foods: data.map(localizeFood), pagination: { page, limit, total } };
   },
 
   async getFilterOptions() {
@@ -84,6 +85,6 @@ export const foodService = {
   async getFood(id: string) {
     const food = await foodRepository.findById(id);
     if (!food) throw { status: 404, message: "Food not found" };
-    return food;
+    return localizeFood(food);
   },
 };

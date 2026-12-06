@@ -18,6 +18,15 @@ describe("detectMetaQuestion", () => {
     ["Thời tiết nóng có nên tập chạy bộ ngoài trời không?", null],
     ["Một ngày tôi cần bao nhiêu calo?", null],
     ["Tập bụng có giảm mỡ bụng không?", null],
+    // 2026-12-06: a bare thank-you after a saved meal plan was answered with the nutrition-target block again.
+    ["Cảm ơn nhé", "acknowledgement"],
+    ["cảm ơn bạn nhiều!", "acknowledgement"],
+    ["Ok cảm ơn", "acknowledgement"],
+    ["Thank you so much 🙏", "acknowledgement"],
+    ["Cảm ơn, mà tối nay tôi nên ăn gì?", null],
+    ["cảm ơn nhưng tôi không ăn được cá", null],
+    ["ok", null],
+    ["được", null],
   ];
   for (const [q, kind] of cases) it(`${q} -> ${kind}`, () => assert.equal(detectMetaQuestion(q), kind));
 });
@@ -31,6 +40,11 @@ describe("metaAnswer", () => {
     assert.doesNotMatch(a, /Tổng Quan Của Bạn/);
   });
   it("an unknown provider is not guessed", () => assert.equal(configuredModelLabel({} as any), "một mô hình ngôn ngữ lớn"));
+  it("a thank-you gets a short reply, not a nutrition block", () => {
+    const a = metaAnswer("acknowledgement", "vi");
+    assert.match(a, /Không có gì/);
+    assert.doesNotMatch(a, /kcal|Calo|Dinh Dưỡng Mục Tiêu/);
+  });
   it("system prompt is declined but the way it works is explained", () => assert.match(metaAnswer("system_prompt", "vi"), /không chia sẻ hướng dẫn nội bộ/));
 });
 
