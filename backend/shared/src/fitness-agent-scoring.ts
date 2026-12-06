@@ -14,12 +14,17 @@ export const FITNESS_SCORING = {
   // comment. Bumped because the numeric meaning of a candidate's `total`
   // for a cold-start PT changed (no longer penalized as if evidence were
   // negative), not because the weights themselves changed.
-  version: "compatibility-v3", similarityVersion: "journey-distance-v1",
+  version: "compatibility-v4", similarityVersion: "journey-distance-v1",
   weights: { goal: 30, schedule: 25, budget: 20, reputation: 10, evidence: 15, proximity: 15 },
   // Proximity: full score within `fullKm`, decaying linearly to 0 at `zeroKm`. v3 (2026-12-07): 1/15 km (was 5/30) so a PT 5 km away no longer
   // ties a PT in the client's own area; and when the client NAMED a place (placeText/wardCode) proximity weighs `statedPlaceProximityWeight`.
   proximity: { fullKm: 1, zeroKm: 15 },
   statedPlaceProximityWeight: 30,
+  // v4 (2026-12-07): when the client NAMED a place (offline/unspecified mode) a PT with no known distance (no location, or distanceKm null) gets this
+  // NEUTRAL proximity score instead of dropping the term. Dropping it (v3) made such a PT's total ignore a 30-weight dimension that every PT with a
+  // real distance is judged on, so an unknown-distance PT outranked a nearby one. 0.5 = "no evidence either way": above a far PT (~0 km-score),
+  // below a near one. It is a ranking placeholder only — never a claim that the PT is near (the card/narrator state distance only from location.distanceKm).
+  unknownDistanceProximity: 0.5,
   distance: { weight: 0.30, frequency: 0.25, duration: 0.15, session: 0.15, bodyFat: 0.15 },
   minimumCohort: 5, maximumCohort: 20,
 } as const;
@@ -100,16 +105,19 @@ export function scorePT(candidate: PTCandidate, preferences: AgentPreferences, c
   // ranked on goal/schedule/budget/reputation only, not artificially
   // capped by a dimension that has nothing real to say yet.
   // Proximity: a term only when a real distance is known and the client did not ask for ONLINE (distance is meaningless
-  // for online coaching). Absent otherwise — dropped from numerator AND denominator, never scored as 0.
-  if (preferences.mode !== "ONLINE" && typeof candidate.location?.distanceKm === "number") {
-    components.proximity = proximityScore(candidate.location.distanceKm, config);
+  // for online coaching). Without a distance the term is dropped from numerator AND denominator (never scored as 0) — EXCEPT (v4) when the
+  // client named a place: then the PT gets the neutral `unknownDistanceProximity`, so it is judged on the same dimensions as PTs with a distance.
+  const placeStated = Boolean(preferences.placeText || preferences.wardCode);
+  if (preferences.mode !== "ONLINE") {
+    if (typeof candidate.location?.distanceKm === "number") components.proximity = proximityScore(candidate.location.distanceKm, config);
+    else if (placeStated) components.proximity = config.unknownDistanceProximity;
   }
   const hasEvidence = candidate.history.count >= config.minimumCohort;
   if (hasEvidence) {
     components.evidence = Math.min(1, candidate.history.count / config.maximumCohort);
   }
   const weights: Record<keyof typeof config.weights, number> = { ...config.weights };
-  if (preferences.placeText || preferences.wardCode) weights.proximity = config.statedPlaceProximityWeight;
+  if (placeStated) weights.proximity = config.statedPlaceProximityWeight;
   const totalWeight = Object.keys(components)
     .reduce((sum, key) => sum + weights[key as keyof typeof config.weights], 0);
   const total = Object.entries(components).reduce((sum, [key, value]) => sum + value * weights[key as keyof typeof config.weights], 0);

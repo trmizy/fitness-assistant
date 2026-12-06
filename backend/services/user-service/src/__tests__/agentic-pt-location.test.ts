@@ -86,11 +86,11 @@ test("v3 ranking: ONLINE still ignores distance even when a place was named", ()
   assert.equal(scorePT(cand("n", { location: { label: "x", distanceKm: 0 } }), online).total, scorePT(cand("f", { location: { label: "x", distanceKm: 40 } }), online).total);
 });
 
-test("v3 ranking: a named ward (wardCode) counts as a stated place too; the scoring version is bumped", () => {
+test("v3 ranking: a named ward (wardCode) counts as a stated place too; the scoring version is bumped (v4)", () => {
   const withWard = { ...prefs, wardCode: 26743 };
   const near = cand("n", { location: { label: "x", distanceKm: 0 } }), far = cand("f", { location: { label: "x", distanceKm: 5.3 } });
   assert.ok(scorePT(near, withWard).total - scorePT(far, withWard).total > scorePT(near, prefs).total - scorePT(far, prefs).total);
-  assert.equal(scorePT(near, prefs).scoringVersion, "compatibility-v3");
+  assert.equal(scorePT(near, prefs).scoringVersion, "compatibility-v4");
 });
 
 test("selectByDayCoverage: full-coverage PTs only when any exist; otherwise the partial ones (each carrying its X/Y)", () => {
@@ -100,4 +100,52 @@ test("selectByDayCoverage: full-coverage PTs only when any exist; otherwise the 
   assert.deepEqual(selectByDayCoverage([c("p2", 2), c("p1", 1)]).map(x => x.id), ["p2", "p1"], "nobody covers all -> partial matches survive");
   assert.deepEqual(selectByDayCoverage([]), []);
   assert.deepEqual(selectByDayCoverage<{ id: string; dayCoverage?: { matched: number; requested: number } }>([{ id: "no-info" }]).map(x => x.id), ["no-info"], "a candidate without coverage info is never silently dropped");
+});
+
+// ---- 2026-12-07 v4: neutral proximity for a PT with no known distance, only when the client NAMED a place ----------------------------
+import { FITNESS_SCORING } from "@gym-coach/shared";
+
+const placed = { ...prefs, placeText: "go vap" };
+const near0 = () => cand("near0", { location: { label: "Gò Vấp", distanceKm: 0 } });
+const far20 = () => cand("far20", { location: { label: "Quận 9", distanceKm: 20 } });
+const noLoc = () => cand("noloc"); // ONLINE-only PT / no training location
+const nullDist = () => cand("nulldist", { location: { label: "Quận 3", distanceKm: null } });
+
+test("v4 (a): named place, OFFLINE or unspecified mode: 0 km > no location > 20 km (by total)", () => {
+  for (const p of [placed, { ...placed, mode: "OFFLINE" as const }]) {
+    const t = (c: PTCandidate) => scorePT(c, p).total;
+    assert.ok(t(near0()) > t(noLoc()), `${t(near0())} > ${t(noLoc())}`);
+    assert.ok(t(noLoc()) > t(far20()), `${t(noLoc())} > ${t(far20())}`);
+    assert.deepEqual(rank([far20(), noLoc(), near0()], p), ["near0", "noloc", "far20"]);
+  }
+  assert.equal(scorePT(noLoc(), placed).components.proximity, FITNESS_SCORING.unknownDistanceProximity);
+  assert.equal(FITNESS_SCORING.unknownDistanceProximity, 0.5);
+});
+
+test("v4 (b): no place named -> exactly v3: a PT without distance has NO proximity term (and equals a PT scored without the dimension)", () => {
+  assert.equal(scorePT(noLoc(), prefs).components.proximity, undefined);
+  assert.equal(scorePT(nullDist(), prefs).components.proximity, undefined);
+  assert.equal(scorePT(nullDist(), prefs).total, scorePT(noLoc(), prefs).total);
+  // a PT with a real distance still has it
+  assert.equal(scorePT(near0(), prefs).components.proximity, 1);
+});
+
+test("v4 (c): ONLINE + a named place -> nobody has a proximity term, whatever the distance", () => {
+  const online = { ...placed, mode: "ONLINE" as const };
+  for (const c of [near0(), far20(), noLoc(), nullDist()]) assert.equal(scorePT(c, online).components.proximity, undefined, c.id);
+  assert.equal(scorePT(near0(), online).total, scorePT(far20(), online).total);
+});
+
+test("v4 (d): a PT with a location but distanceKm null (reference point not resolved) + named place gets the neutral 0.5", () => {
+  assert.equal(scorePT(nullDist(), placed).components.proximity, 0.5);
+  assert.equal(scorePT(nullDist(), placed).total, scorePT(noLoc(), placed).total);
+  // wardCode counts as a named place too
+  assert.equal(scorePT(noLoc(), { ...prefs, wardCode: 26743 }).components.proximity, 0.5);
+});
+
+test("v4 (e): the 8fb2331c case still holds — 0 km beats 5.3 km with and without a named place; version is compatibility-v4", () => {
+  const han = cand("han", { location: { label: "Gò Vấp", distanceKm: 0 } }), nam = cand("nam", { location: { label: "Quận 12", distanceKm: 5.3 } });
+  assert.ok(scorePT(han, prefs).total > scorePT(nam, prefs).total);
+  assert.ok(scorePT(han, placed).total > scorePT(nam, placed).total);
+  assert.equal(scorePT(han, placed).scoringVersion, "compatibility-v4");
 });

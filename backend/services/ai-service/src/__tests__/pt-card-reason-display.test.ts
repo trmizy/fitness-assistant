@@ -164,3 +164,37 @@ test("REAL tryTurn path: full-coverage PTs get no caveat; the empty answer has n
   assert.match(none!.answer, /mục \*\*Huấn luyện viên\*\* của ứng dụng/);
   assert.ok(!/\/client\//.test(none!.answer), none!.answer);
 });
+
+// ---- 2026-12-07 v4: the neutral 0.5 proximity must never become a "near you" sentence ---------------------------------------------------
+test("v4 (f): a PT with no known distance gets no 'gần / cùng khu vực' wording — claims carry no location claim at all", () => {
+  const noLocation = { id: "pt-x", name: "PT X", specialties: [], availableDays: [1, 3, 5], packages: [{ price: 1_000_000 }], reviewCount: 10, averageRating: 4.5, certificates: [], yearsExperience: "3" };
+  const input = {
+    candidate: noLocation,
+    compatibility: { total: 70, scoringVersion: "compatibility-v4", components: { goal: 1, schedule: 1, budget: 1, reputation: 0.9, proximity: 0.5 } },
+    history: { count: 0, dataOrigin: "REAL", medianTrainingAdherence: null, completionRate: null },
+  } as any;
+  const catalog = buildClaimCatalog(input, []);
+  assert.ok(!catalog.some((c) => /LOCATION|PROXIMITY|DISTANCE/i.test(c.type) || /LOCATION|PROXIMITY|DISTANCE/i.test(c.id)), "no claim type derives from proximity");
+  const n = renderNarrationFromClaims("pt-x", catalog, buildDefaultSelection(catalog));
+  const text = JSON.stringify(n);
+  assert.ok(!/gần|cùng khu vực|khu vực|quanh|km\b/i.test(text), `no proximity wording: ${text}`);
+});
+
+test("v4 (f, real tryTurn): a no-location PT scored with a named place shows no distance/nearness text on its card", async () => {
+  fitnessAgentDeps.tools.getUserFitnessContext = async () => ({
+    profile: { goal: "WEIGHT_LOSS", experience: "BEGINNER", days: [1, 3, 5], sessionMinutes: 60, budgetVnd: null, reviewRequired: false, injuries: [], equipment: [], goalIntent: null },
+    coach: { training_summary: {}, nutrition_summary: {} },
+  } as any);
+  fitnessAgentDeps.tools.findPTCandidates = async () => ({ candidates: [ptWith("pt-nl", {})], truncated: false, historyAuditId: null }) as any;
+  fitnessAgentDeps.tools.getScientificEvidence = () => [] as any;
+  fitnessAgentDeps.narrateRecommendations = async (inputs: any[], evidence: any[]) => ({
+    usedFallback: true,
+    narrations: inputs.map((i) => { const catalog = buildClaimCatalog(i, evidence); return renderNarrationFromClaims(i.candidate.id, catalog, buildDefaultSelection(catalog)); }),
+  }) as any;
+  const r = await fitnessAgent.tryTurn("Tim PT giam mo o Go Vap, ngan sach 3 trieu", { userId: `u-${randomUUID()}` } as any, "s");
+  const card = (r!.blocks[0] as any).candidates[0];
+  assert.equal(card.compatibility.components.proximity, 0.5, "scored with the neutral term");
+  assert.equal(card.compatibility.scoringVersion, "compatibility-v4");
+  assert.equal(card.location, undefined);
+  assert.ok(!/gần|cùng khu vực|quanh|\bkm\b/i.test(JSON.stringify([card.why, card.narration])), JSON.stringify(card.why));
+});
