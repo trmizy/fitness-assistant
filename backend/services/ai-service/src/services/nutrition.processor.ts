@@ -65,11 +65,19 @@ const CUISINE_LABELS: Record<string, string> = {
   ITALY: "Ý",
 };
 
+// Matched against the USDA English name as whole words (see foodMatchesKeyword), earlier keywords weigh more. The
+// Vietnamese lists name the everyday Vietnamese staples of the curated catalog (pork, river fish, clams, mung beans, pak-choi,
+// rice paper, soybean oil, peanuts...) so turkey/canned tuna/Greek yogurt/olive oil drop behind them.
+const VN_KEYWORDS = ["rice", "rice noodles", "rice paper", "pork", "shrimp", "tilapia", "catfish", "carp", "mackerel", "clam", "tofu",
+  "chicken", "egg", "duck", "mung beans", "mustard greens", "pak-choi", "cabbage", "bitter gourd", "spinach", "cucumber", "soybean",
+  "peanuts", "sesame", "sweet potato", "corn", "banana", "papayas", "pummelo", "pineapple"];
+const JP_KEYWORDS = ["rice", "salmon", "tuna", "mackerel", "tofu", "egg", "shrimp", "clam", "soy", "soymilk", "miso", "seaweed",
+  "spinach", "mushrooms", "cabbage", "sesame", "sweet potato", "rice noodles", "eggplant", "cucumber"];
 const CUISINE_KEYWORDS: Record<string, string[]> = {
-  VN: ["rice", "rice noodles", "fish sauce", "shrimp", "pork", "tofu", "catfish", "tilapia", "cucumber", "cilantro", "bean sprouts", "lime"],
-  VIETNAM: ["rice", "rice noodles", "fish sauce", "shrimp", "pork", "tofu", "catfish", "tilapia", "cucumber", "cilantro", "bean sprouts", "lime"],
-  JP: ["rice", "salmon", "tuna", "tofu", "soy", "miso", "seaweed", "egg", "shrimp"],
-  JAPAN: ["rice", "salmon", "tuna", "tofu", "soy", "miso", "seaweed", "egg", "shrimp"],
+  VN: VN_KEYWORDS,
+  VIETNAM: VN_KEYWORDS,
+  JP: JP_KEYWORDS,
+  JAPAN: JP_KEYWORDS,
   KR: ["rice", "beef", "pork", "chicken", "tofu", "cabbage", "spinach", "egg", "soy"],
   KOREA: ["rice", "beef", "pork", "chicken", "tofu", "cabbage", "spinach", "egg", "soy"],
   TH: ["rice", "rice noodles", "shrimp", "fish", "chicken", "lime", "coconut", "peanut"],
@@ -122,10 +130,52 @@ const VIETNAMESE_REGION_PREP_STYLE: Record<VietnameseRegion, string> = {
 };
 
 const VIETNAMESE_REGION_KEYWORDS: Record<VietnameseRegion, string[]> = {
-  BAC: ["rice", "fish sauce", "tofu", "egg", "tilapia", "chicken", "lean pork", "greens", "cabbage"],
-  TRUNG: ["rice", "fish sauce", "mackerel", "shrimp", "lean pork", "chicken", "egg", "tofu", "chili"],
-  NAM: ["rice", "fish sauce", "catfish", "basa", "shrimp", "tofu", "chicken", "pineapple", "cucumber"],
+  BAC: ["carp", "tilapia", "pork", "tofu", "chicken", "egg", "rice", "rice noodles", "mustard greens", "cabbage", "spinach", "mung beans"],
+  TRUNG: ["mackerel", "clam", "shrimp", "rice noodles", "pork", "chicken", "egg", "tofu", "rice", "bitter gourd", "pumpkin"],
+  NAM: ["catfish", "shrimp", "pork", "tofu", "chicken", "rice paper", "rice", "mung beans", "pineapple", "cucumber", "papayas", "banana"],
 };
+
+function foodMatchesKeyword(name: string, keyword: string): boolean {
+  const n = name.toLowerCase();
+  let at = n.indexOf(keyword);
+  while (at >= 0) {
+    const before = at === 0 ? "" : n[at - 1];
+    // whole words, plural allowed: "egg" must not match "Eggplant" nor "rice" "Licorice"; "apple" matches "Apples"
+    const rest = n.slice(at + keyword.length).replace(/^(es|s)(?![a-z])/, "");
+    if (!/[a-z]/.test(before) && !/^[a-z]/.test(rest)) return true;
+    at = n.indexOf(keyword, at + 1);
+  }
+  return false;
+}
+
+function keywordScore(name: string, keywords: string[] | undefined): number {
+  if (!keywords?.length) return 0;
+  return keywords.reduce((total, keyword, index) => total + (foodMatchesKeyword(name, keyword) ? keywords.length - index : 0), 0);
+}
+
+/**
+ * How well a food fits the chosen cuisine and Vietnamese region (0 = no fit). No cuisine chosen = Vietnamese, the app's
+ * audience; an unrecognised free-text cuisine scores nothing. Used to ORDER the builder's protein/carb/fat/vegetable pools:
+ * which foods are in a pool (the macro and serving-size screens) does not change.
+ * REAL user test 2026-12-06: "Việt Nam, miền Bắc" and "Nhật Bản" produced the same menu, and not a Vietnamese one, because
+ * the pools were ordered by macro density only.
+ */
+export function cuisinePreferenceScorer(cuisineCountry?: string | null, vietnameseRegion?: string | null): ((food: { name: string }) => number) | null {
+  const cuisine = normalizeCuisine(cuisineCountry) ?? "VN";
+  const cuisineKeywords = CUISINE_KEYWORDS[cuisine];
+  const region = shouldApplyVietnameseRegion(cuisineCountry) ? normalizeVietnameseRegion(vietnameseRegion) : null;
+  const regionKeywords = region ? VIETNAMESE_REGION_KEYWORDS[region] : undefined;
+  if (!cuisineKeywords && !regionKeywords) return null;
+  // the region is the more specific choice, so it weighs double
+  return (food) => keywordScore(food.name, cuisineKeywords) + 2 * keywordScore(food.name, regionKeywords);
+}
+
+/** Stable: foods with the same score keep their previous (macro-density) order. */
+function orderByPreference<T extends { name: string }>(foods: T[], score: ((food: { name: string }) => number) | null): T[] {
+  if (!score) return foods;
+  const s = new Map(foods.map((f) => [f, score(f)]));
+  return [...foods].sort((a, b) => (s.get(b) ?? 0) - (s.get(a) ?? 0));
+}
 
 function normalizeVietnameseRegion(value?: string | null): VietnameseRegion | null {
   const raw = value?.trim();
@@ -155,34 +205,9 @@ function vietnameseRegionPromptLine(region?: string | null, cuisineCountry?: str
   return `Vùng miền món Việt ưu tiên: ${VIETNAMESE_REGION_LABELS[key]}; gợi ý chế biến: ${VIETNAMESE_REGION_PREP_STYLE[key]}. Đây là định hướng khẩu vị, không được làm lệch calorie/macro và vẫn chỉ dùng foodId thật trong danh sách.`;
 }
 
-function prioritizeFoodsForCuisine(foods: AiFood[], cuisineCountry?: string): AiFood[] {
-  const key = normalizeCuisine(cuisineCountry);
-  const keywords = key ? CUISINE_KEYWORDS[key] : undefined;
-  if (!keywords?.length) return foods;
-  const score = (food: AiFood) => {
-    const name = food.name.toLowerCase();
-    return keywords.reduce((total, keyword, index) => total + (name.includes(keyword) ? keywords.length - index : 0), 0);
-  };
-  return [...foods].sort((a, b) => score(b) - score(a));
-}
-
-function prioritizeFoodsForVietnameseRegion(
-  foods: AiFood[],
-  region?: string | null,
-  cuisineCountry?: string | null,
-): AiFood[] {
-  if (!shouldApplyVietnameseRegion(cuisineCountry)) return foods;
-  const key = normalizeVietnameseRegion(region);
-  const keywords = key ? VIETNAMESE_REGION_KEYWORDS[key] : undefined;
-  if (!keywords?.length) return foods;
-  const score = (food: AiFood) => {
-    const name = food.name.toLowerCase();
-    return keywords.reduce(
-      (total, keyword, index) => total + (name.includes(keyword) ? keywords.length - index : 0),
-      0,
-    );
-  };
-  return [...foods].sort((a, b) => score(b) - score(a));
+/** The order of the food list the LLM drafts its one-day template from: preferred cuisine/region first. */
+function prioritizeFoodsForPreference(foods: AiFood[], cuisineCountry?: string | null, region?: string | null): AiFood[] {
+  return orderByPreference(foods, cuisinePreferenceScorer(cuisineCountry, region));
 }
 
 export function describeVietnameseRegionPreference(
@@ -385,12 +410,7 @@ async function processNutritionPlanJobInner(job: Job): Promise<void> {
       resolvedBodyFatPct ?? dataResult.data.bodyFatPct;
     const effectiveVietnameseRegion = vietnameseRegion ?? profileVietnameseRegion;
 
-    allowedFoods = prioritizeFoodsForCuisine(allowedFoods, cuisineCountry);
-    allowedFoods = prioritizeFoodsForVietnameseRegion(
-      allowedFoods,
-      effectiveVietnameseRegion,
-      cuisineCountry,
-    );
+    allowedFoods = prioritizeFoodsForPreference(allowedFoods, cuisineCountry, effectiveVietnameseRegion);
 
     // 4. Ask the LLM for a compact one-day meal template, then expand it with DB foods.
     // Small local models are unreliable when asked to emit 7 full days of nested JSON.
@@ -1052,7 +1072,10 @@ export function buildNutritionPlanFromTemplate(params: {
         b.protein / Math.max(1, b.calories) -
         a.protein / Math.max(1, a.calories),
     );
-  const proteinFoods = preferredPool(proteinFoodsAll, [isCapFriendly]);
+  // Every role pool below is screened for macros/serving size first, then ORDERED by the chosen cuisine/region, so the
+  // rotation's first candidates are that cuisine's foods (see cuisinePreferenceScorer).
+  const preference = cuisinePreferenceScorer(cuisineCountry, vietnameseRegion);
+  const proteinFoods = orderByPreference(preferredPool(proteinFoodsAll, [isCapFriendly]), preference);
   // Sorting carb/fat role candidates PURELY by carb/fat density (with no
   // regard for how much protein they also happen to carry) regularly
   // selected foods that were substantial protein sources in their own
@@ -1084,13 +1107,13 @@ export function buildNutritionPlanFromTemplate(params: {
   // stayed ~11% short on carbs and fell back to the non-curated catalog (test/ai-quality-eval, 2026-11-08). Only applies
   // when curated foods are present, so other catalogs keep the previous ordering.
   const carbNeedPerMeal = carbTargetG && mealsPerDay > 0 ? carbTargetG / mealsPerDay : undefined;
-  const carbFoods = preferredPool(carbFoodsAll, [
+  const carbFoods = orderByPreference(preferredPool(carbFoodsAll, [
     (f) => !!f.curated && carbNeedPerMeal !== undefined && f.protein < LOW_PROTEIN_THRESHOLD_G_PER_100G
       && (f.carbs * realisticServingCapG(f.name, f.realisticServingMaxG)) / 100 >= 0.85 * carbNeedPerMeal,
     (f) => f.protein < LOW_PROTEIN_THRESHOLD_G_PER_100G && isCapFriendly(f),
     (f) => f.protein < LOW_PROTEIN_THRESHOLD_G_PER_100G,
     isCapFriendly,
-  ]);
+  ]), preference);
   const fatFoodsAll = allowedFoods
     .filter((food) => (food.fat ?? food.fats ?? 0) >= 8)
     .sort(
@@ -1098,16 +1121,16 @@ export function buildNutritionPlanFromTemplate(params: {
         (b.fat ?? b.fats ?? 0) / Math.max(1, b.calories) -
         (a.fat ?? a.fats ?? 0) / Math.max(1, a.calories),
     );
-  const fatFoods = preferredPool(fatFoodsAll, [
+  const fatFoods = orderByPreference(preferredPool(fatFoodsAll, [
     (f) => f.protein < LOW_PROTEIN_THRESHOLD_G_PER_100G && isCapFriendly(f),
     (f) => f.protein < LOW_PROTEIN_THRESHOLD_G_PER_100G,
     isCapFriendly,
-  ]);
+  ]), preference);
   const fallbackFoods = allowedFoods.length > 0 ? allowedFoods : proteinFoods;
   // Curated vegetables (low-energy, low-fat; fruit excluded by name) for the lunch/dinner side below.
   const VEGETABLE_SIDE_G = 150, VEG_ROTATION = 8;
-  const vegetableFoods = allowedFoods.filter((f) => f.curated && f.calories <= 45 && (f.fat ?? f.fats ?? 0) < 1 && f.protein < 4.5 && f.carbs <= 9
-    && !/\b(watermelon|pummelo|papaya|orange|apple|mango|grape|pineapple|banana|guava|melon|berr)/i.test(f.name));
+  const vegetableFoods = orderByPreference(allowedFoods.filter((f) => f.curated && f.calories <= 45 && (f.fat ?? f.fats ?? 0) < 1 && f.protein < 4.5 && f.carbs <= 9
+    && !/\b(watermelon|pummelo|papaya|orange|apple|mango|grape|pineapple|banana|guava|melon|berr)/i.test(f.name)), preference);
 
   // Root-cause fix: quantities used to be sized from FIXED calorie-role
   // percentages (primary=5%, secondary=70%, tertiary=25% of meal
