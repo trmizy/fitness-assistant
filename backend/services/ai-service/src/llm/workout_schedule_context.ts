@@ -516,7 +516,15 @@ function exerciseName(ex: any): string {
   );
 }
 
-function muscleGroupsFromExercises(
+// Exercise.bodyPart là enum BodyPart thô; nhãn tiếng Việt khớp thư viện bài tập trên web (ExerciseDetailPage). Không có nhãn thì giữ nguyên giá trị.
+const BODY_PART_LABEL_VI: Record<string, string> = {
+  UPPER_BODY: "Thân trên",
+  LOWER_BODY: "Thân dưới",
+  CORE: "Bụng/Core",
+  FULL_BODY: "Toàn thân",
+};
+
+export function muscleGroupsFromExercises(
   exercises: WorkoutScheduleExercise[],
   rawExercises?: any[],
 ): string[] {
@@ -527,7 +535,7 @@ function muscleGroupsFromExercises(
     if (Array.isArray(list)) {
       for (const item of list) if (item) groups.add(String(item));
     }
-    if (exercise?.bodyPart) groups.add(String(exercise.bodyPart));
+    if (exercise?.bodyPart) groups.add(BODY_PART_LABEL_VI[String(exercise.bodyPart)] ?? String(exercise.bodyPart));
   }
   for (const ex of exercises) {
     const note = `${ex.notes ?? ""} ${ex.name}`;
