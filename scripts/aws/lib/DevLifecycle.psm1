@@ -60,7 +60,10 @@ $Script:DevPausableSchedules = @(
     "fitness-assistant-dev-ai-web",
     "fitness-assistant-dev-gym-membership-payout",
     "fitness-assistant-dev-gym-referral-settlement",
-    "fitness-assistant-dev-workout-upcoming-reminder"
+    "fitness-assistant-dev-workout-upcoming-reminder",
+    "fitness-assistant-dev-user-dispute-timers-sweep",
+    "fitness-assistant-dev-user-dispute-execution-sweep",
+    "fitness-assistant-dev-gym-case-sweeps"
 )
 $Script:IndependentSchedule = "fitness-assistant-dev-gym-partner-upload-sweep"
 $Script:AllKnownSchedules = $Script:DevPausableSchedules + @($Script:IndependentSchedule)

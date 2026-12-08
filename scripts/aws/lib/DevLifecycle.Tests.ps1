@@ -194,9 +194,9 @@ Describe "Scheduler protection (Phase 12A Case 9, 10)" {
         Get-DevIndependentSchedule | Should Be "fitness-assistant-dev-gym-partner-upload-sweep"
     }
 
-    It "the pausable list has exactly the 13 historically-verified schedules" {
-        (Get-DevPausableSchedules).Count | Should Be 13
-        (Get-DevAllKnownSchedules).Count | Should Be 14
+    It "the pausable list has exactly the 16 known schedules" {
+        (Get-DevPausableSchedules).Count | Should Be 16
+        (Get-DevAllKnownSchedules).Count | Should Be 17
     }
 
     It "Case 10a: all schedules ENABLED -> snapshot SHOULD be captured" {

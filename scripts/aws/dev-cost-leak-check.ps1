@@ -122,7 +122,8 @@ $devPausableSchedules = @(
     "fitness-assistant-dev-workout-unfinished-reminder", "fitness-assistant-dev-ai-local-evidence",
     "fitness-assistant-dev-user-reschedule-expiry", "fitness-assistant-dev-ai-web",
     "fitness-assistant-dev-gym-membership-payout", "fitness-assistant-dev-gym-referral-settlement",
-    "fitness-assistant-dev-workout-upcoming-reminder"
+    "fitness-assistant-dev-workout-upcoming-reminder", "fitness-assistant-dev-user-dispute-timers-sweep",
+    "fitness-assistant-dev-user-dispute-execution-sweep", "fitness-assistant-dev-gym-case-sweeps"
 )
 if ($auroraFrozen) {
     $enabledWhileFrozen = @()
