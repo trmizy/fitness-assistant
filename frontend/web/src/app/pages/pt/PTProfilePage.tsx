@@ -16,6 +16,7 @@ import {
 import { ptApplicationService } from "../../services/ptApplicationService";
 import { CollaborationPanel } from "../../components/gym/CollaborationPanel";
 import { fullName } from "../../utils/fullName";
+import { AcceptingClientsCard } from "./AcceptingClientsCard";
 
 type TrainingLoc = {
   id: string;
@@ -297,6 +298,9 @@ export function PTProfilePage() {
           </div>
         )}
       </div>
+
+      {/* Công tắc nhận khách mới */}
+      <AcceptingClientsCard />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Public profile */}

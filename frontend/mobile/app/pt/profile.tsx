@@ -41,6 +41,7 @@ import { darkColors, designTokens } from "../../src/theme/colors";
 import { availabilityFromServer } from "../../src/features/pt/pt";
 import { DAYS } from "../../src/features/ptApplication/ptApplication";
 import { fullName as personFullName } from "../../src/lib/personName";
+import { AcceptingClientsCard } from "../../src/features/pt/AcceptingClientsCard";
 
 type LocForm = { id: string | null; provinceCode: string; wardCode: string; gymName: string; addressLine: string; isPrimary: boolean; note: string };
 const EMPTY_LOC: LocForm = { id: null, provinceCode: "", wardCode: "", gymName: "", addressLine: "", isPrimary: false, note: "" };
@@ -223,6 +224,10 @@ export default function PtProfileScreen() {
                 Về không gian cá nhân
               </Button>
             </Card>
+          </StaggerItem>
+
+          <StaggerItem>
+            <AcceptingClientsCard />
           </StaggerItem>
 
           {referralCode ? (

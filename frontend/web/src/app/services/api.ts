@@ -490,6 +490,15 @@ export const profileService = {
     return data;
   },
 
+  // PT bật/tắt nhận khách mới. Danh tính lấy từ token; lý do chỉ có nghĩa khi tắt (server xoá lý do khi bật lại).
+  setAcceptingClients: async (isAcceptingClients: boolean, notAcceptingReason?: string | null) => {
+    const { data } = await api.patch("/profile/me/accepting-clients", {
+      isAcceptingClients,
+      ...(notAcceptingReason !== undefined ? { notAcceptingReason } : {}),
+    });
+    return data as { profile: any };
+  },
+
   listPTs: async (params?: Record<string, any>) => {
     const { data } = await api.get("/profile/pts", { params });
     return data;
