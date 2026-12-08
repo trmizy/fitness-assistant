@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import axios from "axios";
+import { LambdaClient } from "@aws-sdk/client-lambda";
 import app from "../app";
 import { prisma } from "../repositories/conversation.repository";
 import { marketplaceService, marketplaceDeps, PackagePurchaseNotActivatableError } from "../services/marketplace.service";
@@ -450,4 +451,36 @@ dbTest("admin delete follows the same rule: a bought listing is only hidden, an 
   const unbought = await seedPackage();
   assert.equal((await marketplaceService.adminDeleteApproved(unbought.listing.id, "admin-test")).hidden, false);
   assert.equal(await prisma.publishedPlan.findUnique({ where: { id: unbought.listing.id } }), null);
+});
+
+// ── adopt on AWS ────────────────────────────────────────────────────────────
+
+dbTest("on AWS adopt reaches fitness through Lambda invoke (no service URL); errors and crashes are not recorded as adoptions", async () => {
+  const { listing, pkg } = await seedPackage();
+  await marketplaceService.archivePackage(pkg.id, listing.publisherId); // miễn phí
+  const previous = { name: process.env.FITNESS_LAMBDA_NAME, send: LambdaClient.prototype.send };
+  process.env.FITNESS_LAMBDA_NAME = "fitness-test";
+  const events: any[] = [];
+  let reply: unknown = { statusCode: 201, body: JSON.stringify({ imported: true }) };
+  (LambdaClient.prototype as any).send = async (command: any) => {
+    events.push({ fn: command.input.FunctionName, ...JSON.parse(Buffer.from(command.input.Payload).toString()) });
+    return { StatusCode: 200, Payload: Buffer.from(JSON.stringify(reply)) };
+  };
+  const adopter = `c-${randomUUID()}`;
+  try {
+    assert.deepEqual(await marketplaceService.adoptPlan(adopter, listing.id, adoptInput), { imported: true });
+    assert.equal(events[0].fn, "fitness-test");
+    assert.equal(events[0].rawPath, "/workouts/from-ai-plan");
+    assert.equal(events[0].headers["x-user-id"], adopter);
+
+    reply = { statusCode: 409, body: JSON.stringify({ error: { message: "Already scheduled" } }) };
+    await assert.rejects(marketplaceService.adoptPlan(adopter, listing.id, adoptInput), (e: any) => e.statusCode === 409 && /Already scheduled/.test(e.message));
+    reply = { errorMessage: "boom", errorType: "Error" };
+    await assert.rejects(marketplaceService.adoptPlan(adopter, listing.id, adoptInput), (e: any) => e.statusCode === 502);
+  } finally {
+    LambdaClient.prototype.send = previous.send;
+    if (previous.name) process.env.FITNESS_LAMBDA_NAME = previous.name;
+    else delete process.env.FITNESS_LAMBDA_NAME;
+  }
+  assert.equal(await prisma.planAdoption.count({ where: { publishedPlanId: listing.id, adopterId: adopter } }), 1);
 });

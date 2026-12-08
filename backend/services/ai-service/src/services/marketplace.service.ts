@@ -1,11 +1,11 @@
 import { randomUUID } from "crypto";
-import axios from "axios";
 import { logger } from "@gym-coach/shared";
 import { prisma } from "../repositories/conversation.repository";
 import { PlanStatus, Prisma } from "../generated/prisma";
 import { ApiError } from "../errors/api-error";
 import { hasCompletedCycleForPlan, validateMarketplaceSchedulesMappable } from "../clients/fitness.client";
 import { paymentClient } from "../clients/payment.client";
+import { requestService } from "../clients/service-lambda.client";
 import { computePlanQualityScore, type PlanReviewLike } from "./plan-quality-scorer";
 import { planImprovementService } from "./plan-improvement.service";
 import { analyzePlanContent, type PlanContentLike } from "./plan-content-analyzer";
@@ -215,8 +215,8 @@ async function assertApprovedPtSeller(sellerId: string) {
 
 // Lấy thông điệp lỗi từ response của service hạ nguồn để chuyển lại cho client; không có thì dùng `fallback`.
 function downstreamMessage(error: unknown, fallback: string) {
-  if (!axios.isAxiosError(error)) return fallback;
-  const body = error.response?.data as any;
+  // Lỗi HTTP (local) và lỗi Lambda invoke (AWS) cùng có response.data; chỉ lỗi HTTP mới là AxiosError.
+  const body = (error as { response?: { data?: any } } | null)?.response?.data;
   return body?.error?.message ?? body?.error ?? body?.message ?? fallback;
 }
 
@@ -904,14 +904,16 @@ export const marketplaceService = {
     }
 
     // Gọi fitness-service import plan vào lịch của người dùng. Xác thực service-to-service bằng `x-internal-token` kèm
-    // `x-user-id` = adopterId (danh tính do ai-service đã xác minh); timeout 15 s.
-    const fitnessServiceUrl = process.env.FITNESS_SERVICE_URL || "http://localhost:3002";
+    // `x-user-id` = adopterId (danh tính do ai-service đã xác minh). Đi qua requestService: trên AWS không có
+    // FITNESS_SERVICE_URL, lời gọi HTTP trần từng rơi về localhost và mọi lần áp dụng đều trả 504.
     const internalSecret = process.env.INTERNAL_SERVICE_SECRET;
     let response;
     try {
-      response = await axios.post(
-        `${fitnessServiceUrl}/workouts/from-ai-plan`,
-        {
+      response = await requestService({
+        service: "fitness",
+        method: "POST",
+        path: "/workouts/from-ai-plan",
+        body: {
           sourcePlanId: listing.sourcePlan.id,
           sourcePlanVersion: listing.sourcePlan.version,
           sourcePlanName: listing.title,
@@ -924,15 +926,14 @@ export const marketplaceService = {
           weeklySchedule,
           replaceExisting: input.replaceExisting !== false,
         },
-        {
-          headers: { "x-internal-token": internalSecret, "x-user-id": adopterId },
-          timeout: 15000,
-        },
-      );
+        headers: { "x-internal-token": internalSecret ?? "", "x-user-id": adopterId },
+        timeoutMs: 15000,
+      });
     // Lỗi hạ nguồn: 4xx giữ nguyên mã (400/422 là VALIDATION_ERROR), 5xx đổi thành 502; không có phản hồi thì 504.
     } catch (error) {
-      if (axios.isAxiosError(error) && error.response) {
-        const status = error.response.status >= 400 && error.response.status < 500 ? error.response.status : 502;
+      const upstream = (error as { response?: { status?: number } } | null)?.response?.status;
+      if (upstream) {
+        const status = upstream >= 400 && upstream < 500 ? upstream : 502;
         throw new ApiError(
           status === 400 || status === 422 ? "VALIDATION_ERROR" : "PUBLISHED_PLAN_INVALID_STATE",
           downstreamMessage(error, "Fitness service could not import this plan"),
@@ -944,6 +945,11 @@ export const marketplaceService = {
         "Fitness service did not respond while applying this plan",
         504,
       );
+    }
+
+    // Lambda đích bị crash thì invoke vẫn "200" nhưng không có body: không được coi là đã áp dụng.
+    if (!response.data) {
+      throw new ApiError("PUBLISHED_PLAN_INVALID_STATE", "Fitness service could not import this plan", 502);
     }
 
     // Chỉ ghi PlanAdoption SAU KHI fitness-service import thành công; bản ghi này là điều kiện để về sau được review.
