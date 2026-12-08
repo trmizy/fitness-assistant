@@ -24,7 +24,9 @@ const candidateSchema = z.object({ id: z.string().uuid(), name: z.string(), pack
   id: z.string().uuid(), price: z.number().nonnegative(), sessions: z.number().int().positive(),
 }).passthrough()), dataOrigin: z.enum(["REAL", "SYNTHETIC"]), history: z.object({ count: z.number().int().nonnegative() }).passthrough() }).passthrough();
 const ptResultSchema = z.object({ candidates: z.array(candidateSchema).max(60), preferences: AgentPreferencesSchema,
-  historyAuditId: z.string(), truncated: z.boolean() });
+  historyAuditId: z.string(), truncated: z.boolean(),
+  // Điểm mốc khoảng cách mà user-service đã dùng (người dùng nêu, hoặc khu vực tìm kiếm trong hồ sơ).
+  reference: z.object({ source: z.string(), label: z.string().nullable() }).nullish() });
 const programSchema = z.object({ id: z.string().uuid(), name: z.string(), goal: z.string(), daysPerWeek: z.number(),
   durationWeeks: z.number(), estimatedMinutes: z.number(), experienceLevel: z.string(), focusMuscles: z.array(z.string()),
   fingerprint: z.string(), dataOrigin: z.enum(["REAL", "SYNTHETIC"]), days: z.array(z.unknown()), });
