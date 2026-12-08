@@ -1,5 +1,3 @@
-import path from "path";
-import fs from "fs";
 import { Response } from "express";
 import { logger } from "@gym-coach/shared";
 import { contractService, CONTRACT_NOT_ACTIVATABLE } from "../services/contract.service";
@@ -23,8 +21,6 @@ import { AuditEntityType, ContractStatus } from "../generated/prisma";
 import { prisma } from "../repositories/profile.repository";
 import {
   createPresignedGetObject,
-  isS3Ref,
-  keyFromS3Ref,
 } from "../services/s3-upload.service";
 
 import { redactBreakdownForViewer, redactContractSplit, redactSettlementForViewer, type ContractViewer } from "../services/contract-dto";
@@ -453,24 +449,19 @@ export const contractController = {
 
       // Chỉ dùng đường dẫn lưu trong DB, không bao giờ lấy từ input của request (chống path traversal).
       // PDF trên S3 thì chuyển hướng 302 sang link presigned GET ngắn hạn; PDF trên đĩa local thì trả file trực tiếp.
-      if (isS3Ref(contract.contractPdfPath)) {
-        const key = keyFromS3Ref(contract.contractPdfPath);
-        const signedUrl = await createPresignedGetObject({ key });
+      // Tệp đã mất (Lambda /tmp tạm thời, object S3 bị xoá, dữ liệu cũ mang đường dẫn local) thì sinh lại từ dữ liệu hợp đồng rồi phục vụ.
+      const target = await contractService.resolveContractPdf(contract);
+      if (target.kind === "s3") {
+        const signedUrl = await createPresignedGetObject({ key: target.key });
         res.redirect(302, signedUrl);
         return;
       }
-
-      const absPath = path.isAbsolute(contract.contractPdfPath)
-        ? contract.contractPdfPath
-        : path.join(process.cwd(), contract.contractPdfPath);
-
-      if (!fs.existsSync(absPath)) {
-        res.status(404).json({ error: "Không tìm thấy tệp PDF của hợp đồng" });
+      res.sendFile(target.absPath);
+    } catch (error: any) {
+      if (error?.status === 503) {
+        res.status(503).json({ error: error.message ?? "Chưa tạo lại được tệp PDF lúc này, vui lòng thử lại sau" });
         return;
       }
-
-      res.sendFile(absPath);
-    } catch (error: any) {
       logger.error(error, "Get contract PDF error");
       res.status(500).json({ error: "Không tải được tệp PDF của hợp đồng" });
     }

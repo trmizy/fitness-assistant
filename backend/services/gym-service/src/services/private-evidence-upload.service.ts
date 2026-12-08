@@ -225,6 +225,22 @@ export const privateEvidenceUpload = {
     return (await partnerS3.headObject(evidenceKey(kind, token))) !== null;
   },
 
+  /**
+   * Link presigned để route `serve` (GET /complaint-photos/:token, /branch-documents/:token) 302 tới, theo mẫu gym-media.
+   * null = tệp không nằm trên S3 (chưa cấu hình bucket, hoặc không có object): caller rơi về tệp trên đĩa local cũ.
+   * Chỉ gọi SAU khi đã kiểm quyền xem (mayViewEvidence / luật sở hữu-hoặc-ADMIN).
+   */
+  async redirectUrlIfStored(kind: EvidenceKind, token: string): Promise<string | null> {
+    if (!partnerS3.isConfigured()) return null;
+    // Role Lambda không có s3:ListBucket nên HEAD key vắng trả 403 (không phải 404): coi như "không nằm trên S3" để rơi về đĩa/404.
+    const onS3 = await privateEvidenceUpload.exists(kind, token).catch((e: any) => {
+      if (e?.$metadata?.httpStatusCode === 403 || e?.name === 'Forbidden' || e?.name === 'AccessDenied') return false;
+      throw e;
+    });
+    if (!onS3) return null;
+    return (await privateEvidenceUpload.viewUrl(kind, token)).url;
+  },
+
   /** Link xem ngắn hạn (presigned GET) — chỉ gọi SAU khi đã kiểm quyền xem. */
   async viewUrl(kind: EvidenceKind, token: string, expiresSec = 120): Promise<{ url: string; expiresInSec: number; contentType: string | null }> {
     const contentType = contentTypeForToken(token);

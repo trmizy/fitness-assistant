@@ -35,6 +35,7 @@ import { Modal, ModalTitle } from "../ui/Modal";
 import { useApp } from "../../context/AppContext";
 import { gymDiscoveryKeys } from "../../utils/discoverySearch";
 import { GymOpeningHours } from "./GymOpeningHours";
+import { apiErrorMessage } from "../../utils/apiErrorMessage";
 import { publicGymUrl, shareOrCopyLink } from "../../utils/shareLink";
 import {
   PLAN_COVERS_CONTRACT_LABEL,
@@ -198,7 +199,7 @@ export function GymDetailModal({
         REFERRAL_NOT_APPLICABLE_AT_THIS_GYM: "Mã giới thiệu này không áp dụng cho phòng tập bạn đang chọn",
         REFERRAL_ONLY_FOR_FIRST_MEMBERSHIP: "Mã giới thiệu chỉ áp dụng cho lần mua gói đầu tiên tại phòng gym này",
       };
-      toast.error(referralMessages[code] || code || "Không mua được gói");
+      toast.error(apiErrorMessage(err, "Không mua được gói", referralMessages));
     },
   });
 

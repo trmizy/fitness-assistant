@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import {
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadObjectCommand,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
@@ -164,6 +165,31 @@ export async function putPrivateObject(params: {
     }),
   );
   return s3RefForKey(params.key);
+}
+
+// Object có tồn tại trong bucket upload không (HEAD). "Không có" (404/NotFound/NoSuchKey) trả false. S3 trả 403 (không phải 404) cho key vắng khi role không có
+// s3:ListBucket (role Lambda user hiện chỉ có Get/Put/Delete theo prefix) nên 403 cũng coi là "không đọc được" = false; hệ quả an toàn là sinh lại PDF.
+// Lỗi khác (mạng, 5xx) ném lên.
+export async function privateObjectExists(key: string): Promise<boolean> {
+  assertSafeS3Key(key);
+  try {
+    await getS3Client().send(
+      new HeadObjectCommand({ Bucket: getUploadBucket(), Key: key }),
+    );
+    return true;
+  } catch (e: any) {
+    if (
+      e?.name === "NotFound" ||
+      e?.name === "NoSuchKey" ||
+      e?.name === "Forbidden" ||
+      e?.name === "AccessDenied" ||
+      e?.$metadata?.httpStatusCode === 404 ||
+      e?.$metadata?.httpStatusCode === 403
+    ) {
+      return false;
+    }
+    throw e;
+  }
 }
 
 export async function deletePrivateObject(key: string): Promise<void> {

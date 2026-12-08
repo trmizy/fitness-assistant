@@ -2,8 +2,10 @@ import path from 'path';
 import fs from 'fs';
 import multer from 'multer';
 import { Request, Response } from 'express';
+import { logger } from '@gym-coach/shared';
 import { isLambdaRuntime } from '../utils/runtime.util';
 import { gymBranchDocumentRepository } from '../repositories/gym-branch-document.repository';
+import { privateEvidenceUpload } from '../services/private-evidence-upload.service';
 
 /**
  * GYM_BRANCH_FORM_SPEC.md, Phase 3 — Bước 6 "Xác minh". Phản chiếu complaint-photo.controller.ts (riêng tư, không mount
@@ -75,6 +77,20 @@ export const branchDocumentPhotoController = {
         res.status(403).json({ success: false, error: { message: 'Không có quyền xem tệp này' } });
         return;
       }
+    }
+
+    // Tệp tải qua presign nằm trên S3 (Lambda không có đĩa bền): 302 tới presigned GET ngắn hạn, như gym-media. Không có trên S3 thì rơi về đĩa local (dev / tệp cũ).
+    try {
+      const s3Url = await privateEvidenceUpload.redirectUrlIfStored('BRANCH_DOCUMENT', token);
+      if (s3Url) {
+        res.set('Cache-Control', 'private, no-store');
+        res.redirect(302, s3Url);
+        return;
+      }
+    } catch (e) {
+      logger.warn({ message: (e as Error)?.message }, '[BRANCH_DOCUMENT] could not presign evidence file');
+      res.status(503).json({ success: false, error: { code: 'MEDIA_UNAVAILABLE', message: 'Chưa tải được tệp, vui lòng thử lại' } });
+      return;
     }
 
     const filePath = path.join(process.cwd(), UPLOAD_DIR, token);

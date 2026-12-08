@@ -38,6 +38,7 @@ import {
   buildCustomizedSchedule,
   canRepublish,
   defaultAdoptWeekdays,
+  hasPaidPurchaseForListing,
   lowestPackagePrice,
   toggleAdoptWeekday,
 } from "../plans/marketplace";
@@ -240,6 +241,14 @@ describe("Market", () => {
       if (prev === undefined) delete process.env.EXPO_PUBLIC_TRAINING_PACKAGE_PURCHASE;
       else process.env.EXPO_PUBLIC_TRAINING_PACKAGE_PURCHASE = prev;
     }
+  });
+
+  it("hasPaidPurchaseForListing: chỉ purchase PAID phủ listing (kể cả phiên bản cùng chuỗi)", () => {
+    const paid = (id: string) => ({ status: "PAID", package: { publishedPlanId: id } });
+    assert.equal(hasPaidPurchaseForListing([paid("v1")], ["v2", "v1"]), true);
+    assert.equal(hasPaidPurchaseForListing([paid("other")], ["v2", "v1"]), false);
+    assert.equal(hasPaidPurchaseForListing([{ status: "PENDING", package: { publishedPlanId: "v1" } }], ["v1"]), false);
+    assert.equal(hasPaidPurchaseForListing(undefined, ["v1"]), false);
   });
 
   it("republish from APPROVED or REJECTED only", () => {

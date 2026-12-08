@@ -113,7 +113,7 @@ export function FitnessAgentBlock({ block, sessionId, onReply, onQuickReply }: {
       <div className="flex items-start gap-2">
         <PtCandidateAvatar ptId={c.id} name={c.name} initialUrl={c.photoUrl} />
         <div className="min-w-0"><h3 className="font-semibold text-zinc-100">{i + 1}. {c.name}</h3>
-          <p className="text-emerald-300">Compatibility Score: {c.compatibility?.total}/100</p></div>
+          <p className="text-emerald-300">Mức phù hợp: {c.compatibility?.total}/100</p></div>
       </div>
       {c.dataOrigin === "SYNTHETIC" && <p className="text-xs text-amber-300">Dữ liệu demo · Kết quả synthetic</p>}
       {c.specialties && <p>{c.specialties.join(" · ")}</p>}
@@ -129,7 +129,7 @@ export function FitnessAgentBlock({ block, sessionId, onReply, onQuickReply }: {
           <ul className="list-disc pl-4">{c.narration.uncertainty.map((u: string) => <li key={u}>{u}</li>)}</ul>
         </div>}
         {c.history && <div className="mt-2 text-xs space-y-1">
-          <p>{c.history.count > 0 ? `${c.history.count} journey tương đồng` : "Chưa đủ bằng chứng lịch sử."}</p>
+          <p>{c.history.count > 0 ? `${c.history.count} hành trình tương đồng` : "Chưa đủ bằng chứng lịch sử."}</p>
           {c.history.medianTrainingAdherence != null && <p>Tuân thủ tập trung vị: {Math.round(c.history.medianTrainingAdherence * 100)}%</p>}
           {c.history.medianWeightChange != null && <p>Thay đổi cân nặng trung vị: {Number(c.history.medianWeightChange).toFixed(1)} kg / {c.history.medianDurationWeeks} tuần</p>}
           <p>{c.history.note}</p>

@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarPlus, Check, ChevronDown, ChevronRight, CircleAlert, Gauge, Send, Star, TriangleAlert } from "lucide-react-native";
 
 import { Badge, BottomSheet, Button, Card, EmptyState, ScreenHeader, Tappable, useToast } from "../../../../src/components/ui";
-import { marketplaceService } from "../../../../src/services/api";
+import { marketplaceService, trainingPackageService } from "../../../../src/services/api";
 import { useApp } from "../../../../src/context/AppContext";
 import { useWorkspaceAccent } from "../../../../src/theme/workspace";
 import { darkColors, designTokens } from "../../../../src/theme/colors";
@@ -20,6 +20,7 @@ import {
   defaultAdoptWeekdays,
   DIFFICULTY_OPTIONS,
   exerciseKey,
+  hasPaidPurchaseForListing,
   qualityScoreLabel,
   toggleAdoptWeekday,
   type PreviewDay,
@@ -74,6 +75,17 @@ export default function ListingDetailScreen() {
   const custom = useMemo(() => buildCustomizedSchedule(days, excluded, setsOverride), [days, excluded, setsOverride]);
   const blocked = adoptBlockedReason({ selectedWeekdays: selected, daysPerWeek, confirmedReplace: confirmed, emptyDay: custom.emptyDay });
   const packages = listing?.packages ?? [];
+  const purchasesQuery = useQuery({
+    queryKey: ["packages", "purchases", "mine"],
+    queryFn: () => trainingPackageService.listMyPurchases(),
+    enabled: packages.length > 0,
+  });
+  const versionsQuery = useQuery({
+    queryKey: ["marketplace", "versions", listingId],
+    queryFn: () => marketplaceService.getVersionHistory(listingId),
+    enabled: packages.length > 0,
+  });
+  const alreadyPurchased = hasPaidPurchaseForListing(purchasesQuery.data, [listingId, ...(versionsQuery.data ?? []).map((v) => v.id)]);
   const q = qualityScoreLabel(listing?.qualityScore);
 
   const adopt = useMutation({
@@ -279,7 +291,12 @@ export default function ListingDetailScreen() {
 
       <BottomSheet open={adoptOpen} onClose={() => setAdoptOpen(false)} title="Áp dụng kế hoạch này">
         <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ gap: 14 }}>
-          {packages.length > 0 ? (
+          {packages.length > 0 && alreadyPurchased ? (
+            <View className="rounded-xl bg-primary/10 p-3">
+              <Text className="font-body text-xs text-foreground">Bạn đã mua gói này.</Text>
+            </View>
+          ) : null}
+          {packages.length > 0 && !alreadyPurchased && !purchasesQuery.isLoading ? (
             <View className="rounded-xl bg-warning/10 p-3">
               <Text className="font-body text-xs text-foreground">
                 {TRAINING_PACKAGE_PURCHASE_ENABLED
