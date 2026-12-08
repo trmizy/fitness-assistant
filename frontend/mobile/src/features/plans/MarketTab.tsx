@@ -24,7 +24,6 @@ import {
   planService,
   trainingPackageService,
   type PublishedPlanListing,
-  type TrainingPackage,
 } from "../../services/api";
 import { useApp } from "../../context/AppContext";
 import { useWorkspaceAccent } from "../../theme/workspace";
@@ -274,22 +273,9 @@ function PtServicesSection() {
 
 function PackagesSection() {
   const accent = useWorkspaceAccent();
-  const toast = useToast();
-  const queryClient = useQueryClient();
   const { user } = useApp();
-  const [buying, setBuying] = useState<TrainingPackage | null>(null);
   const browse = useQuery({ queryKey: ["packages", "browse"], queryFn: () => trainingPackageService.browse() });
   const mine = useQuery({ queryKey: ["packages", "purchases", "mine"], queryFn: () => trainingPackageService.listMyPurchases() });
-  const purchase = useMutation({
-    mutationFn: (id: string) => trainingPackageService.purchase(id),
-    onSuccess: () => {
-      setBuying(null);
-      toast.show("Mua gói thành công — giờ bạn áp dụng được kế hoạch của gói.", "success");
-      void queryClient.invalidateQueries({ queryKey: ["packages"] });
-    },
-    // 402 = the wallet transfer failed (not enough balance); the server's reason is shown as-is.
-    onError: (e) => toast.show(apiErrorMessage(e, "Không thể mua gói này"), "danger"),
-  });
   const items = browse.data?.items ?? [];
   const purchases = mine.data ?? [];
   const bought = new Set(purchases.map((p) => p.packageId));
@@ -332,9 +318,7 @@ function PackagesSection() {
                     ) : have ? (
                       <Text className="font-body text-xs text-primary">Đã mua</Text>
                     ) : (
-                      <Tappable onPress={() => setBuying(pkg)}>
-                        <Text className="font-body-semibold text-xs text-muted-foreground">Mua ngay</Text>
-                      </Tappable>
+                      <Text className="max-w-[140px] text-right font-body text-xs text-muted-foreground">Tạm chưa mở bán — liên hệ PT ở tab Dịch vụ PT</Text>
                     )}
                   </View>
                 </View>
@@ -369,23 +353,6 @@ function PackagesSection() {
           </View>
         )}
       </View>
-
-      <BottomSheet open={Boolean(buying)} onClose={() => setBuying(null)} title="Mua gói tập">
-        {buying ? (
-          <View>
-            <View className="mb-4 flex-row items-center justify-between rounded-xl bg-panel p-3.5">
-              <Text className="flex-1 font-body text-sm text-muted-foreground">{buying.name}</Text>
-              <Text className="font-display text-lg text-foreground">{formatVND(buying.price)}</Text>
-            </View>
-            <Text className="mb-4 font-body text-xs text-muted-foreground">
-              Thanh toán trừ thẳng vào ví Gymini của bạn. Mua xong, bạn áp dụng kế hoạch của gói vào lịch tập.
-            </Text>
-            <Button full size="lg" icon={ShoppingCart} disabled={purchase.isPending} onPress={() => purchase.mutate(buying.id)}>
-              {purchase.isPending ? "Đang thanh toán…" : `Thanh toán ${formatVND(buying.price)}`}
-            </Button>
-          </View>
-        ) : null}
-      </BottomSheet>
     </ScrollView>
   );
 }

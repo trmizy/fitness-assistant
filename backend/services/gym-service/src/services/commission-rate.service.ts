@@ -28,7 +28,9 @@ export const commissionRateService = {
   },
 
   async setRate(rate: number, effectiveFrom: Date, adminId?: string) {
-    if (!Number.isFinite(rate) || rate < 0 || rate > 1) throw err('Tỷ lệ phải trong khoảng 0 đến 1', 400);
+    if (!Number.isFinite(rate) || rate > 1) throw err('Tỷ lệ chiết khấu phải là số từ 0 đến 1 (ví dụ 0.1 = 10%)', 400);
+    // Sàn 10% là cố ý: mức thấp hơn sẽ luôn bị kẹp lên sàn khi áp dụng, nên từ chối ngay thay vì lưu một giá trị vô nghĩa.
+    if (rate < FLOOR) throw err(`Tỷ lệ chiết khấu tối thiểu là ${Math.round(FLOOR * 100)}%`, 400);
     if (!(effectiveFrom instanceof Date) || Number.isNaN(effectiveFrom.getTime())) {
       throw err('Ngày hiệu lực không hợp lệ', 400);
     }

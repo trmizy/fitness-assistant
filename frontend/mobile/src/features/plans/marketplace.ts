@@ -147,7 +147,7 @@ export function adoptBlockedReason(input: {
 
 /** Adopt's 402 means "buy one of this listing's packages first" — not a generic failure. */
 export function adoptErrorMessage(error: any): string {
-  if (error?.response?.status === 402) return "Bạn cần mua gói trả phí của kế hoạch này trước khi áp dụng.";
+  if (error?.response?.status === 402) return "Kế hoạch trả phí này hiện chưa mở bán, chưa thể áp dụng.";
   return error?.response?.data?.error?.message ?? "Không thể áp dụng kế hoạch này";
 }
 

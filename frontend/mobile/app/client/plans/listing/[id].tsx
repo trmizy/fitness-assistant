@@ -281,7 +281,7 @@ export default function ListingDetailScreen() {
           {packages.length > 0 ? (
             <View className="rounded-xl bg-warning/10 p-3">
               <Text className="font-body text-xs text-foreground">
-                {`Kế hoạch này cần mua gói trước khi áp dụng: ${packages.map((p) => `${p.name} (${formatVND(p.price)})`).join(", ")}. Mua ở mục "Gói tập PT".`}
+                {"Kế hoạch này là kế hoạch trả phí và hiện chưa mở bán gói. Bạn có thể liên hệ PT ở mục Dịch vụ PT để được cá nhân hoá."}
               </Text>
             </View>
           ) : null}

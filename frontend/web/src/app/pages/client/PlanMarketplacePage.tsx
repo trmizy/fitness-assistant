@@ -266,7 +266,7 @@ function AdoptPlanModal({
     onError: (error: any) => {
       const status = error?.response?.status;
       if (status === 402) {
-        toast.error("Bạn cần mua gói trả phí của kế hoạch này trước khi áp dụng.");
+        toast.error("Kế hoạch trả phí này hiện chưa mở bán, chưa thể áp dụng.");
         return;
       }
       toast.error(error?.response?.data?.error?.message ?? "Không thể áp dụng kế hoạch này");
@@ -288,9 +288,7 @@ function AdoptPlanModal({
 
         {requiresPurchase && (
           <div className="rounded-lg border border-amber-700/30 bg-amber-950/20 p-2.5 text-[11px] text-amber-200/90">
-            Kế hoạch này yêu cầu mua gói trước khi áp dụng:{" "}
-            {packages.map((p) => `${p.name} (${p.price.toLocaleString("vi-VN")}đ)`).join(", ")}.
-            Nếu bạn chưa mua, hệ thống sẽ báo lỗi khi bấm "Áp dụng".
+            Kế hoạch này là kế hoạch trả phí và hiện chưa mở bán gói. Bạn có thể liên hệ PT ở tab "Dịch vụ PT" để được cá nhân hoá.
           </div>
         )}
 
@@ -1332,20 +1330,7 @@ function SellPackagesTab() {
 
 function PackageCard({ pkg }: { pkg: TrainingPackage }) {
   const { user } = useApp();
-  const queryClient = useQueryClient();
   const isOwnPackage = user?.id === pkg.sellerId;
-  const purchaseMutation = useMutation({
-    mutationFn: () => trainingPackageService.purchase(pkg.id),
-    onSuccess: () => {
-      toast.success("Mua gói thành công!");
-      queryClient.invalidateQueries({ queryKey: ["packages"] });
-    },
-    onError: (error: any) => {
-      toast.error(
-        error?.response?.data?.error?.message ?? "Không thể mua gói này",
-      );
-    },
-  });
 
   return (
     <div className="bg-zinc-900 rounded-xl border border-zinc-800/60 p-4">
@@ -1367,15 +1352,11 @@ function PackageCard({ pkg }: { pkg: TrainingPackage }) {
             Gói của bạn
           </span>
         )}
-        <button
-          type="button"
-          onClick={() => !isOwnPackage && purchaseMutation.mutate()}
-          disabled={isOwnPackage || purchaseMutation.isPending}
-          className={`${isOwnPackage ? "hidden" : "inline-flex"} items-center gap-1.5 bg-green-500 hover:bg-green-400 disabled:opacity-60 text-black px-3 py-1.5 rounded-lg text-xs font-bold transition-all`}
-        >
-          <ShoppingCart className="h-3.5 w-3.5" />
-          {purchaseMutation.isPending ? "Đang mua..." : "Mua"}
-        </button>
+        {!isOwnPackage && (
+          <span className="text-xs text-zinc-500">
+            Tạm chưa mở bán — liên hệ PT ở tab "Dịch vụ PT" để được cá nhân hoá
+          </span>
+        )}
       </div>
     </div>
   );
