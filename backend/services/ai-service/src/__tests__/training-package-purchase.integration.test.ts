@@ -13,17 +13,21 @@ import app from "../app";
 import { prisma } from "../repositories/conversation.repository";
 import { marketplaceService, marketplaceDeps, PackagePurchaseNotActivatableError } from "../services/marketplace.service";
 import { paymentClient } from "../clients/payment.client";
+import { planModerationAnalysisService } from "../services/plan-moderation-analysis.service";
 import { PlanStatus } from "../generated/prisma";
 
 const isolated = /_test(\?|$)/.test(process.env.DATABASE_URL ?? "");
 const dbTest = (name: string, fn: () => Promise<void>) => test(name, { skip: isolated ? false : "needs a *_test DATABASE_URL" }, fn);
 
 const original = { ...marketplaceDeps };
+const originalAnalyze = planModerationAnalysisService.analyze;
 const checkoutCalls: any[] = [];
 const transactions = new Map<string, any>();
 
 test.beforeEach(() => {
   checkoutCalls.length = 0;
+  // Republish chạy phân tích kiểm duyệt bằng LLM: test không gọi model.
+  planModerationAnalysisService.analyze = async () => ({ concerns: [], confidenceScore: 0.5, recommendation: "needs_review", explanationForAdmin: "stub", usedFallback: true });
   marketplaceDeps.fetchPtMarketplaceEligibility = async () => ({ isApprovedPt: true }) as any;
   marketplaceDeps.validateMarketplaceSchedulesMappable = async (items: any[]) => new Set(items.map((i) => i.listingId));
   marketplaceDeps.checkout = async (params: any) => {
@@ -34,6 +38,7 @@ test.beforeEach(() => {
 });
 test.after(async () => {
   Object.assign(marketplaceDeps, original);
+  planModerationAnalysisService.analyze = originalAnalyze;
   await prisma.$disconnect();
 });
 
@@ -273,4 +278,92 @@ dbTest("adopt: 402 until this user's purchase is PAID, then allowed even after t
   const adoptions = await prisma.planAdoption.findMany({ where: { publishedPlanId: listing.id, adopterId: buyerId } });
   assert.equal(adoptions.length, 2);
   assert.ok(adoptions.every((a) => a.accessBasis === "purchased" && a.purchaseId === purchase.id));
+});
+
+// ── versions ────────────────────────────────────────────────────────────────
+
+/** republishVersion thật + admin duyệt thật. */
+async function republishAndApprove(sellerId: string, previousId: string) {
+  const next = await marketplaceService.republishVersion(sellerId, previousId, { changelog: "more volume" });
+  await marketplaceService.reviewAction(next.id, "APPROVE", undefined, "admin-test");
+  return next;
+}
+
+async function withImportStub(fn: () => Promise<void>) {
+  const post = axios.post;
+  (axios as any).post = async () => ({ data: { imported: true } });
+  try {
+    await fn();
+  } finally {
+    (axios as any).post = post;
+  }
+}
+
+const needsPayment = (who: string, listingId: string) =>
+  assert.rejects(marketplaceService.adoptPlan(who, listingId, adoptInput), (e: any) => e.statusCode === 402 && e.code === "PAYMENT_REQUIRED");
+
+dbTest("republish keeps the plan paid: non-buyer gets 402 on every version, the buyer can adopt the new ones", async () => {
+  const { sellerId, listing, pkg } = await seedPackage();
+  const buyerId = `c-${randomUUID()}`;
+  const { purchase } = await marketplaceService.purchasePackage(pkg.id, buyerId);
+  await marketplaceService.activatePackagePurchase(purchase.id, paidTxn(purchase));
+
+  const v2 = await republishAndApprove(sellerId, listing.id);
+  const v3 = await republishAndApprove(sellerId, v2.id);
+  const other = `c-${randomUUID()}`;
+  for (const id of [listing.id, v2.id, v3.id]) await needsPayment(other, id);
+
+  // Bản mới hiện giá của gói gốc để còn mua được.
+  const detail = await marketplaceService.getApprovedDetail(v3.id);
+  assert.deepEqual(detail.packages, [{ id: pkg.id, name: "Package", price: 100000 }]);
+  const mine = await marketplaceService.listMine(sellerId);
+  assert.ok(mine.every((l) => l.packages.length === 1));
+
+  await withImportStub(async () => {
+    await marketplaceService.adoptPlan(buyerId, v3.id, adoptInput);
+  });
+  const adoption = await prisma.planAdoption.findFirstOrThrow({ where: { publishedPlanId: v3.id, adopterId: buyerId } });
+  assert.equal(adoption.accessBasis, "purchased");
+  assert.equal(adoption.purchaseId, purchase.id);
+
+  // Gỡ bán gói gốc: cả dòng thành miễn phí, đúng như listing một version.
+  await marketplaceService.archivePackage(pkg.id, sellerId);
+  await withImportStub(async () => {
+    await marketplaceService.adoptPlan(other, v3.id, adoptInput);
+  });
+});
+
+dbTest("deleting versions keeps the package, the paid purchase and the chain", async () => {
+  const { sellerId, listing, pkg } = await seedPackage();
+  const buyerId = `c-${randomUUID()}`;
+  const { purchase } = await marketplaceService.purchasePackage(pkg.id, buyerId);
+  await marketplaceService.activatePackagePurchase(purchase.id, paidTxn(purchase));
+  const v2 = await republishAndApprove(sellerId, listing.id);
+  const v3 = await republishAndApprove(sellerId, v2.id);
+
+  await marketplaceService.withdraw(v2.id, sellerId); // bản giữa
+  assert.equal((await prisma.publishedPlan.findUniqueOrThrow({ where: { id: v3.id } })).previousVersionId, listing.id);
+  await marketplaceService.withdraw(listing.id, sellerId); // bản gốc đang giữ gói
+  assert.equal((await prisma.publishedPlan.findUniqueOrThrow({ where: { id: v3.id } })).previousVersionId, null);
+
+  assert.equal((await prisma.trainingPackage.findUniqueOrThrow({ where: { id: pkg.id } })).publishedPlanId, v3.id);
+  assert.equal((await find(purchase.id)).status, "PAID");
+  await needsPayment(`c-${randomUUID()}`, v3.id);
+  await withImportStub(async () => {
+    await marketplaceService.adoptPlan(buyerId, v3.id, adoptInput);
+  });
+});
+
+dbTest("only an unapproved version left: the package follows it but is not sold until approval", async () => {
+  const { sellerId, listing, pkg } = await seedPackage();
+  const v2 = await marketplaceService.republishVersion(sellerId, listing.id, { changelog: "pending" });
+  await marketplaceService.withdraw(listing.id, sellerId);
+
+  await assert.rejects(marketplaceService.purchasePackage(pkg.id, `c-${randomUUID()}`), (e: any) => e.statusCode === 404);
+  const browsed = await marketplaceService.browsePackages({ limit: 50 });
+  assert.ok(!browsed.items.some((p) => p.id === pkg.id));
+
+  await marketplaceService.reviewAction(v2.id, "APPROVE", undefined, "admin-test");
+  await needsPayment(`c-${randomUUID()}`, v2.id);
+  await marketplaceService.purchasePackage(pkg.id, `c-${randomUUID()}`);
 });
