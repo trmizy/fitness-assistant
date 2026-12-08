@@ -42,6 +42,10 @@ import {
   type MarketTab as MarketTabValue,
 } from "./marketplace";
 import { ORDER_STATUS_LABEL, orderStatusTone } from "./personalizedOrder";
+import { startTrainingPackageCheckout } from "./packageCheckout";
+import { TRAINING_PACKAGE_PURCHASE_ENABLED } from "./packagePurchaseFlag";
+import { PaymentMethodSheet } from "../../components/payment/PaymentMethodSheet";
+import { useGatewayCheckout } from "../payments/useGatewayCheckout";
 import { FieldLabel, TextArea } from "./PlanWidgets";
 import { SellPackagesSection } from "./SellPackages";
 
@@ -276,6 +280,13 @@ function PackagesSection() {
   const { user } = useApp();
   const browse = useQuery({ queryKey: ["packages", "browse"], queryFn: () => trainingPackageService.browse() });
   const mine = useQuery({ queryKey: ["packages", "purchases", "mine"], queryFn: () => trainingPackageService.listMyPurchases() });
+  // Mua qua cổng thanh toán (không trừ ví): kết quả chỉ là redirect, quyền dùng gói chỉ có khi webhook xác nhận (màn kết quả hỏi lại server).
+  // Cờ TRAINING_PACKAGE_PURCHASE_ENABLED mặc định tắt.
+  const checkout = useGatewayCheckout<{ id: string; name: string; price: number }>({
+    start: (target, provider) => startTrainingPackageCheckout(target.id, provider),
+    invalidate: [["packages"]],
+    returnTo: "/client/plans?tab=market",
+  });
   const items = browse.data?.items ?? [];
   const purchases = mine.data ?? [];
   const bought = new Set(purchases.map((p) => p.packageId));
@@ -317,6 +328,10 @@ function PackagesSection() {
                       <Text className="font-body text-xs text-muted-foreground">Gói của bạn</Text>
                     ) : have ? (
                       <Text className="font-body text-xs text-primary">Đã mua</Text>
+                    ) : TRAINING_PACKAGE_PURCHASE_ENABLED ? (
+                      <Tappable onPress={() => checkout.choose({ id: pkg.id, name: pkg.name, price: pkg.price })} disabled={checkout.submitting}>
+                        <Text className="font-body-semibold text-xs text-primary">Mua ngay</Text>
+                      </Tappable>
                     ) : (
                       <Text className="max-w-[140px] text-right font-body text-xs text-muted-foreground">Tạm chưa mở bán — liên hệ PT ở tab Dịch vụ PT</Text>
                     )}
@@ -353,6 +368,19 @@ function PackagesSection() {
           </View>
         )}
       </View>
+
+      {TRAINING_PACKAGE_PURCHASE_ENABLED ? (
+        <PaymentMethodSheet
+          open={checkout.target != null}
+          amount={checkout.target?.price ?? 0}
+          title="Thanh toán gói tập"
+          note="Bạn sẽ được chuyển sang trang của cổng thanh toán. Gói chỉ được mở khi cổng xác nhận giao dịch thành công, sau đó bạn áp dụng kế hoạch của gói vào lịch tập."
+          submitting={checkout.submitting}
+          blockedMessage={checkout.blockedMessage}
+          onConfirm={checkout.pay}
+          onClose={checkout.close}
+        />
+      ) : null}
     </ScrollView>
   );
 }

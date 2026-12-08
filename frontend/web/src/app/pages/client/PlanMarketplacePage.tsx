@@ -17,6 +17,7 @@ import {
   type PersonalizedServiceType,
 } from "../../services/api";
 import { openPaymentGateway } from "../../services/paymentGateway";
+import { TRAINING_PACKAGE_PURCHASE_ENABLED, trainingPackageCheckoutApi } from "../../services/trainingPackageCheckout";
 import { useApp } from "../../context/AppContext";
 
 const SERVICE_TYPE_LABELS: Record<PersonalizedServiceType, string> = {
@@ -266,7 +267,11 @@ function AdoptPlanModal({
     onError: (error: any) => {
       const status = error?.response?.status;
       if (status === 402) {
-        toast.error("Kế hoạch trả phí này hiện chưa mở bán, chưa thể áp dụng.");
+        toast.error(
+          TRAINING_PACKAGE_PURCHASE_ENABLED
+            ? "Bạn cần mua gói trả phí của kế hoạch này trước khi áp dụng."
+            : "Kế hoạch trả phí này hiện chưa mở bán, chưa thể áp dụng.",
+        );
         return;
       }
       toast.error(error?.response?.data?.error?.message ?? "Không thể áp dụng kế hoạch này");
@@ -288,7 +293,9 @@ function AdoptPlanModal({
 
         {requiresPurchase && (
           <div className="rounded-lg border border-amber-700/30 bg-amber-950/20 p-2.5 text-[11px] text-amber-200/90">
-            Kế hoạch này là kế hoạch trả phí và hiện chưa mở bán gói. Bạn có thể liên hệ PT ở tab "Dịch vụ PT" để được cá nhân hoá.
+            {TRAINING_PACKAGE_PURCHASE_ENABLED
+              ? `Kế hoạch này yêu cầu mua gói trước khi áp dụng: ${packages.map((p) => `${p.name} (${p.price.toLocaleString("vi-VN")}đ)`).join(", ")}. Mua ở tab "Mua gói tập".`
+              : 'Kế hoạch này là kế hoạch trả phí và hiện chưa mở bán gói. Bạn có thể liên hệ PT ở tab "Dịch vụ PT" để được cá nhân hoá.'}
           </div>
         )}
 
@@ -1328,9 +1335,30 @@ function SellPackagesTab() {
   );
 }
 
-function PackageCard({ pkg }: { pkg: TrainingPackage }) {
+function PackageCard({ pkg, purchased }: { pkg: TrainingPackage; purchased: boolean }) {
   const { user } = useApp();
+  const queryClient = useQueryClient();
   const isOwnPackage = user?.id === pkg.sellerId;
+  // Mua qua cổng thanh toán (VNPay / ZaloPay), không trừ ví: response chỉ là redirect, quyền dùng gói chỉ có khi webhook của cổng
+  // xác nhận (PaymentResultPage hỏi lại server). Cờ TRAINING_PACKAGE_PURCHASE_ENABLED mặc định tắt.
+  const [showGateway, setShowGateway] = useState(false);
+  const purchaseMutation = useMutation({
+    mutationFn: (provider: string) => trainingPackageCheckoutApi.start(pkg, provider),
+    onSuccess: (result) => {
+      void queryClient.invalidateQueries({ queryKey: ["packages"] });
+      const url = result.payment?.redirectUrl ?? result.payment?.qrCodeUrl;
+      if (url) {
+        openPaymentGateway(url);
+        return;
+      }
+      setShowGateway(false);
+      toast.error("Cổng thanh toán không trả về liên kết — thử lại hoặc chọn cổng khác");
+    },
+    onError: (error: any) => {
+      setShowGateway(false);
+      toast.error(error?.response?.data?.error?.message ?? "Không thể mua gói này");
+    },
+  });
 
   return (
     <div className="bg-zinc-900 rounded-xl border border-zinc-800/60 p-4">
@@ -1352,12 +1380,36 @@ function PackageCard({ pkg }: { pkg: TrainingPackage }) {
             Gói của bạn
           </span>
         )}
-        {!isOwnPackage && (
+        {!isOwnPackage && !TRAINING_PACKAGE_PURCHASE_ENABLED && (
           <span className="text-xs text-zinc-500">
             Tạm chưa mở bán — liên hệ PT ở tab "Dịch vụ PT" để được cá nhân hoá
           </span>
         )}
+        {!isOwnPackage && TRAINING_PACKAGE_PURCHASE_ENABLED && purchased && (
+          <span className="rounded-lg border border-green-500/30 px-3 py-1.5 text-xs font-bold text-green-400">Đã mua</span>
+        )}
+        {!isOwnPackage && TRAINING_PACKAGE_PURCHASE_ENABLED && !purchased && (
+          <button
+            type="button"
+            data-testid="purchase-package-button"
+            onClick={() => setShowGateway(true)}
+            disabled={purchaseMutation.isPending}
+            className="inline-flex items-center gap-1.5 bg-green-500 hover:bg-green-400 disabled:opacity-60 text-black px-3 py-1.5 rounded-lg text-xs font-bold transition-all"
+          >
+            <ShoppingCart className="h-3.5 w-3.5" />
+            {purchaseMutation.isPending ? "Đang mở cổng…" : "Mua"}
+          </button>
+        )}
       </div>
+      {showGateway && (
+        <PaymentMethodDialog
+          amount={pkg.price}
+          title="Chọn phương thức thanh toán gói tập"
+          isSubmitting={purchaseMutation.isPending}
+          onClose={() => setShowGateway(false)}
+          onConfirm={(provider) => purchaseMutation.mutate(provider)}
+        />
+      )}
     </div>
   );
 }
@@ -1385,7 +1437,7 @@ function BuyPackagesTab() {
         ) : browseQuery.data && browseQuery.data.items.length > 0 ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
             {browseQuery.data.items.map((pkg) => (
-              <PackageCard key={pkg.id} pkg={pkg} />
+              <PackageCard key={pkg.id} pkg={pkg} purchased={(purchasesQuery.data ?? []).some((p) => p.packageId === pkg.id && p.status === "PAID")} />
             ))}
           </div>
         ) : (

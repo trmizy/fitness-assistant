@@ -12,6 +12,12 @@ export function noWalletRefundRefusal(original: { purpose?: string | null; relat
       message: 'Đây là khoản thanh toán gói hội viên qua cổng thanh toán nên không hoàn bằng nút này. Hãy hoàn qua quy trình hoàn gói hội viên của phòng gym.',
     };
   }
+  if (original.purpose === 'TRAINING_PACKAGE_PURCHASE' || original.relatedEntityType === 'TRAINING_PACKAGE_PURCHASE') {
+    return {
+      code: 'NOT_REFUNDABLE_PACKAGE_PAYMENT',
+      message: 'Đây là khoản thanh toán gói tập qua cổng thanh toán nên không hoàn bằng nút này. Gói tập chưa hỗ trợ hoàn tiền; cần xử lý thủ công với cổng thanh toán.',
+    };
+  }
   if (original.purpose === 'WALLET_TOPUP') {
     return { code: 'NOT_REFUNDABLE', message: 'Đây là khoản nạp ví, không phải khoản mua nên không hoàn bằng nút này.' };
   }

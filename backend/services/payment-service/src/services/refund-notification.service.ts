@@ -27,6 +27,7 @@ export const PAYMENT_AUTO_REFUNDED = 'PAYMENT_AUTO_REFUNDED';
 
 const WHAT_WAS_BOUGHT: Record<string, string> = {
   PERSONALIZED_SERVICE_PURCHASE: 'đơn dịch vụ cá nhân hóa',
+  TRAINING_PACKAGE_PURCHASE: 'gói tập',
   GYM_MEMBERSHIP: 'gói hội viên',
   PT_CONTRACT: 'hợp đồng PT',
 };

@@ -5,6 +5,7 @@ import type { PaymentTransaction } from '../generated/prisma';
 import { pollAndSettle } from './webhook.service';
 import { postServiceJson } from '../clients/service-lambda.client';
 import { refundUnactivatedContractPayment } from './contract-ledger.service';
+import { releasePackagePurchase } from './training-package-ledger.service';
 import { notifyClientOfAutoRefund } from './refund-notification.service';
 import { recordJobRunIfChanged } from './reconcile.service';
 
@@ -176,6 +177,13 @@ export async function callActivateEndpoint(txn: PaymentTransaction): Promise<voi
     } catch (e) {
       rethrowAsNotActivatable(e, NOT_ACTIVATABLE, 'Order');
     }
+  } else if (txn.relatedEntityType === 'TRAINING_PACKAGE_PURCHASE') {
+    // Gói tập ở chợ kế hoạch (ai-service): cùng kiểu trả lời 409 NOT_ACTIVATABLE (purchase không còn chờ khoản này, ví dụ đã PAID bằng giao dịch khác) => hoàn đủ cho client.
+    try {
+      await postServiceJson({ service: 'ai', path: `/internal/training-packages/purchases/${txn.relatedEntityId}/activate-after-payment`, body, headers });
+    } catch (e) {
+      rethrowAsNotActivatable(e, NOT_ACTIVATABLE, 'Package purchase');
+    }
   } else {
     throw new Error(`Unknown relatedEntityType for activation: ${txn.relatedEntityType}`);
   }
@@ -225,6 +233,12 @@ export async function activateOrRefund(txn: PaymentTransaction): Promise<'ACTIVA
     // Đã commit hoàn tiền. Báo client, best-effort và ngoài transaction tiền (không bao giờ ném lỗi).
     await notifyClientOfAutoRefund(txn.id);
     return 'REFUNDED';
+  }
+  // Gói tập giao ngay khi kích hoạt (không có bước người mua chấp nhận như Personalized Service): nhả phần pending của PT và nền tảng
+  // sang available ở đây, SAU khi ai-service đã xác nhận và TRƯỚC khi đánh dấu ACTIVATED. Nhả lỗi thì ném ra, giao dịch vẫn PENDING
+  // và sweep thử lại cả hai bước (kích hoạt idempotent, nhả idempotent theo giao dịch).
+  if (txn.purpose === 'TRAINING_PACKAGE_PURCHASE') {
+    await releasePackagePurchase(txn);
   }
   await transactionRepository.markActivated(txn.id);
   return 'ACTIVATED';
