@@ -211,7 +211,24 @@ function AdoptPlanModal({
     Array.from({ length: daysPerWeek }, (_, i) => (i * 2 + 1) % 7),
   );
   const [confirmedReplace, setConfirmedReplace] = useState(false);
-  const requiresPurchase = packages.length > 0;
+  // Chỉ nhắc mua gói khi listing trả phí VÀ người dùng chưa có purchase PAID nào phủ listing này (kể cả các phiên bản
+  // cùng chuỗi republish: purchase có thể gắn với id phiên bản cũ/mới hơn).
+  const hasPackages = packages.length > 0;
+  const purchasesQuery = useQuery({
+    queryKey: ["packages", "purchases", "mine"],
+    queryFn: trainingPackageService.listMyPurchases,
+    enabled: hasPackages,
+  });
+  const versionsQuery = useQuery({
+    queryKey: ["marketplace", "versions", listingId],
+    queryFn: () => marketplaceService.getVersionHistory(listingId),
+    enabled: hasPackages,
+  });
+  const chainIds = new Set<string>([listingId, ...(versionsQuery.data ?? []).map((v) => v.id)]);
+  const alreadyPurchased = (purchasesQuery.data ?? []).some(
+    (p) => p.status === "PAID" && chainIds.has(p.package?.publishedPlanId ?? ""),
+  );
+  const requiresPurchase = hasPackages && !alreadyPurchased && !purchasesQuery.isLoading;
 
   // Phase 9 — "phần 4": lets the adopter trim exercises they can't do /
   // adjust sets before import instead of always getting a rigid,
@@ -291,6 +308,11 @@ function AdoptPlanModal({
       <div className="bg-zinc-900 border border-zinc-700/60 rounded-2xl w-full max-w-sm p-5 space-y-4 max-h-[90vh] overflow-y-auto">
         <h3 className="text-sm font-bold text-zinc-100">Áp dụng kế hoạch này</h3>
 
+        {hasPackages && alreadyPurchased && (
+          <div className="rounded-lg border border-green-700/30 bg-green-950/20 p-2.5 text-[11px] text-green-200/90">
+            Bạn đã mua gói này.
+          </div>
+        )}
         {requiresPurchase && (
           <div className="rounded-lg border border-amber-700/30 bg-amber-950/20 p-2.5 text-[11px] text-amber-200/90">
             {TRAINING_PACKAGE_PURCHASE_ENABLED

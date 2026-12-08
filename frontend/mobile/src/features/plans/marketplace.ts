@@ -146,6 +146,18 @@ export function adoptBlockedReason(input: {
   return null;
 }
 
+/**
+ * Client đã có purchase PAID phủ listing này chưa? `listingIds` = id listing đang xem + các phiên bản cùng chuỗi republish
+ * (purchase gắn với package.publishedPlanId, có thể là phiên bản cũ/mới hơn).
+ */
+export function hasPaidPurchaseForListing(
+  purchases: ReadonlyArray<{ status: string; package?: { publishedPlanId?: string | null } | null }> | undefined,
+  listingIds: ReadonlyArray<string>,
+): boolean {
+  const ids = new Set(listingIds);
+  return (purchases ?? []).some((p) => p.status === "PAID" && !!p.package?.publishedPlanId && ids.has(p.package.publishedPlanId));
+}
+
 /** Adopt's 402 means "buy one of this listing's packages first" — not a generic failure. */
 export function adoptErrorMessage(error: any): string {
   if (error?.response?.status === 402) {
