@@ -180,6 +180,9 @@ model PublishedPlan {
   avgRating        Float                   @default(0) @map("avg_rating")
   ratingCount      Int                     @default(0) @map("rating_count")
   publishedAt      DateTime?               @map("published_at")
+  // Set when the publisher withdraws a listing somebody has bought: hidden from the marketplace and no longer sold,
+  // but the row stays so packages, purchases and the buyers' access survive.
+  withdrawnAt      DateTime?               @map("withdrawn_at")
   createdAt        DateTime                @default(now()) @map("created_at")
   updatedAt        DateTime                @updatedAt @map("updated_at")
 

@@ -137,7 +137,7 @@ export const marketplaceController = {
         durationWeeksMax: durationWeeksMax ? Number(durationWeeksMax) : undefined,
         page: page ? Number(page) : undefined,
         limit: limit ? Number(limit) : undefined,
-        viewerId: sortValue === "recommended" ? req.context.userId : undefined,
+        viewerId: req.context.userId,
       });
       res.json(formatSuccessResponse(result));
     } catch (error) {
@@ -147,7 +147,7 @@ export const marketplaceController = {
 
   async getDetail(req: Request, res: Response, next: NextFunction) {
     try {
-      const listing = await marketplaceService.getApprovedDetail(req.params.id);
+      const listing = await marketplaceService.getApprovedDetail(req.params.id, req.context.userId);
       res.json(formatSuccessResponse(listing));
     } catch (error) {
       next(error);

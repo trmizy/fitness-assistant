@@ -367,3 +367,67 @@ dbTest("only an unapproved version left: the package follows it but is not sold 
   await needsPayment(`c-${randomUUID()}`, v2.id);
   await marketplaceService.purchasePackage(pkg.id, `c-${randomUUID()}`);
 });
+
+// ── withdraw ────────────────────────────────────────────────────────────────
+
+const browsedIds = async (viewerId: string) => (await marketplaceService.browse({ limit: 50, viewerId })).items.map((i) => i.id);
+const notFound = (p: Promise<unknown>) => assert.rejects(p, (e: any) => e.statusCode === 404);
+
+dbTest("withdrawing a bought single-version listing hides it: package archived, purchase kept, buyer still adopts", async () => {
+  const { sellerId, listing, pkg } = await seedPackage();
+  const buyerId = `c-${randomUUID()}`;
+  const stranger = `c-${randomUUID()}`;
+  const { purchase } = await marketplaceService.purchasePackage(pkg.id, buyerId);
+  await marketplaceService.activatePackagePurchase(purchase.id, paidTxn(purchase));
+
+  await marketplaceService.withdraw(listing.id, sellerId);
+  await marketplaceService.withdraw(listing.id, sellerId); // bấm lại: không đổi gì
+
+  const row = await prisma.publishedPlan.findUniqueOrThrow({ where: { id: listing.id } });
+  assert.ok(row.withdrawnAt);
+  assert.equal((await prisma.trainingPackage.findUniqueOrThrow({ where: { id: pkg.id } })).status, "ARCHIVED");
+  assert.equal((await find(purchase.id)).status, "PAID");
+
+  // Người chưa mua và publisher không còn thấy, không mua/áp dụng được.
+  assert.ok(!(await browsedIds(stranger)).includes(listing.id));
+  await notFound(marketplaceService.getApprovedDetail(listing.id, stranger));
+  await notFound(marketplaceService.listVersionHistory(listing.id, { userId: stranger }));
+  await notFound(marketplaceService.adoptPlan(stranger, listing.id, adoptInput));
+  await notFound(marketplaceService.purchasePackage(pkg.id, stranger));
+  assert.deepEqual(await marketplaceService.listMine(sellerId), []);
+  assert.ok(!(await marketplaceService.listForModeration("APPROVED")).some((l) => l.id === listing.id));
+  await notFound(marketplaceService.createPackage(sellerId, listing.id, "Again", 1000));
+  await assert.rejects(
+    marketplaceService.republishVersion(sellerId, listing.id, { changelog: "x" }),
+    (e: any) => e.statusCode === 409,
+  );
+
+  // Người đã mua: vẫn thấy và áp dụng được.
+  assert.ok((await browsedIds(buyerId)).includes(listing.id));
+  assert.equal((await marketplaceService.getApprovedDetail(listing.id, buyerId)).id, listing.id);
+  await withImportStub(async () => {
+    await marketplaceService.adoptPlan(buyerId, listing.id, adoptInput);
+  });
+});
+
+dbTest("withdrawing with a pending version hides the whole line; a checkout paid afterwards still activates", async () => {
+  const { sellerId, listing, pkg } = await seedPackage();
+  const buyerId = `c-${randomUUID()}`;
+  const { purchase } = await marketplaceService.purchasePackage(pkg.id, buyerId); // chưa trả xong
+  const v2 = await marketplaceService.republishVersion(sellerId, listing.id, { changelog: "pending" });
+
+  await marketplaceService.withdraw(listing.id, sellerId);
+  await assert.rejects(marketplaceService.reviewAction(v2.id, "APPROVE", undefined, "admin-test"), (e: any) => e.statusCode === 409);
+
+  await marketplaceService.activatePackagePurchase(purchase.id, paidTxn(purchase));
+  await withImportStub(async () => {
+    await marketplaceService.adoptPlan(buyerId, listing.id, adoptInput);
+  });
+});
+
+dbTest("withdrawing a listing nobody bought still deletes it", async () => {
+  const { sellerId, listing, pkg } = await seedPackage();
+  await marketplaceService.withdraw(listing.id, sellerId);
+  assert.equal(await prisma.publishedPlan.findUnique({ where: { id: listing.id } }), null);
+  assert.equal(await prisma.trainingPackage.findUnique({ where: { id: pkg.id } }), null);
+});

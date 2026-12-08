@@ -2,7 +2,7 @@ import { randomUUID } from "crypto";
 import axios from "axios";
 import { logger } from "@gym-coach/shared";
 import { prisma } from "../repositories/conversation.repository";
-import { PlanStatus, type Prisma } from "../generated/prisma";
+import { PlanStatus, Prisma } from "../generated/prisma";
 import { ApiError } from "../errors/api-error";
 import { hasCompletedCycleForPlan, validateMarketplaceSchedulesMappable } from "../clients/fitness.client";
 import { paymentClient } from "../clients/payment.client";
@@ -139,32 +139,64 @@ async function withFamilyPackages<T extends { id: string }>(listings: T[]) {
  * Xoá một listing. Nếu dòng còn version khác thì trước đó chuyển gói (kèm purchase) sang một version còn lại (ưu tiên bản
  * APPROVED mới nhất) và nối lại chuỗi: nếu không, cascade xoá cả gói lẫn đơn đã trả và các bản còn lại thành miễn phí.
  */
-async function deleteListingVersion(id: string) {
-  await prisma.$transaction(async (tx) => {
-    const familyOf = await loadVersionFamilies(tx);
-    const survivors = await tx.publishedPlan.findMany({
-      where: { id: { in: familyOf(id).filter((other) => other !== id) } },
-      select: { id: true, previousVersionId: true, moderationStatus: true },
-      orderBy: [{ version: "desc" }, { createdAt: "desc" }],
-    });
-    const heir = survivors.find((v) => v.moderationStatus === "APPROVED") ?? survivors[0];
-    if (heir) {
-      await tx.trainingPackage.updateMany({ where: { publishedPlanId: id }, data: { publishedPlanId: heir.id } });
-
-      const removed = await tx.publishedPlan.findUniqueOrThrow({ where: { id }, select: { previousVersionId: true } });
-      const children = survivors.filter((v) => v.previousVersionId === id).map((v) => v.id);
-      const parentId = survivors.find((v) => v.id === removed.previousVersionId)?.id;
-      // Xoá bản gốc (không còn cha): con cũ nhất thành gốc, các con khác trỏ về nó.
-      const newParentId = parentId ?? children.pop() ?? null;
-      if (!parentId && newParentId) {
-        await tx.publishedPlan.update({ where: { id: newParentId }, data: { previousVersionId: null } });
-      }
-      if (children.length > 0) {
-        await tx.publishedPlan.updateMany({ where: { id: { in: children } }, data: { previousVersionId: newParentId } });
-      }
-    }
-    await tx.publishedPlan.delete({ where: { id } });
+async function deleteListingVersion(tx: Prisma.TransactionClient, id: string) {
+  const familyOf = await loadVersionFamilies(tx);
+  const survivors = await tx.publishedPlan.findMany({
+    where: { id: { in: familyOf(id).filter((other) => other !== id) } },
+    select: { id: true, previousVersionId: true, moderationStatus: true },
+    orderBy: [{ version: "desc" }, { createdAt: "desc" }],
   });
+  const heir = survivors.find((v) => v.moderationStatus === "APPROVED") ?? survivors[0];
+  if (heir) {
+    await tx.trainingPackage.updateMany({ where: { publishedPlanId: id }, data: { publishedPlanId: heir.id } });
+
+    const removed = await tx.publishedPlan.findUniqueOrThrow({ where: { id }, select: { previousVersionId: true } });
+    const children = survivors.filter((v) => v.previousVersionId === id).map((v) => v.id);
+    const parentId = survivors.find((v) => v.id === removed.previousVersionId)?.id;
+    // Xoá bản gốc (không còn cha): con cũ nhất thành gốc, các con khác trỏ về nó.
+    const newParentId = parentId ?? children.pop() ?? null;
+    if (!parentId && newParentId) {
+      await tx.publishedPlan.update({ where: { id: newParentId }, data: { previousVersionId: null } });
+    }
+    if (children.length > 0) {
+      await tx.publishedPlan.updateMany({ where: { id: { in: children } }, data: { previousVersionId: newParentId } });
+    }
+  }
+  await tx.publishedPlan.delete({ where: { id } });
+}
+
+/**
+ * Publisher rút một listing. Đã có đơn mua (kể cả đang chờ thanh toán) và không còn version APPROVED nào khác để người
+ * mua dùng thì KHÔNG xoá: ẩn cả dòng khỏi chợ (withdrawnAt) và gỡ bán gói; đơn mua giữ nguyên, người đã mua vẫn áp được.
+ * Còn lại thì xoá như thường.
+ */
+async function withdrawListing(id: string) {
+  await prisma.$transaction(async (tx) => {
+    const family = (await loadVersionFamilies(tx))(id);
+    // Khoá các gói của dòng: đơn mua đang được tạo cùng lúc phải xong trước khi đếm, hoặc chờ tới sau quyết định này.
+    await tx.$queryRaw`SELECT id FROM training_packages WHERE published_plan_id IN (${Prisma.join(family)}) FOR UPDATE`;
+    const purchases = await tx.trainingPackagePurchase.count({ where: { package: { publishedPlanId: { in: family } } } });
+    const otherLive = await tx.publishedPlan.count({
+      where: { id: { in: family, not: id }, moderationStatus: "APPROVED", withdrawnAt: null },
+    });
+    if (purchases > 0 && otherLive === 0) {
+      await tx.publishedPlan.updateMany({ where: { id: { in: family }, withdrawnAt: null }, data: { withdrawnAt: new Date() } });
+      await tx.trainingPackage.updateMany({ where: { publishedPlanId: { in: family }, status: "ACTIVE" }, data: { status: "ARCHIVED" } });
+      return;
+    }
+    await deleteListingVersion(tx, id);
+  });
+}
+
+// Mọi version thuộc các dòng mà người này đã trả tiền (listing đã rút chỉ còn hiện với họ).
+async function purchasedListingIds(buyerId: string): Promise<Set<string>> {
+  const rows = await prisma.trainingPackagePurchase.findMany({
+    where: { buyerId, status: "PAID" },
+    select: { package: { select: { publishedPlanId: true } } },
+  });
+  if (rows.length === 0) return new Set();
+  const familyOf = await loadVersionFamilies();
+  return new Set(rows.flatMap((r) => familyOf(r.package.publishedPlanId)));
 }
 
 // Chỉ tài khoản Personal Trainer đã được duyệt (kiểm qua user-service) mới được đăng bán gói trả phí; không thì 403.
@@ -236,6 +268,7 @@ async function runModerationAnalysis(publishedPlanId: string, publisherId: strin
       where: {
         id: { not: publishedPlanId },
         moderationStatus: { in: ["SUBMITTED", "APPROVED"] },
+        withdrawnAt: null,
         goal,
       },
       select: { id: true, title: true, sourcePlan: { select: { daysPerWeek: true, plan: true } } },
@@ -331,6 +364,7 @@ export const marketplaceService = {
       where: {
         sourcePlanId,
         moderationStatus: { in: ["DRAFT", "SUBMITTED", "APPROVED"] },
+        withdrawnAt: null,
       },
     });
     if (existing) {
@@ -377,14 +411,14 @@ export const marketplaceService = {
 
   async listMine(userId: string) {
     const listings = await prisma.publishedPlan.findMany({
-      where: { publisherId: userId },
+      where: { publisherId: userId, withdrawnAt: null },
       orderBy: { createdAt: "desc" },
       include: { sourcePlan: { select: { duration: true, daysPerWeek: true } } },
     });
     return withFamilyPackages(listings.map((l) => ({ ...l, title: deriveDisplayTitle(l) })));
   },
 
-  // Rút listing: chỉ publisher; XOÁ CỨNG dòng PublishedPlan, không kiểm trạng thái (gói được giữ lại nếu còn version khác).
+  // Rút listing: chỉ publisher, không kiểm trạng thái. Xoá cứng, hoặc chỉ ẩn khi đã có người mua (xem withdrawListing).
   async withdraw(id: string, userId: string) {
     const listing = await prisma.publishedPlan.findUnique({ where: { id } });
     if (!listing) {
@@ -397,7 +431,7 @@ export const marketplaceService = {
         403,
       );
     }
-    await deleteListingVersion(id);
+    await withdrawListing(id);
   },
 
   // Admin xoá một listing đã APPROVED (xoá cứng). Số lượng package/review/gợi ý/phân tích chỉ để ghi log.
@@ -430,7 +464,7 @@ export const marketplaceService = {
       );
     }
 
-    await deleteListingVersion(id);
+    await prisma.$transaction((tx) => deleteListingVersion(tx, id));
     logger.info(
       {
         adminUserId,
@@ -455,8 +489,8 @@ export const marketplaceService = {
     durationWeeksMax?: number;
     page?: number;
     limit?: number;
-    /** Chỉ có khi sort="recommended": id của chính người đang duyệt, dùng để lấy
-     * mục tiêu/trình độ cho việc chấm điểm xác định (không AI). */
+    /** Id của chính người đang duyệt: để thấy lại listing đã rút mà họ đã mua, và
+     * (sort="recommended") lấy mục tiêu/trình độ cho việc chấm điểm xác định (không AI). */
     viewerId?: string;
   }) {
     const page = Math.max(1, params.page ?? 1);
@@ -470,8 +504,10 @@ export const marketplaceService = {
     });
     const supersededIds = superseded.map((s) => s.previousVersionId).filter((id): id is string => !!id);
 
+    const bought = params.viewerId ? [...(await purchasedListingIds(params.viewerId))] : [];
     const where = {
       moderationStatus: "APPROVED" as const,
+      OR: [{ withdrawnAt: null }, { id: { in: bought } }],
       ...(supersededIds.length > 0 ? { id: { notIn: supersededIds } } : {}),
       ...(params.goal ? { goal: params.goal } : {}),
       ...(params.daysPerWeek ? { sourcePlan: { daysPerWeek: params.daysPerWeek } } : {}),
@@ -534,7 +570,7 @@ export const marketplaceService = {
   },
 
   // Chi tiết listing (chỉ APPROVED), kèm tối đa 50 review mới nhất.
-  async getApprovedDetail(id: string) {
+  async getApprovedDetail(id: string, viewerId?: string) {
     const listing = await prisma.publishedPlan.findFirst({
       where: { id, moderationStatus: "APPROVED" },
       include: {
@@ -542,7 +578,7 @@ export const marketplaceService = {
         sourcePlan: { select: { plan: true, duration: true, daysPerWeek: true } },
       },
     });
-    if (!listing) {
+    if (!listing || (listing.withdrawnAt && !(viewerId && (await purchasedListingIds(viewerId)).has(id)))) {
       throw new ApiError("PUBLISHED_PLAN_NOT_FOUND", "Listing not found", 404);
     }
     // Trả kèm gói đang bán để frontend hiện "cần mua gói X" và giá TRƯỚC khi người dùng thử adopt, thay vì chỉ biết
@@ -681,6 +717,10 @@ export const marketplaceService = {
     if (previous.publisherId !== publisherId) {
       throw new ApiError("PUBLISHED_PLAN_FORBIDDEN", "You do not own this listing", 403);
     }
+    // Gói của listing đã rút đều ARCHIVED, nên một version mới trong dòng đó sẽ thành miễn phí.
+    if (previous.withdrawnAt) {
+      throw new ApiError("PUBLISHED_PLAN_INVALID_STATE", "This listing has been withdrawn", 409);
+    }
 
     const sourcePlanId = input.sourcePlanId ?? previous.sourcePlanId;
     const plan = await prisma.workoutPlan.findUnique({ where: { id: sourcePlanId } });
@@ -739,7 +779,8 @@ export const marketplaceService = {
     // (để thấy cả dòng version dù đang cầm id của version nào).
     const anchor = await prisma.publishedPlan.findUnique({ where: { id: publishedPlanId } });
     const seesAll = !!anchor && (anchor.publisherId === viewer.userId || viewer.role === "ADMIN");
-    if (!anchor || (!seesAll && anchor.moderationStatus !== "APPROVED")) {
+    const hidden = !!anchor?.withdrawnAt && !(await purchasedListingIds(viewer.userId)).has(publishedPlanId);
+    if (!anchor || (!seesAll && (anchor.moderationStatus !== "APPROVED" || hidden))) {
       throw new ApiError("PUBLISHED_PLAN_NOT_FOUND", "Listing not found", 404);
     }
 
@@ -793,6 +834,9 @@ export const marketplaceService = {
     const purchase = await prisma.trainingPackagePurchase.findFirst({
       where: { buyerId: adopterId, status: "PAID", package: { publishedPlanId: { in: family } } },
     });
+    if (!purchase && listing.withdrawnAt) {
+      throw new ApiError("PUBLISHED_PLAN_NOT_FOUND", "Listing not found", 404);
+    }
     if (!purchase && (await prisma.trainingPackage.count({ where: { status: "ACTIVE", publishedPlanId: { in: family } } })) > 0) {
       throw new ApiError("PAYMENT_REQUIRED", "You need to buy this training package before applying the plan", 402);
     }
@@ -918,7 +962,7 @@ export const marketplaceService = {
     // Kèm toàn bộ nội dung plan + phân tích kiểm duyệt mới nhất để admin không phải quyết định mù (xem doc của
     // runModerationAnalysis). sourcePlan.plan có cùng dạng weeklySchedule mà preview "Xem trước lịch tập" phía client đã render.
     return prisma.publishedPlan.findMany({
-      where: status ? { moderationStatus: status as any } : undefined,
+      where: { withdrawnAt: null, ...(status ? { moderationStatus: status as any } : {}) },
       orderBy: { createdAt: "asc" },
       include: {
         sourcePlan: { select: { plan: true, duration: true, daysPerWeek: true } },
@@ -939,7 +983,7 @@ export const marketplaceService = {
     if (!listing) {
       throw new ApiError("PUBLISHED_PLAN_NOT_FOUND", "Listing not found", 404);
     }
-    if (listing.moderationStatus !== "SUBMITTED") {
+    if (listing.moderationStatus !== "SUBMITTED" || listing.withdrawnAt) {
       throw new ApiError(
         "PUBLISHED_PLAN_INVALID_STATE",
         "Only a submitted listing can be reviewed",
@@ -977,7 +1021,7 @@ export const marketplaceService = {
     const listing = await prisma.publishedPlan.findUnique({
       where: { id: publishedPlanId },
     });
-    if (!listing || listing.moderationStatus !== "APPROVED") {
+    if (!listing || listing.moderationStatus !== "APPROVED" || listing.withdrawnAt) {
       throw new ApiError(
         "PUBLISHED_PLAN_NOT_FOUND",
         "Listing not found or not approved",
