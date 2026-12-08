@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from "express";
 import { conversationRepository } from "../repositories/conversation.repository";
 import { personalizedServiceService, PersonalizedOrderNotActivatableError } from "../services/personalized-service.service";
+import { marketplaceService, PackagePurchaseNotActivatableError } from "../services/marketplace.service";
 import {
   enqueueLocalEvidenceRefresh,
   enqueuePubMedRefresh,
@@ -393,6 +394,32 @@ router.post(
     } catch (err) {
       // 409 NOT_ACTIVATABLE là câu trả lời dứt khoát chứ không phải lỗi: payment-service hoàn tiền cho người mua khi nhận mã này.
       if (err instanceof PersonalizedOrderNotActivatableError) {
+        res.status(409).json({
+          success: false,
+          error: { code: err.code, message: err.message, currentStatus: err.currentStatus },
+        });
+        return;
+      }
+      next(err);
+    }
+  },
+);
+
+// Cùng hợp đồng như trên, cho gói tập PT (TRAINING_PACKAGE_PURCHASE): 400/404 thì payment-service thử lại, 409 NOT_ACTIVATABLE thì hoàn tiền.
+router.post(
+  "/training-packages/purchases/:id/activate-after-payment",
+  async (req: Request, res: Response, next: NextFunction) => {
+    if (!requireInternalSecret(req, res)) return;
+    try {
+      const { transactionId } = req.body ?? {};
+      if (!transactionId) {
+        res.status(400).json({ error: "transactionId is required" });
+        return;
+      }
+      const purchase = await marketplaceService.activatePackagePurchase(req.params.id, transactionId);
+      res.json({ success: true, data: purchase });
+    } catch (err) {
+      if (err instanceof PackagePurchaseNotActivatableError) {
         res.status(409).json({
           success: false,
           error: { code: err.code, message: err.message, currentStatus: err.currentStatus },

@@ -8,12 +8,12 @@ import { formatSuccessResponse, ApiError } from "../errors/api-error";
  * Dùng lúc checkout để chọn return-URL (deep link `fitnessassistant://` của app hay trang kết quả web). Không bao giờ được tin cho việc nhạy cảm về bảo mật: đoán sai tệ nhất chỉ là rơi
  * vào màn hình kết quả sai (nhưng vẫn là màn thật, vẫn được server xác minh).
  */
-function detectPlatform(req: Request): "web" | "mobile" {
+export function detectPlatform(req: Request): "web" | "mobile" {
   return req.headers.origin === "http://localhost" ? "mobile" : "web";
 }
 
 /** Header `x-public-base-url` (nếu client/proxy gửi) là URL công khai mà client đang dùng, được truyền xuống payment-service làm gốc cho return-URL của cổng thanh toán. Controller chỉ chuyển tiếp nguyên giá trị chuỗi; app.ts không xử lý header này. */
-function publicBaseUrl(req: Request): string | undefined {
+export function publicBaseUrl(req: Request): string | undefined {
   const h = req.headers["x-public-base-url"];
   return typeof h === "string" ? h : undefined;
 }

@@ -28,6 +28,7 @@ import { fetchPtMarketplaceEligibility } from "../clients/user.client";
 import { createMarketplaceContract, hasStandingPtContract } from "../clients/user.client";
 import { paymentClient, PaymentClientError } from "../clients/payment.client";
 import { commitPersonalizedPlan } from "../clients/fitness.client";
+import { PLATFORM_RATE } from "./platform-rate";
 
 /**
  * Câu trả lời "không" dứt khoát của activateAfterPayment (FH-5 / R2): đơn đã bị huỷ khi người mua còn ở cổng thanh toán,
@@ -46,8 +47,8 @@ export class PersonalizedOrderNotActivatableError extends Error {
 }
 
 /**
- * Điểm chèn cho test, cùng lý do với marketplaceDeps (marketplace.service.ts). Gồm cả các hàm thanh toán (khác
- * marketplace.service.ts, nơi gọi paymentClient trực tiếp và không có test đường mua) để test không phụ thuộc cổng/ví thật.
+ * Điểm chèn cho test, cùng lý do với marketplaceDeps (marketplace.service.ts). Gồm cả các hàm thanh toán để test không
+ * phụ thuộc cổng/ví thật.
  */
 export const personalizedServiceDeps = {
   fetchPtMarketplaceEligibility,
@@ -71,15 +72,6 @@ export const DISPUTABLE_ORDER_STATUSES = [
   "ACCEPTED",
   "ACTIVE",
 ] as const;
-
-/**
- * P0 cụm C3: phần nền tảng giữ lại của một đơn Personalized Service. Sàn 10%, cùng PT contract và gym membership
- * (đọc từ env PLATFORM_COMMISSION_RATE; giá trị không hợp lệ hoặc dưới 10% thì dùng 10%).
- */
-const PLATFORM_RATE = (() => {
-  const raw = Number(process.env.PLATFORM_COMMISSION_RATE ?? "0.10");
-  return (Number.isFinite(raw) && raw >= 0.1 && raw <= 1 ? raw : 0.1).toFixed(4);
-})();
 
 /**
  * Người mua có bao lâu để chấp nhận hoặc yêu cầu sửa trước khi draft đã giao tự được chấp nhận thay họ. Tương ứng

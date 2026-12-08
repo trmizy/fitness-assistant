@@ -162,7 +162,7 @@ test("adoptPlan: rejects (404) a listing that is not APPROVED", async () => {
   );
 });
 
-test("adoptPlan: rejects (409) because paid fixed plans cannot use the free-adoption path", async () => {
+test("adoptPlan: rejects (402) a paid listing the adopter has not bought", async () => {
   const publisherId = `pub-${randomUUID()}`;
   const { listing } = await seedApprovedListing(publisherId);
   await prisma.trainingPackage.create({
@@ -176,7 +176,7 @@ test("adoptPlan: rejects (409) because paid fixed plans cannot use the free-adop
         selectedWeekdays: [1, 3, 5],
       }),
     (err: any) => {
-      assert.equal(err.statusCode ?? err.status, 409);
+      assert.equal(err.statusCode ?? err.status, 402);
       return true;
     },
   );

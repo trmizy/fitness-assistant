@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { marketplaceService } from "../services/marketplace.service";
 import { formatSuccessResponse, ApiError } from "../errors/api-error";
+import { detectPlatform, publicBaseUrl } from "./personalized-service.controller";
 
 // Schema body cho các route marketplace; Zod lỗi được đổi thành ApiError VALIDATION_ERROR 400 trong từng handler.
 const publishSchema = z.object({
@@ -277,13 +278,17 @@ export const marketplaceController = {
     }
   },
 
+  // Trả { purchase, payment }; client chuyển người mua tới payment.redirectUrl / qrCodeUrl, purchase CHƯA được chốt ở response này.
   async purchasePackage(req: Request, res: Response, next: NextFunction) {
     try {
-      const purchase = await marketplaceService.purchasePackage(
+      const result = await marketplaceService.purchasePackage(
         req.params.id,
         req.context.userId,
+        typeof req.body?.provider === "string" ? req.body.provider : undefined,
+        detectPlatform(req),
+        publicBaseUrl(req),
       );
-      res.status(201).json(formatSuccessResponse(purchase));
+      res.status(201).json(formatSuccessResponse(result));
     } catch (error) {
       next(error);
     }

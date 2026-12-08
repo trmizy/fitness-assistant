@@ -12,6 +12,21 @@ import { analyzePlanContent, type PlanContentLike } from "./plan-content-analyze
 import { findSimilarPlans, type SimilarityCandidate } from "./plan-similarity";
 import { planModerationAnalysisService } from "./plan-moderation-analysis.service";
 import { fetchPtMarketplaceEligibility, fetchUserGoalAndLevel } from "../clients/user.client";
+import { PLATFORM_RATE } from "./platform-rate";
+import { NOT_ACTIVATABLE } from "./personalized-service.service";
+
+/**
+ * Câu trả lời "không" dứt khoát của activatePackagePurchase: purchase đã PAID bằng một giao dịch KHÁC, nên khoản này không
+ * kích hoạt được gì. Route nội bộ trả 409 { error: { code: "NOT_ACTIVATABLE" } } và payment-service hoàn đủ cho client
+ * (cùng hợp đồng với đơn Personalized Service). Cố ý không phải ApiError, để không lọt ra error handler công khai.
+ */
+export class PackagePurchaseNotActivatableError extends Error {
+  readonly code = NOT_ACTIVATABLE;
+  constructor(readonly currentStatus: string) {
+    super(`Package purchase cannot be activated by this payment (status ${currentStatus})`);
+    this.name = "PackagePurchaseNotActivatableError";
+  }
+}
 
 /**
  * Điểm chèn cho test, cùng lý do với coachDeps trong coach.service.ts của fitness-service: binding import có tên
@@ -22,6 +37,8 @@ export const marketplaceDeps = {
   hasCompletedCycleForPlan,
   fetchPtMarketplaceEligibility,
   validateMarketplaceSchedulesMappable,
+  checkout: paymentClient.checkout,
+  getTransaction: paymentClient.getTransaction,
 };
 
 // §XLIV: không bao giờ lộ id nội bộ làm tiêu đề hiển thị của listing. Một số listing cũ (dòng WorkoutPlan test/seed
@@ -705,15 +722,13 @@ export const marketplaceService = {
     });
     if (!listing) throw new ApiError("PUBLISHED_PLAN_NOT_FOUND", "Listing not found", 404);
 
-    if (listing.packages.length > 0) {
-      throw new ApiError(
-        "PUBLISHED_PLAN_FORBIDDEN",
-        "Paid PT marketplace offers are personalized coaching services and cannot be applied as fixed plans. Purchase the package to request a custom plan from the PT.",
-        409,
-      );
-      // Còn ít nhất một gói trả phí ACTIVE bọc listing này thì luôn bị chặn adopt (409), bất kể người dùng đã mua gói hay chưa;
-      // người mua gói được PT làm plan riêng, không áp plan cố định này. (Comment cũ nói "adopting requires a PAID purchase":
-      // sai với code, adoptPlan không có nhánh nào cho adopt sau khi mua gói.)
+    // Đã mua (purchase PAID cho một gói của listing này) thì áp được như plan miễn phí. KHÔNG lọc package.status: gói bị gỡ bán
+    // sau khi khách đã trả vẫn giữ quyền của khách. Chưa mua mà listing còn gói ACTIVE thì 402 (web/mobile hiểu là "cần mua gói").
+    const purchase = await prisma.trainingPackagePurchase.findFirst({
+      where: { buyerId: adopterId, status: "PAID", package: { publishedPlanId } },
+    });
+    if (!purchase && listing.packages.length > 0) {
+      throw new ApiError("PAYMENT_REQUIRED", "You need to buy this training package before applying the plan", 402);
     }
 
     const planContent = listing.sourcePlan.plan as any;
@@ -818,13 +833,13 @@ export const marketplaceService = {
       );
     }
 
-    // Chỉ ghi PlanAdoption SAU KHI fitness-service import thành công (accessBasis "free"); bản ghi này là điều kiện để về sau được review.
+    // Chỉ ghi PlanAdoption SAU KHI fitness-service import thành công; bản ghi này là điều kiện để về sau được review.
     await prisma.planAdoption.create({
       data: {
         publishedPlanId,
         adopterId,
-        accessBasis: "free",
-        purchaseId: null,
+        accessBasis: purchase ? "purchased" : "free",
+        purchaseId: purchase?.id ?? null,
         wasCustomized: !!input.customizedWeeklySchedule,
       },
     });
@@ -971,9 +986,15 @@ export const marketplaceService = {
   },
 
   // Mua gói tập, bước có tiền. Kiểm: gói còn ACTIVE, không tự mua gói của mình, người bán là PT đã duyệt, chưa có purchase
-  // PAID. Tạo (hoặc dùng lại) bản ghi trainingPackagePurchase rồi gọi payment-service walletTransfer: trừ ví client của
-  // buyer, ghi có ví PT của seller. PAID thì đánh dấu PAID; ngược lại đánh FAILED và trả 402 PAYMENT_FAILED.
-  async purchasePackage(packageId: string, buyerId: string) {
+  // PAID. Tạo (hoặc dùng lại) bản ghi trainingPackagePurchase rồi mở checkout cổng thanh toán. Response KHÔNG chốt đơn:
+  // purchase chỉ thành PAID khi activatePackagePurchase được payment-service gọi.
+  async purchasePackage(
+    packageId: string,
+    buyerId: string,
+    provider?: string,
+    platform?: "web" | "mobile",
+    returnBaseUrl?: string,
+  ) {
     const pkg = await prisma.trainingPackage.findUnique({
       where: { id: packageId },
     });
@@ -993,60 +1014,88 @@ export const marketplaceService = {
     }
     await assertApprovedPtSeller(pkg.sellerId);
 
-    const existing = await prisma.trainingPackagePurchase.findUnique({
+    // upsert theo khoá duy nhất (packageId, buyerId): hai lần bấm cùng lúc không tạo hai dòng.
+    const purchase = await prisma.trainingPackagePurchase.upsert({
       where: { packageId_buyerId: { packageId, buyerId } },
+      create: { packageId, buyerId, priceAtPurchase: pkg.price },
+      update: {},
     });
-    if (existing && existing.status === "PAID") {
+    if (purchase.status === "PAID") {
       throw new ApiError(
         "TRAINING_PACKAGE_INVALID_STATE",
         "You already purchased this package",
         409,
       );
     }
+    // Mọi lần ghi lên dòng dùng lại đều loại trừ PAID: webhook có thể kích hoạt nó bất cứ lúc nào, và ghi đè sẽ làm mất giao dịch đã thắng.
+    const notPaid = { id: purchase.id, status: { in: ["PENDING" as const, "FAILED" as const] } };
+    await prisma.trainingPackagePurchase.updateMany({ where: notPaid, data: { priceAtPurchase: pkg.price } });
 
-    const purchase =
-      existing ??
-      (await prisma.trainingPackagePurchase.create({
-        data: {
-          packageId,
-          buyerId,
-          priceAtPurchase: pkg.price,
-        },
-      }));
-
-    // idempotencyKey chứa randomUUID nên MỖI LẦN gọi là một key mới: nó không chống trùng giữa các lần thử lại; chống
-    // mua lặp dựa vào kiểm tra purchase đã PAID ở trên. Nếu walletTransfer ném lỗi (mạng/timeout) thì purchase giữ nguyên
-    // trạng thái cũ, không bị đánh FAILED.
-    const idempotencyKey = `training-package:${purchase.id}:attempt:${randomUUID()}`;
-    const result = await paymentClient.walletTransfer({
-      payerOwnerId: buyerId,
-      receiverOwnerId: pkg.sellerId,
-      amount: pkg.price,
-      relatedEntityId: purchase.id,
-      idempotencyKey,
-      initiatedBy: buyerId,
-    });
-
-    if (result.status === "PAID") {
-      return prisma.trainingPackagePurchase.update({
-        where: { id: purchase.id },
-        data: {
-          status: "PAID",
-          purchasedAt: new Date(),
-          paymentTransactionId: result.transactionId,
-        },
+    // Mỗi lần mua sinh idempotencyKey mới (một giao dịch cổng mới). Trả hai lần thì khoản thứ hai bị activate trả 409 và
+    // payment-service hoàn đủ. Checkout lỗi thì purchase giữ nguyên PENDING để thử lại.
+    let payment;
+    try {
+      payment = await marketplaceDeps.checkout({
+        purpose: "TRAINING_PACKAGE_PURCHASE",
+        relatedEntityType: "TRAINING_PACKAGE_PURCHASE",
+        orderId: purchase.id,
+        sellerId: pkg.sellerId,
+        buyerId,
+        amount: pkg.price,
+        platformRate: PLATFORM_RATE,
+        idempotencyKey: `training-package:${purchase.id}:checkout:${randomUUID()}`,
+        provider,
+        orderInfo: `Training package ${purchase.id}`.slice(0, 100),
+        platform,
+        returnBaseUrl,
       });
+    } catch (e: any) {
+      logger.warn({ err: e, purchaseId: purchase.id }, "Training package checkout failed");
+      // Chỉ giữ mã 4xx nói về chính yêu cầu mua; 401/403 giữa hai service không được đẩy ra client (web sẽ tưởng hết phiên).
+      const status = [400, 409, 422].includes(e?.status) ? e.status : 502;
+      throw new ApiError("PAYMENT_FAILED", e?.message ?? "Payment checkout failed", status);
     }
 
-    await prisma.trainingPackagePurchase.update({
-      where: { id: purchase.id },
-      data: { status: "FAILED", paymentTransactionId: result.transactionId },
+    await prisma.trainingPackagePurchase.updateMany({
+      where: notPaid,
+      data: { paymentTransactionId: payment.transactionId },
     });
-    throw new ApiError(
-      "PAYMENT_FAILED",
-      result.failureReason ?? "Payment failed",
-      402,
-    );
+    const current = await prisma.trainingPackagePurchase.findUniqueOrThrow({ where: { id: purchase.id } });
+
+    return { purchase: current, payment };
+  },
+
+  // payment-service gọi sau khi cổng thanh toán xác nhận (POST /internal/training-packages/purchases/:id/activate-after-payment).
+  // Tự xác minh giao dịch thay vì tin người gọi. 400/404 = chưa kích hoạt được, payment-service thử lại (không hoàn tiền);
+  // 409 NOT_ACTIVATABLE = purchase đã được trả bằng giao dịch khác, payment-service hoàn đủ khoản này. Gói bị gỡ bán hay
+  // người bán bị thu hồi sau khi khách đã trả KHÔNG chặn kích hoạt.
+  async activatePackagePurchase(purchaseId: string, transactionId: string) {
+    const purchase = await prisma.trainingPackagePurchase.findUnique({ where: { id: purchaseId } });
+    if (!purchase) {
+      throw new ApiError("TRAINING_PACKAGE_PURCHASE_NOT_FOUND", "Purchase not found", 404);
+    }
+
+    const txn = await marketplaceDeps.getTransaction(transactionId);
+    if (
+      !txn ||
+      txn.status !== "PAID" ||
+      txn.relatedEntityType !== "TRAINING_PACKAGE_PURCHASE" ||
+      txn.relatedEntityId !== purchaseId ||
+      txn.payerId !== purchase.buyerId ||
+      // amount là Decimal (đi qua JSON thành chuỗi), so theo đơn vị 1/100.
+      Math.round(Number(txn.amount) * 100) !== Math.round(purchase.priceAtPurchase * 100)
+    ) {
+      throw new ApiError("TRAINING_PACKAGE_ACTIVATION_FAILED", "Transaction verification failed", 400);
+    }
+
+    const flipped = await prisma.trainingPackagePurchase.updateMany({
+      where: { id: purchaseId, status: { in: ["PENDING", "FAILED"] } },
+      data: { status: "PAID", purchasedAt: new Date(), paymentTransactionId: transactionId },
+    });
+    const current = await prisma.trainingPackagePurchase.findUniqueOrThrow({ where: { id: purchaseId } });
+    if (flipped.count === 1 || current.paymentTransactionId === transactionId) return current;
+
+    throw new PackagePurchaseNotActivatableError(current.status);
   },
 
   async listMyPurchases(buyerId: string) {

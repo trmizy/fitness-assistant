@@ -1,9 +1,7 @@
 /**
- * Gọi payment-service để thanh toán/giải ngân/hoàn tiền cho các giao dịch của ai-service: mua gói tập
- * (wallet-transfer), mua Personalized Service (checkout cổng thanh toán, release, refund) và hoàn tiền một
- * giao dịch. Giống clients/payment.client.ts của gym-service, cùng dùng primitive wallet-transfer dùng chung
- * (người gọi thứ ba sau gym-membership và PT-contract). Mọi lời gọi đi qua requestService (Lambda invoke hoặc
- * HTTP) kèm header `x-service-secret`.
+ * Gọi payment-service để thanh toán/giải ngân/hoàn tiền cho các giao dịch của ai-service: mua gói tập và
+ * Personalized Service (checkout cổng thanh toán), release, refund và hoàn tiền một giao dịch. Mọi lời gọi đi qua
+ * requestService (Lambda invoke hoặc HTTP) kèm header `x-service-secret`.
  */
 import { requestService } from "./service-lambda.client";
 
@@ -57,10 +55,10 @@ export class PaymentClientError extends Error {
 
 export const paymentClient = {
   /**
-   * P0 cụm C2: mở checkout qua cổng thanh toán cho đơn Personalized PT Service. Người mua trả thẳng cho cổng;
-   * đơn chỉ được kích hoạt khi webhook của payment-service xác nhận
-   * (POST /internal/personalized-service/orders/:id/activate-after-payment), không bao giờ dựa vào response này.
-   * Thay cho walletTransfer ở loại mua này, vì walletTransfer cần số dư ví nạp sẵn mà nay không còn (đã tắt nạp ví).
+   * P0 cụm C2: mở checkout qua cổng thanh toán cho đơn Personalized PT Service (mặc định) hoặc gói tập PT
+   * (`purpose`/`relatedEntityType` = TRAINING_PACKAGE_PURCHASE). Người mua trả thẳng cho cổng; đơn chỉ được kích hoạt
+   * khi webhook của payment-service xác nhận và gọi lại .../activate-after-payment, không bao giờ dựa vào response này.
+   * Thay cho walletTransfer, vì walletTransfer cần số dư ví nạp sẵn mà nay không còn (đã tắt nạp ví).
    * Lỗi từ payment-service được ném lại với `code` và `status` (mặc định 502).
    */
   async checkout(params: {
@@ -74,6 +72,8 @@ export const paymentClient = {
     orderInfo?: string;
     platform?: "web" | "mobile";
     returnBaseUrl?: string;
+    purpose?: "PERSONALIZED_SERVICE_PURCHASE" | "TRAINING_PACKAGE_PURCHASE";
+    relatedEntityType?: "PERSONALIZED_SERVICE_PURCHASE" | "TRAINING_PACKAGE_PURCHASE";
   }): Promise<CheckoutResult> {
     const platformRateNum = Number(params.platformRate);
     try {
@@ -82,8 +82,8 @@ export const paymentClient = {
         method: "POST",
         path: "/internal/payments/checkout",
         body: {
-          purpose: "PERSONALIZED_SERVICE_PURCHASE",
-          relatedEntityType: "PERSONALIZED_SERVICE_PURCHASE",
+          purpose: params.purpose ?? "PERSONALIZED_SERVICE_PURCHASE",
+          relatedEntityType: params.relatedEntityType ?? "PERSONALIZED_SERVICE_PURCHASE",
           relatedEntityId: params.orderId,
           amount: params.amount,
           rates: { platformRate: params.platformRate, ptRate: (1 - platformRateNum).toFixed(4), gymRate: "0" },
@@ -182,8 +182,8 @@ export const paymentClient = {
     });
     return data.data as OrderRefundResult;
   },
-  // Chuyển tiền ví client (người mua) sang ví PT (người bán) trong một bước. Chỉ dùng cho mua gói tập
-  // (TRAINING_PACKAGE_PURCHASE); trả `status` PAID hoặc FAILED. Người gọi phải truyền idempotencyKey.
+  // Chuyển tiền ví client (người mua) sang ví PT (người bán) trong một bước. Hiện KHÔNG còn luồng nào gọi (gói tập đã chuyển
+  // sang checkout cổng); trả `status` PAID hoặc FAILED. Người gọi phải truyền idempotencyKey.
   async walletTransfer(params: {
     payerOwnerId: string;
     receiverOwnerId: string;
