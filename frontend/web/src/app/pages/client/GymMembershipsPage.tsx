@@ -9,6 +9,7 @@ import { formatVND } from "../../utils/currency";
 import { CheckinScanModal } from "../../components/gym/CheckinScanModal";
 import { PaymentMethodDialog } from "../../components/payment/PaymentMethodDialog";
 import { ReportIssueDialog } from "../../components/gym/ReportIssueDialog";
+import { apiErrorMessage } from "../../utils/apiErrorMessage";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { WarningCircleIcon } from "@phosphor-icons/react";
 
@@ -70,7 +71,7 @@ export function GymMembershipsPage() {
       queryClient.invalidateQueries({ queryKey: ["client-gym-memberships"] });
     },
     onError: (err: any) =>
-      toast.error(err?.response?.data?.error?.code || "Không tạo được giao dịch"),
+      toast.error(apiErrorMessage(err, "Không tạo được giao dịch")),
   });
 
   const cancelMutation = useMutation({
@@ -79,7 +80,7 @@ export function GymMembershipsPage() {
       toast.success("Đã hủy gói hội viên");
       queryClient.invalidateQueries({ queryKey: ["client-gym-memberships"] });
     },
-    onError: (err: any) => toast.error(err?.response?.data?.error?.code || "Không hủy được gói hội viên"),
+    onError: (err: any) => toast.error(apiErrorMessage(err, "Không hủy được gói hội viên")),
   });
 
   return (

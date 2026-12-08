@@ -16,6 +16,7 @@ import { Modal, ModalTitle } from "../../components/ui/Modal";
 import { normalizeCheckoutContext } from "../../utils/contractGymOptions";
 import { INDEPENDENT_VENUE_NOTE, isIndependentVenue } from "../../utils/independentVenue";
 import { ContractMembershipRenewal } from "../../components/gym/ContractMembershipRenewal";
+import { apiErrorMessage } from "../../utils/apiErrorMessage";
 import { fullName } from "../../utils/fullName";
 
 const statusConfig: Record<
@@ -285,9 +286,7 @@ export function ContractPage() {
       queryClient.invalidateQueries({ queryKey: ["client-contracts"] });
     },
     onError: (err: any) => {
-      toast.error(
-        err?.response?.data?.error || err?.response?.data?.code || "Không tạo được giao dịch",
-      );
+      toast.error(apiErrorMessage(err, "Không tạo được giao dịch"));
     },
   });
 
