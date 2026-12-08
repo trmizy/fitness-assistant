@@ -54,9 +54,9 @@ export const complaintService = {
     if (!gym) throw err('Không tìm thấy phòng gym', 404);
     assertNotSynthetic(gym);
 
-    const eligible = await membershipRepository.hasRecentOrActiveMembership(clientId, gymId, ELIGIBILITY_WINDOW_DAYS);
+    const eligible = await membershipRepository.hasRecentOrActiveMembership(clientId, gym, ELIGIBILITY_WINDOW_DAYS);
     if (!eligible) {
-      if (await membershipRepository.hasRecentOrActiveMembership(clientId, gymId, ELIGIBILITY_WINDOW_DAYS, 'SYNTHETIC')) {
+      if (await membershipRepository.hasRecentOrActiveMembership(clientId, gym, ELIGIBILITY_WINDOW_DAYS, 'SYNTHETIC')) {
         throw syntheticNotTransactableError();
       }
       throw err('Chỉ hội viên đang có gói hoặc vừa hết hạn trong 30 ngày mới báo cáo được vấn đề tại chi nhánh này', 403);

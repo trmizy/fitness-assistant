@@ -467,7 +467,7 @@ export function GymDetailModal({
           </>
         )}
 
-        {tab === "reviews" && <GymReviewsSection gymId={gymId} />}
+        {tab === "reviews" && <GymReviewsSection gymId={gymId} brandId={gym?.brandId} gymName={gym?.approvedName ?? gym?.name} />}
       </div>
     </>
   );

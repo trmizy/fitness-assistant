@@ -70,7 +70,7 @@ export function AdminGymModeration() {
     queryKey: ["admin-brands"],
     queryFn: () => adminService.listBrandsForAdmin(),
   });
-  const { data: permanentlyClosed = [], isLoading: closedLoading, isError: closedError, refetch: refetchClosed } = useQuery<(Gym & { activeMembershipCount: number })[]>({
+  const { data: permanentlyClosed = [], isLoading: closedLoading, isError: closedError, refetch: refetchClosed } = useQuery<(Gym & { activeMembershipCount: number; brandStillOperating?: boolean; membersKeepingAccess?: number; listedUnderGymId?: string | null })[]>({
     queryKey: ["admin-gyms-permanently-closed"],
     queryFn: () => adminService.listPermanentlyClosedGyms(),
   });
@@ -411,7 +411,10 @@ export function AdminGymModeration() {
           <p className="text-xs text-zinc-600">
             Hoàn tiền cho hội viên còn hoạt động ở đây KHÔNG làm trực tiếp tại trang này — dùng
             hành động "Hoàn tiền" sẵn có (lý do "GYM_CLOSED") ở trang Dashboard cho từng hội
-            viên. Trang này chỉ để biết phòng gym nào cần xử lý.
+            viên. Trang này chỉ để biết phòng gym nào cần xử lý. Gói hội viên dùng được ở mọi chi
+            nhánh của thương hiệu, nên chỉ khi thương hiệu không còn chi nhánh nào hội viên dùng
+            được thì mới cần hoàn tiền — khi đó mọi hội viên đang hoạt động của thương hiệu (mua ở
+            chi nhánh nào cũng tính) được liệt kê ở chi nhánh đóng vĩnh viễn sau cùng.
           </p>
           {closedLoading ? (
             <ListSkeleton />
@@ -430,6 +433,14 @@ export function AdminGymModeration() {
                   {g.activeMembershipCount > 0 ? (
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-red-500/10 border-red-500/20 text-st-danger whitespace-nowrap flex items-center gap-1">
                       <AlertTriangle className="w-3 h-3" /> {g.activeMembershipCount} hội viên cần hoàn tiền
+                    </span>
+                  ) : g.brandStillOperating ? (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-zinc-700/50 border-zinc-700 text-zinc-400 whitespace-nowrap">
+                      Thương hiệu còn chi nhánh hoạt động — hội viên dùng gói ở đó, không cần hoàn tiền{g.membersKeepingAccess ? ` (${g.membersKeepingAccess} hội viên)` : ""}
+                    </span>
+                  ) : g.listedUnderGymId ? (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-zinc-700/50 border-zinc-700 text-zinc-400 whitespace-nowrap">
+                      Hội viên của thương hiệu được xử lý ở chi nhánh đóng cửa sau cùng
                     </span>
                   ) : (
                     <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-zinc-700/50 border-zinc-700 text-zinc-400 whitespace-nowrap">Không còn hội viên hoạt động</span>

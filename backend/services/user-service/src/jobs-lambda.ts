@@ -75,6 +75,11 @@ export async function handler(event: UserServiceJobEvent = {}, context?: LambdaC
     // so a payment-service call in flight is never cut off by the timeout (whatever is left is retried by the next run).
     const remaining = typeof context?.getRemainingTimeInMillis === "function" ? context.getRemainingTimeInMillis() : undefined;
     const deadlineAt = remaining === undefined ? undefined : Date.now() + Math.max(0, remaining - LAMBDA_DEADLINE_MARGIN_MS);
+    // Job dispute trên Lambda: không có setInterval của payment-peer, nên làm mới kết luận của payment-service trước (aws-dev; no-op ở chế độ khác).
+    if (typeof event.job === "string" && event.job.startsWith("dispute-")) {
+      const { ensurePeerVerdictFresh } = await import("./services/dispute-case/payment-peer");
+      await ensurePeerVerdictFresh();
+    }
     const result = await runUserServiceJob(event, { deadlineAt });
     return {
       statusCode: 200,

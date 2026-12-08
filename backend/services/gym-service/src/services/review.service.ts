@@ -4,6 +4,7 @@ import { isGymPubliclyVisible } from './gym-public';
 import { resolveDisplayNames } from './display-name.service';
 import { reviewerLabel } from './reviewer-label';
 import { assertNotSynthetic, syntheticNotTransactableError } from './synthetic-guard';
+import { membershipUsableAtGymWhere } from './membership-eligibility.service';
 
 function err(message: string, status: number, code?: string) {
   return Object.assign(new Error(message), { status, ...(code ? { code } : {}) });
@@ -50,7 +51,9 @@ export const reviewService = {
 
   /**
    * Tạo/sửa đánh giá duy nhất của người gọi cho một gym. Điều kiện: client phải có ít nhất một membership ĐÃ TRẢ
-   * (status ACTIVE hoặc EXPIRED) tại gym này — PENDING_PAYMENT không tính.
+   * (status ACTIVE hoặc EXPIRED) dùng được ở gym này — membership thuộc cấp brand nên mua ở BẤT KỲ chi nhánh nào của cùng
+   * brand đều tính (membershipUsableAtGymWhere, cùng quy tắc với check-in); PENDING_PAYMENT không tính. Đánh giá vẫn
+   * ghi cho đúng chi nhánh được đánh giá (một đánh giá / client / chi nhánh).
    */
   async submit(gymId: string, clientId: string, rating: number, comment?: string) {
     if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw err('Số sao phải là số nguyên từ 1 đến 5', 400, 'INVALID_RATING');
@@ -61,7 +64,7 @@ export const reviewService = {
 
     // B46: đánh giá chỉ viết về chi nhánh đang mở cho công chúng — APPROVED và vận hành OPEN (và partner không bị ẩn).
     // Chi nhánh bị khóa / đóng / chưa duyệt từ chối nó.
-    const gym = await prisma.gym.findUnique({ where: { id: gymId }, select: { id: true, dataOrigin: true } });
+    const gym = await prisma.gym.findUnique({ where: { id: gymId }, select: { id: true, brandId: true, dataOrigin: true } });
     if (!gym) throw err('Không tìm thấy phòng gym', 404, 'GYM_NOT_FOUND');
     assertNotSynthetic(gym);
     if (!(await isGymPubliclyVisible(gymId))) {
@@ -69,11 +72,11 @@ export const reviewService = {
     }
 
     const paid = await prisma.gymMembershipContract.findFirst({
-      where: { gymId, clientId, dataOrigin: 'REAL', status: { in: ['ACTIVE', 'EXPIRED'] } },
+      where: { clientId, ...membershipUsableAtGymWhere(gym), dataOrigin: 'REAL', status: { in: ['ACTIVE', 'EXPIRED'] } },
     });
     if (!paid) {
       const syntheticPaid = await prisma.gymMembershipContract.findFirst({
-        where: { gymId, clientId, dataOrigin: 'SYNTHETIC', status: { in: ['ACTIVE', 'EXPIRED'] } },
+        where: { clientId, ...membershipUsableAtGymWhere(gym), dataOrigin: 'SYNTHETIC', status: { in: ['ACTIVE', 'EXPIRED'] } },
         select: { id: true },
       });
       if (syntheticPaid) throw syntheticNotTransactableError();

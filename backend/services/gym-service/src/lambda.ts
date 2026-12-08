@@ -16,6 +16,11 @@ async function getHandler() {
     // chặn ngay lúc khởi tạo như tài liệu đã hứa.
     assertPartnerS3ProductionSafe();
     const { default: app } = await import("./app");
+    // Dòng audit cổng dispute ở cold start (server.ts có, Lambda không đi qua server.ts).
+    const { gateVerdict, flagVerdict } = await import("./services/complaint-case/flags");
+    const gate = gateVerdict();
+    // eslint-disable-next-line no-console
+    console.log(`[dispute-runtime-gate] gym-service mode=${gate.mode} open=${gate.open} db=${gate.database || "?"}${gate.refusedBecause ? ` refused=${gate.refusedBecause}` : ""} GYM_COMPLAINT_CASE_ENABLED=${process.env.GYM_COMPLAINT_CASE_ENABLED === "true" ? (flagVerdict().refusedBecause ?? "ON") : "off"}`);
     cachedHandler = serverless(app, {
       provider: "aws",
       requestId: "x-request-id",

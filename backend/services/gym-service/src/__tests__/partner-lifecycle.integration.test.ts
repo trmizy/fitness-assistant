@@ -9,6 +9,7 @@ import { partnerInvitationService } from '../services/partner-invitation.service
 import { onboardingService } from '../services/onboarding.service';
 import { partnerDiligenceService } from '../services/partner-diligence.service';
 import { commissionRateService } from '../services/commission-rate.service';
+import { commissionRateRepository } from '../repositories/commission-rate.repository';
 import { partnerGuard } from '../services/partner-guard.service';
 import { membershipService } from '../services/membership.service';
 import { gymService } from '../services/gym.service';
@@ -389,9 +390,24 @@ integrationTest('Phase 4: từ chối hồ sơ giữ nguyên PROSPECT, mở lạ
 
 // ── Phase 5 ────────────────────────────────────────────────────────────────
 
+integrationTest('Phase 5: setRate từ chối tỷ lệ dưới sàn 10% hoặc trên 100% bằng 400', async () => {
+  for (const bad of [0.05, 0, -0.1, 1.5, NaN]) {
+    await assert.rejects(
+      () => commissionRateService.setRate(bad, new Date('2030-01-01'), 'admin-1'),
+      (e: any) => e.status === 400,
+      `rate=${bad} phải bị từ chối`,
+    );
+  }
+  await assert.rejects(
+    () => commissionRateService.setRate(0.09, new Date('2030-01-01'), 'admin-1'),
+    (e: any) => e.status === 400 && e.message === 'Tỷ lệ chiết khấu tối thiểu là 10%',
+  );
+});
+
 integrationTest('Phase 5: chiết khấu luôn bị kẹp ở sàn 0.10 dù cấu hình/đàm phán ghi thấp hơn', async () => {
   try {
-    await commissionRateService.setRate(0.05, new Date('2020-01-01'), 'admin-1');
+    // setRate nay từ chối < sàn; ghi thẳng bằng repository để mô phỏng dòng cấu hình cũ 5% còn trong DB.
+    await commissionRateRepository.create({ rate: 0.05, effectiveFrom: new Date('2020-01-01'), createdBy: 'admin-1' });
     const configRate = await commissionRateService.getEffectiveConfigRate();
     assert.equal(configRate, 0.05, 'bản thân cấu hình vẫn lưu đúng giá trị đã đặt, không tự sửa');
 

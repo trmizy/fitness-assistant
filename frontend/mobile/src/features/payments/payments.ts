@@ -190,6 +190,9 @@ export function destinationFor(raw: unknown): { href: string; label: string } {
       return typeof data.relatedEntityId === "string" && data.relatedEntityId
         ? { href: `/client/plans/orders/${data.relatedEntityId}`, label: "Xem đơn dịch vụ" }
         : { href: "/client/plans", label: "Về Kế hoạch" };
+    case "TRAINING_PACKAGE_PURCHASE":
+      // Gói tập mua ở chợ kế hoạch: mở Kế hoạch > Chợ, nơi có "Gói đã mua" và nút áp dụng kế hoạch của gói.
+      return { href: "/client/plans?tab=market", label: "Về chợ kế hoạch" };
     default:
       return { href: "/client/dashboard", label: "Về trang chủ" };
   }

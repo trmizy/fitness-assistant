@@ -74,7 +74,7 @@ export const E2E_PERMITTED_FLAGS: ReadonlySet<DisputeCaseFlag> = new Set<Dispute
 ]);
 
 /**
- * Các cờ duy nhất mà stack dev dùng chung (docker-compose.dispute-dev.yml, chế độ dev-shared) được bật. Cùng danh sách với E2E_PERMITTED_FLAGS nhưng viết riêng để đổi danh sách của môi trường này không bao giờ lặng lẽ đổi môi trường kia.
+ * Các cờ duy nhất mà stack dev dùng chung (docker-compose.dispute-dev.yml, chế độ dev-shared) và stack DEV trên AWS Lambda (chế độ aws-dev) được bật. Cùng danh sách với E2E_PERMITTED_FLAGS nhưng viết riêng để đổi danh sách của môi trường này không bao giờ lặng lẽ đổi môi trường kia.
  * T0 và tất toán OPEN-L của late-open KHÔNG nằm ở đây (quyết định của chủ sản phẩm).
  */
 export const DEV_SHARED_PERMITTED_FLAGS: ReadonlySet<DisputeCaseFlag> = new Set<DisputeCaseFlag>([
@@ -86,7 +86,7 @@ export const DEV_SHARED_PERMITTED_FLAGS: ReadonlySet<DisputeCaseFlag> = new Set<
   DISPUTE_CASE_FLAGS.DECISION_REPLACEMENT,
 ]);
 
-/** Các cờ di chuyển tiền / tất toán buổi: ở chế độ e2e và dev-shared còn cần payment-service đồng ý cùng kết luận của cổng. */
+/** Các cờ di chuyển tiền / tất toán buổi: ở chế độ e2e, dev-shared và aws-dev còn cần payment-service đồng ý cùng kết luận của cổng. */
 const NEEDS_PAYMENT_PEER: ReadonlySet<DisputeCaseFlag> = new Set<DisputeCaseFlag>([
   DISPUTE_CASE_FLAGS.EXECUTION,
   DISPUTE_CASE_FLAGS.LATE_OPEN_RECONCILIATION,
@@ -102,8 +102,8 @@ export function flagVerdict(name: DisputeCaseFlag, env: NodeJS.ProcessEnv = proc
   const gate = gateVerdict(env);
   if (!gate.open) return warn(name, gate.refusedBecause!);
   if (gate.mode === "test") return { effective: true };
-  // e2e-isolated or dev-shared: each has its own fixed list
-  if (gate.mode === "dev-shared") {
+  // e2e-isolated, dev-shared or aws-dev: e2e has its own fixed list; dev-shared and aws-dev share DEV_SHARED_PERMITTED_FLAGS
+  if (gate.mode === "dev-shared" || gate.mode === "aws-dev") {
     if (!DEV_SHARED_PERMITTED_FLAGS.has(name)) return warn(name, "DEV_FLAG_NOT_PERMITTED");
   } else if (!E2E_PERMITTED_FLAGS.has(name)) return warn(name, "E2E_FLAG_NOT_PERMITTED");
   if (NEEDS_PAYMENT_PEER.has(name)) {
@@ -121,11 +121,11 @@ function warn(name: string, why: FlagRefusal): FlagVerdict {
     console.warn(
       `[dispute-case] ${name}=true IGNORED (flag stays OFF): ${
         why === "NOT_TEST_ENV"
-          ? "NODE_ENV is not 'test' and neither the e2e-isolated nor the dev-shared runtime mode is requested"
+          ? "NODE_ENV is not 'test' and none of the e2e-isolated / dev-shared / aws-dev runtime modes is requested"
           : why === "DB_ISOLATION_NOT_ACCEPTED"
             ? "no isolated *_test database was accepted by the test preload (DB_ISOLATION !== 'accepted')"
             : why
-      }. This flag only works inside the isolated test / e2e environment or the dev-shared stack started with docker-compose.dispute-dev.yml.`,
+      }. This flag only works inside the isolated test / e2e environment, the dev-shared stack started with docker-compose.dispute-dev.yml, or the AWS DEV Lambda stack (DISPUTE_RUNTIME_MODE=aws-dev).`,
     );
   }
   return { effective: false, refusedBecause: why };

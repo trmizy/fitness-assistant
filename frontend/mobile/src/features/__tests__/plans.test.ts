@@ -229,8 +229,17 @@ describe("Market", () => {
     assert.ok(adoptBlockedReason({ ...base, emptyDay: true }));
   });
 
-  it("402 on adopt means buy a package first", () => {
-    assert.match(adoptErrorMessage({ response: { status: 402 } }), /mua gói/);
+  it("402 on adopt: gói chưa mở bán khi cờ tắt, bảo mua gói khi cờ bật", () => {
+    const prev = process.env.EXPO_PUBLIC_TRAINING_PACKAGE_PURCHASE;
+    try {
+      delete process.env.EXPO_PUBLIC_TRAINING_PACKAGE_PURCHASE;
+      assert.match(adoptErrorMessage({ response: { status: 402 } }), /chưa mở bán/);
+      process.env.EXPO_PUBLIC_TRAINING_PACKAGE_PURCHASE = "true";
+      assert.match(adoptErrorMessage({ response: { status: 402 } }), /mua gói/);
+    } finally {
+      if (prev === undefined) delete process.env.EXPO_PUBLIC_TRAINING_PACKAGE_PURCHASE;
+      else process.env.EXPO_PUBLIC_TRAINING_PACKAGE_PURCHASE = prev;
+    }
   });
 
   it("republish from APPROVED or REJECTED only", () => {

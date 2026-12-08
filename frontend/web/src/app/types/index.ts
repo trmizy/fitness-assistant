@@ -699,6 +699,8 @@ export interface GymMembershipContract {
   gymId: string;
   /** GET /me/gym-memberships: tên hiển thị của chi nhánh (đã duyệt), để dialog/thẻ không phải hiện mã. */
   gymName?: string;
+  /** GET /me/gym-memberships: thương hiệu của gói — gói dùng được ở mọi chi nhánh cùng thương hiệu (khiếu nại / đánh giá). */
+  brandId?: string | null;
   planId: string;
   clientId: string;
   /** N13I-04: display name, sent only to the branch owner / manager (absent for other roles or when the name service is down). */

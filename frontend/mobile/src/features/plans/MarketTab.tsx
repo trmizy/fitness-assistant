@@ -24,7 +24,6 @@ import {
   planService,
   trainingPackageService,
   type PublishedPlanListing,
-  type TrainingPackage,
 } from "../../services/api";
 import { useApp } from "../../context/AppContext";
 import { useWorkspaceAccent } from "../../theme/workspace";
@@ -43,6 +42,10 @@ import {
   type MarketTab as MarketTabValue,
 } from "./marketplace";
 import { ORDER_STATUS_LABEL, orderStatusTone } from "./personalizedOrder";
+import { startTrainingPackageCheckout } from "./packageCheckout";
+import { TRAINING_PACKAGE_PURCHASE_ENABLED } from "./packagePurchaseFlag";
+import { PaymentMethodSheet } from "../../components/payment/PaymentMethodSheet";
+import { useGatewayCheckout } from "../payments/useGatewayCheckout";
 import { FieldLabel, TextArea } from "./PlanWidgets";
 import { SellPackagesSection } from "./SellPackages";
 
@@ -274,21 +277,15 @@ function PtServicesSection() {
 
 function PackagesSection() {
   const accent = useWorkspaceAccent();
-  const toast = useToast();
-  const queryClient = useQueryClient();
   const { user } = useApp();
-  const [buying, setBuying] = useState<TrainingPackage | null>(null);
   const browse = useQuery({ queryKey: ["packages", "browse"], queryFn: () => trainingPackageService.browse() });
   const mine = useQuery({ queryKey: ["packages", "purchases", "mine"], queryFn: () => trainingPackageService.listMyPurchases() });
-  const purchase = useMutation({
-    mutationFn: (id: string) => trainingPackageService.purchase(id),
-    onSuccess: () => {
-      setBuying(null);
-      toast.show("Mua gói thành công — giờ bạn áp dụng được kế hoạch của gói.", "success");
-      void queryClient.invalidateQueries({ queryKey: ["packages"] });
-    },
-    // 402 = the wallet transfer failed (not enough balance); the server's reason is shown as-is.
-    onError: (e) => toast.show(apiErrorMessage(e, "Không thể mua gói này"), "danger"),
+  // Mua qua cổng thanh toán (không trừ ví): kết quả chỉ là redirect, quyền dùng gói chỉ có khi webhook xác nhận (màn kết quả hỏi lại server).
+  // Cờ TRAINING_PACKAGE_PURCHASE_ENABLED mặc định tắt.
+  const checkout = useGatewayCheckout<{ id: string; name: string; price: number }>({
+    start: (target, provider) => startTrainingPackageCheckout(target.id, provider),
+    invalidate: [["packages"]],
+    returnTo: "/client/plans?tab=market",
   });
   const items = browse.data?.items ?? [];
   const purchases = mine.data ?? [];
@@ -331,10 +328,12 @@ function PackagesSection() {
                       <Text className="font-body text-xs text-muted-foreground">Gói của bạn</Text>
                     ) : have ? (
                       <Text className="font-body text-xs text-primary">Đã mua</Text>
-                    ) : (
-                      <Tappable onPress={() => setBuying(pkg)}>
-                        <Text className="font-body-semibold text-xs text-muted-foreground">Mua ngay</Text>
+                    ) : TRAINING_PACKAGE_PURCHASE_ENABLED ? (
+                      <Tappable onPress={() => checkout.choose({ id: pkg.id, name: pkg.name, price: pkg.price })} disabled={checkout.submitting}>
+                        <Text className="font-body-semibold text-xs text-primary">Mua ngay</Text>
                       </Tappable>
+                    ) : (
+                      <Text className="max-w-[140px] text-right font-body text-xs text-muted-foreground">Tạm chưa mở bán — liên hệ PT ở tab Dịch vụ PT</Text>
                     )}
                   </View>
                 </View>
@@ -370,22 +369,18 @@ function PackagesSection() {
         )}
       </View>
 
-      <BottomSheet open={Boolean(buying)} onClose={() => setBuying(null)} title="Mua gói tập">
-        {buying ? (
-          <View>
-            <View className="mb-4 flex-row items-center justify-between rounded-xl bg-panel p-3.5">
-              <Text className="flex-1 font-body text-sm text-muted-foreground">{buying.name}</Text>
-              <Text className="font-display text-lg text-foreground">{formatVND(buying.price)}</Text>
-            </View>
-            <Text className="mb-4 font-body text-xs text-muted-foreground">
-              Thanh toán trừ thẳng vào ví Gymini của bạn. Mua xong, bạn áp dụng kế hoạch của gói vào lịch tập.
-            </Text>
-            <Button full size="lg" icon={ShoppingCart} disabled={purchase.isPending} onPress={() => purchase.mutate(buying.id)}>
-              {purchase.isPending ? "Đang thanh toán…" : `Thanh toán ${formatVND(buying.price)}`}
-            </Button>
-          </View>
-        ) : null}
-      </BottomSheet>
+      {TRAINING_PACKAGE_PURCHASE_ENABLED ? (
+        <PaymentMethodSheet
+          open={checkout.target != null}
+          amount={checkout.target?.price ?? 0}
+          title="Thanh toán gói tập"
+          note="Bạn sẽ được chuyển sang trang của cổng thanh toán. Gói chỉ được mở khi cổng xác nhận giao dịch thành công, sau đó bạn áp dụng kế hoạch của gói vào lịch tập."
+          submitting={checkout.submitting}
+          blockedMessage={checkout.blockedMessage}
+          onConfirm={checkout.pay}
+          onClose={checkout.close}
+        />
+      ) : null}
     </ScrollView>
   );
 }

@@ -22,7 +22,7 @@ function getLambdaClient(): LambdaClient {
 }
 
 /** `lambda://<function>` khi `<KIND>_LAMBDA_NAME` được đặt (AWS), nếu không thì `<KIND>_SERVICE_URL` / giá trị mặc định được cho. */
-export function serviceBaseUrl(kind: "GYM" | "PAYMENT", fallback: string, env: NodeJS.ProcessEnv = process.env): string {
+export function serviceBaseUrl(kind: "GYM" | "PAYMENT" | "AI", fallback: string, env: NodeJS.ProcessEnv = process.env): string {
   const fn = env[`${kind}_LAMBDA_NAME`];
   if (fn) return `${LAMBDA_SCHEME}${fn}`;
   return env[`${kind}_SERVICE_URL`] || fallback;

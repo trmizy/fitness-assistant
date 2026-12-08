@@ -17,6 +17,9 @@ async function getHandler(): Promise<ReturnType<typeof serverless>> {
   validateRequiredRuntimeConfig();
 
   const { default: app } = await import("./app");
+  // Một dòng audit ở cold start (server.ts có dòng này, nhưng Lambda không đi qua server.ts).
+  const { auditDisputeRuntimeGate } = await import("./services/dispute-case/flags");
+  auditDisputeRuntimeGate();
   cachedHandler = serverless(app, {
     provider: "aws",
     requestId: "x-request-id",
@@ -27,5 +30,8 @@ async function getHandler(): Promise<ReturnType<typeof serverless>> {
 
 export async function handler(event: object, context: object) {
   const lambdaHandler = await getHandler();
+  // aws-dev: làm mới kết luận của payment-service (không có setInterval trên Lambda); no-op ở mọi chế độ khác.
+  const { ensurePeerVerdictFresh } = await import("./services/dispute-case/payment-peer");
+  await ensurePeerVerdictFresh();
   return lambdaHandler(event, context);
 }

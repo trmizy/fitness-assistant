@@ -90,7 +90,7 @@ export const CODE_MESSAGES_VI: Record<string, string> = {
   FIXED_AMOUNT_NEEDS_CASE_DECISION: 'Hoàn tiền theo số tiền cố định cần một quyết định đã duyệt trong hồ sơ khiếu nại.',
   MEMBERSHIP_PAYOUT_ALREADY_RELEASED: 'Tiền của gói này đã được chuyển cho phòng gym nên không hoàn theo cách này được.',
   FIXED_AMOUNT_ABOVE_PAID: 'Số tiền hoàn vượt quá số tiền đã thanh toán.',
-  NOT_A_MEMBER: 'Chỉ hội viên đã mua gói tại phòng gym này mới thực hiện được thao tác này.',
+  NOT_A_MEMBER: 'Chỉ hội viên đã mua gói của thương hiệu phòng gym này mới thực hiện được thao tác này.',
   GYM_NOT_FOUND: 'Không tìm thấy phòng gym.',
   GYM_HAS_NO_BRAND: 'Phòng gym này chưa thuộc thương hiệu nào.',
   GYM_NOT_ACTIVE: 'Phòng gym hiện không hoạt động.',

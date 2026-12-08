@@ -2,13 +2,14 @@ import { useState } from "react";
 import { ActivityIndicator, Alert, Text, View } from "react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Star, Trash2 } from "lucide-react-native";
+import { router } from "expo-router";
 
 import { Button, Card, Input, Tappable, inputPlaceholderColor, useToast } from "../../components/ui";
 import { gymService } from "../../services/api";
 import { designTokens } from "../../theme/colors";
 import { useWorkspaceAccent } from "../../theme/workspace";
 import type { GymReviewsResponse } from "../../types";
-import { canReviewGym } from "./reviewRules";
+import { canReportAtGym, canReviewGym } from "./reviewRules";
 import { isGymGone } from "./gymDirectory";
 
 /**
@@ -17,7 +18,7 @@ import { isGymGone } from "./gymDirectory";
  * update or delete their own one review. Reviewer identity is shown the way web shows it (the
  * server sends `reviewerName` and `isMine`, never another member's id).
  */
-export function GymReviews({ gymId }: { gymId: string }) {
+export function GymReviews({ gymId, brandId, gymName }: { gymId: string; /** Thương hiệu của chi nhánh đang xem: gói mua ở chi nhánh nào của thương hiệu cũng dùng được ở đây. */ brandId?: string | null; gymName?: string }) {
   const accent = useWorkspaceAccent();
   const toast = useToast();
   const qc = useQueryClient();
@@ -26,7 +27,8 @@ export function GymReviews({ gymId }: { gymId: string }) {
 
   const data = reviewsQuery.data;
   const mine = data?.reviews?.find((r) => r.isMine === true) ?? null;
-  const canReview = canReviewGym(membershipsQuery.data, gymId);
+  const canReview = canReviewGym(membershipsQuery.data, gymId, brandId);
+  const canReport = canReportAtGym(membershipsQuery.data, gymId, brandId);
 
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState("");
@@ -51,7 +53,7 @@ export function GymReviews({ gymId }: { gymId: string }) {
     onError: (e: any) => {
       const err = e?.response?.data?.error;
       toast.show(
-        err?.code === "NOT_A_MEMBER" ? "Chỉ hội viên đã mua gói tại phòng gym này mới được đánh giá." : err?.message || "Không gửi được đánh giá",
+        err?.code === "NOT_A_MEMBER" ? "Chỉ hội viên đã mua gói của thương hiệu phòng gym này mới được đánh giá." : err?.message || "Không gửi được đánh giá",
         "danger",
       );
     },
@@ -79,7 +81,7 @@ export function GymReviews({ gymId }: { gymId: string }) {
 
       {!canReview ? (
         <Text className="font-body text-xs text-muted-foreground">
-          Chỉ hội viên đã mua gói tại phòng gym này mới được đánh giá. Bạn vẫn xem được các đánh giá bên dưới.
+          Chỉ hội viên đã mua gói của thương hiệu phòng gym này mới được đánh giá. Bạn vẫn xem được các đánh giá bên dưới.
         </Text>
       ) : (
         <View className="gap-2.5 rounded-xl border border-border bg-panel p-3">
@@ -125,6 +127,17 @@ export function GymReviews({ gymId }: { gymId: string }) {
           </View>
         </View>
       )}
+
+      {canReport ? (
+        // Báo cáo riêng (không công khai): mở được ở mọi chi nhánh của thương hiệu mà hội viên dùng được gói.
+        <Button
+          variant="ghost"
+          size="sm"
+          onPress={() => router.push({ pathname: "/client/services/report-issue", params: { gymId, gymName: gymName ?? "" } })}
+        >
+          Báo cáo vấn đề tại chi nhánh này
+        </Button>
+      ) : null}
 
       {reviewsQuery.isLoading ? (
         <ActivityIndicator color={accent.primary} />

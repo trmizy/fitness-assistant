@@ -574,7 +574,7 @@ export default function GymDetailScreen() {
               </>
             ) : null}
             {/* 14B.6 (PG-B2) — reviews, and the member's own one to write / edit / delete. */}
-            {gymId ? <GymReviews gymId={gymId} /> : null}
+            {gymId ? <GymReviews gymId={gymId} brandId={gym?.brandId || null} gymName={gym?.name} /> : null}
             </>
             )}
           </View>

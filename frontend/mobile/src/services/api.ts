@@ -6498,7 +6498,11 @@ export const gymService = {
   // GYM_BRANCH_FORM_SPEC.md, Phase 5 — shown before confirming permanent closure.
   getClosureImpact: async (
     gymId: string,
-  ): Promise<{ activeMembers: number; unusedValueTotal: number; activeCollaborations: number; walletBalance: number }> => {
+  ): Promise<{
+    activeMembers: number; unusedValueTotal: number; activeCollaborations: number; walletBalance: number;
+    // Gói hội viên thuộc cấp thương hiệu: còn chi nhánh khác dùng được thì không ai thuộc diện hoàn tiền (activeMembers = 0).
+    brandStillOperating?: boolean; otherUsableBranches?: number; membersKeepingAccess?: number;
+  }> => {
     const { data } = await api.get(`/owner/gyms/${gymId}/closure-impact`);
     return data?.data ?? data;
   },

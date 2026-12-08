@@ -543,12 +543,18 @@ export function GymManagePage() {
                       <Loader2 className="w-4 h-4 text-zinc-600 animate-spin" />
                     ) : closureImpact ? (
                       <ul className="text-xs text-zinc-400 space-y-0.5">
-                        <li>
-                          <span className="text-zinc-200 font-semibold">{closureImpact.activeMembers}</span> hội viên đang có gói hiệu lực
-                          {closureImpact.unusedValueTotal > 0 && (
-                            <> — tổng giá trị chưa dùng ước tính <span className="text-zinc-200 font-semibold">{formatVND(closureImpact.unusedValueTotal)}</span></>
-                          )}
-                        </li>
+                        {closureImpact.brandStillOperating ? (
+                          <li>
+                            Thương hiệu còn <span className="text-zinc-200 font-semibold">{closureImpact.otherUsableBranches}</span> chi nhánh đang hoạt động — <span className="text-zinc-200 font-semibold">{closureImpact.membersKeepingAccess}</span> hội viên vẫn dùng được gói ở đó, nên lần đóng này không phát sinh hoàn tiền
+                          </li>
+                        ) : (
+                          <li>
+                            <span className="text-zinc-200 font-semibold">{closureImpact.activeMembers}</span> hội viên đang có gói hiệu lực của thương hiệu (mua ở chi nhánh nào cũng tính, vì đây là chi nhánh cuối cùng hội viên còn dùng được)
+                            {closureImpact.unusedValueTotal > 0 && (
+                              <> — tổng giá trị chưa dùng ước tính <span className="text-zinc-200 font-semibold">{formatVND(closureImpact.unusedValueTotal)}</span></>
+                            )}
+                          </li>
+                        )}
                         <li><span className="text-zinc-200 font-semibold">{closureImpact.activeCollaborations}</span> thỏa thuận hợp tác PT đang áp dụng cho chi nhánh này</li>
                         <li>Số dư ví hiện tại: <span className="text-zinc-200 font-semibold">{formatVND(closureImpact.walletBalance)}</span></li>
                       </ul>
@@ -556,7 +562,10 @@ export function GymManagePage() {
                       <p className="text-xs text-zinc-600">Không thể tải số liệu ảnh hưởng — vẫn có thể tiếp tục.</p>
                     )}
                     <p className="text-[11px] text-zinc-600">
-                      Hành động này không thể hoàn tác. Hội viên đang hoạt động sẽ được Gymini xem xét hoàn tiền riêng, không tự động ngay lúc này.
+                      Hành động này không thể hoàn tác.{" "}
+                      {closureImpact?.brandStillOperating
+                        ? "Hội viên vẫn dùng gói bình thường ở các chi nhánh còn lại của thương hiệu."
+                        : "Hội viên đang hoạt động sẽ được Gymini xem xét hoàn tiền riêng, không tự động ngay lúc này."}
                     </p>
                   </div>
                 )}

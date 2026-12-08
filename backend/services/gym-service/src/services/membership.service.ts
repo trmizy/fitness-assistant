@@ -552,10 +552,11 @@ export const membershipService = {
     const list = await membershipRepository.findByClient(clientId);
     const result = [];
     for (const m of list) {
-      const { gym, ...rest } = m;
+      const { gym, plan, ...rest } = m;
       const row = (await membershipRepository.expireIfPastEndDate(rest)) ?? rest;
       result.push({
         ...row,
+        brandId: plan.brandId,
         gymName: gym.approvedName ?? gym.name,
         isUpcoming: isUpcomingRow(row),
       });
@@ -567,10 +568,11 @@ export const membershipService = {
     const m = await membershipRepository.findByIdWithGymName(membershipId);
     if (!m) throw err('Membership not found', 404);
     if (m.clientId !== clientId) throw err('Not authorized', 403);
-    const { gym, ...rest } = m;
+    const { gym, plan, ...rest } = m;
     const row = (await membershipRepository.expireIfPastEndDate(rest)) ?? rest;
     return {
       ...row,
+      brandId: plan.brandId,
       gymName: gym.approvedName ?? gym.name,
       isUpcoming: isUpcomingRow(row),
     };

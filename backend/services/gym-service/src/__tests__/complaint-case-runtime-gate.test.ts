@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { flagVerdict, gateVerdict, replacementEnabled, GYM_COMPLAINT_CASE_FLAG, GYM_DECISION_REPLACEMENT_FLAG } from '../services/complaint-case/flags';
-import { MARKER_VALUE, DEV_MARKER_VALUE } from '../services/complaint-case/runtime-gate';
+import { MARKER_VALUE, DEV_MARKER_VALUE, AWS_DEV_MARKER_VALUE } from '../services/complaint-case/runtime-gate';
 
 const e2e = (over: Record<string, string | undefined> = {}): NodeJS.ProcessEnv =>
   ({
@@ -99,4 +99,66 @@ test('gym dev-shared: gate opens only with every condition; both gym flags follo
   } finally {
     console.warn = warn;
   }
+});
+
+// ───────────────────────── aws-dev mode (stack DEV trên AWS Lambda, chủ dự án duyệt 08/12/2026) ─────────────────────────
+const aws = (over: Record<string, string | undefined> = {}): NodeJS.ProcessEnv =>
+  ({
+    NODE_ENV: 'production',
+    [GYM_COMPLAINT_CASE_FLAG]: 'true',
+    DISPUTE_RUNTIME_MODE: 'aws-dev',
+    DISPUTE_AWS_DEV_MARKER: AWS_DEV_MARKER_VALUE,
+    AWS_EXECUTION_ENV: 'AWS_Lambda_nodejs22.x',
+    AWS_LAMBDA_FUNCTION_NAME: 'fitness-assistant-dev-gym',
+    DATABASE_URL: 'postgresql://u:pw@aurora.example:5432/fitness_assistant_gym',
+    ...over,
+  }) as NodeJS.ProcessEnv;
+
+test('gym case flag in aws-dev: effective only with every condition (own Lambda + own DB); production without the mode stays closed', () => {
+  const warn = console.warn;
+  console.warn = () => undefined;
+  try {
+    assert.equal(gateVerdict(aws()).mode, 'aws-dev');
+    assert.equal(flagVerdict(aws()).effective, true);
+    assert.equal(flagVerdict(aws({ AWS_LAMBDA_FUNCTION_NAME: 'fitness-assistant-dev-gym-jobs' })).effective, true);
+    assert.equal(replacementEnabled(aws({ [GYM_DECISION_REPLACEMENT_FLAG]: 'true' })), true);
+    for (const [label, env, why] of [
+      ['production without mode', aws({ DISPUTE_RUNTIME_MODE: undefined }), 'NOT_TEST_ENV'],
+      ['NODE_ENV development', aws({ NODE_ENV: 'development' }), 'AWS_DEV_NODE_ENV_NOT_ALLOWED'],
+      ['no marker', aws({ DISPUTE_AWS_DEV_MARKER: undefined }), 'AWS_DEV_MARKER_MISSING'],
+      ['dev-shared marker', aws({ DISPUTE_AWS_DEV_MARKER: DEV_MARKER_VALUE }), 'AWS_DEV_MARKER_MISSING'],
+      ['not a Lambda', aws({ AWS_EXECUTION_ENV: undefined }), 'AWS_DEV_NOT_DEV_LAMBDA'],
+      ['other stage function', aws({ AWS_LAMBDA_FUNCTION_NAME: 'fitness-assistant-prod-gym' }), 'AWS_DEV_NOT_DEV_LAMBDA'],
+      ['payment Lambda with the gym db', aws({ AWS_LAMBDA_FUNCTION_NAME: 'fitness-assistant-dev-payment' }), 'AWS_DEV_DB_NOT_ALLOWLISTED'],
+      ['local dev db', aws({ DATABASE_URL: 'postgresql://u:pw@h/gymcoach_gym' }), 'AWS_DEV_DB_NOT_ALLOWLISTED'],
+      ['db unset', aws({ DATABASE_URL: undefined }), 'AWS_DEV_DB_NOT_ALLOWLISTED'],
+    ] as Array<[string, NodeJS.ProcessEnv, string]>) {
+      const g = gateVerdict(env);
+      assert.equal(g.open, false, label);
+      assert.equal(g.mode, 'locked', label);
+      assert.equal(g.refusedBecause, why, label);
+      assert.equal(flagVerdict(env).effective, false, label);
+      assert.equal(replacementEnabled(env), false, label);
+    }
+    assert.equal(flagVerdict(aws({ [GYM_COMPLAINT_CASE_FLAG]: 'TRUE' })).effective, false);
+    assert.notEqual(AWS_DEV_MARKER_VALUE, MARKER_VALUE);
+    // NODE_ENV=test is the test mode only
+    assert.equal(gateVerdict(aws({ NODE_ENV: 'test' })).mode, 'test');
+    assert.equal(gateVerdict(aws({ NODE_ENV: 'test' })).open, false);
+  } finally {
+    console.warn = warn;
+  }
+});
+
+test('gym jobs Lambda: gym-case-sweeps is a known job and a no-op (zero counts, no database access) while the case flag is not effective; an unknown name still answers 400', async () => {
+  const { runGymServiceJob } = await import('../jobs-lambda');
+  const saved = process.env[GYM_COMPLAINT_CASE_FLAG];
+  delete process.env[GYM_COMPLAINT_CASE_FLAG];
+  try {
+    const r: any = await runGymServiceJob({ job: 'gym-case-sweeps' });
+    assert.deepEqual(r, { deadlines: { expired: 0, stepMoved: 0, paused: 0, resumed: 0, unknown: 0 }, sla: { warned: 0, escalated: 0 } });
+  } finally {
+    if (saved !== undefined) process.env[GYM_COMPLAINT_CASE_FLAG] = saved;
+  }
+  await assert.rejects(() => runGymServiceJob({ job: 'no-such-job' }), (e: any) => e.statusCode === 400);
 });

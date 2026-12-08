@@ -31,6 +31,7 @@ import {
 } from '../services/membership-ledger.service';
 import { MembershipSupplementError, refundMembershipAppealSupplement } from '../services/membership-appeal-supplement.service';
 import { releaseOrder, refundOrder } from '../services/personalized-service-ledger.service';
+import { checkoutPurposeViolation } from '../services/checkout-purpose-guard';
 import { computeFingerprint, checkIdempotency } from '../utils/idempotency';
 import { IdempotencyKeyConflictError } from '../services/ledger-idempotency';
 import { RequestDoesNotMatchTransactionError } from '../services/contract-request-guard';
@@ -407,6 +408,12 @@ router.post('/payments/checkout', async (req: Request, res: Response) => {
       success: false,
       error: { code: 'INVALID_RATE_TABLE', message: 'gymRate > 0 but no gymId was supplied' },
     });
+  }
+
+  const purposeViolation = checkoutPurposeViolation({ purpose: d.purpose, relatedEntityType: d.relatedEntityType, rates, parties: d.parties });
+  if (purposeViolation) {
+    logger.warn({ error: 'checkout refused by purpose guard', purpose: d.purpose, code: purposeViolation.code });
+    return res.status(400).json({ success: false, error: purposeViolation });
   }
 
   const providerName = (d.provider ?? process.env.PAYMENT_PROVIDER ?? DEFAULT_PROVIDER).toUpperCase();

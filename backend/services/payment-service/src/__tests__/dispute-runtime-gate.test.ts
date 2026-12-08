@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { lateOpenSettlementVerdict, paymentGateVerdict, LATE_OPEN_SETTLEMENT_FLAG } from '../services/late-open-settlement-flag';
-import { MARKER_VALUE, DEV_MARKER_VALUE, verdictSignature } from '../services/dispute-runtime-gate';
+import { MARKER_VALUE, DEV_MARKER_VALUE, AWS_DEV_MARKER_VALUE, verdictSignature } from '../services/dispute-runtime-gate';
 
 const e2e = (over: Record<string, string | undefined> = {}): NodeJS.ProcessEnv =>
   ({
@@ -118,6 +118,58 @@ test('late-open OPEN-L settlement is NEVER effective in dev-shared, even when th
     // a closed dev gate (wrong marker) is refused as well
     assert.equal(lateOpenSettlementVerdict(dev({ [LATE_OPEN_SETTLEMENT_FLAG]: 'true', DISPUTE_DEV_COMPOSE_MARKER: undefined })).effective, false);
     assert.equal(lateOpenSettlementVerdict(dev({ [LATE_OPEN_SETTLEMENT_FLAG]: 'true', NODE_ENV: 'production' })).effective, false);
+  } finally {
+    console.warn = warn;
+  }
+});
+
+// ───────────────────────── aws-dev mode (stack DEV trên AWS Lambda, chủ dự án duyệt 08/12/2026) ─────────────────────────
+const aws = (over: Record<string, string | undefined> = {}): NodeJS.ProcessEnv =>
+  ({
+    NODE_ENV: 'production',
+    DISPUTE_RUNTIME_MODE: 'aws-dev',
+    DISPUTE_AWS_DEV_MARKER: AWS_DEV_MARKER_VALUE,
+    AWS_EXECUTION_ENV: 'AWS_Lambda_nodejs22.x',
+    AWS_LAMBDA_FUNCTION_NAME: 'fitness-assistant-dev-payment',
+    DATABASE_URL: 'postgresql://u:pw@aurora.example:5432/fitness_assistant_payment',
+    ...over,
+  }) as NodeJS.ProcessEnv;
+
+test('payment gate aws-dev: opens only with every condition (own Lambda + own DB), closes on every single wrong item', () => {
+  assert.equal(verdictSignature(paymentGateVerdict(aws())), 'aws-dev:open');
+  assert.equal(verdictSignature(paymentGateVerdict(aws({ AWS_LAMBDA_FUNCTION_NAME: 'fitness-assistant-dev-payment-jobs' }))), 'aws-dev:open');
+  for (const [label, env, why] of [
+    ['production without mode', aws({ DISPUTE_RUNTIME_MODE: undefined }), 'NOT_TEST_ENV'],
+    ['NODE_ENV development', aws({ NODE_ENV: 'development' }), 'AWS_DEV_NODE_ENV_NOT_ALLOWED'],
+    ['marker missing', aws({ DISPUTE_AWS_DEV_MARKER: undefined }), 'AWS_DEV_MARKER_MISSING'],
+    ['dev-shared marker', aws({ DISPUTE_AWS_DEV_MARKER: DEV_MARKER_VALUE }), 'AWS_DEV_MARKER_MISSING'],
+    ['not a Lambda', aws({ AWS_EXECUTION_ENV: undefined }), 'AWS_DEV_NOT_DEV_LAMBDA'],
+    ['other stage function', aws({ AWS_LAMBDA_FUNCTION_NAME: 'fitness-assistant-prod-payment' }), 'AWS_DEV_NOT_DEV_LAMBDA'],
+    ['function of another service (user Lambda)', aws({ AWS_LAMBDA_FUNCTION_NAME: 'fitness-assistant-dev-user' }), 'AWS_DEV_DB_NOT_ALLOWLISTED'],
+    ['user db on the payment Lambda', aws({ DATABASE_URL: 'postgresql://u:pw@h/fitness_assistant_user' }), 'AWS_DEV_DB_NOT_ALLOWLISTED'],
+    ['local dev db', aws({ DATABASE_URL: 'postgresql://u:pw@h/gymcoach_payment' }), 'AWS_DEV_DB_NOT_ALLOWLISTED'],
+    ['db unset', aws({ DATABASE_URL: undefined }), 'AWS_DEV_DB_NOT_ALLOWLISTED'],
+  ] as Array<[string, NodeJS.ProcessEnv, string]>) {
+    const g = paymentGateVerdict(env);
+    assert.equal(g.open, false, label);
+    assert.equal(g.mode, 'locked', label);
+    assert.equal(g.refusedBecause, why, label);
+  }
+  assert.notEqual(AWS_DEV_MARKER_VALUE, MARKER_VALUE);
+  assert.notEqual(AWS_DEV_MARKER_VALUE, DEV_MARKER_VALUE);
+  // NODE_ENV=test is the test mode only; the aws-dev variables do not open anything there
+  assert.equal(paymentGateVerdict(aws({ NODE_ENV: 'test' })).mode, 'test');
+});
+
+test('late-open OPEN-L settlement is NEVER effective in aws-dev, even when the variable asks for on', () => {
+  const warn = console.warn;
+  console.warn = () => undefined;
+  try {
+    const v = lateOpenSettlementVerdict(aws({ [LATE_OPEN_SETTLEMENT_FLAG]: 'true' }));
+    assert.equal(v.effective, false);
+    assert.equal(v.refusedBecause, 'DEV_FLAG_NOT_PERMITTED');
+    assert.equal(lateOpenSettlementVerdict(aws({ [LATE_OPEN_SETTLEMENT_FLAG]: 'true', DISPUTE_AWS_DEV_MARKER: undefined })).effective, false);
+    assert.equal(lateOpenSettlementVerdict(aws({ [LATE_OPEN_SETTLEMENT_FLAG]: 'true', DISPUTE_RUNTIME_MODE: undefined })).effective, false);
   } finally {
     console.warn = warn;
   }

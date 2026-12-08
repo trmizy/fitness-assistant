@@ -136,6 +136,7 @@ describe("màn kết quả", () => {
       "/client/plans/orders/o1",
     );
     assert.equal(destinationFor({ relatedEntityType: "PERSONALIZED_SERVICE_PURCHASE" }).href, "/client/plans");
+    assert.equal(destinationFor({ relatedEntityType: "TRAINING_PACKAGE_PURCHASE", relatedEntityId: "p1" }).href, "/client/plans?tab=market");
     assert.equal(destinationFor(null).href, "/client/dashboard");
   });
 });
