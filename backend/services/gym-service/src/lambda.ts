@@ -1,4 +1,5 @@
 import serverless from "serverless-http";
+import { LAMBDA_BINARY_CONTENT_TYPES } from "./config/lambda-binary";
 import {
   ensureDatabaseUrlConfigured,
   validateRequiredRuntimeConfig,
@@ -24,6 +25,7 @@ async function getHandler() {
     cachedHandler = serverless(app, {
       provider: "aws",
       requestId: "x-request-id",
+      binary: LAMBDA_BINARY_CONTENT_TYPES,
     });
   }
   return cachedHandler;
