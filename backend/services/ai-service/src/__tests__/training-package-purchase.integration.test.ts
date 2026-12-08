@@ -431,3 +431,23 @@ dbTest("withdrawing a listing nobody bought still deletes it", async () => {
   assert.equal(await prisma.publishedPlan.findUnique({ where: { id: listing.id } }), null);
   assert.equal(await prisma.trainingPackage.findUnique({ where: { id: pkg.id } }), null);
 });
+
+dbTest("admin delete follows the same rule: a bought listing is only hidden, an unbought one is deleted", async () => {
+  const bought = await seedPackage();
+  const buyerId = `c-${randomUUID()}`;
+  const { purchase } = await marketplaceService.purchasePackage(bought.pkg.id, buyerId);
+  await marketplaceService.activatePackagePurchase(purchase.id, paidTxn(purchase));
+
+  const result = await marketplaceService.adminDeleteApproved(bought.listing.id, "admin-test");
+  assert.equal(result.hidden, true);
+  assert.equal((await find(purchase.id)).status, "PAID");
+  assert.equal((await prisma.trainingPackage.findUniqueOrThrow({ where: { id: bought.pkg.id } })).status, "ARCHIVED");
+  await notFound(marketplaceService.getApprovedDetail(bought.listing.id, `c-${randomUUID()}`));
+  await withImportStub(async () => {
+    await marketplaceService.adoptPlan(buyerId, bought.listing.id, adoptInput);
+  });
+
+  const unbought = await seedPackage();
+  assert.equal((await marketplaceService.adminDeleteApproved(unbought.listing.id, "admin-test")).hidden, false);
+  assert.equal(await prisma.publishedPlan.findUnique({ where: { id: unbought.listing.id } }), null);
+});

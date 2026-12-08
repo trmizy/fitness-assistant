@@ -151,7 +151,7 @@ function ListingCard({
               : "border-green-500/30 bg-green-500/10 text-green-300"
           }`}
         >
-          {isPaid ? `${minPrice!.toLocaleString("vi-VN")}d` : "FREE"}
+          {listing.withdrawnAt ? "Đã mua" : isPaid ? `${minPrice!.toLocaleString("vi-VN")}d` : "FREE"}
         </span>
         <span className="text-[10px] text-zinc-600">
           {listing.publisherIsVerifiedPt ? "PT publisher" : "Community publisher"}
@@ -538,7 +538,9 @@ function DetailPanel({ id, onClose }: { id: string; onClose: () => void }) {
           {listing.ratingCount} lượt đánh giá{listing.version && listing.version > 1 ? ` · phiên bản ${listing.version}` : ""}
           {listing.sourcePlan && ` · ${listing.sourcePlan.daysPerWeek} buổi/tuần · ${listing.sourcePlan.duration} tuần`}
         </p>
-        {listing.packages && listing.packages.length > 0 ? (
+        {listing.withdrawnAt ? (
+          <p className="mt-1 text-xs text-green-400 font-semibold">Đã mua</p>
+        ) : listing.packages && listing.packages.length > 0 ? (
           <p className="mt-1 text-xs text-amber-400 font-semibold">
             Trả phí: {listing.packages.map((p) => `${p.name} — ${p.price.toLocaleString("vi-VN")}đ`).join(", ")}
           </p>

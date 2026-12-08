@@ -2421,6 +2421,8 @@ export interface PublishedPlanListing {
   // role (forwarded from the gateway's x-user-role header) was PT at the
   // time this version was published/republished.
   publisherIsVerifiedPt?: boolean;
+  /** Set when the listing was withdrawn; the API then returns it only to people who bought it. */
+  withdrawnAt?: string | null;
   packages?: Array<{ id: string; name: string; price: number }>;
 }
 

@@ -166,12 +166,12 @@ async function deleteListingVersion(tx: Prisma.TransactionClient, id: string) {
 }
 
 /**
- * Publisher rút một listing. Đã có đơn mua (kể cả đang chờ thanh toán) và không còn version APPROVED nào khác để người
+ * Rút một listing (publisher rút, hoặc admin xoá). Đã có đơn mua (kể cả đang chờ thanh toán) và không còn version APPROVED nào khác để người
  * mua dùng thì KHÔNG xoá: ẩn cả dòng khỏi chợ (withdrawnAt) và gỡ bán gói; đơn mua giữ nguyên, người đã mua vẫn áp được.
  * Còn lại thì xoá như thường.
  */
-async function withdrawListing(id: string) {
-  await prisma.$transaction(async (tx) => {
+async function withdrawListing(id: string): Promise<{ hidden: boolean }> {
+  return prisma.$transaction(async (tx) => {
     const family = (await loadVersionFamilies(tx))(id);
     // Khoá các gói của dòng: đơn mua đang được tạo cùng lúc phải xong trước khi đếm, hoặc chờ tới sau quyết định này.
     await tx.$queryRaw`SELECT id FROM training_packages WHERE published_plan_id IN (${Prisma.join(family)}) FOR UPDATE`;
@@ -182,9 +182,10 @@ async function withdrawListing(id: string) {
     if (purchases > 0 && otherLive === 0) {
       await tx.publishedPlan.updateMany({ where: { id: { in: family }, withdrawnAt: null }, data: { withdrawnAt: new Date() } });
       await tx.trainingPackage.updateMany({ where: { publishedPlanId: { in: family }, status: "ACTIVE" }, data: { status: "ARCHIVED" } });
-      return;
+      return { hidden: true };
     }
     await deleteListingVersion(tx, id);
+    return { hidden: false };
   });
 }
 
@@ -434,7 +435,8 @@ export const marketplaceService = {
     await withdrawListing(id);
   },
 
-  // Admin xoá một listing đã APPROVED (xoá cứng). Số lượng package/review/gợi ý/phân tích chỉ để ghi log.
+  // Admin xoá một listing đã APPROVED, cùng luật với publisher rút (đã có người mua thì chỉ ẩn; hoàn tiền nếu cần xử lý
+  // riêng). Số lượng package/review/gợi ý/phân tích chỉ để ghi log.
   async adminDeleteApproved(id: string, adminUserId?: string) {
     const listing = await prisma.publishedPlan.findUnique({
       where: { id },
@@ -464,11 +466,12 @@ export const marketplaceService = {
       );
     }
 
-    await prisma.$transaction((tx) => deleteListingVersion(tx, id));
+    const { hidden } = await withdrawListing(id);
     logger.info(
       {
         adminUserId,
         publishedPlanId: id,
+        hidden,
         publisherId: listing.publisherId,
         packageCount: listing._count.packages,
         reviewCount: listing._count.reviews,
@@ -478,7 +481,7 @@ export const marketplaceService = {
       "[marketplace] admin deleted approved listing",
     );
 
-    return { id, title: listing.title, deleted: true };
+    return { id, title: listing.title, deleted: true, hidden };
   },
 
   // ── Browse + rating ──────────────────────────────────────────────────────
