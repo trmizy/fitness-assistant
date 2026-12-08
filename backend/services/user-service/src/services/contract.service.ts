@@ -1,5 +1,7 @@
 // Vòng đời hợp đồng PT-client: yêu cầu, chấp nhận, thanh toán, huỷ, hoàn thành, hết hạn. Giá và số buổi luôn lấy từ gói dịch vụ của PT, không lấy từ request.
 // Tiền thật nằm ở payment-service; file này chỉ chuyển trạng thái và gọi sang đó.
+import fs from "fs";
+import path from "path";
 import { randomUUID } from "crypto";
 import { logger } from "@gym-coach/shared";
 import {
@@ -19,7 +21,8 @@ import { profileRepository, prisma } from "../repositories/profile.repository";
 import { enrichProfilesWithAuthNames, signOtherUserPhotosInMap } from "./profile.service";
 import { notificationService } from "./notification.service";
 import { connectContractPartiesInChat } from "./chat-connect.service";
-import { generateContractPdf } from "./contractPdf.service";
+import { generateContractPdf, type ContractPdfData } from "./contractPdf.service";
+import { isS3Ref, keyFromS3Ref, privateObjectExists } from "./s3-upload.service";
 import { ptServicePackageRepository, type LockedPackageRow } from "../repositories/pt_service_package.repository";
 import { clientReviewRepository } from "../repositories/clientReview.repository";
 import { availabilityService } from "./availability.service";
@@ -533,6 +536,39 @@ async function getUserInfoStrict(userId: string): Promise<{
   }
 }
 
+
+/** Dữ liệu in lên PDF hợp đồng: dùng chung cho lúc PT nhận hợp đồng và lúc sinh lại PDF theo yêu cầu (nội dung chỉ phụ thuộc DB + tên/email hiện tại). */
+function buildContractPdfData(
+  contract: any,
+  pt: { name: string; email: string },
+  client: { name: string; email: string },
+): ContractPdfData {
+  return {
+    contractId: contract.id,
+    packageName: contract.packageName,
+    totalSessions: contract.totalSessions,
+    // Bộ sinh PDF định dạng số; trong DB tiền là Decimal.
+    price: contract.price != null ? Number(contract.price) : null,
+    pricePerSession: contract.pricePerSession != null ? Number(contract.pricePerSession) : null,
+    startDate: contract.startDate ?? null,
+    endDate: contract.endDate ?? null,
+    terms: contract.terms ?? null,
+    notes: contract.notes ?? null,
+    clientName: client.name,
+    clientEmail: client.email,
+    ptName: pt.name,
+    ptEmail: pt.email,
+    createdAt: contract.createdAt,
+  };
+}
+
+/** Nơi phục vụ PDF hợp đồng: S3 (chuyển hướng presigned) hoặc file trên đĩa local. */
+export type ContractPdfTarget = { kind: "s3"; key: string } | { kind: "file"; absPath: string };
+
+function localPdfAbsPath(stored: string): string {
+  return path.isAbsolute(stored) ? stored : path.join(process.cwd(), stored);
+}
+
 export const contractService = {
   // ── Client gửi yêu cầu hợp đồng cho một PT ─────────────────────────
   //
@@ -1002,23 +1038,9 @@ export const contractService = {
     // 3. Sinh PDF (sau claim: chỉ một request tới được đây)
     let relativePdfPath: string;
     try {
-      relativePdfPath = await generateContractPdf({
-        contractId,
-        packageName: contract.packageName,
-        totalSessions: contract.totalSessions,
-        // Bộ sinh PDF định dạng số; trong DB tiền là Decimal.
-        price: contract.price != null ? Number(contract.price) : null,
-        pricePerSession: contract.pricePerSession != null ? Number(contract.pricePerSession) : null,
-        startDate: contract.startDate ?? null,
-        endDate: contract.endDate ?? null,
-        terms: contract.terms ?? null,
-        notes: contract.notes ?? null,
-        clientName,
-        clientEmail: clientInfo.email,
-        ptName,
-        ptEmail: ptInfo.email,
-        createdAt: contract.createdAt,
-      });
+      relativePdfPath = await generateContractPdf(
+        buildContractPdfData(contract, { name: ptName, email: ptInfo.email }, { name: clientName, email: clientInfo.email }),
+      );
       await contractRepository.update(contractId, {
         contractPdfPath: relativePdfPath,
       });
@@ -1049,6 +1071,44 @@ export const contractService = {
       .catch(() => {});
 
     return contractRepository.findById(contractId);
+  },
+
+  // ── Tìm (hoặc sinh lại) PDF của hợp đồng đã có contractPdfPath ───────────────────
+  //
+  // Trên Lambda đĩa /tmp là tạm thời, và dữ liệu cũ có thể mang đường dẫn local (uploads/contracts/<id>.pdf) hoặc ref S3 mà object đã mất.
+  // Nếu tệp không còn thì sinh lại từ chính dữ liệu hợp đồng trong DB (ghi S3 khi có bucket/Lambda, ghi đĩa khi chạy local), cập nhật contractPdfPath
+  // rồi phục vụ, thay vì 404. Người gọi phải kiểm quyền TRƯỚC; đường dẫn chỉ lấy từ DB.
+  async resolveContractPdf(contract: { id: string; contractPdfPath: string | null; [k: string]: any }): Promise<ContractPdfTarget> {
+    const stored = contract.contractPdfPath;
+    if (!stored) throw err("Chưa có tệp PDF của hợp đồng", 404);
+
+    if (isS3Ref(stored)) {
+      const key = keyFromS3Ref(stored);
+      if (await privateObjectExists(key)) return { kind: "s3", key };
+    } else {
+      const absPath = localPdfAbsPath(stored);
+      if (fs.existsSync(absPath)) return { kind: "file", absPath };
+    }
+
+    logger.warn({ contractId: contract.id, stored }, "Contract PDF missing from storage - regenerating on demand");
+    const [ptInfo, clientInfo] = await Promise.all([
+      getUserInfoStrict(contract.ptUserId),
+      getUserInfoStrict(contract.clientUserId),
+    ]);
+    const newPath = await generateContractPdf(
+      buildContractPdfData(
+        contract,
+        { name: fullName(ptInfo, "Personal Trainer"), email: ptInfo?.email ?? "" },
+        { name: fullName(clientInfo, "Client"), email: clientInfo?.email ?? "" },
+      ),
+    );
+    const samePath = isS3Ref(newPath) || isS3Ref(stored) ? newPath === stored : path.normalize(newPath) === path.normalize(stored);
+    if (!samePath) {
+      await contractRepository.update(contract.id, { contractPdfPath: newPath });
+    }
+    return isS3Ref(newPath)
+      ? { kind: "s3", key: keyFromS3Ref(newPath) }
+      : { kind: "file", absPath: localPdfAbsPath(newPath) };
   },
 
   // ── PT từ chối hợp đồng đang chờ ─────────────────────────────────
