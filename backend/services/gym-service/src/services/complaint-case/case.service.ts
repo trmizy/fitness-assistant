@@ -7,6 +7,7 @@ import { caseError, forbiddenRole, notFoundCase, notInvestigator, versionConflic
 import { gymCaseEnabled, replacementEnabled } from './flags';
 import { replacedApprovalIds } from './decision-replacement.service';
 import { assertNotSynthetic } from '../synthetic-guard';
+import { isMembershipUsableAtGym, membershipUsableAtGymWhere } from '../membership-eligibility.service';
 import { resolveDisplayNamesBatch } from '../display-name.service';
 import {
   INVESTIGATION_STATUSES,
@@ -537,17 +538,19 @@ export const complaintCaseService = {
       throw caseError(409, 'REPORTER_REQUIRED', 'Khiếu nại chưa có người phản ánh nên chưa mở được hồ sơ. Hãy gắn người phản ánh trước');
     }
     await assertNotParty(prisma, { gymId: complaint.gymId, reporterUserId: complaint.reporterUserId }, actor.id);
-    const gymOrigin = await prisma.gym.findUnique({ where: { id: complaint.gymId }, select: { dataOrigin: true } });
+    const gymOrigin = await prisma.gym.findUnique({ where: { id: complaint.gymId }, select: { id: true, brandId: true, dataOrigin: true } });
     assertNotSynthetic(gymOrigin);
 
     if (b.caseClass === 'GYM_GENERAL' && b.membershipId) throw caseError(400, 'MEMBERSHIP_NOT_ALLOWED', 'Loại hồ sơ này không gắn với gói hội viên');
     if (hasMoneyExit(b.caseClass) && !b.membershipId) throw caseError(400, 'MEMBERSHIP_REQUIRED', 'Loại hồ sơ này cần chọn gói hội viên liên quan');
     if (b.membershipId) {
-      const m = await prisma.gymMembershipContract.findUnique({ where: { id: b.membershipId }, select: { gymId: true, clientId: true, dataOrigin: true } });
+      const m = await prisma.gymMembershipContract.findUnique({ where: { id: b.membershipId }, select: { gymId: true, clientId: true, dataOrigin: true, plan: { select: { brandId: true } } } });
       if (!m) throw caseError(404, 'MEMBERSHIP_NOT_FOUND', 'Không tìm thấy gói hội viên');
       assertNotSynthetic(m);
-      if (m.gymId !== complaint.gymId || m.clientId !== complaint.reporterUserId) {
-        throw caseError(409, 'MEMBERSHIP_MISMATCH', 'Gói hội viên không thuộc người phản ánh hoặc không thuộc chi nhánh của khiếu nại');
+      // Membership cấp brand: gói mua ở chi nhánh nào của brand cũng gắn được vào khiếu nại về một chi nhánh của brand đó.
+      // Đường tiền (số tiền chốt, hoàn tiền, ví) vẫn chạy theo chính membership (m.gymId), không theo chi nhánh khiếu nại.
+      if (!gymOrigin || !isMembershipUsableAtGym(m, gymOrigin) || m.clientId !== complaint.reporterUserId) {
+        throw caseError(409, 'MEMBERSHIP_MISMATCH', 'Gói hội viên không thuộc người phản ánh hoặc không dùng được tại chi nhánh của khiếu nại');
       }
     }
 
@@ -1082,11 +1085,12 @@ export const complaintCaseService = {
   async membershipOptions(actor: Actor, complaintId: string) {
     assertAdmin(actor);
     requireUuid(complaintId);
-    const complaint = await prisma.gymComplaint.findUnique({ where: { id: complaintId }, select: { gymId: true, reporterUserId: true } });
+    const complaint = await prisma.gymComplaint.findUnique({ where: { id: complaintId }, select: { gymId: true, reporterUserId: true, gym: { select: { id: true, brandId: true } } } });
     if (!complaint) throw caseError(404, 'COMPLAINT_NOT_FOUND', 'Không tìm thấy khiếu nại');
     if (!complaint.reporterUserId) return { items: [] };
     const rows = await prisma.gymMembershipContract.findMany({
-      where: { gymId: complaint.gymId, clientId: complaint.reporterUserId },
+      // Cùng quy tắc với check-in: gói của brand, mua ở chi nhánh nào cũng chọn được (gym không brand: mua tại chính nó).
+      where: { clientId: complaint.reporterUserId, ...membershipUsableAtGymWhere(complaint.gym) },
       orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
       include: { plan: { select: { name: true } } },
     });
@@ -1096,6 +1100,7 @@ export const complaintCaseService = {
         const reason = block === 'STATUS' ? 'STATUS_NOT_REFUNDABLE' : block === 'NO_PAYMENT' ? 'NO_PAYMENT' : m.payoutReleasedAt ? 'PAYOUT_ALREADY_RELEASED' : undefined;
         return {
           membershipId: m.id,
+          purchaseGymId: m.gymId,
           planName: m.plan.name,
           status: m.status,
           startDate: m.startDate,
@@ -1297,9 +1302,10 @@ export function membershipRefundBlock(m: { status: string; paymentTxnId: string 
 /** Outcome hoàn tiền cần membership còn hoàn được NGAY BÂY GIỜ (bên thực thi hỏi lại refundByAdmin lúc thực thi). */
 export async function assertRefundable(db: Db, c: { id: string; gymId: string; membershipId: string | null; reporterUserId: string }) {
   if (!c.membershipId) throw caseError(409, 'MEMBERSHIP_REQUIRED', 'Hồ sơ chưa gắn gói hội viên nên không đề xuất hoàn tiền được');
-  const m = await db.gymMembershipContract.findUnique({ where: { id: c.membershipId } });
+  const m = await db.gymMembershipContract.findUnique({ where: { id: c.membershipId }, include: { plan: { select: { brandId: true } } } });
   if (!m) throw caseError(404, 'MEMBERSHIP_NOT_FOUND', 'Không tìm thấy gói hội viên');
-  if (m.gymId !== c.gymId || m.clientId !== c.reporterUserId) throw caseError(409, 'MEMBERSHIP_MISMATCH', 'Gói hội viên không thuộc người phản ánh hoặc chi nhánh của hồ sơ');
+  const caseGym = await db.gym.findUnique({ where: { id: c.gymId }, select: { id: true, brandId: true } });
+  if (!caseGym || !isMembershipUsableAtGym(m, caseGym) || m.clientId !== c.reporterUserId) throw caseError(409, 'MEMBERSHIP_MISMATCH', 'Gói hội viên không thuộc người phản ánh hoặc không dùng được tại chi nhánh của hồ sơ');
   const block = membershipRefundBlock(m);
   if (block === 'STATUS') throw caseError(409, 'MEMBERSHIP_NOT_REFUNDABLE', 'Gói hội viên không còn ở trạng thái hoàn được', { status: m.status });
   if (block === 'NO_PAYMENT') throw caseError(409, 'MEMBERSHIP_NOT_REFUNDABLE', 'Gói hội viên chưa có giao dịch thanh toán để hoàn');

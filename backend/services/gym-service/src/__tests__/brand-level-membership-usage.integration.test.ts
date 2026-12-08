@@ -5,6 +5,7 @@ import { prisma } from '../repositories/prisma';
 import { complaintService } from '../services/complaint.service';
 import { reviewService } from '../services/review.service';
 import { gymService } from '../services/gym.service';
+import { membershipService } from '../services/membership.service';
 import { lockMembershipForCheckIn } from '../services/checkin-core';
 import { membershipUsableAtGymWhere, countOtherUsableBranches } from '../services/membership-eligibility.service';
 
@@ -355,4 +356,20 @@ test('hàng đợi admin: brand đã chết nhưng một chi nhánh khác mở l
   item = (await gymService.listPermanentlyClosedNeedingReview()).find((g) => g.id === A.id)!;
   assert.equal(item.activeMembershipCount, 0);
   assert.equal(item.brandStillOperating, true);
+});
+
+// ── app cần biết brand của gói để hiện form đánh giá / nút báo cáo ở chi nhánh khác ──────────
+
+test('GET /me/gym-memberships (listForClient / getForClient) trả thêm brandId của gói, để app so với brandId của chi nhánh đang xem', async () => {
+  const b = await makeBrand();
+  const A = await makeBranch(b);
+  const c = client();
+  const m = await buy(A.id, b.plan.id, c);
+  const list = await membershipService.listForClient(c);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].brandId, b.brand.id);
+  assert.equal(list[0].gymId, A.id);
+  assert.equal(list[0].gymName, 'Branch');
+  assert.equal(Object.prototype.hasOwnProperty.call(list[0], 'plan'), false, 'không rò cả dòng plan');
+  assert.equal((await membershipService.getForClient(m.id, c)).brandId, b.brand.id);
 });

@@ -51,6 +51,15 @@ export function membershipUsableAtGymWhere(gym: { id: string; brandId: string | 
 }
 
 /**
+ * Dạng "một dòng đã nạp" của membershipUsableAtGymWhere: membership `m` (kèm brand của gói) có dùng được ở chi nhánh `gym`
+ * không. Dùng cho các chỗ kiểm lại một membership cụ thể (hồ sơ khiếu nại gắn gói hội viên) — cùng quy tắc, không phải
+ * quy tắc thứ hai: gym có brand -> gói cùng brand; gym không brand (dòng cũ) -> mua ngay tại gym đó.
+ */
+export function isMembershipUsableAtGym(m: { gymId: string; plan: { brandId: string } }, gym: { id: string; brandId: string | null }): boolean {
+  return gym.brandId ? m.plan.brandId === gym.brandId : m.gymId === gym.id;
+}
+
+/**
  * Sau khi chi nhánh `gym` đóng vĩnh viễn, brand của nó còn chi nhánh nào mà hội viên vẫn dùng được không? "Dùng được" =
  * ĐÚNG định nghĩa của check-in (`isGymAcceptingCheckin`: APPROVED hoặc admin-SUSPENDED, và vận hành OPEN). Cố ý: chi nhánh
  * TEMPORARILY_CLOSED KHÔNG tính — hiện tại không ai vào cửa được ở đó và không có hạn mở lại chắc chắn (ngày dự kiến chỉ để

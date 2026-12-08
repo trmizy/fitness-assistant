@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { canReviewGym } from "../services/reviewRules";
+import { canReportAtGym, canReviewGym } from "../services/reviewRules";
 import { shareContacts } from "../workout/templateShare";
 import { packageFormError, packagePayload } from "../plans/packageForm";
 import { foodFilterOptions, foodFormLabel, foodSourceLabel } from "../library/foodLibrary";
@@ -20,6 +20,21 @@ describe("PG-B2 gym review eligibility (server NOT_A_MEMBER rule)", () => {
     assert.equal(canReviewGym([{ gymId: "g", status: "CANCELLED" }, { gymId: "x", status: "ACTIVE" }], "g"), false);
     assert.equal(canReviewGym({ data: [{ gymId: "g", status: "ACTIVE" }] }, "g"), true);
     assert.equal(canReviewGym(null, "g"), false);
+  });
+
+  it("brand-level: a pass bought at another branch of the same brand counts; another brand / unknown brand does not", () => {
+    assert.equal(canReviewGym([{ gymId: "a", brandId: "b1", status: "ACTIVE" }], "g", "b1"), true);
+    assert.equal(canReviewGym([{ gymId: "a", brandId: "b2", status: "ACTIVE" }], "g", "b1"), false);
+    assert.equal(canReviewGym([{ gymId: "a", brandId: "b1", status: "ACTIVE" }], "g", null), false);
+    assert.equal(canReviewGym([{ gymId: "a", brandId: "b1", status: "CANCELLED" }], "g", "b1"), false);
+  });
+
+  it("report an issue: ACTIVE or EXPIRED within 30 days at any branch of the brand", () => {
+    const now = new Date("2026-12-08T00:00:00Z");
+    assert.equal(canReportAtGym([{ gymId: "a", brandId: "b1", status: "ACTIVE" }], "g", "b1", now), true);
+    assert.equal(canReportAtGym([{ gymId: "a", brandId: "b1", status: "EXPIRED", endDate: "2026-11-25T00:00:00Z" }], "g", "b1", now), true);
+    assert.equal(canReportAtGym([{ gymId: "a", brandId: "b1", status: "EXPIRED", endDate: "2026-09-01T00:00:00Z" }], "g", "b1", now), false);
+    assert.equal(canReportAtGym([{ gymId: "a", brandId: "b2", status: "ACTIVE" }], "g", "b1", now), false);
   });
 });
 

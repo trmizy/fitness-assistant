@@ -1,17 +1,20 @@
 import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { StarIcon as Star, CircleNotchIcon as Loader2, TrashIcon as Trash2 } from "@phosphor-icons/react";
+import { StarIcon as Star, CircleNotchIcon as Loader2, TrashIcon as Trash2, WarningCircleIcon as WarningCircle } from "@phosphor-icons/react";
 import { toast } from "sonner";
 import { gymService } from "../../services/api";
 import type { GymReviewsResponse } from "../../types";
 import { Stars } from "./Stars";
 import { isPublicGymGone } from "../../utils/gymPublic";
+import { canReportAtGym, canReviewAtGym } from "../../utils/membershipScope";
+import { ReportIssueDialog } from "./ReportIssueDialog";
 
 /** N09C-03: same cap as gym-service (review.service.ts REVIEW_COMMENT_MAX). */
 export const REVIEW_COMMENT_MAX = 1000;
 
-export function GymReviewsSection({ gymId }: { gymId: string }) {
+export function GymReviewsSection({ gymId, brandId, gymName }: { gymId: string; /** Thương hiệu của chi nhánh đang xem: gói mua ở chi nhánh nào của thương hiệu cũng dùng được ở đây. */ brandId?: string | null; gymName?: string }) {
   const queryClient = useQueryClient();
+  const [reportOpen, setReportOpen] = useState(false);
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState("");
 
@@ -29,10 +32,10 @@ export function GymReviewsSection({ gymId }: { gymId: string }) {
     queryFn: () => gymService.listMyMemberships(),
   });
   // ACTIVE = current member, EXPIRED = used to be one. Both count; a CANCELLED (refunded)
-  // membership does not, matching the server's rule.
-  const canReview = myMemberships.some(
-    (m) => m.gymId === gymId && ["ACTIVE", "EXPIRED"].includes(String(m.status)),
-  );
+  // membership does not, matching the server's rule. Membership is brand-level: a pass bought at
+  // another branch of the same brand counts here too (membershipScope.ts mirrors the server).
+  const canReview = canReviewAtGym(myMemberships, gymId, brandId);
+  const canReport = canReportAtGym(myMemberships, gymId, brandId);
 
   const myReview = data?.reviews.find((r) => r.isMine);
 
@@ -58,7 +61,7 @@ export function GymReviewsSection({ gymId }: { gymId: string }) {
     },
     onError: (err: any) => {
       const code = err?.response?.data?.error?.code;
-      if (code === "NOT_A_MEMBER") toast.error("Chỉ hội viên đã mua gói tại phòng gym này mới được đánh giá.");
+      if (code === "NOT_A_MEMBER") toast.error("Chỉ hội viên đã mua gói của thương hiệu phòng gym này mới được đánh giá.");
       else toast.error(err?.response?.data?.error?.message || "Không gửi được đánh giá");
     },
   });
@@ -89,7 +92,7 @@ export function GymReviewsSection({ gymId }: { gymId: string }) {
       {!canReview ? (
         <div className="bg-zinc-900/60 rounded-xl border border-zinc-800/60 p-3">
           <p className="text-xs text-zinc-500">
-            Chỉ hội viên đã mua gói tại phòng gym này mới được đánh giá. Bạn vẫn có thể xem
+            Chỉ hội viên đã mua gói của thương hiệu phòng gym này mới được đánh giá. Bạn vẫn có thể xem
             các đánh giá bên dưới.
           </p>
         </div>
@@ -135,6 +138,19 @@ export function GymReviewsSection({ gymId }: { gymId: string }) {
         </div>
       </div>
       )}
+
+      {/* Báo cáo vấn đề riêng (không công khai) — mở được ở mọi chi nhánh của thương hiệu mà hội viên dùng được gói. */}
+      {canReport && (
+        <button
+          type="button"
+          data-testid="gym-report-issue-button"
+          onClick={() => setReportOpen(true)}
+          className="flex items-center gap-1.5 border border-zinc-700 text-zinc-400 hover:text-amber-400 hover:border-amber-500/30 px-3 py-2 rounded-lg text-xs font-medium transition-colors"
+        >
+          <WarningCircle className="w-3.5 h-3.5" /> Báo cáo vấn đề tại chi nhánh này
+        </button>
+      )}
+      {reportOpen && <ReportIssueDialog gymId={gymId} gymName={gymName} onClose={() => setReportOpen(false)} />}
 
       {/* Reviews list */}
       {isLoading ? (

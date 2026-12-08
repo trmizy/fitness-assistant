@@ -123,6 +123,14 @@ export async function makeGym(ownerId = `owner-${randomUUID().slice(0, 8)}`) {
   return { gym, ownerId, brand, partner };
 }
 
+/** Một chi nhánh KHÁC của cùng brand (cùng chủ) — để dựng "mua ở chi nhánh A, khiếu nại chi nhánh B". Được dọn cùng created.gyms. */
+export async function makeSiblingGym(gymId: string) {
+  const base = await prisma.gym.findUniqueOrThrow({ where: { id: gymId } });
+  const gym = await prisma.gym.create({ data: { ownerId: base.ownerId, brandId: base.brandId, name: 'Case Gym B', address: '2 Test St', status: 'APPROVED', operationalStatus: 'OPEN', approvedName: 'Case Gym B', approvedAddress: '2 Test St' } });
+  created.gyms.push(gym.id);
+  return gym;
+}
+
 export async function makeMembership(gymId: string, clientId: string, o: Partial<{ status: string; price: number; days: number; paymentTxnId: string | null; startOffsetDays: number }> = {}) {
   const brandId = (await prisma.gym.findUniqueOrThrow({ where: { id: gymId } })).brandId!;
   const plan = await prisma.gymMembershipPlan.create({ data: { brandId, name: 'Case Plan', price: o.price ?? 300_000, durationDays: o.days ?? 30 } });
@@ -206,11 +214,11 @@ const ok = (r: { status: number; body: any }, expected: number | number[], what:
 };
 
 /** Opens a case and walks it to AWAITING_APPROVAL (proposal made). Returns what a test needs to decide / execute. */
-export async function driveToProposal(o: { photoTokens?: string[]; caseClass: string; finding: 'ESTABLISHED' | 'NOT_ESTABLISHED'; membership?: { status?: string; price?: number; days?: number; startOffsetDays?: number } | false; ownerId?: string }): Promise<Drive & { proposal: any }> {
+export async function driveToProposal(o: { photoTokens?: string[]; caseClass: string; finding: 'ESTABLISHED' | 'NOT_ESTABLISHED'; membership?: { status?: string; price?: number; days?: number; startOffsetDays?: number } | false; ownerId?: string; /** membership mua ở một chi nhánh KHÁC cùng brand với chi nhánh bị khiếu nại */ membershipAtSiblingBranch?: boolean }): Promise<Drive & { proposal: any }> {
   const { gym, ownerId } = await makeGym(o.ownerId);
   const reporterId = `member-${randomUUID().slice(0, 8)}`;
   const reporter = { id: reporterId, tok: token(reporterId, 'CUSTOMER') };
-  const m = o.membership === false ? null : await makeMembership(gym.id, reporterId, o.membership ?? {});
+  const m = o.membership === false ? null : await makeMembership(o.membershipAtSiblingBranch ? (await makeSiblingGym(gym.id)).id : gym.id, reporterId, o.membership ?? {});
   const complaint = await makeComplaint(gym.id, reporterId, { photoTokens: o.photoTokens });
   const inv = newAdmin();
   const appr = newAdmin();

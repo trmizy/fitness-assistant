@@ -15,7 +15,7 @@ export const membershipRepository = {
   async findByIdWithGymName(id: string) {
     return prisma.gymMembershipContract.findUnique({
       where: { id },
-      include: { gym: { select: { name: true, approvedName: true } } },
+      include: { gym: { select: { name: true, approvedName: true } }, plan: { select: { brandId: true } } },
     });
   },
 
@@ -57,7 +57,8 @@ export const membershipRepository = {
   async findByClient(clientId: string) {
     return prisma.gymMembershipContract.findMany({
       where: { clientId },
-      include: { gym: { select: { name: true, approvedName: true } } },
+      // plan.brandId: để app biết gói dùng được ở chi nhánh nào (cùng brand) khi hiện form đánh giá / báo cáo vấn đề.
+      include: { gym: { select: { name: true, approvedName: true } }, plan: { select: { brandId: true } } },
       orderBy: { createdAt: 'desc' },
     });
   },
