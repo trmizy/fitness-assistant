@@ -143,7 +143,8 @@ test("PENDING WORKFLOW GOLDEN (flag ON): PT search waits for the budget → 'Mac
     assert.equal(calls.findPTCandidates.length, 0);
 
     const resumed = await fitnessAgent.tryTurn("2 triệu.", identity, s.id);
-    assert.equal(calls.findPTCandidates.length, 1, "PT search ran once, after the answer");
+    // Rỗng thì có thêm các lượt dò nới từng điều kiện; chỉ đếm lượt tìm đúng điều kiện của người dùng.
+    assert.equal(calls.findPTCandidates.filter((p: any) => p.budgetVnd !== 100_000_000 && p.mode !== "ONLINE" && p.sessionMinutes !== 180 && p.days.length < 7).length, 1, "PT search ran once, after the answer");
     assert.equal(calls.findPTCandidates[0].budgetVnd, 2_000_000);
     assert.ok(resumed);
   } finally { await cleanup(userId, s.id); }

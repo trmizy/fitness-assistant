@@ -49,7 +49,7 @@ import { runWorkflowTurn, registerWorkflow, RESUME_SENTINEL } from "../agent-wor
 import { workflowStateRepository } from "../agent-workflow/workflow-state.repository";
 import { createRoadmapWorkflow } from "../agent-workflow/workflows/roadmap.workflow";
 import { findPtWorkflow, findTrainingProgramWorkflow, resolveBudgetPreference } from "../agent-workflow/workflows/find-pt-program.workflow";
-import { explainEmptyPtSearch, NO_CAP_BUDGET_VND, profileValuesNote, type PtSearchOrigins, type PtSearchReference } from "./pt-search-explain";
+import { explainEmptyPtSearch, profileValuesNote, type PtSearchOrigins, type PtSearchReference } from "./pt-search-explain";
 import { createWorkoutPlanWorkflow } from "../agent-workflow/workflows/create-workout-plan.workflow";
 import { createNutritionPlanWorkflow } from "../agent-workflow/workflows/create-nutrition-plan.workflow";
 import { updateGoalWorkflow, UPDATE_GOAL_INTENT_KIND } from "../agent-workflow/workflows/update-goal.workflow";
@@ -837,8 +837,7 @@ async function buildAndPersistRecommendation(
   let reference: PtSearchReference;
   let matchedBeforeExclusion = 0;
   if (effectiveKind === "PT") {
-    const retrieval = await fitnessAgentDeps.tools.findPTCandidates(identity,
-      origins?.noBudgetCap ? { ...preferences, budgetVnd: NO_CAP_BUDGET_VND } : preferences);
+    const retrieval = await fitnessAgentDeps.tools.findPTCandidates(identity, preferences);
     historyAuditId = retrieval.historyAuditId;
     reference = retrieval.reference;
     matchedBeforeExclusion = retrieval.candidates.length;
@@ -946,7 +945,7 @@ async function buildAndPersistRecommendation(
     id: recommendationId, userId: identity.userId, sessionId, type: effectiveKind,
     contextSnapshot: { preferences, experience: context.profile.experience, reviewRequired: context.profile.reviewRequired, historyAuditId,
       excludeIds: [...excluded],
-      statedKeys: [...(origins?.stated ?? [])], noBudgetCap: origins?.noBudgetCap ?? false,
+      statedKeys: [...(origins?.stated ?? [])],
       trainingSummary: { ...context.coach.training_summary }, nutritionSummary: { ...context.coach.nutrition_summary } },
     candidateIds: candidates.map(c => c.id), scoringVersion: effectiveKind === "PT" ? FITNESS_SCORING.version : PROGRAM_SCORING_V2.version,
     similarityVersion: FITNESS_SCORING.similarityVersion, evidenceIds: evidence.map(e => e.id), historicalJourneyIds: [], result: block as any,
@@ -1192,13 +1191,10 @@ export const fitnessAgent = {
     // Codex Evaluation #1 §16/§40 (mở rộng bởi docs/conversational-ai-coach-remediation-2.md §7): resumeKnownSlots.budgetVnd có thể là sentinel "NO_CAP" của chính workflow (find-pt-program.workflow.ts), không bao giờ là giá trị AgentPreferences.budgetVnd thật.
     // Được phát hiện và bỏ thành `undefined` TRƯỚC lần parse zod bên dưới: AgentPreferencesSchema.budgetVnd là schema số dương chặt và sẽ ném lỗi với chuỗi thô. `noBudgetCap` được theo dõi riêng để phép kiểm tra bắt buộc ngay sau coi câu trả lời "không giới hạn" tường minh là đã thoả, không phải "còn thiếu" (như budgetVnd falsy trần vẫn nghĩa).
     const resumeBudget = (workflowResult?.resumeKnownSlots as { budgetVnd?: unknown } | undefined)?.budgetVnd;
-    const previousSnapshot = (previous?.contextSnapshot ?? {}) as { statedKeys?: string[]; noBudgetCap?: boolean };
-    // "Không giới hạn" giữ hiệu lực cho các lần tìm sau trong phiên cho tới khi người dùng nêu một con số.
-    const statesBudget = typeof resumeBudget === "number" || intent.preferences.budgetVnd !== undefined;
-    const noBudgetCap = !statesBudget && (resumeBudget === "NO_CAP" || previousSnapshot.noBudgetCap === true);
+    const noBudgetCap = resumeBudget === "NO_CAP";
     // `experienceLevel` (FIND_TRAINING_PROGRAM, GAP-17) là PROFILE_FACT: lúc workflow resume nó đã được ghi vào profile thật, nơi fitness-service đọc. Nó không phải trường AgentPreferences (schema chặt): bỏ ra.
     const { experienceLevel: _profileFactOnly, ...resumeSlots } = (workflowResult?.resumeKnownSlots ?? {}) as Record<string, unknown>;
-    const resumeKnownSlotsForPreferences = resumeBudget === "NO_CAP"
+    const resumeKnownSlotsForPreferences = noBudgetCap
       ? { ...resumeSlots, budgetVnd: resolveBudgetPreference(resumeBudget as never) }
       : resumeSlots;
     const preferences = AgentPreferencesSchema.parse({
@@ -1206,9 +1202,9 @@ export const fitnessAgent = {
       sessionMinutes: context.profile.sessionMinutes, budgetVnd: context.profile.budgetVnd ?? undefined,
       ...previousPreferences, ...resumeKnownSlotsForPreferences, ...intent.preferences,
     });
-    if (noBudgetCap) delete preferences.budgetVnd;
+    const previouslyStated = (previous?.contextSnapshot as { statedKeys?: string[] } | undefined)?.statedKeys ?? [];
     const origins: PtSearchOrigins = {
-      stated: new Set([...Object.keys(resumeSlots), ...Object.keys(intent.preferences), ...(previousSnapshot.statedKeys ?? [])]),
+      stated: new Set([...Object.keys(resumeSlots), ...Object.keys(intent.preferences), ...previouslyStated]),
       profile: context.profile, noBudgetCap,
     };
     if (!preferences.goal || !preferences.days?.length || (effectiveKind === "PT" && !preferences.budgetVnd && !noBudgetCap)) {
@@ -1225,8 +1221,7 @@ export const fitnessAgent = {
     if (Date.now() - rec.createdAt.getTime() > 30 * 60000) throw fail("Recommendation expired. Search again.", 409);
     const candidates = (rec.result as any).candidates as any[];
     const candidate = candidates.find(c => c.id === candidateId);
-    const stored = (rec.contextSnapshot as any).preferences as AgentPreferences;
-    const preferences = (rec.contextSnapshot as any).noBudgetCap ? { ...stored, budgetVnd: NO_CAP_BUDGET_VND } : stored;
+    const preferences = (rec.contextSnapshot as any).preferences as AgentPreferences;
     const kind: AgentActionKind = rec.type === "PT" ? "CREATE_PT_CONTRACT_DRAFT" : "APPLY_TRAINING_PLAN";
     const selectedPackage = rec.type === "PT" ? candidate.packages.find((p: any) => packageId ? p.id === packageId : p.id === candidate.packages[0]?.id) : null;
     if (rec.type === "PT" && !selectedPackage) throw fail("Package not found", 404);

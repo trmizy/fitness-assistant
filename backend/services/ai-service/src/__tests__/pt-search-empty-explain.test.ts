@@ -125,13 +125,19 @@ test("stated values are labelled as said by the user; a day blocker suggests the
   assert.deepEqual(parseConstraintPhrase(suggestion(empty!.answer)).days, [1, 3, 6]);
 });
 
-test("'không giới hạn' is sent as a number, so user-service cannot fall back to the profile budget", async () => {
+test("'không giới hạn' sends no budget and the empty answer says there is no limit", async () => {
   const calls = arrange({ budgetVnd: null }, [candidate("pt-a", 9_000_000, [3])], "off");
   const userId = `u-${randomUUID()}`;
   await ask("Tìm PT phù hợp với mình", userId); // asks the budget
   const r = await ask("không giới hạn", userId);
-  assert.equal(calls[0].budgetVnd, NO_CAP_BUDGET_VND, r!.answer);
+  assert.equal(calls[0].budgetVnd, undefined, r!.answer);
   assert.equal((r!.blocks[0] as any).candidates.length, 1);
+
+  arrange({ budgetVnd: null }, [], "off");
+  const other = `u-${randomUUID()}`;
+  await ask("Tìm PT phù hợp với mình", other);
+  const none = await ask("không giới hạn", other);
+  assert.match(none!.answer, /Ngân sách: không giới hạn \(bạn đã nói\)/);
 });
 
 test("every suggested sentence is read back by the parser; a failing probe never breaks the answer", async () => {

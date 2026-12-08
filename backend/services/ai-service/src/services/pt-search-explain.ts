@@ -5,8 +5,8 @@
 import type { AgentPreferences, PTCandidate } from "@gym-coach/shared";
 
 /**
- * "Không giới hạn ngân sách" phải được gửi sang user-service như một con số (trần của AgentPreferencesSchema): gửi thiếu
- * thì user-service tự lấy lại ngân sách trong hồ sơ.
+ * Chỉ dùng cho lượt DÒ "bỏ giới hạn ngân sách": phải gửi một con số (trần của AgentPreferencesSchema), vì gửi thiếu thì
+ * user-service tự lấy lại ngân sách trong hồ sơ. Lượt tìm thật không bao giờ gửi số này.
  */
 export const NO_CAP_BUDGET_VND = 100_000_000;
 
@@ -82,9 +82,8 @@ export async function explainEmptyPtSearch(
   reference: PtSearchReference,
   search: (preferences: AgentPreferences) => Promise<{ candidates: PTCandidate[] }>,
 ): Promise<string> {
-  const base: AgentPreferences = origins.noBudgetCap ? { ...preferences, budgetVnd: NO_CAP_BUDGET_VND } : preferences;
   const probe = async (change: Partial<AgentPreferences>) =>
-    search({ ...base, ...change }).then((r) => r.candidates, () => [] as PTCandidate[]);
+    search({ ...preferences, ...change }).then((r) => r.candidates, () => [] as PTCandidate[]);
   const prices = (list: PTCandidate[]) => list.flatMap((c) => c.packages.map((p) => p.price));
 
   const budget = !origins.noBudgetCap && preferences.budgetVnd
@@ -133,7 +132,7 @@ export async function explainEmptyPtSearch(
     lines.push(`Vướng nhất là **${found[0].name}**: ${found[0].finding}.`, "", "Bạn có thể nhắn:");
     lines.push(...found.map((r) => `- "${r.say}"`));
   } else {
-    lines.push("Nới riêng từng điều kiện vẫn chưa có PT nào. Bạn thử đổi nhiều điều kiện cùng lúc, hoặc xem toàn bộ huấn luyện viên tại mục **Huấn luyện viên**.");
+    lines.push("Nới riêng từng điều kiện vẫn chưa có PT nào. Bạn thử đổi nhiều điều kiện cùng lúc, hoặc xem toàn bộ huấn luyện viên tại mục **Huấn luyện viên** của ứng dụng.");
   }
   return lines.join("\n");
 }

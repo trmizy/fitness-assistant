@@ -421,7 +421,8 @@ test("tryTurn: pending PT workflow survives an interpretation and resumes once; 
     assert.equal(writes.length, 0);
     assert.equal(searches.length, 0);
     await fitnessAgent.tryTurn("2 triệu.", ident, s.id);
-    assert.equal(searches.length, 1, "workflow resumed exactly once");
+    // An empty result adds diagnostic searches that relax one condition each; count the user's own search only.
+    assert.equal(searches.filter((p: any) => p.budgetVnd !== 100_000_000 && p.mode !== "ONLINE" && p.sessionMinutes !== 180 && p.days.length < 7).length, 1, "workflow resumed exactly once");
 
     // RAG flag OFF ⇒ interpretation not claimed: no retrieval from this feature, legacy path
     process.env.RAG_RETRIEVAL_V2 = "off";
