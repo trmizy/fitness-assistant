@@ -41,7 +41,8 @@ export function lateOpenSettlementVerdict(env: NodeJS.ProcessEnv = process.env):
   const gate = paymentGateVerdict(env);
   if (!gate.open) return warn(gate.mode === 'test' ? 'DATABASE_NOT_TEST' : gate.refusedBecause === 'NOT_TEST_ENV' ? 'NOT_TEST_ENV' : 'E2E_FLAG_NOT_PERMITTED');
   // dev-shared (docker-compose.dispute-dev.yml) cũng không bao giờ được phép settle L MỞ (quyết định của chủ dự án 09/11/2026)
-  if (gate.mode === 'dev-shared') return warn('DEV_FLAG_NOT_PERMITTED');
+  // aws-dev (stack DEV trên AWS Lambda, 08/12/2026) cùng quy tắc như dev-shared: không bao giờ settle L MỞ
+  if (gate.mode === 'dev-shared' || gate.mode === 'aws-dev') return warn('DEV_FLAG_NOT_PERMITTED');
   if (gate.mode !== 'test') return warn('E2E_FLAG_NOT_PERMITTED');
   return { effective: true };
 }
@@ -52,7 +53,7 @@ function warn(why: LateOpenFlagRefusal): LateOpenFlagVerdict {
     // eslint-disable-next-line no-console
     console.warn(
       `[payment-service] ${LATE_OPEN_SETTLEMENT_FLAG}=true IGNORED (settlement of an OPEN late-arrival obligation stays OFF): ${
-        why === 'NOT_TEST_ENV' ? "NODE_ENV is not 'test'" : why === 'E2E_FLAG_NOT_PERMITTED' ? 'settling OPEN L is never permitted in the isolated e2e environment (or the e2e gate is closed)' : why === 'DEV_FLAG_NOT_PERMITTED' ? 'settling OPEN L is never permitted in the dev-shared stack' : 'DATABASE_URL does not name a database ending _test'
+        why === 'NOT_TEST_ENV' ? "NODE_ENV is not 'test'" : why === 'E2E_FLAG_NOT_PERMITTED' ? 'settling OPEN L is never permitted in the isolated e2e environment (or the e2e gate is closed)' : why === 'DEV_FLAG_NOT_PERMITTED' ? 'settling OPEN L is never permitted in the dev-shared / aws-dev stack' : 'DATABASE_URL does not name a database ending _test'
       }. This flag only works inside the isolated test environment.`,
     );
   }

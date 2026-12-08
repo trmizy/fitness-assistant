@@ -13,6 +13,11 @@ async function getHandler() {
     await ensureDatabaseUrlConfigured();
     validateRequiredRuntimeConfig();
     const { default: app } = await import("./app");
+    // Dòng audit cổng dispute ở cold start (server.ts có, Lambda không đi qua server.ts); kết luận này cũng là cái user-service so qua /internal/dispute-runtime-verdict.
+    const { paymentGateVerdict } = await import("./services/late-open-settlement-flag");
+    const gate = paymentGateVerdict();
+    // eslint-disable-next-line no-console
+    console.log(`[dispute-runtime-gate] payment-service mode=${gate.mode} open=${gate.open} db=${gate.database || "?"}${gate.refusedBecause ? ` refused=${gate.refusedBecause}` : ""}`);
     cachedHandler = serverless(app, {
       provider: "aws",
       requestId: "x-request-id",

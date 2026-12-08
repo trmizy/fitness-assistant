@@ -1,5 +1,5 @@
 /**
- * Chỉ ở chế độ e2e-isolated và dev-shared: user-service không được chạy executor CaseDecision, đối soát late-open hay D65-B trừ khi payment-service (bên kia của mọi bước tiền) đánh giá CÙNG cổng runtime ra CÙNG kết luận.
+ * Chỉ ở chế độ e2e-isolated, dev-shared và aws-dev: user-service không được chạy executor CaseDecision, đối soát late-open hay D65-B trừ khi payment-service (bên kia của mọi bước tiền) đánh giá CÙNG cổng runtime ra CÙNG kết luận.
  * payment-service trả lời GET /internal/dispute-runtime-verdict (secret dịch vụ); module này hỏi lúc khởi động rồi mỗi PEER_REFRESH_MS. "Không biết", "không tới được", "cũ" (quá PEER_MAX_AGE_MS) và "khác" đều nghĩa là TẮT.
  * Ở chế độ test (NODE_ENV=test) không hỏi gì và không đổi gì (chốt chặn lời gọi ra ngoài của test cũng sẽ từ chối).
  */
@@ -33,6 +33,25 @@ export function peerAgrees(ours: Pick<GateVerdict, "mode" | "open">, now = Date.
   return verdictSignature(s.payment as any) === verdictSignature(ours) ? { agrees: true } : { agrees: false, why: "PEER_MISMATCH" };
 }
 
+const isPeerMode = (mode: string) => mode === "e2e-isolated" || mode === "dev-shared" || mode === "aws-dev";
+
+let inflight: Promise<PeerState> | undefined;
+
+/**
+ * Chế độ aws-dev chạy trên Lambda: setInterval của startPeerVerdictMonitor KHÔNG chạy được (môi trường bị đóng băng giữa các lần gọi), nên trạng thái peer sẽ không bao giờ có và mọi cờ tiền khoá vì PEER_UNCONFIRMED / PEER_STALE.
+ * Bù lại, handler Lambda gọi hàm này TRƯỚC khi xử lý: nếu cổng aws-dev đang mở và câu trả lời của payment-service cũ hơn PEER_REFRESH_MS (hoặc chưa có) thì hỏi lại một lần (gộp các lời gọi đồng thời).
+ * Không bao giờ ném lỗi (refreshPeerVerdict nuốt lỗi và ghi "unreachable" => cờ tiền tắt). Ở mọi chế độ khác là no-op.
+ */
+export async function ensurePeerVerdictFresh(env: NodeJS.ProcessEnv = process.env, now: number = Date.now()): Promise<void> {
+  const ours = evaluateRuntimeGate(env, env.DB_ISOLATION === "accepted");
+  if (ours.mode !== "aws-dev" || !ours.open) return;
+  if ((state.status === "checked" || state.status === "unreachable") && now - state.checkedAt < PEER_REFRESH_MS) return;
+  inflight ??= refreshPeerVerdict(env).finally(() => {
+    inflight = undefined;
+  });
+  await inflight;
+}
+
 export async function refreshPeerVerdict(env: NodeJS.ProcessEnv = process.env): Promise<PeerState> {
   installLambdaAdapter();
   const base = serviceBaseUrl("PAYMENT", "http://localhost:3007", env);
@@ -56,10 +75,10 @@ function logPeer() {
   console.log(`[dispute-runtime-gate] user-service peer(payment)=${state.status === "checked" ? verdictSignature(state.payment as any) : state.status} ours=${verdictSignature(ours)} agrees=${a.agrees}${a.why ? ` (${a.why})` : ""}`);
 }
 
-/** Chỉ khởi động monitor ở chế độ e2e-isolated hoặc dev-shared khi cổng đang mở; trả hàm dừng. */
+/** Chỉ khởi động monitor (setInterval, tiến trình chạy lâu) ở chế độ e2e-isolated, dev-shared hoặc aws-dev khi cổng đang mở; trả hàm dừng. Trên Lambda dùng ensurePeerVerdictFresh. */
 export function startPeerVerdictMonitor(env: NodeJS.ProcessEnv = process.env): () => void {
   const ours = evaluateRuntimeGate(env, env.DB_ISOLATION === "accepted");
-  if ((ours.mode !== "e2e-isolated" && ours.mode !== "dev-shared") || !ours.open) return () => undefined;
+  if (!isPeerMode(ours.mode) || !ours.open) return () => undefined;
   void refreshPeerVerdict(env);
   timer = setInterval(() => void refreshPeerVerdict(env), PEER_REFRESH_MS);
   timer.unref();

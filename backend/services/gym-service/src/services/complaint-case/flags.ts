@@ -27,7 +27,7 @@ export interface FlagVerdict {
   refusedBecause?: GateRefusal;
 }
 
-/** Cổng runtime (xem runtime-gate.ts): NODE_ENV=test + database cô lập được chấp nhận, HOẶC môi trường e2e cô lập được gọi tên, HOẶC stack dev dùng chung (override dispute-dev). GYM_COMPLAINT_CASE được phép ở cả ba. */
+/** Cổng runtime (xem runtime-gate.ts): NODE_ENV=test + database cô lập được chấp nhận, HOẶC môi trường e2e cô lập được gọi tên, HOẶC stack dev dùng chung (override dispute-dev), HOẶC stack DEV trên AWS Lambda (aws-dev). GYM_COMPLAINT_CASE được phép ở cả bốn. */
 export const gateVerdict = (env: NodeJS.ProcessEnv = process.env): GateVerdict => evaluateRuntimeGate(env, env.DB_ISOLATION === 'accepted');
 
 export function flagVerdict(env: NodeJS.ProcessEnv = process.env): FlagVerdict {
@@ -44,11 +44,11 @@ function warn(why: GateRefusal): FlagVerdict {
     console.warn(
       `[gym-complaint-case] ${GYM_COMPLAINT_CASE_FLAG}=true IGNORED (flag stays OFF): ${
         why === 'NOT_TEST_ENV'
-          ? "NODE_ENV is not 'test' and neither the e2e-isolated nor the dev-shared runtime mode is requested"
+          ? "NODE_ENV is not 'test' and none of the e2e-isolated / dev-shared / aws-dev runtime modes is requested"
           : why === 'DB_ISOLATION_NOT_ACCEPTED'
             ? "no isolated *_test database was accepted by the test preload (DB_ISOLATION !== 'accepted')"
             : why
-      }. This flag only works inside the isolated test / e2e environment or the dev-shared stack started with docker-compose.dispute-dev.yml.`,
+      }. This flag only works inside the isolated test / e2e environment, the dev-shared stack started with docker-compose.dispute-dev.yml, or the AWS DEV Lambda stack (DISPUTE_RUNTIME_MODE=aws-dev).`,
     );
   }
   return { effective: false, refusedBecause: why };
