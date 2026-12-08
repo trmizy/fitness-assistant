@@ -27,7 +27,7 @@ export const reviewController = {
       if (e.message === 'NOT_A_MEMBER') {
         return res.status(403).json({
           success: false,
-          error: { code: 'NOT_A_MEMBER', message: 'Chỉ hội viên đã mua gói tại phòng gym này mới được đánh giá.' },
+          error: { code: 'NOT_A_MEMBER', message: 'Chỉ hội viên đã mua gói của thương hiệu phòng gym này mới được đánh giá.' },
         });
       }
       if (e.status && e.status < 500) {

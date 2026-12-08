@@ -73,6 +73,14 @@ export const gymRepository = {
     });
   },
 
+  /** Trạng thái (kiểm duyệt + vận hành) của các chi nhánh KHÁC trong cùng brand — để biết brand còn chi nhánh dùng được không (gym-closure-refund.service.ts). */
+  async findOtherBranchStatuses(brandId: string, excludingGymId: string) {
+    return prisma.gym.findMany({
+      where: { brandId, id: { not: excludingGymId } },
+      select: { id: true, status: true, operationalStatus: true },
+    });
+  },
+
   async setOperationalStatus(
     id: string,
     operationalStatus: GymOperationalStatus,

@@ -771,10 +771,16 @@ export function OperationsSection({ uid, gym }: { uid: string; gym: any }) {
                 <ActivityIndicator />
               ) : impactQuery.data ? (
                 <View className="gap-0.5">
-                  <Text className="font-body text-xs text-foreground">
-                    {impactQuery.data.activeMembers} hội viên đang có gói hiệu lực
-                    {impactQuery.data.unusedValueTotal > 0 ? ` — giá trị chưa dùng ước tính ${formatVND(impactQuery.data.unusedValueTotal)}` : ""}
-                  </Text>
+                  {impactQuery.data.brandStillOperating ? (
+                    <Text className="font-body text-xs text-foreground">
+                      Thương hiệu còn {impactQuery.data.otherUsableBranches} chi nhánh đang hoạt động — {impactQuery.data.membersKeepingAccess} hội viên vẫn dùng được gói ở đó, nên lần đóng này không phát sinh hoàn tiền
+                    </Text>
+                  ) : (
+                    <Text className="font-body text-xs text-foreground">
+                      {impactQuery.data.activeMembers} hội viên đang có gói hiệu lực của thương hiệu (mua ở chi nhánh nào cũng tính, vì đây là chi nhánh cuối cùng hội viên còn dùng được)
+                      {impactQuery.data.unusedValueTotal > 0 ? ` — giá trị chưa dùng ước tính ${formatVND(impactQuery.data.unusedValueTotal)}` : ""}
+                    </Text>
+                  )}
                   <Text className="font-body text-xs text-foreground">{impactQuery.data.activeCollaborations} thỏa thuận hợp tác PT đang áp dụng cho chi nhánh này</Text>
                   <Text className="font-body text-xs text-foreground">Số dư ví hiện tại: {formatVND(Number(impactQuery.data.walletBalance ?? 0))}</Text>
                 </View>
@@ -782,7 +788,9 @@ export function OperationsSection({ uid, gym }: { uid: string; gym: any }) {
                 <Text className="font-body text-xs text-muted-foreground">Không tải được số liệu ảnh hưởng — vẫn có thể tiếp tục.</Text>
               )}
               <Text className="font-body text-[11px] text-muted-foreground">
-                Không thể hoàn tác. Hội viên đang hoạt động sẽ được Gymini xem xét hoàn tiền riêng, không tự động ngay lúc này.
+                {impactQuery.data?.brandStillOperating
+                  ? "Không thể hoàn tác. Hội viên vẫn dùng gói bình thường ở các chi nhánh còn lại của thương hiệu."
+                  : "Không thể hoàn tác. Hội viên đang hoạt động sẽ được Gymini xem xét hoàn tiền riêng, không tự động ngay lúc này."}
               </Text>
             </View>
           ) : null}

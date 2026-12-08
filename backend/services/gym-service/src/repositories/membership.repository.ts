@@ -1,6 +1,7 @@
 import { Prisma, GymMembershipContractStatus } from '../generated/prisma';
 import { prisma } from './prisma';
 import { stackedPeriod } from '../services/membership-stacking';
+import { membershipUsableAtGymWhere } from '../services/membership-eligibility.service';
 
 export const membershipRepository = {
   async create(data: Prisma.GymMembershipContractCreateInput) {
@@ -156,17 +157,27 @@ export const membershipRepository = {
   },
 
   /**
-   * GYM_MANAGEMENT master spec, Phase 5 (Khiếu nại) — điều kiện cho "Báo cáo vấn đề": chỉ client có membership THẬT tại
-   * gym này đang ACTIVE, hoặc EXPIRED trong `withinDays` ngày gần đây, mới được báo vấn đề về nó. Cố ý chặt hơn quy tắc
-   * "từng trả tiền, bất kỳ lúc nào" của hệ thống đánh giá (reviewService.submit) — báo cáo nhằm kịp thời, không phải
-   * kênh để kể lại một bức xúc cũ tùy ý.
+   * Đóng vĩnh viễn chi nhánh CUỐI CÙNG của brand: mọi hội viên REAL đang ACTIVE của brand (mua ở chi nhánh nào cũng được —
+   * gói thuộc cấp brand) đều không còn chỗ nào để dùng, nên đều vào danh sách hoàn tiền "gym đóng cửa". Cùng bộ lọc
+   * (ACTIVE, REAL) với findActiveByGyms; chỉ khác phạm vi: theo brand của gói thay vì theo chi nhánh mua.
    */
-  async hasRecentOrActiveMembership(clientId: string, gymId: string, withinDays: number, dataOrigin: 'REAL' | 'SYNTHETIC' = 'REAL'): Promise<boolean> {
+  async findActiveByBrand(brandId: string) {
+    return prisma.gymMembershipContract.findMany({ where: { plan: { brandId }, status: 'ACTIVE', dataOrigin: 'REAL' } });
+  },
+
+  /**
+   * GYM_MANAGEMENT master spec, Phase 5 (Khiếu nại) — điều kiện cho "Báo cáo vấn đề": chỉ client có membership THẬT dùng
+   * được ở gym này (cùng BRAND — membership mua ở chi nhánh nào cũng dùng được ở mọi chi nhánh của brand, xem
+   * membershipUsableAtGymWhere) đang ACTIVE, hoặc EXPIRED trong `withinDays` ngày gần đây, mới được báo vấn đề về nó.
+   * Cố ý chặt hơn quy tắc "từng trả tiền, bất kỳ lúc nào" của hệ thống đánh giá (reviewService.submit) — báo cáo nhằm
+   * kịp thời, không phải kênh để kể lại một bức xúc cũ tùy ý.
+   */
+  async hasRecentOrActiveMembership(clientId: string, gym: { id: string; brandId: string | null }, withinDays: number, dataOrigin: 'REAL' | 'SYNTHETIC' = 'REAL'): Promise<boolean> {
     const cutoff = new Date(Date.now() - withinDays * 24 * 60 * 60 * 1000);
     const count = await prisma.gymMembershipContract.count({
       where: {
         clientId,
-        gymId,
+        ...membershipUsableAtGymWhere(gym),
         dataOrigin,
         OR: [{ status: 'ACTIVE' }, { status: 'EXPIRED', endDate: { gte: cutoff } }],
       },

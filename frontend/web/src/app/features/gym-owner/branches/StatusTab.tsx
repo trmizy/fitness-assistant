@@ -215,17 +215,28 @@ function StatusDialog({ gym, open, mode, canPermanent, onClose }: { gym: Gym; op
               <CircleNotchIcon className="go-spin" aria-label="Đang tải tác động" width={16} height={16} />
             ) : impactQ.data ? (
               <ul>
-                <li>
-                  <strong>{impactQ.data.activeMembers}</strong> hội viên đang có gói hiệu lực
-                  {impactQ.data.unusedValueTotal > 0 && <>, tổng giá trị chưa dùng ước tính <strong>{formatVND(impactQ.data.unusedValueTotal)}</strong></>}
-                </li>
+                {impactQ.data.brandStillOperating ? (
+                  <li>
+                    Thương hiệu còn <strong>{impactQ.data.otherUsableBranches}</strong> chi nhánh đang hoạt động — <strong>{impactQ.data.membersKeepingAccess}</strong> hội viên vẫn dùng được gói ở đó, nên lần đóng này không phát sinh hoàn tiền
+                  </li>
+                ) : (
+                  <li>
+                    <strong>{impactQ.data.activeMembers}</strong> hội viên đang có gói hiệu lực của thương hiệu (mua ở chi nhánh nào cũng tính, vì đây là chi nhánh cuối cùng hội viên còn dùng được)
+                    {impactQ.data.unusedValueTotal > 0 && <>, tổng giá trị chưa dùng ước tính <strong>{formatVND(impactQ.data.unusedValueTotal)}</strong></>}
+                  </li>
+                )}
                 <li><strong>{impactQ.data.activeCollaborations}</strong> thỏa thuận hợp tác PT đang áp dụng cho chi nhánh này</li>
                 <li>Số dư ví hiện tại: <strong>{formatVND(impactQ.data.walletBalance)}</strong></li>
               </ul>
             ) : (
               <p>Không thể tải số liệu ảnh hưởng, bạn vẫn có thể tiếp tục.</p>
             )}
-            <p className="go-muted-text">Hành động này không thể hoàn tác. Hội viên đang hoạt động sẽ được Gymini xem xét hoàn tiền riêng, không tự động ngay lúc này.</p>
+            <p className="go-muted-text">
+              Hành động này không thể hoàn tác.{" "}
+              {impactQ.data?.brandStillOperating
+                ? "Hội viên vẫn dùng gói bình thường ở các chi nhánh còn lại của thương hiệu."
+                : "Hội viên đang hoạt động sẽ được Gymini xem xét hoàn tiền riêng, không tự động ngay lúc này."}
+            </p>
           </div>
         )}
         {needsReason && (

@@ -1,4 +1,7 @@
+import type { Prisma } from '../generated/prisma';
 import { prisma } from '../repositories/prisma';
+import { gymRepository } from '../repositories/gym.repository';
+import { isGymAcceptingCheckin } from './checkin-gym-guard';
 
 /**
  * Phase 3 / P3.1 — "client này có membership gym dùng được không?", chỉ đọc.
@@ -33,6 +36,32 @@ export function hasVisitsLeft(totalVisits: number | null | undefined, usedVisits
 /** True khi không có ngày bắt đầu (dòng cũ) hoặc nó không sau `now`. Gia hạn xếp chồng có ngày bắt đầu ở tương lai. */
 export function hasStarted(startDate: Date | null | undefined, now: Date = new Date()): boolean {
   return startDate == null || startDate <= now;
+}
+
+/**
+ * MỘT quy tắc "membership này dùng được ở chi nhánh này không" cho mọi thứ NGOÀI cửa check-in (khiếu nại / đánh giá của
+ * hội viên, danh sách hoàn tiền khi đóng chi nhánh): membership thuộc cấp BRAND, nên nó dùng được ở chi nhánh X khi GÓI
+ * của nó cùng brand với X — đúng điều kiện JOIN `gym_membership_plans.brand_id = gyms.brand_id` của
+ * `lockMembershipForCheckIn` (checkin-core.ts), viết lại dưới dạng điều kiện Prisma. Chi nhánh không có brand (gym đơn lẻ
+ * cũ) không thể có "chi nhánh khác của brand", nên dòng cũ mua ngay tại đó vẫn khớp theo `gymId` như trước (check-in
+ * thì cố ý không khớp gì với gym không brand; hai nơi này chỉ khác nhau ở dòng dữ liệu cũ đó).
+ */
+export function membershipUsableAtGymWhere(gym: { id: string; brandId: string | null }): Prisma.GymMembershipContractWhereInput {
+  return gym.brandId ? { plan: { brandId: gym.brandId } } : { gymId: gym.id };
+}
+
+/**
+ * Sau khi chi nhánh `gym` đóng vĩnh viễn, brand của nó còn chi nhánh nào mà hội viên vẫn dùng được không? "Dùng được" =
+ * ĐÚNG định nghĩa của check-in (`isGymAcceptingCheckin`: APPROVED hoặc admin-SUSPENDED, và vận hành OPEN). Cố ý: chi nhánh
+ * TEMPORARILY_CLOSED KHÔNG tính — hiện tại không ai vào cửa được ở đó và không có hạn mở lại chắc chắn (ngày dự kiến chỉ để
+ * hiển thị); coi nó là "còn dùng được" sẽ bỏ rơi hội viên không check-in được ở đâu cả. Đổi lại danh sách hoàn tiền chỉ là
+ * hàng đợi cho admin xét (không tự hoàn), nên nghiêng về phía có hội viên được xét hơn là bị bỏ sót.
+ * Gym không brand: không có chi nhánh nào khác.
+ */
+export async function countOtherUsableBranches(gym: { id: string; brandId: string | null }): Promise<number> {
+  if (!gym.brandId) return 0;
+  const siblings = await gymRepository.findOtherBranchStatuses(gym.brandId, gym.id);
+  return siblings.filter((g) => isGymAcceptingCheckin(g.status, g.operationalStatus)).length;
 }
 
 export interface MembershipActivityFields {

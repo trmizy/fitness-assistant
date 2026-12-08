@@ -20,6 +20,7 @@ import { directEditTx } from './gym-listing-apply.service';
 import { recordPartnerAudit, resolvePartnerId } from './gym-listing.helpers';
 import { partnerAuditService } from './partner-audit.service';
 import { sendListingNotices } from './gym-listing-notify';
+import { closureRefundScope } from './gym-closure-refund.service';
 
 function err(message: string, status: number) {
   return Object.assign(new Error(message), { status });
@@ -582,10 +583,12 @@ export const gymService = {
     });
 
     if (target === 'PERMANENTLY_CLOSED') {
-      const memberships = await membershipRepository.findByGym(gymId);
-      const activeCount = memberships.filter((m) => m.status === 'ACTIVE').length;
+      // Membership cấp brand: chỉ cần admin xét hoàn tiền khi brand không còn chi nhánh nào hội viên dùng được.
+      const scope = await closureRefundScope(gym);
       logger.warn(
-        `[Gym] ${gymId} (${gym.name}) PERMANENTLY_CLOSED by owner ${actor?.userId} — ${activeCount} active membership(s) need admin review for a refund (reason: GYM_CLOSED)`,
+        scope.brandStillOperating
+          ? `[Gym] ${gymId} (${gym.name}) PERMANENTLY_CLOSED by owner ${actor?.userId} — brand still has ${scope.otherUsableBranches} usable branch(es); no GYM_CLOSED refund review needed (${scope.membersKeepingAccess} member(s) keep access)`
+          : `[Gym] ${gymId} (${gym.name}) PERMANENTLY_CLOSED by owner ${actor?.userId} — ${scope.refundable.length} active membership(s) need admin review for a refund (reason: GYM_CLOSED)`,
       );
     }
 
@@ -605,8 +608,10 @@ export const gymService = {
     const { paymentClient } = await import('../clients/payment.client');
     const { prisma } = await import('../repositories/prisma');
 
-    const [activeMemberships, activeCollaborations, wallet] = await Promise.all([
-      membershipRepository.findActiveByGyms([gymId]),
+    const [refundScope, activeCollaborations, wallet] = await Promise.all([
+      // Hoàn tiền "gym đóng cửa" theo cấp brand: chỉ có người cần hoàn khi đây là chi nhánh dùng được CUỐI CÙNG của brand
+      // (xem gym-closure-refund.service.ts). Còn chi nhánh khác thì danh sách rỗng và hội viên giữ quyền dùng gói.
+      closureRefundScope(ownedGym),
       // "Thỏa thuận bị ảnh hưởng" = các dòng cấp chi nhánh còn sống của chi nhánh này (dòng đã gộp vào thỏa thuận brand
       // là superseded và không tự tính nữa) + các thỏa thuận brand ACCEPTED của brand của chi nhánh, mỗi cái cũng bao
       // chi nhánh này.
@@ -619,14 +624,19 @@ export const gymService = {
       paymentClient.getWallet('GYM', gymId).catch(() => null),
     ]);
 
-    const unusedValueTotal = activeMemberships.reduce(
+    const unusedValueTotal = refundScope.refundable.reduce(
       (sum, m) => sum + membershipService.quoteRefund(m as any).refundAmount,
       0,
     );
 
     return {
-      activeMembers: activeMemberships.length,
+      // Số hội viên thuộc diện hoàn tiền vì lần đóng này (0 khi brand còn chi nhánh khác dùng được).
+      activeMembers: refundScope.refundable.length,
       unusedValueTotal,
+      // Thêm cho UI: brand còn chi nhánh khác -> hội viên giữ quyền dùng gói ở đó, không có hoàn tiền.
+      brandStillOperating: refundScope.brandStillOperating,
+      otherUsableBranches: refundScope.otherUsableBranches,
+      membersKeepingAccess: refundScope.membersKeepingAccess,
       activeCollaborations,
       walletBalance: Number(wallet?.availableBalance ?? 0) + Number(wallet?.pendingBalance ?? 0),
     };
@@ -643,14 +653,37 @@ export const gymService = {
   /**
    * Vòng 4 / Phase C3 — mục cần xử lý cho gym PERMANENTLY_CLOSED: những gym nào còn membership ACTIVE mà admin cần hoàn
    * tiền (qua refundByAdmin có sẵn, lý do GYM_CLOSED — không có logic hoàn tiền mới ở đây, chỉ là khả năng nhìn thấy).
+   *
+   * Membership cấp brand (gym-closure-refund.service.ts): `activeMembershipCount` chỉ > 0 khi brand KHÔNG còn chi nhánh
+   * nào hội viên dùng được; khi đó nó là mọi membership ACTIVE của brand (mua ở chi nhánh nào cũng tính), được ghi cho
+   * chi nhánh đóng vĩnh viễn SAU CÙNG của brand để một hội viên không bị liệt kê dưới nhiều dòng. Brand còn chi nhánh khác
+   * -> 0 + `brandStillOperating`; chi nhánh đóng sớm hơn trong brand đã chết -> 0 + `listedUnderGymId` trỏ tới dòng giữ danh sách.
    */
   async listPermanentlyClosedNeedingReview() {
     const gyms = await gymRepository.findPermanentlyClosed();
+    // Chi nhánh đóng vĩnh viễn sau cùng của mỗi brand (closedAt mới nhất, hòa thì id lớn hơn) — chỉ một dòng giữ danh sách.
+    const closedAtKey = (g: { closedAt: Date | null; id: string }) => `${(g.closedAt?.getTime() ?? 0).toString().padStart(16, '0')}:${g.id}`;
+    const lastClosedOfBrand = new Map<string, { id: string; key: string }>();
+    for (const g of gyms) {
+      if (!g.brandId) continue;
+      const key = closedAtKey(g);
+      const cur = lastClosedOfBrand.get(g.brandId);
+      if (!cur || key > cur.key) lastClosedOfBrand.set(g.brandId, { id: g.id, key });
+    }
     const withCounts = await Promise.all(
       gyms.map(async (gym) => {
-        const memberships = await membershipRepository.findByGym(gym.id);
-        const activeMembershipCount = memberships.filter((m) => m.status === 'ACTIVE').length;
-        return { ...gym, activeMembershipCount };
+        const scope = await closureRefundScope(gym);
+        const holder = gym.brandId ? lastClosedOfBrand.get(gym.brandId) : undefined;
+        const listedElsewhere = !scope.brandStillOperating && !!holder && holder.id !== gym.id;
+        const activeMembershipCount = scope.brandStillOperating || listedElsewhere ? 0 : scope.refundable.length;
+        return {
+          ...gym,
+          activeMembershipCount,
+          brandStillOperating: scope.brandStillOperating,
+          otherUsableBranches: scope.otherUsableBranches,
+          membersKeepingAccess: scope.membersKeepingAccess,
+          listedUnderGymId: listedElsewhere ? holder!.id : null,
+        };
       }),
     );
     return withCounts;

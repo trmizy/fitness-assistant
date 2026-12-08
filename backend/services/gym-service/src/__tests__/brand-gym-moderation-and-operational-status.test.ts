@@ -329,11 +329,8 @@ test('C3 — PERMANENTLY_CLOSED là trạng thái cuối — không đổi đư�
 test('C3 — listPermanentlyClosedNeedingReview trả kèm số hội viên ACTIVE cần admin xử lý hoàn tiền', async () => {
   const restores = [
     patch(gymRepository, 'findPermanentlyClosed', async () => [baseGym({ operationalStatus: 'PERMANENTLY_CLOSED' }) as any]),
-    patch(membershipRepository, 'findByGym', async () => [
-      { id: 'm1', status: 'ACTIVE' },
-      { id: 'm2', status: 'ACTIVE' },
-      { id: 'm3', status: 'CANCELLED' },
-    ] as any),
+    // Gym không brand (baseGym không có brandId): phạm vi hoàn tiền là membership ACTIVE mua ngay tại gym đó.
+    patch(membershipRepository, 'findActiveByGyms', async () => [{ id: 'm1', status: 'ACTIVE' }, { id: 'm2', status: 'ACTIVE' }] as any),
   ];
   let result: any;
   try {
@@ -342,7 +339,8 @@ test('C3 — listPermanentlyClosedNeedingReview trả kèm số hội viên ACTI
     restores.forEach((r) => r());
   }
   assert.equal(result.length, 1);
-  assert.equal(result[0].activeMembershipCount, 2, 'chỉ đếm ACTIVE, không đếm CANCELLED');
+  assert.equal(result[0].activeMembershipCount, 2);
+  assert.equal(result[0].brandStillOperating, false);
 });
 
 // ── C3: who may close — permanent closure is OWNER-only ──────────────────
@@ -363,7 +361,7 @@ function stubClosure(gym: Record<string, any> = baseGym()) {
       writes.push({ status, ...extra });
       return { ...gym, operationalStatus: status, ...extra };
     }),
-    patch(membershipRepository, 'findByGym', async () => [] as any),
+    patch(membershipRepository, 'findActiveByGyms', async () => [] as any),
   ];
   return { writes, restore: () => restores.forEach((r) => r()) };
 }
