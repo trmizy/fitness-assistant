@@ -1,4 +1,6 @@
 import axios from "axios";
+import { logger } from "@gym-coach/shared";
+import { installLambdaAdapter, serviceBaseUrl } from "../clients/lambda-http.client";
 import { profileRepository } from "../repositories/profile.repository";
 import { locationRepository } from "../repositories/location.repository";
 import { ptApplicationRepository } from "../repositories/pt_application.repository";
@@ -7,7 +9,7 @@ import { authServiceClient } from "../clients/auth-service.client";
 import { toSignedProfilePhotoUrl, toSignedOtherUserPhotoUrl } from "./s3-upload.service";
 import { bootstrapNutritionSafe } from "../clients/fitness-service.client";
 
-const AI_SERVICE_URL = process.env.AI_SERVICE_URL || "http://localhost:3006";
+installLambdaAdapter();
 const INTERNAL_SERVICE_SECRET =
   process.env.INTERNAL_SERVICE_SECRET ||
   "dev_internal_service_secret_change_in_production";
@@ -263,13 +265,20 @@ export const profileService = {
 
   async deleteProfile(userId: string) {
     await profileRepository.deleteByUserId(userId);
-    // Xoá dây chuyền các hội thoại AI (gửi và quên: việc xoá profile không bị chặn bởi nó)
+    // Xoá dây chuyền các hội thoại AI (không chặn người dùng: việc xoá profile không chờ nó). Trên AWS Lambda
+    // đi bằng invoke AI_LAMBDA_NAME (lambda://), ngoài ra là HTTP tới AI_SERVICE_URL (mặc định ai-service :3003).
+    // Lỗi được ghi log cảnh báo (kèm userId, không kèm secret) thay vì nuốt im lặng.
     axios
-      .delete(`${AI_SERVICE_URL}/internal/users/${userId}`, {
+      .delete(`${serviceBaseUrl("AI", "http://localhost:3003")}/internal/users/${userId}`, {
         headers: { "x-service-secret": INTERNAL_SERVICE_SECRET },
         timeout: 5000,
       })
-      .catch(() => {});
+      .catch((err: unknown) => {
+        logger.warn("Không xoá được dữ liệu hội thoại AI của user đã xoá profile", {
+          userId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
     return { message: "Profile deleted successfully" };
   },
 
