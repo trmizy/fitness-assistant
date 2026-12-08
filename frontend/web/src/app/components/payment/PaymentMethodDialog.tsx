@@ -30,12 +30,15 @@ const BADGE: Record<string, { text: string; className: string }> = {
 export function PaymentMethodDialog({
   amount,
   title = "Chọn phương thức thanh toán",
+  note = "Hợp đồng chỉ được kích hoạt sau khi cổng xác nhận giao dịch thành công.",
   isSubmitting = false,
   onConfirm,
   onClose,
 }: {
   amount: number;
   title?: string;
+  /** What gets activated after payment; defaults to the contract wording. */
+  note?: string;
   isSubmitting?: boolean;
   onConfirm: (provider: string) => void;
   onClose: () => void;
@@ -153,8 +156,7 @@ export function PaymentMethodDialog({
           )}
 
           <p className="text-[11px] text-zinc-600 leading-snug pt-1">
-            Bạn sẽ được chuyển sang trang của cổng thanh toán. Hợp đồng chỉ được kích hoạt sau
-            khi cổng xác nhận giao dịch thành công.
+            Bạn sẽ được chuyển sang trang của cổng thanh toán. {note}
           </p>
         </div>
 

@@ -59,7 +59,7 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 const TABS = [
-  { value: "browse", label: "Miễn phí" },
+  { value: "browse", label: "Kế hoạch tập" },
   { value: "pt-services", label: "Dịch vụ PT" },
   { value: "mine", label: "Kế hoạch của tôi" },
   { value: "buy-packages", label: "Mua gói tập" },
@@ -151,7 +151,7 @@ function ListingCard({
               : "border-green-500/30 bg-green-500/10 text-green-300"
           }`}
         >
-          {isPaid ? `${minPrice!.toLocaleString("vi-VN")}d` : "FREE"}
+          {isPaid ? `${minPrice!.toLocaleString("vi-VN")}đ` : "FREE"}
         </span>
         <span className="text-[10px] text-zinc-600">
           {listing.publisherIsVerifiedPt ? "PT publisher" : "Community publisher"}
@@ -1427,6 +1427,7 @@ function PackageCard({ pkg, purchased }: { pkg: TrainingPackage; purchased: bool
         <PaymentMethodDialog
           amount={pkg.price}
           title="Chọn phương thức thanh toán gói tập"
+          note="Gói tập chỉ được kích hoạt sau khi cổng xác nhận giao dịch thành công."
           isSubmitting={purchaseMutation.isPending}
           onClose={() => setShowGateway(false)}
           onConfirm={(provider) => purchaseMutation.mutate(provider)}
