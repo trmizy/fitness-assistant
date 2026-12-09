@@ -67,6 +67,7 @@ import {
   planOnSale,
   planVisitsLabel,
   purchaseBlockedReason,
+  type BranchPin,
   type PlanRow,
 } from "../../../../src/features/services/gymDirectory";
 import {
@@ -167,10 +168,26 @@ export default function GymDetailScreen() {
   const directions = gym ? directionsUrl(gym) : null;
   const otherBranches = gym ? gym.brandBranches.filter((b) => b.id !== gym.id) : [];
   // Bản đồ: mọi chi nhánh cùng thương hiệu; API cũ chưa có brandBranches thì ít nhất là chính chi nhánh này.
-  const mapBranches = gym
+  // Giờ mở cửa / tạm đóng của chính chi nhánh này đã có sẵn ở chi tiết, nên bù vào dòng của nó nếu API chưa trả kèm.
+  const ownHours = (gymQuery.data as any)?.operatingHours;
+  const mapBranches: BranchPin[] = gym
     ? gym.brandBranches.length > 0
-      ? gym.brandBranches
-      : [{ id: gym.id, name: gym.name, address: gym.address ?? "", latitude: gym.latitude, longitude: gym.longitude }]
+      ? gym.brandBranches.map((b) =>
+          b.id === gym.id
+            ? { ...b, isTemporarilyClosed: b.isTemporarilyClosed ?? isTemporarilyClosed(gym), operatingHours: b.operatingHours ?? ownHours }
+            : b,
+        )
+      : [
+          {
+            id: gym.id,
+            name: gym.name,
+            address: gym.address ?? "",
+            latitude: gym.latitude,
+            longitude: gym.longitude,
+            isTemporarilyClosed: isTemporarilyClosed(gym),
+            operatingHours: ownHours,
+          },
+        ]
     : [];
   const plans = useMemo(() => normalizePlans(plansQuery.data), [plansQuery.data]);
   const onSale = useMemo(() => plans.filter((plan) => planOnSale(plan)), [plans]);

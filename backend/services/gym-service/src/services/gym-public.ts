@@ -164,7 +164,7 @@ export const gymPublicRepository = {
     const where = await gymPublicWhere();
     return prisma.gym.findMany({
       where: { AND: [{ brandId }, where] },
-      select: { id: true, name: true, approvedName: true, address: true, approvedAddress: true, latitude: true, longitude: true },
+      select: { id: true, name: true, approvedName: true, address: true, approvedAddress: true, latitude: true, longitude: true, operationalStatus: true },
       orderBy: { createdAt: 'asc' },
     });
   },
@@ -290,4 +290,39 @@ export function toPublicOperatingHours(
     if (r.type === 'ALL_DAY') return { day, type: 'ALL_DAY' as const, openMinute: null, closeMinute: null };
     return { day, type: 'OPEN' as const, openMinute: r.openMinute, closeMinute: r.closeMinute };
   });
+}
+
+export interface PublicBrandBranchDto {
+  id: string;
+  name: string;
+  address: string;
+  latitude: number | null;
+  longitude: number | null;
+  isOpen: boolean;
+  isTemporarilyClosed: boolean;
+  /** Cùng hình dạng với `operatingHours` cấp cao nhất của trang chi tiết; [] = chưa có dữ liệu. */
+  operatingHours: PublicOperatingHoursDto[];
+}
+
+/**
+ * Một chi nhánh trong `brandBranches` của trang chi tiết công khai: toạ độ + trạng thái mở cửa + giờ mở cửa của CHÍNH
+ * chi nhánh đó. `isOpen` / `isTemporarilyClosed` dùng cùng quy tắc với cờ cấp cao nhất của chi nhánh đang xem.
+ */
+export function toPublicBrandBranchDto(
+  b: {
+    id: string; name: string; approvedName: string | null; address: string; approvedAddress: string | null;
+    latitude: number | null; longitude: number | null; operationalStatus: string;
+  },
+  hoursRows: Parameters<typeof toPublicOperatingHours>[0],
+): PublicBrandBranchDto {
+  return {
+    id: b.id,
+    name: b.approvedName ?? b.name,
+    address: b.approvedAddress ?? b.address,
+    latitude: b.latitude,
+    longitude: b.longitude,
+    isOpen: b.operationalStatus === 'OPEN',
+    isTemporarilyClosed: b.operationalStatus === 'TEMPORARILY_CLOSED',
+    operatingHours: toPublicOperatingHours(hoursRows),
+  };
 }

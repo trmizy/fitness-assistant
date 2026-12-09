@@ -738,6 +738,7 @@ export function GymsPage() {
           gymId={(selectedGymId ?? deepLinkGymId) as string}
           initialTab={selectedGymId ? undefined : deepLinkTab}
           onClose={closeDetail}
+          onOpenBranch={(id) => setSelectedGymId(id)}
         />
       )}
     </div>

@@ -672,7 +672,17 @@ export interface Gym {
   /** Chi tiết công khai: ảnh cơ sở đã duyệt (link ký tạm), bìa trước. */
   photos?: { id: string; url: string | null; category?: string | null; isCover?: boolean }[];
   /** Chi tiết công khai: mọi chi nhánh đang mở của cùng thương hiệu (kể cả chi nhánh này) — cho bản đồ. */
-  brandBranches?: { id: string; name: string; address: string; latitude: number | null; longitude: number | null }[];
+  brandBranches?: {
+    id: string;
+    name: string;
+    address: string;
+    latitude: number | null;
+    longitude: number | null;
+    /** Trạng thái từng chi nhánh (API cũ có thể không gửi → không hiện huy hiệu mở/đóng). */
+    isOpen?: boolean;
+    isTemporarilyClosed?: boolean;
+    operatingHours?: { day: WeekDay; type: DayScheduleType; openMinute: number | null; closeMinute: number | null }[];
+  }[];
   /** Chi tiết công khai: giờ mở cửa chủ gym nhập ở wizard (Thứ 2..Chủ nhật). [] = chưa có dữ liệu. */
   operatingHours?: { day: WeekDay; type: DayScheduleType; openMinute: number | null; closeMinute: number | null }[];
 }

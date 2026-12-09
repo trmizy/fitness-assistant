@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { ActivePill } from "../../components/ui/ActivePill";
 import {
   AreaChart,
@@ -25,6 +25,10 @@ import { ContentTabs, TabPanel } from "../../components/ui/nav/ContentTabs";
 import { isWebPresentation } from "../../utils/webPresentation";
 import { QueryErrorNotice } from "../../components/ui/QueryErrorNotice";
 import { activeCycleFailed, QUERY_ERROR_TEXT } from "../../utils/queryErrorState";
+import { FileDropzone432 } from "../../components/lucian/FileDropzone432";
+
+// Mirrors the backend limit (user-service inbody.routes.ts MAX_FILE_SIZE_BYTES = 5 MB) so an oversized image is rejected before the AI step.
+const INBODY_MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
 // WEB UI prototype: web gets the shared navigation patterns; the previous markup is only reachable via the DEV `?ui=legacy` preview.
 const WEB_UI = isWebPresentation();
@@ -227,14 +231,12 @@ export function InBodyModule() {
   const [explainEntryId, setExplainEntryId] = useState<string | undefined>(undefined);
   const [uploadStep, setUploadStep] = useState<UploadStep>("drop");
   const [manualStep, setManualStep] = useState<ManualStep>("form");
-  const [dragOver, setDragOver] = useState(false);
   const [compareA, setCompareA] = useState(0);
   const [compareB, setCompareB] = useState(1);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [extractedData, setExtractedData] = useState<any>(null);
   const [reviewDate, setReviewDate] = useState<string>("");
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Helper: display measurement date from record (use dateOnly slice to avoid TZ issues)
   const formatMeasurementDate = (r: any): string => {
@@ -374,11 +376,9 @@ export function InBodyModule() {
   ];
 
   /* ── Handlers ── */
-  const onFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files?.[0]) {
-      setSelectedFile(e.target.files[0]);
-      setUploadStep("preview");
-    }
+  const onFileSelect = (file: File) => {
+    setSelectedFile(file);
+    setUploadStep("preview");
   };
 
   const handleUpload = () => {
@@ -1013,52 +1013,28 @@ export function InBodyModule() {
 
           {/* Step: Drop */}
           {uploadStep === "drop" && (
-            <div
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragOver(true);
-              }}
-              onDragLeave={() => setDragOver(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDragOver(false);
-                if (e.dataTransfer.files[0]) {
-                  setSelectedFile(e.dataTransfer.files[0]);
-                  setUploadStep("preview");
-                }
-              }}
-              onClick={() => fileInputRef.current?.click()}
-              className={`border-2 border-dashed rounded-xl p-10 text-center cursor-pointer transition-all ${
-                dragOver
-                  ? "border-green-500 bg-green-500/8"
-                  : "border-zinc-700 hover:border-green-500/50 hover:bg-zinc-800/40"
-              }`}
-            >
-              <input
-                type="file"
-                ref={fileInputRef}
-                onChange={onFileSelect}
-                className="hidden"
-                accept="image/*"
-              />
-              <div className="w-16 h-16 bg-green-500/10 border border-green-500/20 rounded-full flex items-center justify-center mx-auto mb-4">
-                <Camera className="w-8 h-8 text-green-400" />
-              </div>
-              <h3 className="text-zinc-200 font-bold mb-1">
+            <div>
+              <h3 className="text-zinc-200 font-bold mb-1 text-center">
                 Tải ảnh phiếu InBody
               </h3>
-              <p className="text-zinc-500 text-sm mb-4">
+              <p className="text-zinc-500 text-sm mb-4 text-center">
                 Kéo thả hoặc bấm để chọn ảnh phiếu InBody
               </p>
-              <div className="flex items-center gap-2 justify-center">
-                <span className="text-xs text-zinc-600 bg-zinc-800 border border-zinc-700/50 px-2 py-1 rounded-full">
-                  JPG
-                </span>
-                <span className="text-xs text-zinc-600 bg-zinc-800 border border-zinc-700/50 px-2 py-1 rounded-full">
-                  PNG
-                </span>
-                <span className="text-xs text-zinc-600">· Max 10MB</span>
-              </div>
+              {/* Picking only selects the file; the real upload/OCR starts from the "Trích xuất bằng AI" button on the preview step. */}
+              <FileDropzone432
+                accept="image/*"
+                maxSizeBytes={INBODY_MAX_IMAGE_BYTES}
+                onFile={onFileSelect}
+                autoResetMs={2500}
+                texts={{
+                  title: "Kéo thả ảnh phiếu InBody vào đây",
+                  browse: "chọn ảnh",
+                  hint: "JPG, PNG · tối đa 5 MB",
+                  ariaLabel: "Tải ảnh phiếu InBody lên",
+                  badType: "Chỉ nhận tệp ảnh (JPG, PNG) cho phiếu InBody.",
+                  tooBig: () => "Ảnh vượt quá 5 MB. Hãy chọn ảnh nhỏ hơn.",
+                }}
+              />
             </div>
           )}
 

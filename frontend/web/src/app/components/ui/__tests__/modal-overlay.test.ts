@@ -93,10 +93,32 @@ describe("N14T-01/02/04: migrated team overlays no longer hand-roll `fixed inset
 
 describe("Topbar (N14T-01 / N14T-08)", () => {
   const topbar = read("components/layout/Topbar.tsx");
-  it("the user menu is a Radix DropdownMenu, the bell and AI-task list are Radix Popovers", () => {
-    assert.match(topbar, /<DropdownMenu open=\{userOpen\}/);
+  it("the user menu is the Lucian #408 <AccountMenu408>, the bell and AI-task list are Radix Popovers", () => {
+    assert.match(topbar, /<AccountMenu408/);
+    assert.doesNotMatch(topbar, /<DropdownMenu/);
+    assert.match(topbar, /avatarLabel="Menu tài khoản"/);
     assert.match(topbar, /<Popover open=\{notifOpen\}/);
     assert.match(topbar, /<Popover open=\{aiTasksOpen/);
+  });
+  it("the account menu closes on outside press and Escape, keeps the menu ARIA contract and sits above page content", () => {
+    const menu = read("components/layout/lucian/AccountMenu408.tsx");
+    const css = read("components/layout/lucian/AccountMenu408.css");
+    // outside press: capture-phase pointerdown listener, removed on cleanup
+    assert.match(menu, /addEventListener\("pointerdown", outside, true\)/);
+    assert.match(menu, /removeEventListener\("pointerdown", outside, true\)/);
+    // Escape: from the avatar and from inside the menu (the latter returns focus to the avatar)
+    assert.match(menu, /e\.key === "Escape" && open/);
+    assert.match(menu, /e\.key === "Escape"\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); closeMenu\(true\)/);
+    assert.match(menu, /e\.key === "Tab"\) closeMenu\(\)/);
+    // ARIA contract
+    assert.match(menu, /aria-haspopup="menu"/);
+    assert.match(menu, /aria-expanded=\{open\}/);
+    assert.match(menu, /aria-controls=\{menuId\}/);
+    assert.match(menu, /role="menu"/);
+    assert.match(menu, /role="menuitem"/);
+    // overlay guarantee: stacked above content, and no layout space / no focusability while closed
+    assert.match(css, /\.lx-acct\{[^}]*z-index:5\}/);
+    assert.match(css, /\.lx-acct-m\{[^}]*position:absolute[^}]*visibility:hidden/);
   });
   it("the hamburger has a name, the realtime dot has Vietnamese text", () => {
     assert.match(topbar, /aria-label="Mở menu"/);

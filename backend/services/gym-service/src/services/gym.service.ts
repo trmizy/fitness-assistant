@@ -14,7 +14,7 @@ import { LEGACY_NO_HEADER, createdFlowVersionData, amenitiesRequired, amenitiesR
 import { listingReviewRequiredError } from './client-compat.service';
 import type { GymOperationalStatus, PartnerAccountRole } from '../generated/prisma';
 import { brandLogoUrl } from './gym-photo-url';
-import { gymPublicRepository, toPublicGymDto, toPublicGymPhotos, toPublicOperatingHours } from './gym-public';
+import { gymPublicRepository, toPublicGymDto, toPublicGymPhotos, toPublicOperatingHours, toPublicBrandBranchDto } from './gym-public';
 import { gymHoursRepository } from '../repositories/gym-hours.repository';
 import { directEditTx } from './gym-listing-apply.service';
 import { recordPartnerAudit, resolvePartnerId } from './gym-listing.helpers';
@@ -136,12 +136,13 @@ export const gymService = {
   async getApprovedById(id: string) {
     const gym = await gymPublicRepository.findPublishedById(id);
     if (!gym) throw err('Gym not found', 404);
-    const [r, siblings, logoUrl, hoursRows] = await Promise.all([
+    const [r, siblings, logoUrl] = await Promise.all([
       reviewRepository.aggregateForGym(id),
       gym.brandId ? gymPublicRepository.findPublishedBranchesOfBrand(gym.brandId) : Promise.resolve([]),
       brandLogoUrl(gym.brand?.logoKey),
-      gymHoursRepository.findByGym(id),
     ]);
+    // MỘT truy vấn giờ mở cửa cho chi nhánh đang xem + mọi chi nhánh cùng thương hiệu (không N+1).
+    const hoursByGym = await gymHoursRepository.findByGyms([...new Set([id, ...siblings.map((b) => b.id)])]);
     return {
       ...toPublicGymDto(gym, { brandLogoUrl: logoUrl }),
       // B43: chi nhánh đóng tạm thời vẫn được trả ở đây; client hiện "tạm đóng cửa" (+ closureReason và
@@ -154,15 +155,10 @@ export const gymService = {
       // mỗi lần tải lại sẽ được chuyển hướng sang link ký tạm mới.
       photos: toPublicGymPhotos(gym),
       // Giờ mở cửa chủ gym nhập ở wizard (Q8/N14G-03). [] = chưa có dữ liệu → client ẩn mục này.
-      operatingHours: toPublicOperatingHours(hoursRows),
+      operatingHours: toPublicOperatingHours(hoursByGym.get(id) ?? []),
       // Mọi chi nhánh đang mở của cùng thương hiệu (kể cả chi nhánh này) — cho bản đồ chi nhánh.
-      brandBranches: siblings.map((b) => ({
-        id: b.id,
-        name: b.approvedName ?? b.name,
-        address: b.approvedAddress ?? b.address,
-        latitude: b.latitude,
-        longitude: b.longitude,
-      })),
+      // Mỗi chi nhánh kèm trạng thái mở cửa + giờ mở cửa riêng (cùng quy tắc / hình dạng với các trường cấp cao nhất).
+      brandBranches: siblings.map((b) => toPublicBrandBranchDto(b, hoursByGym.get(b.id) ?? [])),
     };
   },
 

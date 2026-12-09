@@ -17,6 +17,7 @@
  */
 
 import { isInVietnam } from "../../utils/geo";
+import type { HoursDay } from "./gymHours";
 
 export type GymRow = {
   id: string;
@@ -61,7 +62,18 @@ export type GymRow = {
 export type PublicAmenity = { slug: string; name: string; category: string; iconKey: string };
 export type SocialKey = "facebookUrl" | "instagramUrl" | "tiktokUrl" | "youtubeUrl";
 export type GymPhoto = { id: string; url: string; category: string | null };
-export type BranchPin = { id: string; name: string; address: string; latitude: number | null; longitude: number | null };
+export type BranchPin = {
+  id: string;
+  name: string;
+  address: string;
+  latitude: number | null;
+  longitude: number | null;
+  /** Server-computed "open now" (gym-service). Optional: absent on an older backend. Not used for the map badge — see branchMapModel. */
+  isOpen?: boolean;
+  isTemporarilyClosed?: boolean;
+  /** Same 7-row shape as the gym's own `operatingHours` (GET /gyms/:id); [] / absent = no data. */
+  operatingHours?: HoursDay[];
+};
 
 function text(value: any): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
@@ -112,6 +124,9 @@ export function normalizeGym(raw: any): GymRow {
           address: String(b.address ?? ""),
           latitude: num(b.latitude),
           longitude: num(b.longitude),
+          ...(typeof b.isOpen === "boolean" ? { isOpen: b.isOpen } : {}),
+          ...(typeof b.isTemporarilyClosed === "boolean" ? { isTemporarilyClosed: b.isTemporarilyClosed } : {}),
+          ...(Array.isArray(b.operatingHours) ? { operatingHours: b.operatingHours as HoursDay[] } : {}),
         }))
       : [],
   };

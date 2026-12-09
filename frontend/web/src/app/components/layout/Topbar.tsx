@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import { ListIcon as Menu, BellIcon as Bell, CaretDownIcon as ChevronDown, UserIcon as User, GearSixIcon as Settings, SignOutIcon as LogOut, LightningIcon as Zap, ShieldIcon as Shield, ArrowsLeftRightIcon as ArrowLeftRight, ChecksIcon as CheckCheck } from "@phosphor-icons/react";
+import { ListIcon as Menu, BellIcon as Bell, UserIcon as User, LightningIcon as Zap, ShieldIcon as Shield, ArrowsLeftRightIcon as ArrowLeftRight, ChecksIcon as CheckCheck } from "@phosphor-icons/react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useApp } from "../../context/AppContext";
 import { UserAvatar } from "./UserAvatar";
@@ -40,7 +40,8 @@ const EVENT_TYPE_LABELS_VI: Partial<Record<string, string>> = {
 };
 import { useSocket } from "../../hooks/useSocket";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
+import { AccountMenu408, AccountMenuLogoutIcon, AccountMenuProfileIcon, AccountMenuSettingsIcon } from "./lucian/AccountMenu408";
+import type { AccountMenuEntry } from "./lucian/AccountMenu408";
 import { notificationEventLabel } from "../../utils/notificationEventLabels";
 import { fullName } from "../../utils/fullName";
 
@@ -68,7 +69,6 @@ export function Topbar() {
 
   const [notifOpen, setNotifOpen] = useState(false);
   const [aiTasksOpen, setAiTasksOpen] = useState(false);
-  const [userOpen, setUserOpen] = useState(false);
 
   const { data: notifData } = useQuery({
     queryKey: ["notifications"],
@@ -113,9 +113,55 @@ export function Topbar() {
 
   const switchToView = (view: "client" | "pt") => {
     setActiveView(view);
-    setUserOpen(false);
     navigate(view === "client" ? "/client/dashboard" : "/pt/dashboard");
   };
+
+  // Account menu entries (same labels, targets and role rules as the previous dropdown).
+  const accountItems: AccountMenuEntry[] = [
+    // Mỗi vai trò có trang hồ sơ của riêng mình. Admin chưa có — trước đây admin và chủ gym
+    // đều bị đưa sang /client/profile và dính 403 (RequireRole client).
+    ...(!isAdmin
+      ? [{
+          key: "profile",
+          label: <AutoText>Hồ sơ cá nhân</AutoText>,
+          icon: <AccountMenuProfileIcon />,
+          onSelect: () => navigate(role === "pt" ? "/pt/profile" : role === "gym_owner" ? "/gym-owner/profile" : "/client/profile"),
+        }]
+      : []),
+    // Settings Center is a client-workspace surface for now
+    // (docs/features/PRODUCT_COMPLETENESS_IMPACT_ANALYSIS.md §12) — admin/gym_owner accounts have no client
+    // fitness data and no Settings surface of their own yet, so this entry is scoped like "Hồ sơ cá nhân".
+    ...(!isAdmin && role !== "gym_owner"
+      ? [{
+          key: "settings",
+          testId: "topbar-settings-link",
+          label: <AutoText>Cài đặt</AutoText>,
+          icon: <AccountMenuSettingsIcon />,
+          onSelect: () => navigate("/client/settings"),
+        }]
+      : []),
+    ...(isAdmin
+      ? [{
+          key: "admin",
+          label: <AutoText>Trang Admin</AutoText>,
+          icon: <Shield className="lx-acct-ph" aria-hidden="true" />,
+          onSelect: () => navigate("/admin/dashboard"),
+        }]
+      : []),
+    // PT quick switch (mobile-friendly)
+    ...(isPT
+      ? [{
+          key: "switch-view",
+          label: (
+            <AutoText>
+              {activeView === "pt" ? "Chuyển sang chế độ thành viên" : "Chuyển sang chế độ PT"}
+            </AutoText>
+          ),
+          icon: <ArrowLeftRight className="lx-acct-ph" aria-hidden="true" />,
+          onSelect: () => switchToView(activeView === "pt" ? "client" : "pt"),
+        }]
+      : []),
+  ];
 
   // Workspace badge config
   const workspaceBadge = isAdmin
@@ -386,159 +432,35 @@ export function Topbar() {
           </PopoverContent>
         </Popover>
 
-        {/* User menu (Radix DropdownMenu: Esc / Tab / arrows / focus return come with it) */}
-        <DropdownMenu open={userOpen} onOpenChange={setUserOpen}>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              aria-label="Menu tài khoản"
-              className="flex items-center gap-2 p-1.5 min-h-10 min-w-10 rounded-lg hover:bg-zinc-800 transition-colors"
-            >
-              <UserAvatar
-                className="w-7 h-7"
-                fallbackClassName={`text-xs font-bold text-black ${avatarBg}`}
-              />
-              <ChevronDown className="w-3.5 h-3.5 text-zinc-500 hidden sm:block" aria-hidden="true" />
-            </button>
-          </DropdownMenuTrigger>
-
-          <DropdownMenuContent
-            align="end"
-            sideOffset={4}
-            collisionPadding={8}
-            className="w-60 max-w-[calc(100vw-1rem)] glass-panel rounded-xl p-0 z-50 overflow-hidden border-zinc-700/50 bg-zinc-950/60 text-zinc-100"
-          >
-            {/* User info */}
-            <div className="px-4 py-3 border-b border-zinc-800">
-              <div className="flex items-center gap-2.5">
-                <UserAvatar
-                  className="w-9 h-9 shadow-md"
-                  fallbackClassName={`text-xs font-bold text-black ${avatarBg}`}
-                />
-                <div>
-                  <p className="text-sm font-semibold text-zinc-100">
-                    {user
-                      ? fullName(user) ||
-                        user.email.split("@")[0]
-                      : "Hồ sơ cá nhân"}
-                  </p>
-                  <p className="text-xs text-zinc-500">{user?.email}</p>
-                </div>
-              </div>
-              {/* PT account badge */}
-              {isPT && (
-                <div className="mt-2.5 flex items-center gap-1.5 px-2 py-1.5 bg-green-500/8 border border-green-500/15 rounded-lg">
-                  <Zap className="w-3 h-3 text-green-400" />
-                  <span className="text-xs text-green-400 font-semibold">
-                    <AutoText>Tài khoản PT</AutoText>
-                  </span>
-                  <span className="ml-auto text-xs text-zinc-600">
-                    {activeView === "pt"
-                      ? "Chế độ PT"
-                      : "Chế độ thành viên"}
-                  </span>
-                </div>
-              )}
-            </div>
-
-            {/* PT: workspace switcher in dropdown */}
-            {isPT && (
-              <div className="px-3 py-2 border-b border-zinc-800">
-                <p className="text-xs text-zinc-600 font-semibold mb-1.5 px-1">
-                  <AutoText>Chuyển chế độ</AutoText>
-                </p>
-                <div className="flex gap-1.5">
-                  <DropdownMenuItem
-                    onSelect={() => switchToView("client")}
-                    className={`flex-1 justify-center gap-1.5 min-h-10 py-2 rounded-lg text-xs font-semibold transition-all border ${
-                      activeView === "client"
-                        ? "bg-zinc-700 text-zinc-100 border-zinc-600 focus:bg-zinc-600 focus:text-zinc-100"
-                        : "text-zinc-500 border-zinc-800 hover:border-zinc-700 hover:text-zinc-300 focus:bg-zinc-800 focus:text-zinc-200"
-                    }`}
-                  >
-                    <User className="w-3 h-3 text-current" /> Thành viên
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onSelect={() => switchToView("pt")}
-                    className={`flex-1 justify-center gap-1.5 min-h-10 py-2 rounded-lg text-xs font-semibold transition-all border ${
-                      activeView === "pt"
-                        ? "bg-green-500 text-black border-green-500 shadow-sm shadow-green-500/30 focus:bg-green-400 focus:text-black"
-                        : "text-zinc-500 border-zinc-800 hover:border-zinc-700 hover:text-zinc-300 focus:bg-zinc-800 focus:text-zinc-200"
-                    }`}
-                  >
-                    <Zap className="w-3 h-3 text-current" /> Huấn luyện viên
-                  </DropdownMenuItem>
-                </div>
-              </div>
-            )}
-
-            {/* Language / theme. Theme sits in the top bar from md up; for Client/PT the language picker now lives
-                only here (every width), for Gym Owner it is still in the bar from md up. */}
-            <div className={`${nightGlass ? "flex" : "flex md:hidden"} items-center gap-2 px-3 py-2 border-b border-zinc-800`}>
+        {/* User menu: Lucian UX/UI #408 "Account menu" (same entries/handlers as the previous dropdown). */}
+        <AccountMenu408
+          avatarLabel="Menu tài khoản"
+          menuLabel="Menu tài khoản"
+          avatar={
+            <UserAvatar
+              className="w-full h-full"
+              fallbackClassName={`text-base font-bold text-black ${avatarBg}`}
+            />
+          }
+          name={user ? fullName(user) || user.email.split("@")[0] : "Hồ sơ cá nhân"}
+          email={user?.email}
+          tools={
+            // Language / theme. Theme sits in the top bar from md up; for Client/PT the language picker lives
+            // only here (every width), for Gym Owner it is still in the bar from md up.
+            <>
               <LanguageSwitcher />
               <span className="md:hidden"><ThemeToggle /></span>
-            </div>
-
-            {/* Mỗi vai trò có trang hồ sơ của riêng mình. Admin chưa có — trước đây admin và chủ gym
-                đều bị đưa sang /client/profile và dính 403 (RequireRole client). */}
-            {!isAdmin && (
-              <DropdownMenuItem
-                onSelect={() => navigate(role === "pt" ? "/pt/profile" : role === "gym_owner" ? "/gym-owner/profile" : "/client/profile")}
-                className="gap-2 rounded-none min-h-10 px-4 py-2.5 text-sm text-zinc-300 focus:bg-zinc-800 focus:text-zinc-100 transition-colors"
-              >
-                <User className="w-4 h-4 text-current" /> <AutoText>Hồ sơ cá nhân</AutoText>
-              </DropdownMenuItem>
-            )}
-            {/* Settings Center is a client-workspace surface for now
-                (docs/features/PRODUCT_COMPLETENESS_IMPACT_ANALYSIS.md
-                §12) — admin/gym_owner accounts have no client fitness
-                data and no Settings surface of their own yet, so this
-                entry point is scoped exactly like "Hồ sơ cá nhân" above. */}
-            {!isAdmin && role !== "gym_owner" && (
-              <DropdownMenuItem
-                data-testid="topbar-settings-link"
-                onSelect={() => navigate("/client/settings")}
-                className="gap-2 rounded-none min-h-10 px-4 py-2.5 text-sm text-zinc-300 focus:bg-zinc-800 focus:text-zinc-100 transition-colors"
-              >
-                <Settings className="w-4 h-4 text-current" /> <AutoText>Cài đặt</AutoText>
-              </DropdownMenuItem>
-            )}
-
-            {/* Admin link */}
-            {isAdmin && (
-              <DropdownMenuItem
-                onSelect={() => navigate("/admin/dashboard")}
-                className="gap-2 rounded-none min-h-10 px-4 py-2.5 text-sm text-violet-400 focus:bg-violet-500/10 focus:text-violet-400 transition-colors"
-              >
-                <Shield className="w-4 h-4 text-current" /> <AutoText>Trang Admin</AutoText>
-              </DropdownMenuItem>
-            )}
-
-            {/* PT quick switch (mobile-friendly) */}
-            {isPT && (
-              <DropdownMenuItem
-                onSelect={() => switchToView(activeView === "pt" ? "client" : "pt")}
-                className="gap-2 rounded-none min-h-10 px-4 py-2.5 text-sm text-zinc-400 focus:bg-zinc-800 focus:text-zinc-200 transition-colors"
-              >
-                <ArrowLeftRight className="w-4 h-4 text-current" />
-                <AutoText>
-                  {activeView === "pt"
-                    ? "Chuyển sang chế độ thành viên"
-                    : "Chuyển sang chế độ PT"}
-                </AutoText>
-              </DropdownMenuItem>
-            )}
-
-            <div className="border-t border-zinc-800">
-              <DropdownMenuItem
-                onSelect={handleLogout}
-                className="gap-2 rounded-none min-h-10 px-4 py-2.5 text-sm text-red-400 focus:bg-red-500/10 focus:text-red-400 transition-colors"
-              >
-                <LogOut className="w-4 h-4 text-current" /> <AutoText>Đăng xuất</AutoText>
-              </DropdownMenuItem>
-            </div>
-          </DropdownMenuContent>
-        </DropdownMenu>
+            </>
+          }
+          toolsHiddenFromMd={!nightGlass}
+          items={accountItems}
+          logout={{
+            key: "logout",
+            label: <AutoText>Đăng xuất</AutoText>,
+            icon: <AccountMenuLogoutIcon />,
+            onSelect: handleLogout,
+          }}
+        />
       </div>
     </header>
   );

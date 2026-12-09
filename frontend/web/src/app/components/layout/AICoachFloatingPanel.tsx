@@ -3,6 +3,7 @@ import { useLocation } from "react-router";
 import { CircleNotchIcon as Loader2, XIcon as X } from "@phosphor-icons/react";
 import { AnimatePresence, motion } from "motion/react";
 import { useApp } from "../../context/AppContext";
+import { aiCoachRouteKey } from "../../utils/aiCoachRoute";
 
 // Lazy, same as every route in routes.tsx — AICoachFloatingPanel is
 // mounted unconditionally in AppShell (so it's ready on every page), but
@@ -23,13 +24,14 @@ const AICoachPage = lazy(() => import("../../pages/client/AICoachPage").then((m)
 export function AICoachFloatingPanel() {
   const { isAiCoachOpen, closeAiCoach, user } = useApp();
   const location = useLocation();
-  const lastRoute = useRef(`${location.pathname}${location.search}`);
+  const lastRoute = useRef(aiCoachRouteKey(location.pathname, location.search));
 
   // Below 1024px this panel is a FULL-SCREEN sheet (fixed inset-0). A link inside a chat card (e.g. "Xem hồ sơ & đặt lịch" -> /client/services?ptId=)
   // changes the page behind it, so the user saw nothing happen until a reload reset the panel. Close the sheet when the route changes.
   // On desktop it is a corner card that does not cover the page, so it stays open.
   useEffect(() => {
-    const route = `${location.pathname}${location.search}`;
+    // `?sessionId=` is written by AICoachPage itself when a chat is opened/created; ignoring it keeps the sheet open (it used to close on every chat).
+    const route = aiCoachRouteKey(location.pathname, location.search);
     if (route === lastRoute.current) return;
     lastRoute.current = route;
     if (isAiCoachOpen && window.matchMedia("(max-width: 1023px)").matches) closeAiCoach();
