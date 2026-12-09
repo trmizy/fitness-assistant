@@ -1,0 +1,101 @@
+/* Lucian UX/UI Prompt #432 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#432 */
+
+/* ── Scoped --ux-* tokens, mapped to the project theme (styles/theme.css). Dark is the default (:root / .dark);
+      light is :root[data-theme="light"] / .light. Most tokens simply follow the theme variables, so they flip by
+      themselves; only the values with no theme variable are overridden per theme below. ── */
+.lx-drop{
+  --ux-surface:var(--card);
+  --ux-surface-2:var(--panel-bg);
+  --ux-surface-3:color-mix(in srgb,var(--foreground) 12%,var(--card));
+  --ux-ink:var(--foreground);
+  --ux-ink-2:color-mix(in srgb,var(--foreground) 70%,var(--card));
+  --ux-ink-3:var(--muted-text-color);
+  --ux-line:color-mix(in srgb,var(--foreground) 9%,transparent);
+  --ux-line-2:color-mix(in srgb,var(--foreground) 17%,transparent);
+  --ux-accent:var(--primary);
+  --ux-accent-soft:color-mix(in srgb,var(--primary) 14%,transparent);
+  --ux-mint:var(--st-success);
+  --ux-danger:var(--st-danger);
+  --ux-shadow-strong:rgba(0,0,0,.72);
+  --ux-ease:cubic-bezier(.2,.8,.2,1);
+}
+:root[data-theme="light"] .lx-drop,
+.light .lx-drop{
+  --ux-shadow-strong:rgba(40,30,80,.3);
+}
+
+/* ── .ux base rules, scoped to this element ── */
+.lx-drop,.lx-drop *,.lx-drop *::before,.lx-drop *::after{box-sizing:border-box}
+.lx-drop{
+  font-family:inherit;
+  color:var(--ux-ink);-webkit-font-smoothing:antialiased;letter-spacing:-.01em;
+  -webkit-tap-highlight-color:transparent;
+  overflow-wrap:break-word;
+}
+.lx-drop :is(button,input){font:inherit;color:inherit}
+.lx-drop button{cursor:pointer}
+.lx-drop :focus-visible{outline:2px solid var(--ux-accent);outline-offset:3px}
+@media (prefers-reduced-motion:reduce){
+  .lx-drop,.lx-drop *,.lx-drop *::before,.lx-drop *::after{
+    animation-duration:.001ms!important;animation-iteration-count:1!important;
+    transition-duration:.001ms!important;scroll-behavior:auto!important;
+  }
+}
+
+/* ── Element ── */
+/* Adaptation: demo stage 340x300 dropped; the zone is fluid (width:100%, capped) so it fits 360px screens. Height unchanged. */
+.lx-drop{position:relative;width:100%;max-width:420px;margin-inline:auto;display:block}
+.lx-drop-dz{position:relative;width:100%;height:228px;border-radius:22px;display:grid;place-items:center;background:color-mix(in srgb,var(--ux-ink) 2.5%,transparent);cursor:pointer;transform:scale(var(--k,1));transition:background-color .25s var(--ux-ease),transform .5s cubic-bezier(.3,1.5,.5,1)}
+.lx-drop-dz::before{content:"";position:absolute;inset:0;border-radius:inherit;border:1.5px dashed var(--ux-line-2);transition:border-color .25s var(--ux-ease)}
+.lx-drop-dz:hover::before{border-color:color-mix(in srgb,var(--ux-ink) 30%,transparent)}
+.lx-drop.is-drag .lx-drop-dz{--k:1.03;background:var(--ux-accent-soft)}
+.lx-drop.is-drag .lx-drop-dz::before{border-style:solid;border-color:var(--ux-accent)}
+.lx-drop .lx-drop-dz:focus-visible{outline:2px solid var(--ux-accent);outline-offset:3px}
+.lx-drop-idle,.lx-drop-up{grid-area:1/1;display:flex;flex-direction:column;align-items:center;text-align:center;max-width:100%;padding-inline:12px}
+.lx-drop-idle{transition:opacity .25s var(--ux-ease),transform .45s cubic-bezier(.3,1.5,.5,1)}
+.lx-drop.is-up .lx-drop-idle{opacity:0;transform:scale(.85);pointer-events:none}
+.lx-drop-ar{width:58px;height:58px;margin-bottom:14px;border-radius:18px;display:grid;place-items:center;background:var(--ux-surface-2);box-shadow:0 0 0 1px var(--ux-line),0 10px 22px -12px var(--ux-shadow-strong);color:var(--ux-ink-2);animation:lx-drop-bob 2.6s ease-in-out infinite;transition:color .2s,transform .4s cubic-bezier(.3,1.6,.5,1)}
+/* light theme: replaces light-dark(var(--ux-surface),var(--ux-surface-2)) */
+:root[data-theme="light"] .lx-drop-ar,.light .lx-drop-ar{background:var(--ux-surface)}
+.lx-drop-ar svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+@keyframes lx-drop-bob{50%{transform:translateY(-5px)}}
+.lx-drop.is-drag .lx-drop-ar{color:var(--ux-accent);animation:none;transform:translateY(-8px) scale(1.08)}
+.lx-drop-idle b{font-size:14.5px;font-weight:650;letter-spacing:-.015em}
+.lx-drop-idle b+b{display:none;color:var(--ux-accent)}
+.lx-drop.is-drag .lx-drop-idle b:first-of-type{display:none}
+.lx-drop.is-drag .lx-drop-idle b+b{display:block}
+.lx-drop-idle small{margin-top:5px;font-size:12px;color:var(--ux-ink-3)}
+.lx-drop-br{padding:0;border:0;background:none;font-weight:650;color:var(--ux-accent);text-decoration:underline;text-underline-offset:3px;text-decoration-color:color-mix(in srgb,var(--ux-accent) 40%,transparent)}
+.lx-drop-up{opacity:0;pointer-events:none}
+.lx-drop.is-up .lx-drop-up{opacity:1}
+.lx-drop.is-out .lx-drop-up{opacity:0;transform:translateY(10px) scale(.94);transition:opacity .3s var(--ux-ease),transform .35s var(--ux-ease)}
+.lx-drop-st{position:relative;width:112px;height:112px;display:grid;place-items:center}
+.lx-drop-ring{position:absolute;inset:0;width:112px;height:112px;transform:rotate(-90deg)}
+.lx-drop-ring circle{fill:none;stroke-width:4;stroke-linecap:round}
+.lx-drop-ring .tk{stroke:var(--ux-line)}
+.lx-drop-ring .pg{stroke:var(--ux-accent);stroke-dasharray:289;stroke-dashoffset:289;transition:stroke .3s var(--ux-ease)}
+.lx-drop.is-done .lx-drop-ring .pg{stroke:var(--ux-mint)}
+.lx-drop-doc{width:50px;height:62px;overflow:visible}
+.lx-drop.is-up .lx-drop-doc{animation:lx-drop-drop .75s cubic-bezier(.3,1.2,.5,1) both}
+@keyframes lx-drop-drop{0%{transform:translateY(-150px) rotate(-14deg);opacity:0}45%{transform:translateY(4px) rotate(2deg) scale(1.06,.9);opacity:1}65%{transform:translateY(-3px) scale(.98,1.03)}100%{transform:none}}
+/* paper / fold: dark values by default, light overrides replace light-dark(a,b) */
+.lx-drop-doc .pp{fill:var(--ux-surface-3);stroke:var(--ux-line-2);stroke-width:1.4}
+.lx-drop-doc .fd{fill:var(--ux-line-2)}
+:root[data-theme="light"] .lx-drop-doc .pp,.light .lx-drop-doc .pp{fill:var(--ux-surface)}
+:root[data-theme="light"] .lx-drop-doc .fd,.light .lx-drop-doc .fd{fill:var(--ux-surface-3)}
+.lx-drop-doc .ln{fill:var(--ux-line-2)}
+.lx-drop-doc .tg{fill:var(--c,#E5484D)}
+.lx-drop-doc text{font:800 8.5px/1 system-ui,sans-serif;fill:#fff;letter-spacing:.02em}
+.lx-drop-ok{position:absolute;right:18px;bottom:16px;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--ux-mint);color:var(--ux-surface);box-shadow:0 0 0 3px var(--ux-surface),0 6px 14px -6px var(--ux-mint);opacity:0;transform:scale(.2)}
+.lx-drop-ok svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.lx-drop.is-done .lx-drop-ok{opacity:1;transform:none;transition:opacity .15s,transform .55s cubic-bezier(.3,1.9,.5,1)}
+.lx-drop-nm{margin:12px 0 0;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lx-drop-nm small{font-weight:500;color:var(--ux-ink-3)}
+.lx-drop.is-err .lx-drop-nm small{color:var(--ux-danger)}
+.lx-drop-file{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.lx-drop-live{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+/* Additions (not in the original): visible error sentence under the zone, and the disabled state. */
+.lx-drop-err{margin:10px 0 0;font-size:12px;line-height:1.45;text-align:center;color:var(--ux-danger)}
+.lx-drop.is-disabled .lx-drop-dz{opacity:.5;cursor:not-allowed}
+.lx-drop.is-disabled .lx-drop-dz:hover::before{border-color:var(--ux-line-2)}

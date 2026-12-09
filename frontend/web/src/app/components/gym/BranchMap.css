@@ -1,0 +1,98 @@
+/* Lucian UX/UI Prompt #262 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#262 */
+
+/* ── Scoped --ux-* tokens mapped to the project theme (styles/theme.css). Dark is the default (:root / .dark);
+      light is :root[data-theme="light"] / .light. The theme variables flip by themselves; only the values that have no
+      theme variable (pin colours, shadow) are overridden per theme below. ── */
+.lx-loc{
+  --ux-surface:var(--card);
+  --ux-surface-2:var(--panel-bg);
+  --ux-ink:var(--foreground);
+  --ux-ink-2:color-mix(in srgb,var(--foreground) 70%,var(--card));
+  --ux-ink-3:var(--muted-text-color);
+  --ux-line:color-mix(in srgb,var(--foreground) 9%,transparent);
+  --ux-accent:var(--primary);
+  --ux-accent-ink:var(--primary-foreground);
+  --ux-shadow-strong:rgba(0,0,0,.72);
+  --ux-open:var(--st-success,#4ade80);
+  /* Pins sit on OSM tiles, which stay light in BOTH themes, so the pin colours are fixed dark/grey (not theme ink). */
+  --lx-pin:#52525B;
+  --lx-pin-off:#9CA3AF;
+  --lx-pin-dot:#fff;
+}
+:root[data-theme="light"] .lx-loc,
+.light .lx-loc{
+  --ux-shadow-strong:rgba(40,30,80,.3);
+}
+
+/* ── .ux base rules, scoped to this element ── */
+.lx-loc,.lx-loc *,.lx-loc *::before,.lx-loc *::after{box-sizing:border-box}
+.lx-loc{
+  font-family:inherit;
+  color:var(--ux-ink);-webkit-font-smoothing:antialiased;letter-spacing:-.01em;
+  -webkit-tap-highlight-color:transparent;
+  overflow-wrap:break-word;
+}
+.lx-loc :is(button,input,textarea,select){font:inherit;color:inherit}
+.lx-loc button{cursor:pointer}
+.lx-loc :focus-visible{outline:2px solid var(--ux-accent);outline-offset:3px}
+.lx-loc [hidden]{display:none!important}
+
+/* ── Card: the original fixed 340x340 becomes full width of its section; the map keeps the old h-56 / sm:h-64 height ── */
+.lx-loc{position:relative;width:100%;max-width:100%;border-radius:30px;overflow:hidden;background:var(--ux-surface);box-shadow:0 0 0 1px var(--ux-line),0 30px 60px -36px var(--ux-shadow-strong)}
+.lx-loc-mp{position:relative;height:14rem;overflow:hidden;isolation:isolate;background:var(--ux-surface-2)}
+@media (min-width:640px){.lx-loc-mp{height:16rem}}
+.lx-loc-map{position:absolute;inset:0}
+.lx-loc-map.leaflet-container{font-family:inherit;background:var(--ux-surface-2)}
+
+/* ── Pin (Leaflet divIcon > button) ── */
+.lx-loc-mk{background:none;border:0}
+.lx-loc-pn{display:block;position:relative;width:30px;height:38px;margin:0;padding:0;border:0;background:none;cursor:pointer;transform-origin:50% 100%;transition:transform .3s cubic-bezier(.3,1.7,.5,1)}
+.lx-loc-pn svg{display:block;width:30px;height:38px;filter:drop-shadow(0 4px 4px rgba(0,0,0,.25))}
+.lx-loc-pn path{fill:var(--lx-pin);transition:fill .2s}
+.lx-loc-pn.is-off path{fill:var(--lx-pin-off)}
+.lx-loc-pn circle{fill:var(--lx-pin-dot)}
+.lx-loc-pn.is-hl{transform:scale(1.25) translateY(-3px)}
+.lx-loc-pn.is-on{transform:scale(1.3)}
+.lx-loc-pn.is-on path{fill:var(--ux-accent)}
+.lx-loc-pn.is-bop{animation:lx-loc-bop .5s cubic-bezier(.3,1.7,.5,1)}
+@keyframes lx-loc-bop{30%{transform:scale(1.3) translateY(-8px)}}
+.lx-loc-pn:focus-visible{outline:2px solid var(--ux-accent);outline-offset:2px;border-radius:6px}
+
+/* ── Info bubble (a zero-size Leaflet marker; the card is positioned from the pin tip, as in the original) ── */
+.lx-loc-bbw{background:none;border:0;overflow:visible}
+.lx-loc-bb{position:absolute;left:0;top:0;z-index:4;width:170px;padding:9px 10px;border-radius:12px;background:var(--ux-surface);color:var(--ux-ink);box-shadow:0 12px 26px -10px rgba(0,0,0,.35);transform:translate(-50%,calc(-100% - 48px)) scale(.9);transform-origin:50% 100%;opacity:0;pointer-events:none;cursor:default;transition:transform .3s cubic-bezier(.3,1.5,.5,1),opacity .2s;font-size:12px;line-height:1.25;text-align:left}
+.lx-loc-bb.is-on{opacity:1;pointer-events:auto;transform:translate(-50%,calc(-100% - 48px))}
+.lx-loc-bb::after{content:"";position:absolute;left:50%;bottom:-5px;width:10px;height:10px;margin-left:-5px;background:var(--ux-surface);transform:rotate(45deg)}
+.lx-loc-bb b{font-size:11.5px;font-weight:900;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.lx-loc-bb small{display:flex;align-items:flex-start;gap:4px;margin-top:3px;font-size:9.5px;font-weight:800;color:var(--ux-open)}
+.lx-loc-bb small::before{content:"";flex:none;width:6px;height:6px;margin-top:2.5px;border-radius:50%;background:currentColor}
+.lx-loc-bb small.is-off{color:var(--ux-ink-3)}
+.lx-loc-bb .lx-loc-acts{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.lx-loc .lx-loc-bb a,.lx-loc .lx-loc-bb button{display:inline-block;padding:3px 8px;border:0;border-radius:7px;background:var(--ux-ink);color:var(--ux-surface);font-size:9.5px;font-weight:850;text-decoration:none;line-height:1.3}
+.lx-loc .lx-loc-bb a:focus-visible,.lx-loc .lx-loc-bb button:focus-visible{outline-offset:1px}
+.lx-loc-me{background:none;border:0;pointer-events:none}
+.lx-loc-me i{display:block;width:14px;height:14px;border-radius:50%;background:#2563EB;box-shadow:0 0 0 3px #fff,0 0 0 8px rgba(37,99,235,.2)}
+
+/* ── List ── */
+.lx-loc-ls{position:relative;margin:0;padding:6px 10px 10px;list-style:none;max-height:200px;overflow-y:auto;scrollbar-width:none;border-top:1px solid var(--ux-line)}
+.lx-loc-ls::-webkit-scrollbar{display:none}
+.lx-loc-it{display:flex;align-items:center;gap:10px;width:100%;padding:8px 8px;border:0;border-radius:12px;background:none;color:var(--ux-ink);font:inherit;text-align:left;cursor:pointer;transition:background .2s}
+.lx-loc-it:hover,.lx-loc-it.is-on{background:var(--ux-surface-2)}
+.lx-loc-it[data-flash]{animation:lx-loc-fl 1s ease}
+@keyframes lx-loc-fl{25%{background:color-mix(in srgb,var(--ux-accent) 16%,transparent)}}
+.lx-loc-it i{flex:none;width:26px;height:26px;border-radius:8px;background:var(--ux-surface-2);display:grid;place-items:center;font-style:normal;font-size:10.5px;font-weight:900;color:var(--ux-ink-2)}
+.lx-loc-it.is-on i{background:var(--ux-accent);color:var(--ux-accent-ink)}
+.lx-loc-it .lx-loc-tx{flex:1;min-width:0}
+.lx-loc-it b{display:flex;align-items:center;gap:6px;min-width:0;font-size:12px;font-weight:850}
+.lx-loc-it b span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lx-loc-it .lx-loc-tag{flex:none;padding:1px 6px;border-radius:6px;background:color-mix(in srgb,var(--ux-accent) 16%,transparent);color:var(--ux-ink);font-size:9px;font-weight:800}
+.lx-loc-it small{display:block;font-size:10px;font-weight:650;color:var(--ux-ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lx-loc-it em{flex:none;font-style:normal;font-size:10px;font-weight:800;color:var(--ux-ink-2);font-variant-numeric:tabular-nums}
+.lx-loc-it.is-nopin{cursor:default}
+.lx-loc-it.is-nopin em{font-weight:650;color:var(--ux-ink-3)}
+.lx-loc-it:focus-visible{outline:2px solid var(--ux-accent);outline-offset:-2px}
+
+@media (prefers-reduced-motion: reduce){
+  .lx-loc-pn,.lx-loc-bb,.lx-loc-it{transition:none}
+  .lx-loc-pn.is-bop,.lx-loc-it[data-flash]{animation:none}
+}

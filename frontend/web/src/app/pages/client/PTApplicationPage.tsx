@@ -3,7 +3,7 @@ import { TARGET_GROUP_OPTIONS, TRAINING_GOAL_OPTIONS, optionLabel } from "../../
 import { CERT_STATUS_LABEL, certStatusLabel, dayLabelVi, experienceLabel, normalizeAvailabilityBlocks } from "../../utils/ptApplicationDisplay";
 import { useNavigate } from "react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { UserIcon as User, ShieldIcon as Shield, BriefcaseIcon as Briefcase, MedalIcon as Award, UsersIcon as Users, CalendarIcon as Calendar, GlobeIcon as Globe, CheckCircleIcon as CheckCircle, XCircleIcon as XCircle, CaretLeftIcon as ChevronLeft, CaretRightIcon as ChevronRight, UploadSimpleIcon as Upload, XIcon as X, CheckIcon as Check, WarningCircleIcon as AlertCircle, ClockIcon as Clock, FileTextIcon as FileText, InstagramLogoIcon as Instagram, YoutubeLogoIcon as Youtube, LinkedinLogoIcon as Linkedin, ArrowLeftIcon as ArrowLeft, CircleNotchIcon as Loader2, FacebookLogoIcon as Facebook, PlusIcon as Plus, TrashIcon as Trash2, MapPinIcon as MapPin } from "@phosphor-icons/react";
+import { UserIcon as User, ShieldIcon as Shield, BriefcaseIcon as Briefcase, MedalIcon as Award, UsersIcon as Users, CalendarIcon as Calendar, GlobeIcon as Globe, CheckCircleIcon as CheckCircle, XCircleIcon as XCircle, CaretLeftIcon as ChevronLeft, CaretRightIcon as ChevronRight, XIcon as X, CheckIcon as Check, WarningCircleIcon as AlertCircle, ClockIcon as Clock, FileTextIcon as FileText, InstagramLogoIcon as Instagram, YoutubeLogoIcon as Youtube, LinkedinLogoIcon as Linkedin, ArrowLeftIcon as ArrowLeft, CircleNotchIcon as Loader2, FacebookLogoIcon as Facebook, PlusIcon as Plus, TrashIcon as Trash2, MapPinIcon as MapPin } from "@phosphor-icons/react";
 import { useApp } from "../../context/AppContext";
 import {
   ptApplicationService,
@@ -16,7 +16,8 @@ import { SPECIALTIES } from "../../constants/specialties";
 import { apiBaseUrl } from "../../config/serverUrl";
 import { PtTermsModal, usePtTerms } from "../../components/pt-terms/PtTerms";
 import { isPtTermsRefusal, isPtTermsVersionStale } from "../../utils/ptTerms";
-import { checkPtDocumentFile, ptDocumentUploadErrorMessage } from "../../utils/ptDocumentUpload";
+import { PT_DOCUMENT_MAX_BYTES, checkPtDocumentFile, ptDocumentUploadErrorMessage } from "../../utils/ptDocumentUpload";
+import { FileDropzone432, type FileDropzoneStatus } from "../../components/lucian/FileDropzone432";
 import { fullName } from "../../utils/fullName";
 
 const inp =
@@ -190,7 +191,10 @@ function UploadBox({
   value?: string;
   onUpload: (url: string) => void;
 }) {
-  const [isUploading, setIsUploading] = useState(false);
+  // Real upload state, owned here and fed to the drop zone (the zone never fakes an upload).
+  // ptApplicationService.uploadDocument exposes no progress callback → the zone shows its indeterminate fill.
+  const [uploadStatus, setUploadStatus] = useState<FileDropzoneStatus>("idle");
+  const [uploadError, setUploadError] = useState("");
   // The server's uploads/pt-applications directory is no longer served
   // statically/unauthenticated (see user-service app.ts) — `value` (the
   // stable path stored via onUpload) 404s on its own until the page is
@@ -206,106 +210,81 @@ function UploadBox({
     return `${baseUrl}${url.startsWith("/") ? "" : "/"}${url}`;
   };
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const problem = checkPtDocumentFile(file);
-    if (problem) {
-      alert(problem);
-      e.target.value = "";
-      return;
-    }
-
-    setIsUploading(true);
+  const handleFile = async (file: File) => {
+    setUploadError("");
+    // Type/size validation (checkPtDocumentFile) runs inside the drop zone via `validate`: the exact message is shown in its error state.
+    setUploadStatus("uploading");
     try {
       const resp = await ptApplicationService.uploadDocument(file);
       setJustUploadedPreview(resp.previewUrl || null);
       onUpload(resp.url);
+      setUploadStatus("done");
     } catch (error) {
       console.error("Upload failed", error);
-      alert(ptDocumentUploadErrorMessage(error));
-    } finally {
-      setIsUploading(false);
+      const message = ptDocumentUploadErrorMessage(error);
+      alert(message);
+      setUploadError(message);
+      setUploadStatus("error");
     }
   };
 
   return (
     <div>
       <p className={lbl}>{labelText}</p>
-      <label
-        className={`block border-2 border-dashed rounded-xl p-5 text-center cursor-pointer transition-all ${
-          value
-            ? "border-green-500/40 bg-zinc-800/40"
-            : "border-zinc-700 hover:border-green-500/40 hover:bg-zinc-800/40"
-        }`}
-      >
-        <input
-          type="file"
-          className="hidden"
-          onChange={handleFileChange}
-          disabled={isUploading}
-          accept="image/*,.pdf"
-        />
-        {isUploading ? (
-          <div className="flex flex-col items-center gap-2">
-            <Loader2 className="w-6 h-6 text-green-400 animate-spin" />
-            <span className="text-xs text-zinc-500">Đang tải lên...</span>
-          </div>
-        ) : value ? (
-          <div className="flex flex-col items-center gap-3">
-            {/* Signed document links (/pt-applications/documents/<file>?exp=...&sig=...)
-                don't end with the file extension — check the path portion only. */}
-            {value.split("?")[0].toLowerCase().match(/\.(jpg|jpeg|png|gif|webp|bmp|tiff)$/) ||
-            value.includes("image") ? (
-              <div className="relative group">
-                <img
-                  src={getFullUrl(justUploadedPreview || value)}
-                  alt="Preview"
-                  className="h-32 w-auto rounded-lg object-cover border border-zinc-700 shadow-lg"
-                  onError={(e) => {
-                    console.error(
-                      "Image preview failed to load:",
-                      getFullUrl(justUploadedPreview || value),
-                    );
-                    (e.target as any).src =
-                      "https://placehold.co/200x200?text=Format+Error";
-                  }}
-                />
-                <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity rounded-lg flex items-center justify-center">
-                  <p className="text-[10px] text-white font-bold">
-                    Đổi ảnh
-                  </p>
-                </div>
-              </div>
-            ) : (
-              <div className="flex items-center justify-center gap-2 text-green-400">
-                <CheckCircle className="w-4 h-4" />
-                <span className="text-sm font-semibold text-wrap">
-                  Đã tải lên
-                </span>
-              </div>
-            )}
-            <button
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                setJustUploadedPreview(null);
-                onUpload("");
+      <FileDropzone432
+        accept="image/*,.pdf"
+        validate={checkPtDocumentFile}
+        status={uploadStatus}
+        errorText={uploadError}
+        disabled={uploadStatus === "uploading"}
+        onFile={handleFile}
+        autoResetMs={1700}
+        texts={{
+          title: value ? "Kéo thả để thay tệp khác" : "Kéo thả tệp vào đây",
+          hint: hint || `JPG, PNG hoặc PDF · tối đa ${PT_DOCUMENT_MAX_BYTES / 1024 / 1024} MB`,
+          ariaLabel: `Tải lên: ${labelText}`,
+        }}
+      />
+      {value && (
+        <div className="mt-3 flex flex-col items-center gap-3 rounded-xl border border-green-500/40 bg-zinc-800/40 p-4">
+          {/* Signed document links (/pt-applications/documents/<file>?exp=...&sig=...)
+              don't end with the file extension — check the path portion only. */}
+          {value.split("?")[0].toLowerCase().match(/\.(jpg|jpeg|png|gif|webp|bmp|tiff)$/) ||
+          value.includes("image") ? (
+            <img
+              src={getFullUrl(justUploadedPreview || value)}
+              alt="Preview"
+              className="h-32 w-auto rounded-lg object-cover border border-zinc-700 shadow-lg"
+              onError={(e) => {
+                console.error(
+                  "Image preview failed to load:",
+                  getFullUrl(justUploadedPreview || value),
+                );
+                (e.target as any).src =
+                  "https://placehold.co/200x200?text=Format+Error";
               }}
-              className="px-3 py-1 rounded-full bg-zinc-900/80 border border-zinc-700 text-zinc-400 hover:text-red-400 text-[11px] font-medium transition-colors flex items-center gap-1.5"
-            >
-              <X className="w-3 h-3" /> Xóa tệp
-            </button>
-          </div>
-        ) : (
-          <div>
-            <Upload className="w-6 h-6 text-zinc-600 mx-auto mb-1" />
-            <p className="text-xs text-zinc-500">
-              {hint || "Bấm để chọn hoặc kéo thả"}
-            </p>
-          </div>
-        )}
-      </label>
+            />
+          ) : (
+            <div className="flex items-center justify-center gap-2 text-green-400">
+              <CheckCircle className="w-4 h-4" />
+              <span className="text-sm font-semibold text-wrap">
+                Đã tải lên
+              </span>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setJustUploadedPreview(null);
+              setUploadStatus("idle");
+              onUpload("");
+            }}
+            className="px-3 py-1 rounded-full bg-zinc-900/80 border border-zinc-700 text-zinc-400 hover:text-red-400 text-[11px] font-medium transition-colors flex items-center gap-1.5"
+          >
+            <X className="w-3 h-3" /> Xóa tệp
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -382,6 +361,9 @@ export function PTApplicationPage() {
     if (typeof window !== "undefined") window.setTimeout(() => document.getElementById("pt-form-error")?.scrollIntoView({ block: "center", behavior: "smooth" }), 0);
   };
   const [portfolioUploading, setPortfolioUploading] = useState(false);
+  // Drop-zone state for the portfolio picker (progress is not exposed by the upload API → indeterminate fill).
+  const [portfolioStatus, setPortfolioStatus] = useState<FileDropzoneStatus>("idle");
+  const [portfolioError, setPortfolioError] = useState("");
   const [consent, setConsent] = useState({
     accurate: false,
     reviewConsent: false,
@@ -639,30 +621,35 @@ export function PTApplicationPage() {
     (m: any) => m.groupType === "PORTFOLIO",
   );
 
-  const handlePortfolioUpload = async (
-    e: React.ChangeEvent<HTMLInputElement>,
-  ) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handlePortfolioUpload = async (file: File) => {
+    setPortfolioError("");
     if (portfolioMedia.length >= 5) {
       showFormError("Tối đa 5 ảnh portfolio");
+      setPortfolioError("Tối đa 5 ảnh portfolio");
+      setPortfolioStatus("error");
       return;
     }
     const problem = checkPtDocumentFile(file);
     if (problem) {
       showFormError(problem);
-      e.target.value = "";
+      setPortfolioError(problem);
+      setPortfolioStatus("error");
       return;
     }
     setPortfolioUploading(true);
+    setPortfolioStatus("uploading");
     try {
       const { url } = await ptApplicationService.uploadDocument(file);
       const media = [...(formData.media || [])];
       media.push({ groupType: "PORTFOLIO", fileUrl: url, label: file.name });
       updateField("media", media);
+      setPortfolioStatus("done");
     } catch (error) {
       console.error("Portfolio upload failed", error);
-      showFormError(ptDocumentUploadErrorMessage(error));
+      const message = ptDocumentUploadErrorMessage(error);
+      showFormError(message);
+      setPortfolioError(message);
+      setPortfolioStatus("error");
     } finally {
       setPortfolioUploading(false);
     }
@@ -2217,37 +2204,20 @@ export function PTApplicationPage() {
                 <label className={lbl}>
                   Ảnh Portfolio / Trước & Sau (Tùy chọn)
                 </label>
-                <label
-                  className={`block border-2 border-dashed rounded-xl p-6 text-center cursor-pointer transition-all ${
-                    portfolioMedia.length > 0
-                      ? "border-green-500/30 bg-green-500/5"
-                      : "border-zinc-700 hover:border-green-500/40 hover:bg-zinc-800/40"
-                  }`}
-                >
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={handlePortfolioUpload}
-                    disabled={portfolioUploading}
-                  />
-                  {portfolioUploading ? (
-                    <div className="flex flex-col items-center gap-2">
-                      <Loader2 className="w-6 h-6 text-green-400 animate-spin" />
-                      <span className="text-xs text-zinc-500">
-                        Đang tải lên...
-                      </span>
-                    </div>
-                  ) : (
-                    <div>
-                      <Upload className="w-6 h-6 text-zinc-600 mx-auto mb-1" />
-                      <p className="text-xs text-zinc-500">
-                        JPG or PNG · Max 5 images · Max 5MB each
-                      </p>
-                    </div>
-                  )}
-                </label>
-                {portfolioMedia.length > 0 && (
+                <FileDropzone432
+                  accept="image/*"
+                  status={portfolioStatus}
+                  errorText={portfolioError}
+                  disabled={portfolioUploading}
+                  onFile={handlePortfolioUpload}
+                  autoResetMs={1700}
+                  texts={{
+                    title: "Kéo thả ảnh vào đây",
+                    browse: "chọn ảnh",
+                    hint: `JPG hoặc PNG · tối đa 5 ảnh · mỗi ảnh tối đa ${PT_DOCUMENT_MAX_BYTES / 1024 / 1024} MB`,
+                    ariaLabel: "Tải ảnh portfolio lên",
+                  }}
+                />                {portfolioMedia.length > 0 && (
                   <div className="mt-3 space-y-2">
                     {portfolioMedia.map((m: any, i: number) => (
                       <div

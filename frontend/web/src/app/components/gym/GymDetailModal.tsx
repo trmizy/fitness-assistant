@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import {
   BarbellIcon as Dumbbell,
@@ -63,6 +63,7 @@ export function GymDetailModal({
   initialTab,
   coverUntil,
   returnTo,
+  onOpenBranch,
 }: {
   gymId: string;
   onClose: () => void;
@@ -80,6 +81,8 @@ export function GymDetailModal({
    * Chỉ nhận đường dẫn nội bộ (sanitizeReturnTo), lưu theo mã giao dịch qua lần chuyển sang cổng thanh toán.
    */
   returnTo?: string;
+  /** Bản đồ chi nhánh: bấm "Xem chi nhánh" ở chi nhánh khác thì gọi hàm này (nơi gọi đổi gymId). Không truyền thì không có nút. */
+  onOpenBranch?: (gymId: string) => void;
 }) {
   const navigate = useNavigate();
   const { user } = useApp();
@@ -95,6 +98,14 @@ export function GymDetailModal({
 
   const [tab, setTab] = useState<"detail" | "pricing" | "reviews">(initialTab ?? "detail");
   useEffect(() => setTab(initialTab ?? "detail"), [gymId, initialTab]);
+
+  // Chuyển sang chi nhánh khác (gymId đổi): đưa thân modal về đầu và bỏ trạng thái mua gói/cảnh báo của chi nhánh cũ.
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 });
+    setBuyTarget(null);
+    setWarningTarget(null);
+  }, [gymId]);
 
   const [buyTarget, setBuyTarget] = useState<GymMembershipPlan | null>(null);
   const [warningTarget, setWarningTarget] = useState<GymMembershipPlan | null>(null);
@@ -134,7 +145,7 @@ export function GymDetailModal({
   const branches = gym?.brandBranches?.length
     ? gym.brandBranches
     : gym
-      ? [{ id: gym.id, name: gym.name, address: gym.address, latitude: gym.latitude ?? null, longitude: gym.longitude ?? null }]
+      ? [{ id: gym.id, name: gym.name, address: gym.address, latitude: gym.latitude ?? null, longitude: gym.longitude ?? null, isOpen: gym.isOpen, isTemporarilyClosed: gym.isTemporarilyClosed, operatingHours: gym.operatingHours }]
       : [];
   const otherBranches = branches.filter((b) => b.id !== gymId);
   const latestEnd = latestMembershipEnd(myMemberships, branches.map((b) => b.id).concat(gymId));
@@ -381,20 +392,7 @@ export function GymDetailModal({
                   </a>
                 )}
               </div>
-              <BranchMap branches={branches} currentId={gymId} />
-              {otherBranches.length > 0 && (
-                <ul className="space-y-1.5">
-                  {otherBranches.map((b) => (
-                    <li key={b.id} className="flex items-start gap-2 rounded-lg bg-zinc-800/40 px-3 py-2 text-xs">
-                      <MapPin className="w-3.5 h-3.5 text-zinc-500 flex-shrink-0 mt-px" />
-                      <span className="min-w-0">
-                        <span className="font-semibold text-zinc-200">{b.name}</span>
-                        <span className="block text-zinc-500 truncate">{b.address}</span>
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <BranchMap branches={branches} currentId={gymId} onSelect={onOpenBranch} />
             </section>
           </>
         )}
@@ -484,6 +482,7 @@ export function GymDetailModal({
       data-testid="gym-detail-modal"
     >
       <div
+        ref={scrollRef}
         className={
           isDesktopView
             ? "relative w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-2xl border border-zinc-800/60 bg-zinc-900 shadow-2xl"
