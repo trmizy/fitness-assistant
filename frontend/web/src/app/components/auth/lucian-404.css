@@ -1,0 +1,80 @@
+/* Lucian UX/UI Prompt #404 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#404
+ *
+ * "Sign-up password": a four-segment strength bar grows as you type, the rules tick off one by one
+ * with a springy bounce, and the sleeping submit button wakes up once they all pass.
+ *
+ * Ported for Gymini (SignUpPasswordField.tsx + RegisterPage). Changes from the original:
+ *  - Size: fills the card column (root, wrapper and button width:100%) instead of 340x300 / 280px.
+ *  - Rules: Gymini's real sign-up rule (auth-service registerSchema) — 8+ chars, upper + lower, a digit —
+ *    instead of the demo's 8+ / number / symbol. Strength levels are Vietnamese.
+ *  - Button: awake = brand green (--button-bg / --button-text) instead of ink. Adds a busy spinner state
+ *    (same shapes and timing as #403's) because here the button really sends a request; the shrink
+ *    uses --ux-ease, not the spring, for the same reason as in lucian-403.css.
+ *  - Tokens: lucian-tokens.css. Font inherited. State lives in React.
+ * Sizes, radii, durations and curves are otherwise unchanged.
+ */
+.u404{position:relative;width:100%}
+.u404-w{width:100%}
+.u404-f{position:relative;height:52px;border-radius:12px;background:var(--ux-surface);box-shadow:inset 0 0 0 1px var(--ux-line-2);transition:box-shadow .2s}
+.u404-f:hover{box-shadow:inset 0 0 0 1px var(--ux-ink-3)}
+.u404-f.is-f{box-shadow:inset 0 0 0 1.5px var(--ux-accent),0 0 0 4px var(--ux-accent-soft)}
+.u404-f.is-err{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ux-danger) 55%,transparent)}
+.u404-f.is-shake{animation:u404-shake .45s cubic-bezier(.36,.07,.19,.97)}
+@keyframes u404-shake{15%{transform:translateX(-7px)}35%{transform:translateX(6px)}55%{transform:translateX(-4px)}75%{transform:translateX(2px)}}
+.u404-f label{position:absolute;left:15px;top:17px;font-size:14px;color:var(--ux-ink-3);transform-origin:left top;transition:transform .4s var(--ux-spring),color .2s;pointer-events:none}
+.u404-f.is-up label{transform:translateY(-10px) scale(.76);color:var(--ux-ink-2)}
+.u404-f.is-f label{color:var(--ux-accent)}
+.u404-f.is-err label{color:var(--ux-danger)}
+.u404-in{position:absolute;inset:0;width:100%;padding:21px 48px 6px 15px;border:0;border-radius:12px;background:none;outline:none;font-size:14px;color:var(--ux-ink);letter-spacing:.14em}
+.u404-in[type="text"]{letter-spacing:0}
+.u404 .u404-in:focus-visible{outline:none}
+.u404-eye{position:absolute;right:8px;top:9px;width:34px;height:34px;display:grid;place-items:center;border:0;border-radius:9px;background:none;color:var(--ux-ink-3);transition:color .2s,background .2s}
+.u404-eye:hover{color:var(--ux-ink);background:var(--ux-surface-2)}
+.u404 .u404-eye:focus-visible{outline:2px solid var(--ux-accent);outline-offset:-2px}
+.u404-eye svg{width:20px;height:20px;overflow:visible;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.u404-eye .lid{transform-origin:10px 10px;transform:scaleY(.1);transition:transform .45s var(--ux-spring)}
+.u404-eye .lash{transition:opacity .2s,transform .4s var(--ux-spring)}
+.u404-eye[aria-pressed="true"] .lid{transform:none}
+.u404-eye[aria-pressed="true"] .lash{opacity:0;transform:translateY(-3px)}
+.u404-st{display:flex;align-items:center;gap:10px;height:16px;margin-top:12px}
+.u404-bars{flex:1;display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+.u404-bars i{position:relative;height:5px;border-radius:3px;background:var(--ux-surface-3);overflow:hidden}
+.u404-bars i::after{content:"";position:absolute;inset:0;border-radius:inherit;background:var(--c,var(--ux-ink-3));transform:scaleX(0);transform-origin:left;transition:transform .5s var(--ux-spring),background .3s}
+.u404-bars i.is-on::after{transform:none}
+.u404-st em{width:72px;flex:none;text-align:right;font-style:normal;font-size:11.5px;font-weight:600;color:var(--c,var(--ux-ink-3));transition:color .3s}
+.u404[data-lv="1"]{--c:var(--ux-danger)}
+.u404[data-lv="2"]{--c:var(--ux-warn)}
+.u404[data-lv="3"],.u404[data-lv="4"]{--c:var(--ux-mint)}
+.u404-rules{margin:14px 0 0;padding:0 2px;list-style:none;display:grid;gap:8px}
+.u404-rules li{display:flex;align-items:center;gap:9px;font-size:13px;color:var(--ux-ink-3);transition:color .3s}
+.u404-rules svg{width:18px;height:18px;flex:none;overflow:visible}
+.u404-rules circle{fill:transparent;stroke:var(--ux-line-2);stroke-width:1.5;transition:fill .3s,stroke .3s}
+.u404-rules path{fill:none;stroke:var(--ux-on-mint);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:12;stroke-dashoffset:12;transition:stroke-dashoffset .35s var(--ux-ease) .08s}
+.u404-rules li.is-ok{color:var(--ux-ink)}
+.u404-rules li.is-ok circle{fill:var(--ux-mint);stroke:var(--ux-mint)}
+.u404-rules li.is-ok path{stroke-dashoffset:0}
+.u404-rules li.is-ok svg{animation:u404-pop .5s var(--ux-spring)}
+@keyframes u404-pop{0%{transform:scale(.6)}55%{transform:scale(1.25)}100%{transform:none}}
+.u404-go{position:relative;display:grid;place-items:center;width:100%;height:48px;margin:18px auto 0;padding:0;border:0;border-radius:14px;background:var(--ux-surface-3);color:var(--ux-ink-3);font-size:14.5px;font-weight:700;overflow:hidden;transition:width .55s var(--ux-spring),border-radius .45s var(--ux-ease),background .35s,color .35s,transform .45s var(--ux-spring),box-shadow .35s}
+.u404-go.is-awake{background:var(--button-bg);color:var(--button-text);animation:u404-wake .6s var(--ux-spring);box-shadow:0 10px 24px -8px color-mix(in srgb,var(--button-bg) 45%,transparent)}
+@keyframes u404-wake{40%{transform:scale(1.04,.94) translateY(-2px)}70%{transform:scale(.98,1.03)}}
+.u404-go.is-awake:hover{transform:translateY(-1px)}
+.u404-go.is-awake:active{transform:scale(.97,.94);transition-duration:.55s,.45s,.35s,.35s,.1s,.35s}
+.u404 .u404-go:focus-visible{outline:2px solid var(--ux-accent);outline-offset:3px}
+.u404-go>*{grid-area:1/1;transition:opacity .2s,transform .4s var(--ux-spring)}
+/* busy spinner (from #403) */
+.u404-go i{width:18px;height:18px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;opacity:0;transform:scale(.5);animation:u404-spin .7s linear infinite}
+@keyframes u404-spin{to{rotate:360deg}}
+.u404-go.is-busy{width:48px;border-radius:24px;cursor:default;transition:width .55s var(--ux-ease),border-radius .45s var(--ux-ease),background .35s,color .35s,transform .45s var(--ux-spring),box-shadow .35s}
+.u404-go.is-busy span{opacity:0;transform:scale(.8)}
+.u404-go.is-busy i{opacity:1;transform:none}
+.u404-msg{margin:0;padding:6px 4px 0;min-height:24px;font-size:12px;font-weight:500;color:var(--ux-danger);opacity:0;transform:translateY(-4px);transition:opacity .2s,transform .35s var(--ux-spring)}
+.u404-msg.is-on{opacity:1;transform:none}
+.u404-live{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* Gymini: browser autofill fills the input without an input event, so React still thinks it is empty
+   and the label stayed down on top of the text. Float it from CSS too, and keep Chrome's autofill
+   background off the glass. Two rules on purpose: an unknown pseudo-class drops a whole selector list. */
+.u404-f:has(.u404-in:-webkit-autofill) label{transform:translateY(-10px) scale(.76);color:var(--ux-ink-2)}
+.u404-f:has(.u404-in:autofill) label{transform:translateY(-10px) scale(.76);color:var(--ux-ink-2)}
+.u404-in:-webkit-autofill{-webkit-text-fill-color:var(--ux-ink);caret-color:var(--ux-ink);transition:background-color 600000s 0s,color 600000s 0s}

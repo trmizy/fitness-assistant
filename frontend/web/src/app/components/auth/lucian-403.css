@@ -1,0 +1,74 @@
+/* Lucian UX/UI Prompt #403 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#403
+ *
+ * "Email sign-in form": floating labels, an eye that opens/closes, a wrong-password shake with a
+ * red underline sweep, and a submit button that shrinks into a spinner, then a round check.
+ *
+ * Ported for Gymini (EmailSignInForm.tsx). Changes from the original, all deliberate:
+ *  - Size: the element is a fixed 340x300 / 280px-wide form; here it fills the card column
+ *    (root, form and button are width:100%). The busy/ok button still shrinks to 48px.
+ *  - Tokens: see lucian-tokens.css (scoped to .ux, mapped to Gymini's theme variables). Submit button uses the brand green (--button-bg) instead of ink.
+ *  - Font: inherits the app font instead of Pretendard.
+ *  - State lives in React; the DOM-writing script is replaced by class bindings.
+ *  - Busy/ok shrink uses --ux-ease instead of the spring (see the rule below .is-busy).
+ * Sizes, radii, durations and curves are unchanged.
+ */
+
+/* tokens + .ux base: lucian-tokens.css (imported by the components) */
+
+/* ---- element CSS (sizes adapted, see header) ---- */
+.u403{position:relative;width:100%}
+.u403-form{width:100%;margin:0}
+.u403-f{position:relative;height:52px;border-radius:12px;background:var(--ux-surface);box-shadow:inset 0 0 0 1px var(--ux-line-2);transition:box-shadow .2s}
+.u403-f+.u403-f{margin-top:10px}
+.u403-f:hover{box-shadow:inset 0 0 0 1px var(--ux-ink-3)}
+.u403-f.is-f{box-shadow:inset 0 0 0 1.5px var(--ux-accent),0 0 0 4px var(--ux-accent-soft)}
+.u403-f.is-err{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ux-danger) 55%,transparent)}
+.u403-f::after{content:"";position:absolute;left:12px;right:12px;bottom:-1px;height:2px;border-radius:2px;background:var(--ux-danger);transform:scaleX(0);transform-origin:left;transition:transform .5s var(--ux-ease)}
+.u403-f.is-err::after{transform:scaleX(1)}
+.u403-f.is-shake{animation:u403-shake .45s cubic-bezier(.36,.07,.19,.97)}
+@keyframes u403-shake{15%{transform:translateX(-7px)}35%{transform:translateX(6px)}55%{transform:translateX(-4px)}75%{transform:translateX(2px)}}
+.u403-f label{position:absolute;left:15px;top:17px;font-size:14px;color:var(--ux-ink-3);transform-origin:left top;transition:transform .4s var(--ux-spring),color .2s;pointer-events:none}
+.u403-f.is-up label{transform:translateY(-10px) scale(.76);color:var(--ux-ink-2)}
+.u403-f.is-f label{color:var(--ux-accent)}
+.u403-f.is-err label{color:var(--ux-danger)}
+.u403-in{position:absolute;inset:0;width:100%;padding:21px 15px 6px;border:0;border-radius:12px;background:none;outline:none;font-size:14px;color:var(--ux-ink)}
+.u403 .u403-in:focus-visible{outline:none}
+.u403-in[type="password"]{letter-spacing:.14em}
+.u403-pw .u403-in{padding-right:48px}
+.u403-eye{position:absolute;right:8px;top:9px;width:34px;height:34px;display:grid;place-items:center;border:0;border-radius:9px;background:none;color:var(--ux-ink-3);transition:color .2s,background .2s}
+.u403-eye:hover{color:var(--ux-ink);background:var(--ux-surface-2)}
+.u403 .u403-eye:focus-visible{outline:2px solid var(--ux-accent);outline-offset:-2px}
+.u403-eye svg{width:20px;height:20px;overflow:visible;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.u403-eye .lid{transform-origin:10px 10px;transform:scaleY(.1);transition:transform .45s var(--ux-spring)}
+.u403-eye .lash{opacity:1;transition:opacity .2s,transform .4s var(--ux-spring);transform-origin:10px 10px}
+.u403-eye[aria-pressed="true"] .lid{transform:none}
+.u403-eye[aria-pressed="true"] .lash{opacity:0;transform:translateY(-3px)}
+.u403-row{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;min-height:24px}
+.u403-msg{margin:0;padding:6px 4px 0;font-size:12px;font-weight:500;color:var(--ux-danger);opacity:0;transform:translateY(-4px);transition:opacity .2s,transform .35s var(--ux-spring)}
+.u403-msg.is-on{opacity:1;transform:none}
+.u403-go{position:relative;display:grid;place-items:center;width:100%;height:48px;margin:6px auto 0;padding:0;border:0;border-radius:14px;background:var(--button-bg);color:var(--button-text);font-size:14.5px;font-weight:700;overflow:hidden;box-shadow:0 10px 24px -8px color-mix(in srgb,var(--button-bg) 45%,transparent);transition:width .55s var(--ux-spring),border-radius .45s var(--ux-ease),background .35s,color .35s,transform .4s var(--ux-spring)}
+.u403-go:hover{transform:translateY(-1px)}
+.u403-go:active{transform:scale(.97,.94);transition-duration:.55s,.45s,.35s,.35s,.1s}
+.u403 .u403-go:focus-visible{outline:2px solid var(--ux-accent);outline-offset:3px}
+.u403-go>*{grid-area:1/1;transition:opacity .2s,transform .4s var(--ux-spring)}
+.u403-go i{width:18px;height:18px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;opacity:0;transform:scale(.5);animation:u403-spin .7s linear infinite}
+.u403-go svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;opacity:0;transform:scale(.5)}
+.u403-go svg path{stroke-dasharray:20;stroke-dashoffset:20;transition:stroke-dashoffset .4s var(--ux-ease) .1s}
+@keyframes u403-spin{to{rotate:360deg}}
+.u403-go.is-busy,.u403-go.is-ok{width:48px;border-radius:24px;cursor:default}
+/* Gymini: the button here is ~450px, not 280px, and the spring curve's overshoot scales with the
+   distance — shrinking undershot to ~27px. Shrink on the plain ease; growing back keeps the spring. */
+.u403-go.is-busy,.u403-go.is-ok{transition:width .55s var(--ux-ease),border-radius .45s var(--ux-ease),background .35s,color .35s,transform .4s var(--ux-spring)}
+.u403-go.is-busy span,.u403-go.is-ok span{opacity:0;transform:scale(.8)}
+.u403-go.is-busy i{opacity:1;transform:none}
+.u403-go.is-ok{background:var(--ux-mint)}
+.u403-go.is-ok svg{opacity:1;transform:none}
+.u403-go.is-ok svg path{stroke-dashoffset:0}
+.u403-live{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* Gymini: browser autofill fills the input without an input event, so React still thinks it is empty
+   and the label stayed down on top of the text. Float it from CSS too, and keep Chrome's autofill
+   background off the glass. Two rules on purpose: an unknown pseudo-class drops a whole selector list. */
+.u403-f:has(.u403-in:-webkit-autofill) label{transform:translateY(-10px) scale(.76);color:var(--ux-ink-2)}
+.u403-f:has(.u403-in:autofill) label{transform:translateY(-10px) scale(.76);color:var(--ux-ink-2)}
+.u403-in:-webkit-autofill{-webkit-text-fill-color:var(--ux-ink);caret-color:var(--ux-ink);transition:background-color 600000s 0s,color 600000s 0s}

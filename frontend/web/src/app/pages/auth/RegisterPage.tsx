@@ -1,10 +1,19 @@
-import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router";
 import { useApp } from "../../context/AppContext";
-import { BarbellIcon as Dumbbell, ArrowRightIcon as ArrowRight, CheckIcon as Check, EnvelopeSimpleIcon as Mail, LockIcon as Lock, UserCircleIcon as UserCircle } from "@phosphor-icons/react";
+import {
+  CheckIcon as Check,
+  EnvelopeSimpleIcon as Mail,
+  UserCircleIcon as UserCircle,
+  BrainIcon as Brain,
+} from "@phosphor-icons/react";
 import { authService } from "../../services/api";
 import { toast } from "sonner";
 import { authErrorMessage, isEmailAlreadyRegistered } from "../../utils/authErrors";
+import { AppLogo } from "../../components/brand/AppLogo";
+import { AuthGlassShell, AuthSwitchLink, reveal } from "../../components/auth/AuthGlassShell";
+import { FloatingField, SignUpPasswordField, WakeButton, type PasswordRule } from "../../components/auth/SignUpFields";
+import { VerificationCodeInput, type CodeCheckResult } from "../../components/auth/VerificationCodeInput";
 
 /**
  * Onboarding/Safety redesign — docs/ONBOARDING_PT_INTAKE_SAFETY_REDESIGN.md §3.1.
@@ -19,24 +28,86 @@ import { authErrorMessage, isEmailAlreadyRegistered } from "../../utils/authErro
  * two back-to-back wizards (up to 11 screens) before ever reaching the dashboard. Now just
  * account creation + OTP verification; OnboardingWizardPage is the SINGLE place that collects
  * the profile, once, correctly.
+ *
+ * Same AuthGlassShell as LoginPage (photo + glass card + slanted welcome panel), with the panel on
+ * the left here and on the right there; switching between the two slides the panel across.
+ * Form parts are ported Lucian UX/UI elements: #403 fields, #404 password + wake button, #406 code.
  */
-const steps = ["Tài khoản", "Xác nhận"];
+const steps = ["Tài khoản", "Xác nhận email"];
 
 /** auth-service's OTP_RESEND_SECONDS default; a resend response carries the real value. */
 const RESEND_AFTER_SECONDS = 60;
 
+/** Same rule as auth-service registerSchema (auth.models.ts): ≥8 chars, upper, lower, digit. */
+const passwordRules: PasswordRule[] = [
+  { label: "Ít nhất 8 ký tự", test: (p) => p.length >= 8 },
+  { label: "Có chữ hoa và chữ thường", test: (p) => /[a-z]/.test(p) && /[A-Z]/.test(p) },
+  { label: "Có ít nhất một chữ số", test: (p) => /\d/.test(p) },
+];
+
+const EMAIL_RE = /\S+@\S+\.\S+/;
+
+/** What happens after this form — the real flow: OTP here, then the onboarding wizard. */
+const nextSteps = [
+  { icon: Mail, title: "Xác nhận email", text: "Nhập mã 6 chữ số chúng tôi gửi vào hộp thư." },
+  { icon: UserCircle, title: "Thiết lập hồ sơ", text: "Chiều cao, cân nặng, mục tiêu và lịch tập của bạn." },
+  { icon: Brain, title: "Nhận kế hoạch đầu tiên", text: "AI Coach gợi ý kế hoạch tập và dinh dưỡng phù hợp." },
+];
+
+type Field = "name" | "email" | "password";
+
+/** UI preview helpers (see `demoMode` below). */
+const demoCode = () => String(Math.floor(100000 + Math.random() * 900000));
+const demoDelay = <T,>(value: T, ms = 700) => new Promise<T>((r) => setTimeout(() => r(value), ms));
+
 export function RegisterPage() {
   const { setUser } = useApp();
   const navigate = useNavigate();
+  const location = useLocation();
+  // UI preview, dev builds only: /register?demo walks the whole flow with NO backend call — "sending"
+  // the code just makes one up and shows it in the dev box, the code step checks against it, and a
+  // right code plays the check, then returns to step 1 instead of signing anyone in.
+  const demoMode = import.meta.env.DEV && new URLSearchParams(location.search).has("demo");
   const [step, setStep] = useState(0);
+  // Set once the user has moved between steps, so the new step plays its own short entrance.
+  const [switched, setSwitched] = useState(false);
   const [loading, setLoading] = useState(false);
   const [resending, setResending] = useState(false);
   const [resendIn, setResendIn] = useState(0);
+  const [codeReset, setCodeReset] = useState(0);
+  // Local dev only: with no SMTP configured, auth-service (non-production) returns the code as
+  // `devOtp` instead of emailing it. Shown on the code step so a dev/demo run can finish sign-up.
+  // Double-gated — a production build never shows it, and the server never sends it there.
+  const [devOtp, setDevOtp] = useState<string | null>(null);
+  const [devOtpCopied, setDevOtpCopied] = useState(false);
+  const takeDevOtp = (res: unknown) => {
+    const code = (res as { devOtp?: unknown } | null)?.devOtp;
+    setDevOtp(import.meta.env.DEV && typeof code === "string" ? code : null);
+    setDevOtpCopied(false);
+  };
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [otp, setOtp] = useState("");
+
+  const [fieldError, setFieldError] = useState<{ field: Field; message: string } | null>(null);
+  const [shakeKey, setShakeKey] = useState(0);
+  const refs = {
+    name: useRef<HTMLInputElement>(null),
+    email: useRef<HTMLInputElement>(null),
+    password: useRef<HTMLInputElement>(null),
+  };
+  const flag = (field: Field, message: string) => {
+    setFieldError({ field, message });
+    setShakeKey((k) => k + 1);
+    refs[field].current?.focus({ preventScroll: true });
+  };
+  const errorFor = (field: Field) => (fieldError?.field === field ? fieldError.message : null);
+  const shakeFor = (field: Field) => (fieldError?.field === field ? shakeKey : 0);
+  const edit = (field: Field, set: (v: string) => void) => (v: string) => {
+    if (fieldError?.field === field) setFieldError(null);
+    set(v);
+  };
 
   useEffect(() => {
     if (resendIn <= 0) return;
@@ -44,25 +115,44 @@ export function RegisterPage() {
     return () => clearTimeout(timer);
   }, [resendIn]);
 
-  const handleRegister = async () => {
-    if (!email || !password || !fullName) {
-      toast.error("Vui lòng điền đầy đủ thông tin");
-      return;
-    }
+  const passwordOk = passwordRules.every((r) => r.test(password));
+  const ready = !!fullName.trim() && EMAIL_RE.test(email) && passwordOk;
+
+  const goToStep = (n: number) => {
+    setSwitched(true);
+    setStep(n);
+  };
+
+  const handleRegister = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (loading) return;
+    // The button stays clickable while "asleep" (#404): a click points at what is still missing.
+    if (!fullName.trim()) return flag("name", "Nhập họ và tên của bạn");
+    if (!EMAIL_RE.test(email)) return flag("email", "Kiểm tra lại địa chỉ email");
+    if (!passwordOk) return flag("password", "Mật khẩu chưa đạt các điều kiện bên trên");
+    setFieldError(null);
 
     setLoading(true);
+    const startedAt = performance.now();
+    const holdSpinner = () =>
+      new Promise((r) => setTimeout(r, Math.max(0, 450 - (performance.now() - startedAt))));
     try {
-      const parts = fullName.trim().split(" ");
+      const parts = fullName.trim().split(/\s+/);
       const firstName = parts[0];
       // N13A-14: a one-word name has NO last name — send nothing (the backend stores null), never a placeholder dot.
       const lastName = parts.slice(1).join(" ").trim() || undefined;
 
-      await authService.register(email, password, firstName, lastName);
-      toast.success("Mã xác nhận đã được gửi đến email của bạn");
-      setStep(1);
+      const res = demoMode
+        ? await demoDelay({ devOtp: demoCode() })
+        : await authService.register(email, password, firstName, lastName);
+      takeDevOtp(res);
+      toast.success(demoMode ? "Demo: mã xác nhận hiện ở hộp vàng bên dưới" : "Mã xác nhận đã được gửi đến email của bạn");
+      goToStep(1);
       setResendIn(RESEND_AFTER_SECONDS);
     } catch (error: any) {
+      await holdSpinner();
       if (isEmailAlreadyRegistered(error)) {
+        flag("email", "Email này đã được đăng ký");
         toast.error("Email này đã được đăng ký. Bạn có muốn đăng nhập không?", {
           action: {
             label: "Đăng nhập ngay",
@@ -88,8 +178,11 @@ export function RegisterPage() {
     if (resending || resendIn > 0) return;
     setResending(true);
     try {
-      const result = await authService.resendRegistrationOtp(email);
-      setOtp("");
+      const result = demoMode
+        ? await demoDelay({ devOtp: demoCode(), resendAfterSeconds: 15 }, 500)
+        : await authService.resendRegistrationOtp(email);
+      takeDevOtp(result);
+      setCodeReset((k) => k + 1);
       setResendIn(result?.resendAfterSeconds ?? RESEND_AFTER_SECONDS);
       toast.success("Đã gửi mã mới — mã cũ không còn dùng được");
     } catch (error: any) {
@@ -99,16 +192,24 @@ export function RegisterPage() {
     }
   };
 
-  const handleVerify = async () => {
-    if (!otp) {
-      toast.error("Vui lòng nhập mã xác nhận");
-      return;
+  /** #406 calls this when the sixth digit lands; its answer drives the check / shake. */
+  const verifyCode = async (code: string): Promise<CodeCheckResult> => {
+    if (demoMode) {
+      await demoDelay(null, 300);
+      if (code !== devOtp) return { ok: false, message: "Mã không đúng — dùng mã trong hộp vàng" };
+      setTimeout(() => {
+        toast.success("Demo: xác minh thành công — bản thật sẽ chuyển sang bước thiết lập hồ sơ");
+        setDevOtp(null);
+        goToStep(0);
+      }, 1600);
+      return { ok: true };
     }
-
-    setLoading(true);
     try {
-      const result = await authService.verifyRegistration(email, otp);
-      if (result.success) {
+      const result = await authService.verifyRegistration(email, code);
+      if (!result?.success) return { ok: false, message: "Mã xác nhận không đúng" };
+      // Let the six boxes draw into the check before leaving the page.
+      const leaveIn = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 300 : 1100;
+      setTimeout(() => {
         setUser(result.user);
         toast.success("Xác minh email thành công — hãy thiết lập hồ sơ tập luyện của bạn");
         // Straight into the ONE real onboarding flow — RequireOnboarding would have
@@ -116,209 +217,189 @@ export function RegisterPage() {
         // brand-new account), so going there directly instead of via /client/dashboard
         // skips a guaranteed extra redirect hop.
         navigate("/client/onboarding", { replace: true });
-      }
+      }, leaveIn);
+      return { ok: true };
     } catch (error: any) {
-      toast.error(authErrorMessage(error, "Xác minh thất bại"));
-    } finally {
-      setLoading(false);
+      return { ok: false, message: authErrorMessage(error, "Mã xác nhận không đúng") };
     }
   };
 
+  const stepEnter = switched ? "auth-step-enter" : "";
+
   return (
-    <div className="min-h-screen bg-zinc-950 flex items-center justify-center p-4 relative overflow-hidden">
-      <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        <div className="absolute -top-40 -right-40 w-96 h-96 bg-green-500/5 rounded-full blur-3xl" />
-        <div className="absolute -bottom-40 -left-40 w-96 h-96 bg-green-500/3 rounded-full blur-3xl" />
+    <AuthGlassShell
+      panelSide="left"
+      panel={{
+        title: (
+          <>
+            Bắt đầu hành trình
+            <br />
+            tập luyện của bạn
+          </>
+        ),
+        text: "Tạo tài khoản, xác nhận email rồi thiết lập hồ sơ — Gymini dựa vào đó để gợi ý kế hoạch cho riêng bạn.",
+        items: nextSteps,
+        switchPrompt: "Đã có tài khoản Gymini?",
+        switchLabel: "Đăng nhập",
+        switchTo: "/login",
+      }}
+    >
+      <div {...reveal(0)}>
+        <AppLogo className="mb-6" imgClassName="h-14 w-28 object-left" />
       </div>
 
-      <div className="relative w-full max-w-md bg-zinc-900 rounded-2xl shadow-2xl border border-zinc-800/60 overflow-hidden">
-        {/* Header */}
-        <div className="relative px-6 py-5 border-b border-zinc-800/60">
-          <div className="absolute top-0 left-0 right-0 h-0.5 bg-green-500" />
-          <div className="flex items-center gap-2 mb-4">
-            <div className="w-7 h-7 bg-green-500 rounded-lg flex items-center justify-center">
-              <Dumbbell className="w-4 h-4 text-black" />
-            </div>
-            <span className="text-white font-bold tracking-tight uppercase">
-              Gymini
-            </span>
-          </div>
-
-          {/* Stepper */}
-          <div className="flex items-center gap-1">
-            {steps.map((s, i) => (
-              <div key={s} className="flex items-center gap-1 flex-1">
-                <div
-                  className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold flex-shrink-0 transition-all ${
-                    i < step
-                      ? "bg-green-500 text-black"
-                      : i === step
-                        ? "bg-zinc-100 text-zinc-900"
-                        : "bg-zinc-700 text-zinc-500"
+      {/* Stepper: labelled, full width, current step in brand green */}
+      <ol style={reveal(1).style} className="t-stagger-line flex items-center gap-3 mb-8" aria-label="Các bước đăng ký">
+        {steps.map((s, i) => {
+          const done = i < step;
+          const current = i === step;
+          return (
+            <li key={s} className="flex items-center gap-3 flex-1 last:flex-none" aria-current={current ? "step" : undefined}>
+              <span className="flex items-center gap-2 flex-shrink-0">
+                <span
+                  className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold transition-colors duration-300 ${
+                    done || current ? "bg-green-500 text-black" : "bg-zinc-800 text-zinc-500 border border-zinc-700"
                   }`}
                 >
-                  {i < step ? <Check className="w-3 h-3" /> : i + 1}
-                </div>
-                {i < steps.length - 1 && (
-                  <div
-                    className={`flex-1 h-0.5 mx-1 rounded-full transition-all ${i < step ? "bg-green-500" : "bg-zinc-700"}`}
-                  />
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
+                  {done ? <Check className="w-3.5 h-3.5" aria-hidden="true" /> : i + 1}
+                </span>
+                <span className={`text-sm font-medium ${current ? "text-zinc-100" : done ? "text-zinc-400" : "text-zinc-500"}`}>
+                  {s}
+                </span>
+              </span>
+              {i < steps.length - 1 && (
+                <span aria-hidden="true" className="relative flex-1 h-px bg-zinc-700 overflow-hidden">
+                  <span className={`auth-step-line absolute inset-0 bg-green-500 ${done ? "is-done" : ""}`} />
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ol>
 
-        <div className="p-6">
-          {/* Step 0: Tài khoản */}
-          {step === 0 && (
-            <div className="space-y-4">
-              <div className="mb-2">
-                <h2 className="text-xl font-bold text-zinc-100">
-                  Tạo tài khoản
-                </h2>
-                <p className="text-sm text-zinc-500">
-                  Gia nhập cộng đồng thể dục của chúng tôi
-                </p>
-              </div>
+      {/* Step 0: Tài khoản */}
+      {step === 0 && (
+        <div key="account" className={stepEnter}>
+          <h1 style={reveal(2).style} className="t-stagger-line text-3xl font-bold text-zinc-100 mb-1">Tạo tài khoản</h1>
+          <p style={reveal(3).style} className="t-stagger-line text-zinc-400 text-sm mb-6">Gia nhập cộng đồng tập luyện Gymini.</p>
 
-              <div className="space-y-3">
-                <div>
-                  <label htmlFor="register-full-name" className="text-xs font-semibold text-zinc-400 mb-1.5 block uppercase tracking-wider">Họ và tên</label>
-                  <div className="relative">
-                  <UserCircle className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
-                  <input
-                    id="register-full-name"
-                    autoComplete="name"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    className="w-full pl-10 pr-4 py-2.5 bg-zinc-800/60 border border-zinc-700/60 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-green-500/50 text-zinc-200"
-                    placeholder="Ví dụ: Nguyễn Văn An"
-                  />
-                  </div>
-                </div>
-                <div>
-                  <label htmlFor="register-email" className="text-xs font-semibold text-zinc-400 mb-1.5 block uppercase tracking-wider">Địa chỉ email</label>
-                  <div className="relative">
-                  <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
-                  <input
-                    id="register-email"
-                    type="email"
-                    autoComplete="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="w-full pl-10 pr-4 py-2.5 bg-zinc-800/60 border border-zinc-700/60 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-green-500/50 text-zinc-200"
-                    placeholder="ten@email.com"
-                  />
-                  </div>
-                </div>
-                <div>
-                  <label htmlFor="register-password" className="text-xs font-semibold text-zinc-400 mb-1.5 block uppercase tracking-wider">Mật khẩu</label>
-                  <div className="relative">
-                  <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
-                  <input
-                    id="register-password"
-                    autoComplete="new-password"
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="w-full pl-10 pr-4 py-2.5 bg-zinc-800/60 border border-zinc-700/60 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-green-500/50 text-zinc-200"
-                    placeholder="Tạo mật khẩu của bạn"
-                  />
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Step 1: Xác nhận OTP */}
-          {step === 1 && (
-            <div className="space-y-4 text-center">
-              <div className="w-12 h-12 bg-green-500/10 rounded-full flex items-center justify-center mx-auto mb-4">
-                <Mail className="w-6 h-6 text-green-500" />
-              </div>
-              <h2 className="text-xl font-bold text-zinc-100">
-                Kiểm tra email của bạn
-              </h2>
-              <p className="text-sm text-zinc-500 px-4">
-                Chúng tôi đã gửi mã xác nhận 6 chữ số đến{" "}
-                <span className="text-zinc-200 font-semibold">{email}</span>
-              </p>
-
-              <label htmlFor="register-otp" className="sr-only">Mã xác nhận 6 chữ số</label>
-              <input
-                id="register-otp"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                value={otp}
-                onChange={(e) =>
-                  setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))
-                }
-                className="w-full bg-zinc-800 border-2 border-zinc-700 rounded-xl py-3 text-center text-2xl font-bold tracking-[0.5em] text-green-500 focus:border-green-500 outline-none transition-all"
-                placeholder=""
+          <form onSubmit={handleRegister} aria-busy={loading} noValidate>
+            <div {...reveal(4)}>
+              <FloatingField
+                id="register-full-name"
+                label="Họ và tên"
+                autoComplete="name"
+                value={fullName}
+                onChange={edit("name", setFullName)}
+                error={errorFor("name")}
+                shakeKey={shakeFor("name")}
+                inputRef={refs.name}
               />
+            </div>
+            <div {...reveal(5)}>
+              <FloatingField
+                id="register-email"
+                label="Email"
+                type="email"
+                autoComplete="email"
+                spellCheck={false}
+                value={email}
+                onChange={edit("email", setEmail)}
+                error={errorFor("email")}
+                shakeKey={shakeFor("email")}
+                inputRef={refs.email}
+              />
+            </div>
+            <div {...reveal(6)}>
+              <SignUpPasswordField
+                id="register-password"
+                label="Mật khẩu"
+                value={password}
+                onChange={edit("password", setPassword)}
+                rules={passwordRules}
+                error={errorFor("password")}
+                shakeKey={shakeFor("password")}
+                inputRef={refs.password}
+              />
+            </div>
+            <div {...reveal(7)}>
+              <WakeButton label={loading ? "Đang gửi mã..." : "Tiếp tục"} ready={ready} busy={loading} />
+            </div>
+          </form>
 
+          {/* Below lg the welcome panel (and its switch button) is hidden — this line is the switch. */}
+          <p style={reveal(8).style} className="t-stagger-line lg:hidden text-center text-sm text-zinc-400 mt-5">
+            Đã có tài khoản?{" "}
+            <AuthSwitchLink to="/login" className="whitespace-nowrap text-green-400 font-semibold hover:text-green-300 transition-colors">
+              Đăng nhập
+            </AuthSwitchLink>
+          </p>
+        </div>
+      )}
+
+      {/* Step 1: Xác nhận OTP */}
+      {step === 1 && (
+        <div key="code" className={stepEnter}>
+          <h1 className="text-3xl font-bold text-zinc-100 mb-1">Kiểm tra email của bạn</h1>
+          <p className="text-zinc-400 text-sm mb-7">
+            Chúng tôi đã gửi mã xác nhận 6 chữ số đến{" "}
+            <span className="text-zinc-200 font-semibold break-all">{email}</span>. Nhập hoặc dán mã — Gymini tự kiểm tra khi đủ 6 số.
+          </p>
+
+          {devOtp && (
+            <div
+              data-testid="register-dev-otp"
+              className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-dashed border-amber-500/40 bg-amber-500/10 px-4 py-3"
+            >
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold text-amber-400">
+                  {demoMode ? "Mã demo · chế độ xem thử, không gửi email" : "Mã demo · chỉ hiện ở bản dev (chưa cấu hình email)"}
+                </p>
+                <p className="mt-0.5 font-mono text-xl font-bold tracking-[0.3em] text-zinc-100">{devOtp}</p>
+              </div>
               <button
-                onClick={handleResend}
-                className="text-xs text-zinc-500 hover:text-green-500 disabled:hover:text-zinc-500 disabled:opacity-60 transition-colors"
-                disabled={loading || resending || resendIn > 0}
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(devOtp);
+                    setDevOtpCopied(true);
+                  } catch {
+                    setDevOtpCopied(false);
+                  }
+                }}
+                className="flex-shrink-0 rounded-lg border border-amber-500/40 px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-500/15 transition-colors"
               >
-                {resendIn > 0
-                  ? `Không nhận được mã? Gửi lại sau ${resendIn}s`
-                  : resending
-                    ? "Đang gửi mã mới..."
-                    : "Không nhận được mã? Gửi lại"}
+                {devOtpCopied ? "Đã chép — dán vào ô" : "Sao chép"}
               </button>
             </div>
           )}
 
-          {/* Navigation */}
-          <div className="mt-8 flex gap-3">
-            {step === 1 && (
-              <button
-                onClick={() => setStep(0)}
-                className="px-4 py-2.5 bg-zinc-800 text-zinc-400 rounded-xl text-sm font-semibold hover:bg-zinc-700 transition-all border border-zinc-700"
-              >
-                Quay lại
-              </button>
-            )}
+          <VerificationCodeInput onComplete={verifyCode} resetKey={codeReset} />
 
-            {step === 0 && (
-              <button
-                onClick={handleRegister}
-                disabled={loading}
-                className="flex-1 py-2.5 bg-green-500 text-black rounded-xl font-bold hover:bg-green-400 transition-all flex items-center justify-center gap-2"
-              >
-                {loading ? "Đang gửi..." : "Tiếp tục"}{" "}
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            )}
-
-            {step === 1 && (
-              <button
-                onClick={handleVerify}
-                disabled={loading}
-                className="flex-1 py-2.5 bg-green-500 text-black rounded-xl font-bold hover:bg-green-400 transition-all flex items-center justify-center gap-2"
-              >
-                {loading ? "Đang xác minh..." : "Xác minh mã"}{" "}
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            )}
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-sm">
+            <button
+              type="button"
+              onClick={() => goToStep(0)}
+              className="font-semibold text-zinc-400 hover:text-zinc-200 transition-colors"
+            >
+              Đổi email
+            </button>
+            <span aria-hidden="true" className="text-zinc-700">·</span>
+            <button
+              type="button"
+              onClick={handleResend}
+              className="text-zinc-400 hover:text-green-400 disabled:hover:text-zinc-400 disabled:opacity-60 transition-colors"
+              disabled={resending || resendIn > 0}
+            >
+              {resendIn > 0
+                ? `Gửi lại mã sau ${resendIn}s`
+                : resending
+                  ? "Đang gửi mã mới..."
+                  : "Không nhận được mã? Gửi lại"}
+            </button>
           </div>
-
-          {step === 0 && (
-            <p className="text-center text-sm text-zinc-500 mt-6">
-              Đã có tài khoản?{" "}
-              <Link
-                to="/login"
-                className="text-green-500 font-semibold hover:underline"
-              >
-                Đăng nhập
-              </Link>
-            </p>
-          )}
         </div>
-      </div>
-    </div>
+      )}
+    </AuthGlassShell>
   );
 }

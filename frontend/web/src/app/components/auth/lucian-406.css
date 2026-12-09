@@ -1,0 +1,40 @@
+/* Lucian UX/UI Prompt #406 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#406
+ *
+ * "Verification code": six boxes, digits pop in and the cursor moves on, a paste fills them all,
+ * a wrong code shakes and clears the boxes, the right one draws them together into one check.
+ *
+ * Ported for Gymini (VerificationCodeInput.tsx). Changes from the original:
+ *  - Size: the 340x300 stage is dropped; the row sits in the form column (6 x 42px + gaps = 292px,
+ *    fits a 375px screen with the card's padding) and is centred.
+ *  - Check colours: brand green + --button-text (lucian-tokens.css) instead of mint + light-dark().
+ *  - Tokens: lucian-tokens.css. Font inherited. The code is checked by the server, not a constant;
+ *    state lives in React.
+ * Sizes, radii, durations and curves are unchanged.
+ */
+.u406{position:relative;display:grid;place-items:center}
+.u406-row{position:relative;display:grid;grid-template-columns:repeat(6,42px);gap:8px}
+.u406-row.is-shake{animation:u406-shake .45s cubic-bezier(.36,.07,.19,.97)}
+@keyframes u406-shake{15%{transform:translateX(-8px)}35%{transform:translateX(7px)}55%{transform:translateX(-4px)}75%{transform:translateX(2px)}}
+.u406-b{position:relative;width:42px;height:54px;border-radius:12px;background:var(--ux-surface);box-shadow:inset 0 0 0 1px var(--ux-line-2);transition:box-shadow .2s,background .3s,transform .55s var(--ux-spring),opacity .3s;transition-delay:0s,0s,calc(var(--d,0) * 35ms),calc(var(--d,0) * 35ms)}
+.u406-b:hover{box-shadow:inset 0 0 0 1px var(--ux-ink-3)}
+.u406-b.is-fill{box-shadow:inset 0 0 0 1px var(--ux-ink-3)}
+.u406-b.is-cur{box-shadow:inset 0 0 0 1.5px var(--ux-accent),0 0 0 4px var(--ux-accent-soft)}
+.u406-in{position:absolute;inset:0;width:100%;height:100%;padding:0;border:0;border-radius:12px;background:none;text-align:center;font-size:22px;color:transparent;caret-color:var(--ux-accent);outline:none}
+.u406 .u406-in:focus-visible{outline:none}
+.u406-g{position:absolute;inset:0;display:grid;place-items:center;font-size:22px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ux-ink);pointer-events:none}
+.u406-g.is-pop{animation:u406-pop .45s var(--ux-spring)}
+@keyframes u406-pop{from{opacity:0;transform:translateY(10px) scale(.4)}}
+.u406-row.is-err .u406-b{box-shadow:inset 0 0 0 1px var(--ux-danger);background:color-mix(in srgb,var(--ux-danger) 7%,var(--ux-surface))}
+.u406-row.is-busy .u406-b{animation:u406-wave .8s var(--ux-ease) infinite;animation-delay:calc(var(--i) * 70ms)}
+@keyframes u406-wave{40%{transform:translateY(-4px)}}
+.u406-row.is-merge .u406-b{transform:translateX(var(--mx)) scale(.35);opacity:0;background:var(--ux-mint);box-shadow:none}
+.u406-row.is-merge .u406-g{opacity:0;transition:opacity .15s}
+.u406-ck{position:absolute;left:50%;top:50%;width:60px;height:60px;margin:-30px 0 0 -30px;opacity:0;transform:scale(.2);pointer-events:none;transition:transform .6s var(--ux-spring) .18s,opacity .2s .18s}
+.u406-ck circle{fill:var(--ux-mint)}
+.u406-ck path{fill:none;stroke:var(--ux-on-mint);stroke-width:3.4;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:32;stroke-dashoffset:32;transition:stroke-dashoffset .45s var(--ux-ease) .45s}
+.u406-row.is-merge+.u406-ck{opacity:1;transform:none}
+.u406-row.is-merge+.u406-ck path{stroke-dashoffset:0}
+.u406-wrap{position:relative}
+.u406-msg{margin:0;padding-top:10px;min-height:28px;text-align:center;font-size:12.5px;font-weight:500;color:var(--ux-danger);opacity:0;transform:translateY(-4px);transition:opacity .2s,transform .35s var(--ux-spring)}
+.u406-msg.is-on{opacity:1;transform:none}
+.u406-live{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}

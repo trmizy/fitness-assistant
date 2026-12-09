@@ -1,0 +1,130 @@
+/*
+ * Entrance motion for the auth screens (AuthGlassShell).
+ * transitions.dev "Modal open" (card) + "Texts reveal" (#18, staggered lines). Tokens are scoped
+ * to .auth-shell instead of :root so nothing else in the app picks them up.
+ *
+ * Hooks:
+ *   .auth-shell.is-shown         set once after mount — plays everything
+ *   .auth-card                   the glass card: fades + scales up from --scale-large
+ *   .t-stagger-line  style="--i:N"   each line rises + un-blurs, N * --stagger-stagger later
+ */
+.auth-shell {
+  --duration-fast: 250ms;
+  --ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --scale-large: 0.96;
+
+  --stagger-dur: 500ms;
+  --stagger-distance: 12px;
+  --stagger-stagger: 40ms;
+  --stagger-blur: 3px;
+  --stagger-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* lines start after the card has mostly landed */
+  --stagger-base: 120ms;
+}
+
+/* ---- card: modal-open style ---- */
+.auth-card {
+  opacity: 0;
+  transform: scale(var(--scale-large));
+  transition:
+    opacity   var(--duration-fast) var(--ease-smooth-out),
+    transform var(--duration-fast) var(--ease-smooth-out);
+}
+.auth-shell.is-shown .auth-card {
+  opacity: 1;
+  transform: none;
+}
+
+/* ---- photo: slow settle (a quiet zoom-out, once) ---- */
+.auth-photo {
+  transform: scale(1.06);
+  transition: transform 1600ms var(--ease-smooth-out);
+}
+.auth-shell.is-shown .auth-photo {
+  transform: none;
+}
+
+/* ---- texts reveal (#18), generalised to N lines via --i ---- */
+.t-stagger-line {
+  /* no display:block here (the snippet has one): unlayered CSS would beat Tailwind's flex/grid utilities. */
+  opacity: 0;
+  transform: translateY(var(--stagger-distance));
+  filter: blur(var(--stagger-blur));
+  transition:
+    opacity   var(--stagger-dur) var(--stagger-ease),
+    transform var(--stagger-dur) var(--stagger-ease),
+    filter    var(--stagger-dur) var(--stagger-ease);
+  transition-delay: calc(var(--stagger-base) + var(--stagger-stagger) * var(--i, 0));
+}
+.auth-shell.is-shown .t-stagger-line {
+  opacity: 1;
+  transform: translateY(0);
+  /* `none`, not blur(0): a leftover filter would keep a stacking context + GPU layer on every line. */
+  filter: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-card,
+  .auth-photo,
+  .auth-step-line,
+  .t-stagger-line { transition: none !important; }
+  .auth-step-enter { animation: none !important; }
+}
+
+/* ---- register: moving between steps (Tài khoản <-> Xác nhận email) ----
+   The new step's block rises in with the same values as texts reveal (#18), as one piece. */
+.auth-step-enter {
+  animation: auth-step-rise var(--stagger-dur) var(--stagger-ease) both;
+}
+@keyframes auth-step-rise {
+  from { opacity: 0; transform: translateY(var(--stagger-distance)); filter: blur(var(--stagger-blur)); }
+  to   { opacity: 1; transform: none; filter: none; }
+}
+/* stepper connector fills left to right when a step is done */
+.auth-step-line {
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 500ms var(--ease-smooth-out);
+}
+.auth-step-line.is-done { transform: none; }
+
+/* ---- login <-> register slide (View Transitions API, via <AuthSwitchLink viewTransition>) ----
+   The panel and the form each get their own snapshot group; the browser moves each group from its
+   old box to its new one, so the green panel crosses the card while the form crosses the other way.
+   The rest of the page (photo, card glass) is the root snapshot and just cross-fades. */
+.auth-vt-panel         { view-transition-name: auth-panel; }
+.auth-vt-panel-content { view-transition-name: auth-panel-content; }
+.auth-vt-form          { view-transition-name: auth-form; }
+
+::view-transition-group(auth-panel),
+::view-transition-group(auth-panel-content),
+::view-transition-group(auth-form) {
+  animation-duration: 700ms;
+  animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1);
+}
+/* the green ground passes over the form, its words over the ground */
+::view-transition-group(auth-panel) { z-index: 2; }
+::view-transition-group(auth-panel-content) { z-index: 3; }
+
+/* Words never cross-fade in mid-flight (two texts on top of each other read as a mess):
+   the old ones leave in the first third, the new ones arrive in the last third. */
+::view-transition-old(auth-panel-content),
+::view-transition-old(auth-form) {
+  animation: auth-vt-out 200ms ease-in both;
+}
+::view-transition-new(auth-panel-content),
+::view-transition-new(auth-form) {
+  animation: auth-vt-in 280ms ease-out 440ms both;
+}
+@keyframes auth-vt-out { to { opacity: 0; } }
+@keyframes auth-vt-in  { from { opacity: 0; } }
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 350ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) { animation: none !important; }
+}

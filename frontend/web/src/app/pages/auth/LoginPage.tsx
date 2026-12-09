@@ -1,12 +1,13 @@
 import { useState, useEffect } from "react";
 import { useNavigate, useLocation, Link } from "react-router";
 import { useApp, UserRole } from "../../context/AppContext";
-import { EyeIcon as Eye, EyeSlashIcon as EyeOff, UserIcon as User, LightningIcon as Zap, ShieldIcon as Shield, ArrowRightIcon as ArrowRight, PulseIcon as Activity, BrainIcon as Brain, DatabaseIcon as ServerCog, BuildingsIcon as Buildings } from "@phosphor-icons/react";
+import { LightningIcon as Zap, PulseIcon as Activity, BrainIcon as Brain, BuildingsIcon as Buildings } from "@phosphor-icons/react";
 
-import { getServerOverride, setServerOverride } from "../../config/serverUrl";
 import { ROLE_HOME, landingPathFor, isSafeReturnPath, isReturnPathForRole, roleOf } from "../../config/landing";
 import { webStorage } from "../../services/webStorage";
 import { AppLogo } from "../../components/brand/AppLogo";
+import { AuthGlassShell, AuthSwitchLink, reveal } from "../../components/auth/AuthGlassShell";
+import { EmailSignInForm, type SignInFieldError, type SignInStatus } from "../../components/auth/EmailSignInForm";
 import { consumePersistedSessionNotice, peekPersistedSessionNotice } from "../../services/sessionEvents";
 
 const features = [
@@ -42,30 +43,47 @@ export function LoginPage() {
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [showPw, setShowPw] = useState(false);
-  const [loading, setLoading] = useState(false);
+  // Lucian #403 form state: busy/ok drive the button morph; a wrong field shakes (errorKey replays it).
+  const [status, setStatus] = useState<SignInStatus>("idle");
+  const [fieldError, setFieldError] = useState<SignInFieldError>(null);
+  const [errorKey, setErrorKey] = useState(0);
+  const flagField = (field: "email" | "password", message: string) => {
+    setFieldError({ field, message });
+    setErrorKey((k) => k + 1);
+  };
+  // Errors that are not about a field (rate limit, locked account, network) stay in the alert box.
   const [error, setError] = useState<string | null>(null);
   // Why the previous session ended (e.g. another device signed in), kept across a full page load and shown once.
   const [sessionNotice] = useState<string | null>(() => peekPersistedSessionNotice());
   useEffect(() => {
     consumePersistedSessionNotice();
   }, []);
-  // "Cấu hình máy chủ": a dev/tunnel build can reach the backend through a URL that changes on
-  // every restart, so the address is pasted here at runtime instead of baked into the build
-  // (see config/serverUrl.ts). Saving reloads so every module re-reads it.
-  const [showServer, setShowServer] = useState(false);
-  const [serverInput, setServerInput] = useState(getServerOverride());
-  const [serverUrlError, setServerUrlError] = useState<string | null>(null);
-  const canConfigureServer = !!import.meta.env?.DEV || !!getServerOverride();
-
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
+    if (status !== "idle") return;
     setError(null);
+    if (!/\S+@\S+\.\S+/.test(email)) {
+      flagField("email", "Kiểm tra lại địa chỉ email");
+      return;
+    }
+    if (!password) {
+      flagField("password", "Nhập mật khẩu của bạn");
+      return;
+    }
+    setFieldError(null);
+    setStatus("busy");
+    let signedIn = false;
+    // A failure that comes back in a few ms would flash the button's shrink-and-grow; hold the
+    // spinner for a beat first. Success never waits.
+    const startedAt = performance.now();
+    const holdSpinner = () =>
+      new Promise((r) => setTimeout(r, Math.max(0, 450 - (performance.now() - startedAt))));
 
     try {
       const success = await login(email, password);
       if (success) {
+        signedIn = true;
+        setStatus("ok");
         const { value: userStr } = await webStorage.get({ key: "user" });
         const storedUser = JSON.parse(userStr || "{}");
         // Prefer the page the user was actually trying to reach (carried via router state
@@ -88,9 +106,12 @@ export function LoginPage() {
           { replace: true },
         );
       } else {
-        setError("Email hoặc mật khẩu không đúng");
+        await holdSpinner();
+        flagField("password", "Email hoặc mật khẩu không đúng");
       }
     } catch (err: any) {
+      signedIn = false; // something after a successful login threw — give the button back
+      await holdSpinner();
       // AppContext's login() rethrows anything that isn't a real 401, so this branch means
       // rate-limit / network / server error — never mistake it for a wrong password.
       const status = err?.response?.status;
@@ -121,253 +142,103 @@ export function LoginPage() {
         setError("Đã xảy ra lỗi. Vui lòng thử lại.");
       }
     } finally {
-      setLoading(false);
+      if (!signedIn) setStatus("idle");
     }
   };
 
   return (
-    <div className="min-h-screen bg-zinc-950 flex items-stretch sm:items-center justify-center p-0 sm:p-4 relative overflow-hidden">
-      {/* Background glow */}
-      <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        <div className="absolute -top-60 -right-60 w-[500px] h-[500px] bg-green-500/5 rounded-full blur-3xl" />
-        <div className="absolute -bottom-60 -left-60 w-[500px] h-[500px] bg-green-500/3 rounded-full blur-3xl" />
+    <AuthGlassShell
+      panelSide="right"
+      panel={{
+        title: (
+          <>
+            Chào mừng
+            <br />
+            trở lại!
+          </>
+        ),
+        text: "Kế hoạch tập luyện từ AI, phân tích InBody và huấn luyện viên riêng — tất cả trong một tài khoản Gymini.",
+        items: features.map((f) => ({ icon: f.icon, title: f.text })),
+        switchPrompt: "Lần đầu dùng Gymini?",
+        switchLabel: "Tạo tài khoản",
+        switchTo: "/register",
+      }}
+    >
+      <div {...reveal(0)}>
+        <AppLogo className="mb-6" imgClassName="h-14 w-28 object-left" />
+      </div>
+
+      {/* One h1 on every width. */}
+      <h1 className={`${reveal(1).className} text-3xl font-bold text-zinc-100 mb-1`} style={reveal(1).style}>Đăng nhập</h1>
+      <p className={`${reveal(2).className} text-zinc-400 text-sm mb-6`} style={reveal(2).style}>
+        Tiếp tục vào tài khoản Gymini của bạn.
+      </p>
+
+      {sessionNotice && (
         <div
-          className="absolute inset-0 opacity-[0.015]"
-          style={{
-            backgroundImage: `linear-gradient(rgba(34,197,94,0.5) 1px, transparent 1px), linear-gradient(90deg, rgba(34,197,94,0.5) 1px, transparent 1px)`,
-            backgroundSize: "40px 40px",
-          }}
-        />
+          role="status"
+          data-testid="login-session-notice"
+          className="mb-6 p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl text-amber-400 text-sm text-center"
+        >
+          {sessionNotice}
+        </div>
+      )}
+
+      {error && (
+        <div role="alert" className="mb-6 p-3 bg-red-500/10 border border-red-500/20 rounded-xl text-red-400 text-sm text-center">
+          {error}
+        </div>
+      )}
+
+      <EmailSignInForm
+        email={email}
+        onEmailChange={setEmail}
+        password={password}
+        onPasswordChange={setPassword}
+        onSubmit={handleLogin}
+        status={status}
+        fieldError={fieldError}
+        errorKey={errorKey}
+        onClearError={() => setFieldError(null)}
+        submitLabel="Đăng nhập"
+        reveal={reveal}
+        revealStart={3}
+        aside={
+          <Link
+            to="/quen-mat-khau"
+            className="flex-shrink-0 pt-1.5 text-xs font-semibold text-green-400 hover:text-green-300 transition-colors"
+          >
+            Quên mật khẩu?
+          </Link>
+        }
+      />
+
+      {/* Below lg the welcome panel (and its switch button) is hidden — this line is the switch. */}
+      <p className={`${reveal(7).className} lg:hidden text-center text-sm text-zinc-400 mt-5`} style={reveal(7).style}>
+        Chưa có tài khoản?{" "}
+        <AuthSwitchLink
+          to="/register"
+          className="whitespace-nowrap text-green-400 font-semibold hover:text-green-300 transition-colors"
+        >
+          Tạo tài khoản
+        </AuthSwitchLink>
+      </p>
+
+      <div style={reveal(8).style} className="t-stagger-line mt-6 pt-4 border-t border-zinc-700/50 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-sm">
+        <Link
+          to="/"
+          className="inline-flex min-h-6 items-center whitespace-nowrap text-zinc-400 font-semibold hover:text-zinc-200 transition-colors"
+        >
+          Tìm hiểu Gymini
+        </Link>
+        <Link
+          to="/partner/apply"
+          className="inline-flex min-h-6 items-center gap-1.5 whitespace-nowrap text-green-400 font-semibold hover:text-green-300 transition-colors"
+        >
+          <Buildings aria-hidden="true" className="w-4 h-4" /> Đăng ký làm đối tác phòng tập
+        </Link>
       </div>
 
-      {/* Hybrid (Codex idea): below sm the form is full-bleed — no card inside the page; sm+ keeps the card. */}
-      <div className="relative w-full max-w-4xl grid lg:grid-cols-2 gap-0 overflow-hidden sm:rounded-2xl sm:shadow-2xl sm:shadow-black/60 sm:border sm:border-zinc-800/60">
-        {/* ── Left panel ── */}
-        <div className="hidden lg:flex flex-col justify-between bg-zinc-900 p-10 relative overflow-hidden">
-          <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-green-500 via-emerald-400 to-green-600" />
-          <div className="absolute -bottom-20 -left-20 w-64 h-64 bg-green-500/8 rounded-full blur-3xl" />
-
-          <div className="relative z-10">
-            <AppLogo className="mb-8" imgClassName="h-28 w-44 object-left" />
-
-            <p className="text-4xl font-bold leading-tight mb-4 text-white">
-              Trợ lý tập luyện
-              <br />
-              <span className="text-green-400">thông minh của bạn</span>
-            </p>
-            <p className="text-zinc-400 leading-relaxed">
-              Kế hoạch tập luyện từ AI, phân tích InBody thời gian thực, và huấn
-              luyện chuyên gia — tất cả trong một nền tảng.
-            </p>
-          </div>
-
-          <div className="relative z-10 space-y-3">
-            {features.map((item) => (
-              <div key={item.text} className="flex items-center gap-3">
-                <div className="w-8 h-8 bg-green-500/15 border border-green-500/20 rounded-lg flex items-center justify-center flex-shrink-0">
-                  <item.icon className="w-4 h-4 text-green-400" />
-                </div>
-                <span className="text-sm text-zinc-400">{item.text}</span>
-              </div>
-            ))}
-
-            <div className="mt-6 p-4 bg-zinc-800/60 rounded-xl border border-zinc-700/40">
-              <p className="text-xs text-zinc-500 leading-relaxed">
-                <span className="text-zinc-300 font-semibold">
-                  Một tài khoản, nhiều vai trò.
-                </span>{" "}
-                Huấn luyện viên PT vẫn giữ toàn quyền theo dõi tập luyện cá
-                nhân, đồng thời có không gian làm việc chuyên nghiệp — tất cả
-                trong một nền tảng.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* ── Right panel: form ── */}
-        <div className="bg-zinc-900 px-6 py-10 sm:p-10 flex flex-col justify-center lg:border-l lg:border-zinc-800/60">
-          {/* Mobile brand */}
-          <AppLogo className="lg:hidden mb-6" imgClassName="h-16 w-32 object-left" />
-
-          {/* Hybrid: one h1 on every width (the left-panel title was the only h1 and is hidden below lg). */}
-          <h1 className="text-3xl sm:text-2xl font-bold text-zinc-100 mb-1">
-            Đăng nhập
-          </h1>
-          <p className="text-zinc-500 text-sm mb-6">
-            Chào mừng trở lại. Tiếp tục vào tài khoản Gymini của bạn.
-          </p>
-
-          {sessionNotice && (
-            <div
-              role="status"
-              data-testid="login-session-notice"
-              className="mb-6 p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl text-amber-400 text-sm text-center"
-            >
-              {sessionNotice}
-            </div>
-          )}
-
-          {error && (
-            <div role="alert" className="mb-6 p-3 bg-red-500/10 border border-red-500/20 rounded-xl text-red-400 text-sm text-center">
-              {error}
-            </div>
-          )}
-
-          <form onSubmit={handleLogin} className="space-y-4 mb-6" aria-busy={loading}>
-            <div>
-              <label htmlFor="login-email" className="text-xs font-semibold text-zinc-400 mb-1.5 block">
-                Địa chỉ email
-              </label>
-              <input
-                id="login-email"
-                autoComplete="username"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full px-4 py-2.5 border border-zinc-700/60 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-green-500/50 focus:border-green-500/50 bg-zinc-800/60 text-zinc-200 placeholder-zinc-600 transition-all"
-                placeholder="you@example.com"
-                required
-              />
-            </div>
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label htmlFor="login-password" className="text-xs font-semibold text-zinc-400">
-                  Mật khẩu
-                </label>
-                <Link
-                  to="/quen-mat-khau"
-                  className="text-xs text-green-400 hover:text-green-300 transition-colors"
-                >
-                  Quên mật khẩu?
-                </Link>
-              </div>
-              <div className="relative">
-                <input
-                  id="login-password"
-                  autoComplete="current-password"
-                  type={showPw ? "text" : "password"}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-4 py-2.5 pr-10 border border-zinc-700/60 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-green-500/50 focus:border-green-500/50 bg-zinc-800/60 text-zinc-200 placeholder-zinc-600 transition-all"
-                  placeholder="••••••••"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPw(!showPw)}
-                  aria-label={showPw ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-zinc-500 hover:text-zinc-300 transition-colors"
-                >
-                  {showPw ? (
-                    <EyeOff className="w-4 h-4" />
-                  ) : (
-                    <Eye className="w-4 h-4" />
-                  )}
-                </button>
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full bg-green-500 hover:bg-green-400 disabled:opacity-50 disabled:cursor-not-allowed text-black font-bold py-3 rounded-xl transition-all flex items-center justify-center gap-2 shadow-lg shadow-green-500/25 hover:shadow-green-500/40 hover:scale-[1.01] active:scale-[0.99]"
-            >
-              {loading ? "Đang đăng nhập..." : "Đăng nhập"}{" "}
-              <ArrowRight aria-hidden="true" className="w-4 h-4" />
-            </button>
-          </form>
-
-          <p className="text-center text-sm text-zinc-500 mt-5">
-            Chưa có tài khoản?{" "}
-            <Link
-              to="/register"
-              className="whitespace-nowrap text-green-400 font-semibold hover:text-green-300 transition-colors"
-            >
-              Tạo tài khoản
-            </Link>
-          </p>
-          {/* R2: on its own line — sharing the sign-up sentence made it wrap mid-phrase at 360–390px. */}
-          <p className="mt-2 text-center text-sm">
-            <Link
-              to="/"
-              className="inline-flex min-h-6 items-center whitespace-nowrap text-zinc-400 font-semibold hover:text-zinc-200 transition-colors"
-            >
-              Tìm hiểu Gymini
-            </Link>
-          </p>
-
-          {/* The server address is a runtime override for dev/tunnel builds. A normal visitor of the
-              website has nothing to configure, so the control is not shown there - unless an override is already set (then it must stay reachable to undo it). */}
-          <div className="mt-5 pt-4 border-t border-zinc-800/60">
-            {canConfigureServer && (
-            <button
-              type="button"
-              onClick={() => setShowServer((v) => !v)}
-              aria-expanded={showServer}
-              aria-controls={showServer ? "login-server-panel" : undefined}
-              className="mx-auto flex items-center gap-1.5 text-xs text-zinc-600 hover:text-zinc-400 transition-colors"
-            >
-              <ServerCog className="w-3.5 h-3.5" /> Cấu hình máy chủ
-            </button>
-            )}
-
-            {canConfigureServer && showServer && (
-              <div id="login-server-panel" className="mt-3 rounded-xl border border-zinc-800/60 bg-zinc-900/60 p-3">
-                <label
-                  htmlFor="server-url"
-                  className="block text-[11px] font-semibold text-zinc-400 mb-1.5"
-                >
-                  Địa chỉ máy chủ
-                </label>
-                <input
-                  id="server-url"
-                  value={serverInput}
-                  onChange={(e) => {
-                    setServerInput(e.target.value);
-                    setServerUrlError(null);
-                  }}
-                  // Select the whole (pre-filled, possibly stale) value on focus so a paste
-                  // REPLACES it instead of landing at the cursor and concatenating two URLs
-                  // together with no separator — the exact shape of a real bug this once
-                  // caused (a doubled origin baked into every request's baseURL; see
-                  // config/serverUrl.ts's normalize() doc comment).
-                  onFocus={(e) => e.currentTarget.select()}
-                  placeholder="https://vi-du.trycloudflare.com"
-                  className="w-full px-3 py-2 rounded-lg bg-zinc-800 border border-zinc-700/60 text-sm text-zinc-200 placeholder-zinc-600 outline-none focus:border-green-500/50"
-                />
-                <p className="text-[11px] text-zinc-600 mt-2 leading-relaxed">
-                  Dán địa chỉ đường hầm (Cloudflare) rồi bấm Lưu. Để trống rồi Lưu để quay về
-                  địa chỉ mặc định của bản build.
-                </p>
-                {serverUrlError && (
-                  <p role="alert" className="text-[11px] text-red-400 mt-2">{serverUrlError}</p>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!setServerOverride(serverInput)) {
-                      setServerUrlError(
-                        "Địa chỉ không hợp lệ — kiểm tra lại, có thể ô nhập còn dính URL cũ chưa xoá hết.",
-                      );
-                      return;
-                    }
-                    window.location.reload();
-                  }}
-                  className="mt-2 w-full py-2 rounded-lg bg-green-500 hover:bg-green-400 text-black text-sm font-bold transition-colors"
-                >
-                  Lưu và tải lại
-                </button>
-              </div>
-            )}
-
-            <Link
-              to="/partner/apply"
-              className="mt-4 flex items-center justify-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900/60 px-4 py-3 text-sm font-semibold text-green-400 transition-colors hover:border-green-500/40 hover:bg-zinc-900"
-            >
-              <Buildings className="w-4 h-4" /> Đăng ký làm đối tác phòng tập
-            </Link>
-          </div>
-        </div>
-      </div>
-    </div>
+    </AuthGlassShell>
   );
 }

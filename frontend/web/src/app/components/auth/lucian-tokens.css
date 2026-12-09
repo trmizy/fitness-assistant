@@ -1,0 +1,46 @@
+/* Lucian UX/UI Prompt theme tokens · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/
+ *
+ * The --ux-* names every ported Lucian element reads (#403, #404, #406), mapped onto Gymini's theme
+ * variables. Defined on .ux (each element's root), never on :root, so nothing else in the app sees
+ * them. Dark is the default; light follows :root[data-theme="light"] like the rest of theme.css.
+ */
+.ux {
+  --ux-surface: color-mix(in srgb, var(--color-zinc-900) 78%, transparent);
+  --ux-surface-2: var(--color-zinc-800);
+  --ux-surface-3: var(--color-zinc-800);
+  --ux-ink: var(--text-color);
+  --ux-ink-2: var(--muted-text-color);
+  --ux-ink-3: var(--input-placeholder);
+  --ux-line-2: rgba(255, 255, 255, 0.16);
+  --ux-accent: var(--primary);
+  --ux-accent-soft: color-mix(in srgb, var(--primary) 18%, transparent);
+  --ux-danger: #f87171;
+  --ux-warn: #fbbf24;
+  /* "success" in the library = Gymini's brand button green; text on it = --button-text */
+  --ux-mint: var(--button-bg);
+  --ux-on-mint: var(--button-text);
+  --ux-shadow-strong: rgba(0, 0, 0, 0.6);
+  --ux-ease: cubic-bezier(.2, .8, .2, 1);
+  --ux-spring: cubic-bezier(.34, 1.45, .64, 1);
+}
+:root[data-theme="light"] .ux,
+.light .ux {
+  --ux-surface: color-mix(in srgb, #ffffff 86%, transparent);
+  --ux-line-2: rgba(17, 24, 39, 0.18);
+  --ux-danger: #dc2626;
+  --ux-warn: #b45309;
+  --ux-shadow-strong: rgba(15, 23, 42, 0.25);
+}
+
+/* ---- .ux base rules (from the library's tokens.css); font inherited from the app ---- */
+.ux, .ux *, .ux *::before, .ux *::after { box-sizing: border-box }
+.ux { font-family: inherit; color: var(--ux-ink); -webkit-tap-highlight-color: transparent }
+:where(.ux) :is(button, input) { font: inherit; color: inherit }
+:where(.ux) button { cursor: pointer }
+.ux :focus-visible { outline: 2px solid var(--ux-accent); outline-offset: 3px }
+@media (prefers-reduced-motion: reduce) {
+  .ux, .ux *, .ux *::before, .ux *::after {
+    animation-duration: .001ms !important; animation-iteration-count: 1 !important;
+    transition-duration: .001ms !important; scroll-behavior: auto !important;
+  }
+}

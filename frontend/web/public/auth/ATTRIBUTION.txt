@@ -1,0 +1,6 @@
+gym-bg.webp
+  Photo: "A gym filled with lots of machines and weights"
+  Author: Ambitious Studio* | Rick Barrett
+  Source: https://unsplash.com/photos/a-gym-filled-with-lots-of-machines-and-weights-1RNQ11ZODJM
+  License: Unsplash License (https://unsplash.com/license) - free to use, no attribution required
+  Resized to 1600px wide, WebP q55.
