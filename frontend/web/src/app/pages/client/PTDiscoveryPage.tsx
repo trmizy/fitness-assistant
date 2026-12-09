@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import {
   MagnifyingGlassIcon as Search,
@@ -56,6 +56,7 @@ import { NewTrainerBadge } from "../../components/ui/NewTrainerBadge";
 import { isNewTrainerPt } from "../../utils/ptNewTrainer";
 import { GymDetailModal } from "../../components/gym/GymDetailModal";
 import { buildPtRequestResumePath, parsePtRequestResume } from "../../utils/paymentReturn";
+import { readPtDeepLinkId, stripPtDeepLinkParams } from "../../utils/ptDeepLink";
 import {
   normalizeGymOptions,
   pickableGym,
@@ -138,7 +139,7 @@ const filterValues = ["All", ...QUICK_FILTERS];
 
 export function PTDiscoveryPage() {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const { user, isAuthenticated } = useApp();
   const userId = isAuthenticated ? (user?.id ?? null) : null;
@@ -148,6 +149,20 @@ export function PTDiscoveryPage() {
   const [mode, setMode] = useState<PtServiceMode>("ANY");
   const [sortBy, setSortBy] = useState<PtSortBy>("default");
   const [selectedId, setSelectedId] = useState<string | null>(searchParams.get("ptId"));
+  // `?ptId=` is a deep link (AI Coach card "Xem hồ sơ & đặt lịch", notifications). This page is often already mounted when the
+  // link is followed, so the initial value above is not enough: follow every change of the param. Closing a profile clears it from
+  // the URL (see selectPt) so that opening the same trainer again is a real change, not a stale no-op.
+  const urlPtId = readPtDeepLinkId(searchParams);
+  useEffect(() => {
+    if (urlPtId) setSelectedId(urlPtId);
+  }, [urlPtId]);
+  const selectPt = useCallback(
+    (id: string | null) => {
+      setSelectedId(id);
+      if (id === null) setSearchParams((prev) => stripPtDeepLinkParams(prev), { replace: true });
+    },
+    [setSearchParams],
+  );
   const [messagingPT, setMessagingPT] = useState(false);
 
   // Region & explicit GPS state (isolated per userId, GPS never stored on profile or URL)
@@ -928,7 +943,7 @@ export function PTDiscoveryPage() {
                   key={pt.userId}
                   type="button"
                   onClick={() =>
-                    setSelectedId(selectedId === pt.userId ? null : pt.userId)
+                    selectPt(selectedId === pt.userId ? null : pt.userId)
                   }
                   className={`w-full text-left bg-zinc-900 rounded-xl border-2 p-4 transition-all ${selectedId === pt.userId ? "border-green-500 bg-green-500/5" : "border-zinc-800/60 hover:border-zinc-700"}`}
                 >
@@ -1285,7 +1300,7 @@ export function PTDiscoveryPage() {
                           Ảnh minh hoạ ·{" "}
                           <Link
                             to="/attributions"
-                            onClick={() => setSelectedId(null)}
+                            onClick={() => selectPt(null)}
                             className="text-green-400 hover:underline"
                           >
                             Nguồn ảnh &amp; giấy phép
@@ -1655,7 +1670,7 @@ export function PTDiscoveryPage() {
             return (
               <Modal
                 open
-                onClose={() => setSelectedId(null)}
+                onClose={() => selectPt(null)}
                 placement={isDesktopView ? "center" : "sheet"}
                 className={isDesktopView ? "z-[60]" : "z-[60] sm:items-end sm:p-0"}
                 backdropClassName="bg-black/70 backdrop-blur-sm z-[60]"
@@ -1678,7 +1693,7 @@ export function PTDiscoveryPage() {
       {/* Trainer no longer visible (404 on the detail): a calm empty state, not a broken panel. */}
       <Modal
         open={!!selectedId && ptGone}
-        onClose={() => setSelectedId(null)}
+        onClose={() => selectPt(null)}
         className="z-[60]"
         backdropClassName="bg-black/70 backdrop-blur-sm z-[60]"
         data-testid="pt-gone-modal"
@@ -1690,7 +1705,7 @@ export function PTDiscoveryPage() {
             <p className="text-sm text-zinc-500 mt-1">Hồ sơ có thể đã được ẩn hoặc tạm ngưng. Hãy chọn một huấn luyện viên khác trong danh sách.</p>
             <button
               onClick={() => {
-                setSelectedId(null);
+                selectPt(null);
                 queryClient.invalidateQueries({ queryKey: ptKeys.all });
               }}
               className="mt-4 w-full min-h-10 py-2.5 bg-green-500 hover:bg-green-400 text-black text-sm font-bold rounded-lg transition-all"
