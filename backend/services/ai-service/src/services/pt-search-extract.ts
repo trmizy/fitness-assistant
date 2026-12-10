@@ -84,7 +84,8 @@ export function extractPtSlotsByRegex(message: string): PtSearchSlots {
   const out: PtSearchSlots = {};
   if (p.goal) out.goal = p.goal;
   if (p.days?.length) out.days = p.days;
-  if (p.sessionMinutes) out.sessionMinutes = p.sessionMinutes;
+  // Cùng khoảng 15..180 với bộ kiểm LLM: phút ngoài khoảng (vd "200 phút") không bao giờ được dùng, dù đến từ nguồn nào.
+  if (p.sessionMinutes && p.sessionMinutes >= SESSION_MINUTES_MIN && p.sessionMinutes <= SESSION_MINUTES_MAX) out.sessionMinutes = p.sessionMinutes;
   if (p.budgetVnd) {
     out.budgetVnd = p.budgetVnd;
     out.budgetUnit = resolveBudgetUnit(p.budgetVnd, detectBudgetUnitByRegex(message));
@@ -129,6 +130,8 @@ function daysMatchQuote(days: number[], quote: string): boolean {
 }
 
 export interface ValidatedLlmSlots { slots: PtSearchSlots; /** đơn vị LLM khẳng định và có bằng chứng từ vựng trong tin nhắn */ claimedUnit?: PtBudgetUnit; dropped: string[];
+  /** Trường mà LLM NÊU RÕ là null (có khoá trong JSON, giá trị null): "đã đọc và câu này không nói". Khác với vắng khoá hoặc giá trị bị bộ kiểm bỏ. Tên theo JSON: goal/days/sessionMinutes/budget/mode/place. */
+  explicitNulls: string[];
   /** LLM đọc được một MỨC SÀN có quote thật ("trên 2 triệu"): không có trần để lọc, nên số "2 triệu" mà regex bắt được không được dùng làm trần. */
   budgetIsFloorOnly?: boolean }
 
@@ -143,6 +146,12 @@ export function validateLlmSlots(raw: unknown, message: string): ValidatedLlmSlo
   let claimedUnit: PtBudgetUnit | undefined;
   let budgetIsFloorOnly = false;
   const drop = (field: string) => { if (root[field] !== undefined && root[field] !== null) dropped.push(field); };
+  const explicitNulls: string[] = [];
+  for (const f of ["goal", "days", "sessionMinutes", "mode", "place"]) {
+    if (f in root && (root[f] === null || obj(root[f])?.value === null)) explicitNulls.push(f);
+  }
+  const rawBudget = obj(root.budget);
+  if ("budget" in root && (root.budget === null || (rawBudget && rawBudget.min === null && rawBudget.max === null))) explicitNulls.push("budget");
 
   // goal
   const goal = obj(root.goal);
@@ -206,15 +215,25 @@ export function validateLlmSlots(raw: unknown, message: string): ValidatedLlmSlo
     if (normalized) slots.placeText = normalized; else drop("place");
   } else drop("place");
 
-  return { slots, claimedUnit, dropped, ...(budgetIsFloorOnly ? { budgetIsFloorOnly } : {}) };
+  return { slots, claimedUnit, dropped, explicitNulls, ...(budgetIsFloorOnly ? { budgetIsFloorOnly } : {}) };
 }
 
-/** Từng trường: giá trị LLM đã qua kiểm thắng, ngược lại giữ regex. Ngân sách đi theo cặp (số tiền + đơn vị), không trộn số của nguồn này với đơn vị của nguồn kia. */
-export function mergePtSlots(regex: PtSearchSlots, llm: ValidatedLlmSlots, message: string): { slots: PtSearchSlots; llmFields: string[] } {
+/**
+ * Từng trường: giá trị LLM đã qua kiểm thắng; ngược lại giữ regex, TRỪ khi LLM đã đọc TOÀN BỘ tin nhắn và nêu rõ null cho trường đó
+ * (regex hay "rò" giá trị: "online hoặc offline" -> ONLINE, "gần công ty" -> địa danh): khi đó trường để VẮNG.
+ * Vẫn dùng regex khi: LLM lỗi/không parse được (không vào hàm này), trường vắng khoá trong JSON, LLM cho giá trị khác null nhưng bộ kiểm bỏ,
+ * hoặc tin nhắn bị cắt (regex phủ phần LLM không thấy). Ngân sách đi theo cặp (số tiền + đơn vị), không trộn số của nguồn này với đơn vị của nguồn kia.
+ */
+export function mergePtSlots(regex: PtSearchSlots, llm: ValidatedLlmSlots, message: string): { slots: PtSearchSlots; llmFields: string[]; suppressedByNull: string[] } {
   const slots: PtSearchSlots = { ...regex };
   const llmFields: string[] = [];
+  const suppressedByNull: string[] = [];
+  const fullyRead = message.length <= PT_LLM_EXTRACT_MAX_CHARS;
+  const nulled = (jsonField: string): boolean => fullyRead && llm.explicitNulls.includes(jsonField);
+  const jsonName: Record<string, string> = { goal: "goal", days: "days", sessionMinutes: "sessionMinutes", mode: "mode", placeText: "place" };
   for (const key of ["goal", "days", "sessionMinutes", "mode", "placeText"] as const) {
     if (llm.slots[key] !== undefined) { (slots as Record<string, unknown>)[key] = llm.slots[key]; llmFields.push(key); }
+    else if (slots[key] !== undefined && nulled(jsonName[key])) { delete slots[key]; suppressedByNull.push(key); }
   }
   if (llm.slots.budgetVnd !== undefined) {
     slots.budgetVnd = llm.slots.budgetVnd;
@@ -222,8 +241,10 @@ export function mergePtSlots(regex: PtSearchSlots, llm: ValidatedLlmSlots, messa
     llmFields.push("budgetVnd");
   } else if (llm.budgetIsFloorOnly) {
     delete slots.budgetVnd; delete slots.budgetUnit;
+  } else if (slots.budgetVnd !== undefined && nulled("budget")) {
+    delete slots.budgetVnd; delete slots.budgetUnit; suppressedByNull.push("budget");
   }
-  return { slots, llmFields };
+  return { slots, llmFields, suppressedByNull };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -242,12 +263,12 @@ export const PT_SEARCH_EXTRACT_SYSTEM_PROMPT = [
   "Extract ONLY what the user explicitly states. Never infer, guess or use defaults: when a field is not stated set it to null.",
   "Every non-null field MUST carry \"quote\": the exact words copied from the message that support it (same spelling, same accents).",
   "Fields:",
-  "- goal: {value, quote}. value is exactly one of WEIGHT_LOSS (giảm mỡ, giảm cân, siết mỡ), MUSCLE_GAIN (tăng cơ, lên cơ), MAINTENANCE (duy trì, giữ dáng), ATHLETIC_PERFORMANCE (thể lực, thành tích, sức mạnh).",
-  "- days: {value, quote}. value is an array of codes from [\"T2\",\"T3\",\"T4\",\"T5\",\"T6\",\"T7\",\"CN\"]; T2 = thứ hai (Monday) ... T7 = thứ bảy (Saturday), CN = chủ nhật (Sunday). Write the code of the day the user NAMES (\"thứ 4\" -> \"T4\", never shifted). \"cuối tuần\" = [\"T7\",\"CN\"]. A range \"T2-T6\" / \"thứ 2 đến thứ 6\" = T2,T3,T4,T5,T6. A list \"T2-T4-T6\" / \"thứ 2, 4, 6\" = exactly those days. A count like \"3 buổi/tuần\" without named days = null.",
+  "- goal: {value, quote}. value is exactly one of WEIGHT_LOSS (giảm mỡ, giảm cân, siết mỡ), MUSCLE_GAIN (tăng cơ, lên cơ), MAINTENANCE (duy trì, giữ dáng), ATHLETIC_PERFORMANCE (thể lực, thành tích, sức mạnh, powerlifting, sức bền, chạy bộ, marathon). Injury rehab / pregnancy = null.",
+  "- days: {value, quote}. value is an array of codes from [\"T2\",\"T3\",\"T4\",\"T5\",\"T6\",\"T7\",\"CN\"]; T2 = thứ hai (Monday) ... T7 = thứ bảy (Saturday), CN = chủ nhật (Sunday). Write the code of the day the user NAMES (\"thứ 4\" -> \"T4\", never shifted). \"cuối tuần\" = [\"T7\",\"CN\"]. A range \"T2-T6\" / \"thứ 2 đến thứ 6\" = T2,T3,T4,T5,T6. A list \"T2-T4-T6\" / \"thứ 2, 4, 6\" = exactly those days. \"mỗi ngày\"/\"hằng ngày\"/\"cả tuần\" = all seven codes T2..CN. A count like \"3 buổi/tuần\" or \"ngày nào cũng được\" = null.",
   "- sessionMinutes: {value, quote}. Minutes of ONE session as an integer (\"1 tiếng\" = 60). Not the price, not sessions per week.",
-  "- budget: {min, max, unit, quote}. Amounts are integer VND (\"500k\" = 500000, \"1tr\" = 1000000, \"1tr5\" = 1500000, \"2,5 triệu\" = 2500000). A range \"500k-1tr\": min 500000, max 1000000. A single amount or \"dưới/tối đa/khoảng/tầm X\": max = X, min = null. Only a floor (\"trên X\"): min = X, max = null. \"không giới hạn\"/\"không quan trọng\" = budget null. quote covers the amount words only.",
+  "- budget: {min, max, unit, quote}. Amounts are integer VND (\"500k\" = 500000, \"1tr5\" = 1500000, \"2,5 triệu\" = 2500000, slang \"lít\" = 100000 so \"5 lít\" = 500000, \"củ\" = 1000000 so \"2 củ\" = 2000000). A range \"500k-1tr\": min 500000, max 1000000. A single amount or \"dưới/tối đa/khoảng/tầm X\": max = X, min = null. Only a floor (\"trên X\"): min = X, max = null. \"không giới hạn\"/\"không quan trọng\" = budget null. quote covers the amount words only.",
   "  unit: SESSION if the amount is per session (\"một buổi\", \"mỗi buổi\", \"/buổi\"); PACKAGE if it is for a whole package/course/month/total (\"cả gói\", \"khóa\", \"tháng\", \"tổng\"); otherwise UNSPECIFIED.",
-  "- mode: {value, quote}. ONLINE (online, trực tuyến) or OFFLINE (trực tiếp, tại phòng gym, gần nhà). Anything else or both = null.",
+  "- mode: {value, quote}. OFFLINE when the user says \"offline\", \"trực tiếp\", \"tại phòng gym\" or \"gần nhà\" (these alone = OFFLINE with place null); ONLINE for \"online\"/\"trực tuyến\". Both or open (\"online hoặc offline\", \"kết hợp\", \"đều được\") = null.",
   "- place: {value, quote}. Only a real place name the user wants to train near (district / ward / city: \"Gò Vấp\", \"Quận 7\", \"Thủ Đức\"), without words like ở/gần/khu vực. \"gần nhà\", \"ở gym\", \"tại nhà\" are NOT places = null.",
   'Example message: "tìm PT giảm mỡ tầm 500k-1tr một buổi, tập thứ 2 4 6 ở Gò Vấp"',
   'Example output: {"goal":{"value":"WEIGHT_LOSS","quote":"giảm mỡ"},"days":{"value":["T2","T4","T6"],"quote":"thứ 2 4 6"},"sessionMinutes":null,"budget":{"min":500000,"max":1000000,"unit":"SESSION","quote":"500k-1tr một buổi"},"mode":null,"place":{"value":"Gò Vấp","quote":"Gò Vấp"}}',
@@ -302,7 +323,7 @@ export async function extractPtSearchWith(message: string, callRaw: PtSearchRawL
   }
   const validated = validateLlmSlots(raw, message);
   const merged = mergePtSlots(regex, validated, message);
-  logger.info({ userId, phase: "pt-search-extract", usedFallback: false, llmFields: merged.llmFields, droppedFields: validated.dropped, regexFields: Object.keys(regex), latencyMs: Date.now() - started }, "pt_search_extract");
+  logger.info({ userId, phase: "pt-search-extract", usedFallback: false, llmFields: merged.llmFields, droppedFields: validated.dropped, suppressedByNull: merged.suppressedByNull, regexFields: Object.keys(regex), latencyMs: Date.now() - started }, "pt_search_extract");
   return { slots: merged.slots, llmFields: merged.llmFields, usedFallback: false, ...(validated.budgetIsFloorOnly && merged.slots.budgetVnd === undefined ? { budgetVetoed: true } : {}) };
 }
 
