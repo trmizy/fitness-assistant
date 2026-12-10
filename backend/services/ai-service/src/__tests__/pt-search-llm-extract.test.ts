@@ -317,3 +317,15 @@ test("system prompt stays compact and carries the new rules", () => {
   assert.ok(PT_SEARCH_EXTRACT_SYSTEM_PROMPT.length < 3200, `prompt is ${PT_SEARCH_EXTRACT_SYSTEM_PROMPT.length} chars`);
   for (const needle of ["lít", "củ", "mỗi ngày", "gần nhà", "kết hợp", "powerlifting", "sức bền"]) assert.ok(PT_SEARCH_EXTRACT_SYSTEM_PROMPT.includes(needle), needle);
 });
+
+test("mode: quote \"phòng gym\" alone (no ở/tại) is a valid OFFLINE keyword (mod-11)", async () => {
+  const message = "Tìm PT tập ở phòng gym gần công ty";
+  for (const quote of ["phòng gym", "ở phòng gym", "tại phòng gym"]) {
+    const v = validateLlmSlots({ ...NULLS, mode: { value: "OFFLINE", quote } }, message.replace("ở phòng gym", quote === "tại phòng gym" ? "tại phòng gym" : "ở phòng gym"));
+    assert.equal(v.slots.mode, "OFFLINE", quote);
+    assert.equal(v.modeConflict, undefined, quote);
+  }
+  const r = await extractPtSearchWith(message, async () => ({ ...NULLS, mode: { value: "OFFLINE", quote: "phòng gym" } }));
+  assert.equal(r.slots.mode, "OFFLINE");
+  assert.equal(r.slots.placeText, undefined);
+});

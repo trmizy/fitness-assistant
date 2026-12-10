@@ -113,7 +113,7 @@ function verifiedQuote(quote: unknown, message: string): string | null {
 
 // Từ khoá chế độ: cùng tập với parseConstraintPhrase (fitness-agent-intent.ts), áp lên quote đã bỏ dấu.
 const ONLINE_KEYWORD_RE = /online|truc tuyen/;
-const OFFLINE_KEYWORD_RE = /offline|truc tiep|\btai phong (?:gym|tap)\b|\bo (?:phong )?gym\b|\btai gym\b|\bgan nha\b|\bgan toi\b/;
+const OFFLINE_KEYWORD_RE = /offline|truc tiep|\btai phong (?:gym|tap)\b|\bo (?:phong )?gym\b|\btai gym\b|\bphong (?:gym|tap)\b|\bgan nha\b|\bgan toi\b/;
 const GOALS: ReadonlySet<string> = new Set(["WEIGHT_LOSS", "MUSCLE_GAIN", "MAINTENANCE", "ATHLETIC_PERFORMANCE"]);
 const DAY_CODE: Record<string, number> = { T2: 1, T3: 2, T4: 3, T5: 4, T6: 5, T7: 6, CN: 7 };
 
