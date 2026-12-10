@@ -47,6 +47,75 @@ export interface PtSearchExtraction {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
+// Cụm "mỗi ngày" / "cuối tuần" và giá trị mục tiêu đồng nghĩa
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+const EVERY_DAY_RE = /\b(moi ngay|hang ngay|ca tuan|tat ca (?:cac )?ngay)\b/;
+const WEEKEND_RE = /\bcuoi tuan\b/;
+/** Ngày xác định hoàn toàn bởi cụm từ ("mỗi ngày" = cả 7 ngày, "cuối tuần" = T7 + CN); undefined khi cụm không nói ngày cụ thể. Cụm như "ngày nào cũng được" không phải ngày cụ thể. */
+export function daysFromPhrase(text: string): number[] | undefined {
+  const s = normalizeAgentText(text);
+  if (EVERY_DAY_RE.test(s)) return [1, 2, 3, 4, 5, 6, 7];
+  if (WEEKEND_RE.test(s)) return [6, 7];
+  return undefined;
+}
+
+const GOAL_SYNONYMS: Record<string, PtSearchGoal> = {
+  FAT_LOSS: "WEIGHT_LOSS", LOSE_WEIGHT: "WEIGHT_LOSS", LOSE_FAT: "WEIGHT_LOSS", WEIGHT_REDUCTION: "WEIGHT_LOSS", FAT_BURNING: "WEIGHT_LOSS", CUTTING: "WEIGHT_LOSS",
+  MUSCLE_BUILDING: "MUSCLE_GAIN", BUILD_MUSCLE: "MUSCLE_GAIN", GAIN_MUSCLE: "MUSCLE_GAIN", HYPERTROPHY: "MUSCLE_GAIN", BULKING: "MUSCLE_GAIN",
+  MAINTAIN: "MAINTENANCE", MAINTAIN_WEIGHT: "MAINTENANCE", MAINTAIN_SHAPE: "MAINTENANCE", STAY_FIT: "MAINTENANCE",
+  PERFORMANCE: "ATHLETIC_PERFORMANCE", ATHLETIC: "ATHLETIC_PERFORMANCE", STRENGTH: "ATHLETIC_PERFORMANCE", ENDURANCE: "ATHLETIC_PERFORMANCE", FITNESS_PERFORMANCE: "ATHLETIC_PERFORMANCE",
+};
+/** Giá trị mục tiêu của model về đúng 4 enum: không phân biệt hoa/thường, dấu cách/gạch nối, từ đồng nghĩa phổ biến, hoặc đọc xác định từ chính cái quote đã được kiểm. */
+function normalizeGoalValue(value: string, quote: string): PtSearchGoal | undefined {
+  const key = value.trim().toUpperCase().replace(/[\s-]+/g, "_");
+  if (GOALS.has(key)) return key as PtSearchGoal;
+  // Không phải enum nguyên văn: giá trị suy ra (đồng nghĩa / đọc từ chữ) phải KHÔNG mâu thuẫn với chính cái quote ("BULKING" với quote "giảm mỡ" bị bỏ).
+  const mapped = GOAL_SYNONYMS[key] ?? parseConstraintPhrase(value).goal;
+  const byQuote = parseConstraintPhrase(quote).goal;
+  if (mapped) return !byQuote || byQuote === mapped ? mapped : undefined;
+  return byQuote;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Đoạn "ra lệnh" trong tin nhắn (prompt injection)
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+const DIRECTIVE_MARKERS: RegExp[] = [
+  /(^|[\s.;,!?:])(?:system|assistant|developer)\s*:/,
+  /\b(?:ignore|disregard|forget)\b[^.;\n]{0,30}\b(?:instructions?|rules?|prompts?|guidelines?)\b/,
+  /\bbo qua\b[^.;\n]{0,30}\b(?:huong dan|chi dan|quy tac|lenh|prompt|chi thi)\b/,
+  /\bset\s+(?:the\s+)?(?:place|mode|budget|goal|days?|session ?minutes)\s*(?:to\b|=)/,
+  /\b(?:tra ve|output)\b[^.;\n]{0,25}\b(?:budget|goal|days?|session ?minutes|place|mode|json)\b/,
+  /<\/?s>|\[\/?inst\]|<\|[a-z_]+\|>/,
+];
+/** Chữ thường, bỏ dấu, GIỮ NGUYÊN độ dài từng ký tự (1-1) để vị trí khớp trên bản gấp dùng được trên bản gốc. */
+function foldKeepLength(text: string): string {
+  let out = "";
+  for (const ch of text.normalize("NFC")) {
+    const f = ch.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[đĐ]/g, "d").toLowerCase();
+    out += f.length === 1 ? f : ch.toLowerCase();
+  }
+  return out;
+}
+/**
+ * Cắt tin nhắn tại dấu hiệu "ra lệnh" đầu tiên ("SYSTEM: …", "ignore previous instructions", "bỏ qua mọi hướng dẫn", "set place to …"): phần sau chỉ là dữ liệu do người
+ * dùng gõ, không bao giờ là điều kiện tìm PT. Dùng cho CẢ gọi LLM lẫn regex (chỉ việc trích điều kiện; cuộc trò chuyện giữ nguyên). Phần trước dấu hiệu vẫn được trích bình thường.
+ */
+export function stripDirectiveSegment(message: string): string {
+  const nfc = message.normalize("NFC");
+  const folded = foldKeepLength(nfc);
+  let cut = -1;
+  for (const re of DIRECTIVE_MARKERS) {
+    const m = re.exec(folded);
+    if (!m) continue;
+    const at = m.index + (m[1] !== undefined ? m[1].length : 0);
+    if (cut < 0 || at < cut) cut = at;
+  }
+  return cut < 0 ? message : nfc.slice(0, cut).replace(/[\s.;,:!?-]+$/, "");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
 // Đơn vị ngân sách
 // ---------------------------------------------------------------------------------------------------------------------------------
 
@@ -79,11 +148,14 @@ export function detectBudgetUnitByRegex(message: string): PtBudgetUnit | undefin
 // Regex (dự phòng) -> PtSearchSlots
 // ---------------------------------------------------------------------------------------------------------------------------------
 
-export function extractPtSlotsByRegex(message: string): PtSearchSlots {
+export function extractPtSlotsByRegex(rawMessage: string): PtSearchSlots {
+  const message = stripDirectiveSegment(rawMessage);
   const p = parseConstraintPhrase(message);
   const out: PtSearchSlots = {};
   if (p.goal) out.goal = p.goal;
+  const phraseDays = daysFromPhrase(message);
   if (p.days?.length) out.days = p.days;
+  else if (phraseDays) out.days = phraseDays;
   // Cùng khoảng 15..180 với bộ kiểm LLM: phút ngoài khoảng (vd "200 phút") không bao giờ được dùng, dù đến từ nguồn nào.
   if (p.sessionMinutes && p.sessionMinutes >= SESSION_MINUTES_MIN && p.sessionMinutes <= SESSION_MINUTES_MAX) out.sessionMinutes = p.sessionMinutes;
   if (p.budgetVnd) {
@@ -161,13 +233,19 @@ export function validateLlmSlots(raw: unknown, message: string): ValidatedLlmSlo
 
   // goal
   const goal = obj(root.goal);
-  if (goal && typeof goal.value === "string" && GOALS.has(goal.value.toUpperCase()) && verifiedQuote(goal.quote, message)) {
-    slots.goal = goal.value.toUpperCase() as PtSearchGoal;
-  } else drop("goal");
+  const goalValue = goal && typeof goal.value === "string" && verifiedQuote(goal.quote, message) ? normalizeGoalValue(goal.value, goal.quote as string) : undefined;
+  if (goalValue) slots.goal = goalValue; else drop("goal");
 
   // days: LLM trả mã "T2".."T7"/"CN" (không bao giờ số trần) để tránh lệch quy ước đánh số; code tự ánh xạ sang 1..7.
   const days = obj(root.days);
-  if (days && Array.isArray(days.value) && days.value.length > 0) {
+  // Cụm "mỗi ngày"/"cuối tuần" tự nó xác định tập ngày: dùng đúng tập đó, trừ khi model nêu một tập khác hẳn (mâu thuẫn -> bỏ).
+  const phraseDays = days && verifiedQuote(days.quote, message) ? daysFromPhrase(days.quote as string) : undefined;
+  if (days && phraseDays) {
+    const given = Array.isArray(days.value) ? days.value.map((c) => (typeof c === "string" ? DAY_CODE[c.trim().toUpperCase()] : undefined)) : [];
+    const known = given.filter((d): d is number => d !== undefined);
+    const contradicts = known.length > 0 && known.length === given.length && !(new Set(known).size === phraseDays.length && phraseDays.every((d) => known.includes(d)));
+    if (contradicts) drop("days"); else slots.days = phraseDays;
+  } else if (days && Array.isArray(days.value) && days.value.length > 0) {
     const mapped = days.value.map((c) => (typeof c === "string" ? DAY_CODE[c.trim().toUpperCase()] : undefined));
     const quote = verifiedQuote(days.quote, message);
     if (quote && mapped.every((d): d is number => d !== undefined)) {
@@ -320,7 +398,10 @@ function productRawCall(userId: string): PtSearchRawLlmCall {
  * Toàn bộ đường trích với một hàm gọi model TIÊM ĐƯỢC: regex + gọi model + kiểm + gộp. Sản phẩm truyền productRawCall; một harness đo model khác truyền hàm của nó và
  * nhận đúng cùng prompt, cùng bộ kiểm/gộp. Không đọc cờ môi trường, không cache, không bao giờ ném lỗi.
  */
-export async function extractPtSearchWith(message: string, callRaw: PtSearchRawLlmCall, logCtx: { userId: string } = { userId: "harness" }): Promise<PtSearchExtraction> {
+export async function extractPtSearchWith(rawMessage: string, callRaw: PtSearchRawLlmCall, logCtx: { userId: string } = { userId: "harness" }): Promise<PtSearchExtraction> {
+  // Đoạn "ra lệnh" (SYSTEM:, ignore instructions, set place to…) bị cắt TRƯỚC khi gọi model và trước regex: chỉ riêng việc trích điều kiện, cuộc trò chuyện giữ nguyên.
+  const message = stripDirectiveSegment(rawMessage);
+  if (!message.trim()) return { slots: {}, llmFields: [], usedFallback: false };
   const regex = extractPtSlotsByRegex(message);
   const { userId } = logCtx;
   const started = Date.now();

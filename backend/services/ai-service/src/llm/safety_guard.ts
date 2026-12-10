@@ -310,7 +310,7 @@ const OFF_TOPIC_PATTERNS: RegExp[] = [
   /\b(chinh tri|political|election|bau cu|president|government|war|chien tranh|tin tuc|stock market|crypto|bitcoin|invest|finance)\b/i,
   /\b(phim\b|movie|nhac|music\s+(?!therapy)|game(?!\s*thể|fitness)|nha hang|restaurant|travel|du lich|visa|hotel)\b/i,
   /\b(toan hoc|math(?!ematical exercise)|physics|vat li|chemistry|hoa hoc|history|lich su|literature|van hoc|luat phap|philosophy)\b/i,
-  /\b(tinh yeu|love\s+(?!of training)|dating|romantic|quan he\s+(?!tinh)|marriage|cuoi|divorce|ly hon|girlfriend|boyfriend)\b/i,
+  /\b(tinh yeu|love\s+(?!of training)|dating|romantic|quan he\s+(?!tinh)|marriage|cuoi(?!\s+(?:tuan|thang|nam|cung|ngay))|divorce|ly hon|girlfriend|boyfriend)\b/i,
 ];
 
 // Các neo fitness đủ đặc trưng để sự có mặt của chúng cho thấy chắc chắn tin nhắn liên quan fitness

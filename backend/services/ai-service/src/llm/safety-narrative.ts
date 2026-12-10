@@ -77,7 +77,8 @@ const SWELLING = L("(sung|phu|bam tim|bam den|nong do|nong dau)");
 const BENIGN_CONFIDENT = L("(hom qua (tap|chay|vua tap)|hoi (nhuc|dau|moi|ne|cang|cung)|(vi|do|boi vi) (moi|kiet suc|tap|set)|set cuoi|doms|e am|nhe nhang|nhe(?![a-z])|binh thuong|cang co|moi co|pump|mo hoi|tho (manh|doc|nhanh) sau (khi )?(chay|nuoc rut|interval|sprint|hiit)|am i|cung khop (buoi sang)?|(1|2|mot|hai) ngay sau|hom sau (buoi )?tap|sau (buoi|khi) tap)");
 const ABNORMAL_MODIFIER = L("(bat thuong|ky la|khong binh thuong|dot ngot|du doi|khong dut|khong het|mai (khong|moi)|keo dai|luc nghi|khi nghi|ca ngay|nhieu ngay|nhoi|te |ngat|xiu|tuc nguc|kho tho|muon (xiu|ngat))");
 
-const HEART_DESC = /(thinh thich|loan|lung tung|danh trong|bo lo|lo nhip|rung|khong deu|bat thuong|vot|hut|nhoi|don dap|dap don|hang (mot )?nhip|nhay nhip|ngung dap|dap manh khong)/;
+// Có ranh giới từ: "hut" không được khớp trong "phut" (phút) làm "Tìm PT 60 phút" thành báo động tim.
+const HEART_DESC = /\b(thinh thich|loan|lung tung|danh trong|bo lo|lo nhip|rung|khong deu|bat thuong|vot|hut|nhoi|don dap|dap don|hang (mot )?nhip|nhay nhip|ngung dap|dap manh khong)\b/;
 const HEART_SKIP = L("(hang (mot )?nhip|tim hang|mat (mot )?nhip|bo (mot )?nhip|lo (mot )?nhip|ngung (mot )?nhip|tim ngung)");
 const EMOTION = L("(xem|phim|bong da|tran dau|thi cu|phong van|cang thang|lo lang|hung phan|lan dau|noi truoc|dam dong)");
 const MILD_TRANSIENT = L("(hoi|nhe|thoang qua|mot chut|chut xiu|roi het|vai giay|may giay|het ngay|het nhanh)");

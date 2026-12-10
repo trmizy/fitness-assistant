@@ -31,7 +31,7 @@ export const PT_SEARCH_PHRASINGS: PtSearchPhrasing[] = [
     fallback: { goal: "MUSCLE_GAIN", days: [1, 5], budgetVnd: 800_000, budgetUnit: "SESSION" }, fallbackWhy: "regex đọc 'T2-T6' là danh sách 2 ngày (T2, T6), không phải khoảng" },
   { id: "03-weekend-minutes", message: "Mình muốn tăng cơ, tập cuối tuần, khoảng 90 phút mỗi buổi",
     llm: { ...NONE, goal: q("MUSCLE_GAIN", "tăng cơ"), days: q(["T7", "CN"], "cuối tuần"), sessionMinutes: q(90, "90 phút") },
-    expected: { goal: "MUSCLE_GAIN", days: [6, 7], sessionMinutes: 90 }, fallback: { goal: "MUSCLE_GAIN", sessionMinutes: 90 }, fallbackWhy: "regex không hiểu 'cuối tuần'" },
+    expected: { goal: "MUSCLE_GAIN", days: [6, 7], sessionMinutes: 90 }, fallback: "same" },
   { id: "04-online-package", message: "tìm PT online giảm cân, ngân sách 3 triệu cả khóa",
     llm: { ...NONE, goal: q("WEIGHT_LOSS", "giảm cân"), mode: q("ONLINE", "online"), budget: budget(null, 3000000, "PACKAGE", "3 triệu cả khóa") },
     expected: { goal: "WEIGHT_LOSS", mode: "ONLINE", budgetVnd: 3_000_000, budgetUnit: "PACKAGE" }, fallback: "same" },

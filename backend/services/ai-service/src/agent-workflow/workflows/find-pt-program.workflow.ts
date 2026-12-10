@@ -1,7 +1,7 @@
 import type { SlotDefinition, WorkflowContext, WorkflowDefinition } from "../types";
 import { parseBudgetVnd, parseExperienceLevel, parseGoal, parseMinutes, parseTrainingDays } from "../slot-values";
 import { normalizeAgentText, parseConstraintPhrase, parsePlacePhrase } from "../../services/fitness-agent-intent";
-import { extractPtSearchSlots } from "../../services/pt-search-extract";
+import { daysFromPhrase, extractPtSearchSlots, stripDirectiveSegment } from "../../services/pt-search-extract";
 
 /**
  * FIND_PT / FIND_TRAINING_PROGRAM: được hiện thực bằng các intent "PT"/"PROGRAM" có sẵn (nhánh PT/PROGRAM dùng chung của fitness-agent.service.ts::tryTurn). Các slot bắt buộc phản chiếu đúng phép kiểm có sẵn của nhánh đó: `!preferences.goal || !preferences.days?.length || (kind==="PT" && !preferences.budgetVnd)`: không phải yêu cầu mới, chỉ là việc resolve nhiều lượt thật cho một thông báo ngõ cụt một lần có sẵn
@@ -141,11 +141,13 @@ export const findPtWorkflow: WorkflowDefinition = {
   type: "FIND_PT", gatesIntentKind: "PT", slots: findPtSlots,
   // The opening message already says what it says ("Tìm PT giảm mỡ, 5 triệu, ở Gò Vấp") — asking for the budget again was the bug. Only
   // deterministic, explicit values (parseConstraintPhrase / parsePlacePhrase); anything unclear stays missing and is asked normally.
-  extractFromMessage: (message: string) => {
+  extractFromMessage: (rawMessage: string) => {
+    const message = stripDirectiveSegment(rawMessage); // đoạn "ra lệnh" không được đóng góp điều kiện
     const p = parseConstraintPhrase(message);
     const out: Record<string, unknown> = {};
     if (p.goal) out.goal = p.goal;
-    if (p.days?.length) out.days = p.days;
+    const phraseDays = daysFromPhrase(message);
+    if (p.days?.length) out.days = p.days; else if (phraseDays) out.days = phraseDays;
     if (p.sessionMinutes) out.sessionMinutes = p.sessionMinutes;
     if (p.budgetVnd) out.budgetVnd = p.budgetVnd;
     if (p.mode) out.mode = p.mode;

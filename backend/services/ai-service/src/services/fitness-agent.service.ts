@@ -33,7 +33,7 @@ import {
   unsupportedRestrictionMessage, findExclusionViolations, EMPTY_CONSTRAINTS, type NutritionConstraintSet,
 } from "./nutrition-food-constraints";
 import { fitnessAgentTools, type AgentIdentity } from "./fitness-agent-tools";
-import { parseFitnessAgentIntent, normalizeAgentText } from "./fitness-agent-intent";
+import { parseFitnessAgentIntent, parseConstraintPhrase, normalizeAgentText } from "./fitness-agent-intent";
 import { classifyAgentTurnAct, mayStartMutation } from "./agent-turn-act";
 import { parseMinutes, parseSessionsPerWeek, parseTrainingDays } from "../agent-workflow/slot-values";
 import { isLikelyFoodSubstitutionMessage, extractFoodSubstitutionIntent } from "./food-substitution-extractor";
@@ -50,7 +50,7 @@ import { workflowStateRepository } from "../agent-workflow/workflow-state.reposi
 import { createRoadmapWorkflow } from "../agent-workflow/workflows/roadmap.workflow";
 import { findPtWorkflow, findTrainingProgramWorkflow, resolveBudgetPreference } from "../agent-workflow/workflows/find-pt-program.workflow";
 import { explainEmptyPtSearch, profileValuesNote, type PtSearchOrigins, type PtSearchReference } from "./pt-search-explain";
-import { extractPtSearchSlots, resolveBudgetUnit, type PtBudgetUnit } from "./pt-search-extract";
+import { extractPtSearchSlots, resolveBudgetUnit, stripDirectiveSegment, type PtBudgetUnit } from "./pt-search-extract";
 import { createWorkoutPlanWorkflow } from "../agent-workflow/workflows/create-workout-plan.workflow";
 import { createNutritionPlanWorkflow } from "../agent-workflow/workflows/create-nutrition-plan.workflow";
 import { updateGoalWorkflow, UPDATE_GOAL_INTENT_KIND } from "../agent-workflow/workflows/update-goal.workflow";
@@ -1203,7 +1203,10 @@ export const fitnessAgent = {
     let statedNow: Partial<AgentPreferences> = intent.preferences;
     if (effectiveKind === "PT") {
       const extraction = await extractPtSearchSlots(question, identity.userId);
-      statedNow = { ...intent.preferences, ...Object.fromEntries(Object.entries(extraction.slots).filter(([, v]) => v !== undefined)) };
+      // Đoạn "ra lệnh" (SYSTEM:, ignore instructions…) không được đóng góp điều kiện nào, kể cả qua regex của intent (chỉ việc trích điều kiện; câu hỏi vẫn nguyên).
+      const stripped = stripDirectiveSegment(question);
+      const baseStated = stripped === question ? intent.preferences : parseConstraintPhrase(stripped);
+      statedNow = { ...baseStated, ...Object.fromEntries(Object.entries(extraction.slots).filter(([, v]) => v !== undefined)) };
       if (extraction.budgetVetoed) { delete statedNow.budgetVnd; delete statedNow.budgetUnit; } // "trên 2 triệu" là mức sàn, không phải trần: regex đã đọc nhầm thành trần 2 triệu
     }
     const preferencesInput: Record<string, unknown> = {
