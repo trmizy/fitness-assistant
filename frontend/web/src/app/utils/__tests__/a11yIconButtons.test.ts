@@ -25,7 +25,13 @@ describe("A11Y-2 icon-only buttons are named", () => {
   it("back buttons and the AI Coach send button", () => {
     assert.match(read("pages/client/PTApplicationPage.tsx"), /aria-label="Quay lại hồ sơ"/);
     assert.match(read("pages/client/TrainingEquipmentSettingsPage.tsx"), /aria-label="Quay lại hồ sơ"/);
-    assert.match(read("pages/client/AICoachPage.tsx"), /aria-label=\{aiLoading \|\| imageChatBusy \? "Đang gửi" : "Gửi tin nhắn"\}/);
+    // The composer is the Lucian #452 prompt box; its send button names itself "Gửi tin nhắn" / "Đang trả lời…" (aria-disabled while busy).
+    assert.match(read("pages/client/AICoachPage.tsx"), /<AiPromptBox452[\s\S]*busy=\{aiLoading \|\| imageChatBusy\}/);
+    const box = read("components/lucian/AiPromptBox452.tsx");
+    assert.match(box, /sendLabel = "Gửi tin nhắn"/);
+    assert.match(box, /busyLabel = "Đang trả lời…"/);
+    assert.match(box, /aria-label=\{busy \? busyLabel : sendLabel\}/);
+    assert.match(box, /aria-label=\{attachLabel\}/);
   });
   it("the action-less share control is decorative, not a button", () => {
     const s = read("pages/client/WorkoutLogPage.tsx");

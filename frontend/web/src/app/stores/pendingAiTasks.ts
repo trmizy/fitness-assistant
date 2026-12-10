@@ -7,6 +7,13 @@ import {
   type AiSessionMessage,
 } from "../services/api";
 import { describeChatRequest, findRetryable, newChatRequestFields, recoverInterrupted } from "./chat-request-identity";
+import {
+  applyFailure,
+  applyFirstToken,
+  applyStatus,
+  startThinking,
+  type CoachThinking,
+} from "../components/lucian/coachThinkingLogic";
 
 export type PendingAiTaskKind = "plan-generate" | "plan-adjust" | "chat-ask";
 export type PendingAiTaskStatus =
@@ -46,6 +53,10 @@ export interface AiChatMessage {
   text: string;
   time: string;
   evidenceUsed?: CoachEvidenceItem[];
+  // Các bước xử lý THẬT của lượt trả lời đang chờ (sự kiện status SSE từ ai-service) + mốc thời gian, để bong bóng hiện
+  // "Đang suy nghĩ…" / "Đã suy nghĩ trong N giây". Chỉ có ở tin nhắn sinh trong phiên này (và cache cục bộ của đúng user);
+  // thread nạp từ server không có trường này. Giữ nhỏ: tối đa 8 nhãn ngắn.
+  thinking?: CoachThinking;
   // blob: URL cục bộ của ảnh người dùng đính kèm (tính năng chat ảnh). Chỉ tạm thời — như mọi blob: URL, nó
   // không sống qua reload, nên tin nhắn được lưu/nạp lại sẽ không hiện lại thumbnail. Không bao giờ là dữ liệu
   // ảnh thật (ảnh được gửi thẳng tới AI service, không lưu ở đây) — chỉ là tiện ích xem trước trong cùng tab.
@@ -509,7 +520,11 @@ function recoverInterruptedChats(userId: string, sessionKey: string): void {
     const lastAi = [...session.messages].reverse().find((m) => m.from === "ai");
     setCoachSession(userId, sessionKey, {
       ...session,
-      messages: session.messages.map((m) => (lastAi && m.id === lastAi.id ? { ...m, text: `⚠️ ${view.label}` } : m)),
+      messages: session.messages.map((m) =>
+        lastAi && m.id === lastAi.id
+          ? { ...m, text: `⚠️ ${view.label}`, ...(m.thinking ? { thinking: applyFailure(m.thinking) } : {}) }
+          : m,
+      ),
       status: "failed",
       activeTaskId: null,
       lastError: view.label,
@@ -569,12 +584,13 @@ export function useAiCoachSession(userId?: string, sessionKey?: string) {
     };
     const failedPlaceholder = retry ? [...current.messages].reverse().find((m) => m.from === "ai") : undefined;
     const placeholderMessage: AiChatMessage = failedPlaceholder
-      ? { ...failedPlaceholder, text: "AI đang trả lời..." }
+      ? { ...failedPlaceholder, text: "AI đang trả lời...", thinking: startThinking(Date.now()) }
       : {
           id: `ai-${taskId}`,
           from: "ai",
           text: "AI đang trả lời...",
           time: "Bây giờ",
+          thinking: startThinking(Date.now()),
         };
     const nextTask: PendingAiTask = upsertTask(userId, {
       id: taskId,
@@ -665,7 +681,13 @@ export function useAiCoachSession(userId?: string, sessionKey?: string) {
           applyIfCurrent((sessionState) => {
             const nextMessages = sessionState.messages.map((message) =>
               message.id === placeholderMessage.id
-                ? { ...message, text: replyText, evidenceUsed, structuredBlocks: result?.structuredBlocks ?? [] }
+                ? {
+                    ...message,
+                    text: replyText,
+                    evidenceUsed,
+                    structuredBlocks: result?.structuredBlocks ?? [],
+                    ...(message.thinking ? { thinking: applyFirstToken(message.thinking, Date.now()) } : {}),
+                  }
                 : message,
             );
             return {
@@ -695,7 +717,7 @@ export function useAiCoachSession(userId?: string, sessionKey?: string) {
             ...sessionState,
             messages: sessionState.messages.map((message) =>
               message.id === placeholderMessage.id
-                ? { ...message, text: `⚠️ ${errorText}` }
+                ? { ...message, text: `⚠️ ${errorText}`, ...(message.thinking ? { thinking: applyFailure(message.thinking) } : {}) }
                 : message,
             ),
             status: "failed",
@@ -717,13 +739,15 @@ export function useAiCoachSession(userId?: string, sessionKey?: string) {
       {
         onStatus: (status) => {
           // Token thật đã bắt đầu stream về — một sự kiện status tới muộn (vd. thông báo "model chậm" 10s
-          // phía client) không được ghi đè phần câu trả lời đang hiển thị.
+          // phía client) không được thay đổi phần câu trả lời đang hiển thị.
           if (!isFirstToken) return;
+          // Status KHÔNG còn ghi đè text của placeholder: nó được ghi thành một bước thật trong `thinking`
+          // (thông báo "chậm" 10s chỉ bật cờ slowNotice, không phải bước).
           applyIfCurrent((sessionState) => ({
             ...sessionState,
             messages: sessionState.messages.map((message) =>
-              message.id === placeholderMessage.id
-                ? { ...message, text: status }
+              message.id === placeholderMessage.id && message.thinking
+                ? { ...message, thinking: applyStatus(message.thinking, status) }
                 : message,
             ),
             updatedAt: nowIso(),
@@ -737,7 +761,11 @@ export function useAiCoachSession(userId?: string, sessionKey?: string) {
                 if (message.id !== placeholderMessage.id) return message;
                 if (isFirstToken) {
                   isFirstToken = false;
-                  return { ...message, text: token };
+                  return {
+                    ...message,
+                    text: token,
+                    ...(message.thinking ? { thinking: applyFirstToken(message.thinking, Date.now()) } : {}),
+                  };
                 }
                 return { ...message, text: `${message.text}${token}` };
               }),
@@ -753,7 +781,13 @@ export function useAiCoachSession(userId?: string, sessionKey?: string) {
             ...sessionState,
             messages: sessionState.messages.map((message) =>
               message.id === placeholderMessage.id
-                ? { ...message, evidenceUsed, structuredBlocks: payload.structuredBlocks ?? [] }
+                ? {
+                    ...message,
+                    evidenceUsed,
+                    structuredBlocks: payload.structuredBlocks ?? [],
+                    // `done` mà chưa có token nào: coi như câu trả lời đã tới (idempotent nếu token đã tới trước).
+                    ...(message.thinking ? { thinking: applyFirstToken(message.thinking, Date.now()) } : {}),
+                  }
                 : message,
             ),
             status: "completed",
@@ -777,7 +811,7 @@ export function useAiCoachSession(userId?: string, sessionKey?: string) {
             ...sessionState,
             messages: sessionState.messages.map((item) =>
               item.id === placeholderMessage.id
-                ? { ...item, text: `⚠️ ${errorText}` }
+                ? { ...item, text: `⚠️ ${errorText}`, ...(item.thinking ? { thinking: applyFailure(item.thinking) } : {}) }
                 : item,
             ),
             status: "failed",

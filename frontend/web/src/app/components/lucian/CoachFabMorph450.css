@@ -1,0 +1,63 @@
+/* Lucian UX/UI Prompt #450 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#450 */
+@import "./CoachTokens.css";
+
+/* ── Element #450, the chat-bubble half (.u450-fab / .u450-open / .u450-p), ported to the AI Coach FAB ──
+   Adaptations (everything else — durations, curves, delays, transforms — is the source's):
+   - the 340x300 demo stage is dropped: the root is a fixed 56px anchor in the bottom-right corner (bottom rises with
+     --ai-fab-lift, set inline by the component);
+   - the open size is the AI Coach panel (400px x min(640px,80vh)) instead of 260x232, anchored bottom-right at the FAB;
+   - FAB colours keep the app's look (panel surface, green hairline + green glow) instead of the sample's solid accent;
+   - below 1024px the panel is a full-screen sheet: it opens with a clip-path circle growing from the FAB centre with the
+     same .6s spring (the card itself stays a 56px circle there);
+   - the source's staggered children (.u450-p>*, --i) are the page's own header / list / composer, tagged .lx-stg in
+     AICoachPage and animated here with the source's formula (.16s + i*50ms, 8px rise, .4s spring). It is a keyframe
+     animation (not a transition) because the lazily loaded page mounts after the class flips. ── */
+
+.lx-coachfab,.lx-coachfab *,.lx-coachfab *::before,.lx-coachfab *::after{box-sizing:border-box}
+.lx-coachfab{
+  position:fixed;right:1.25rem;z-index:40;width:56px;height:56px;
+  --lx-fab-cx:calc(1.25rem + 28px);
+  --lx-fab-cy:calc(1.25rem + 28px + var(--ai-fab-lift,0px));
+  font-family:inherit;color:var(--ux-ink);-webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent;
+  animation:lx-coachfab-in .2s cubic-bezier(.22,1,.36,1) backwards;
+}
+@keyframes lx-coachfab-in{from{opacity:0;transform:scale(.6)}}
+
+/* .u450-fab */
+.lx-coachfab-card{position:absolute;right:0;bottom:0;width:56px;height:56px;border-radius:28px;overflow:hidden;background:var(--ux-surface-2);box-shadow:0 0 0 1px color-mix(in srgb,var(--ux-accent) 30%,transparent),0 10px 15px -3px color-mix(in srgb,var(--ux-accent) 20%,transparent),0 4px 6px -4px color-mix(in srgb,var(--ux-accent) 20%,transparent);/* closing: the same .6s spring would undershoot the 56px button (it dipped to ~20px tall), so the way back uses the ease curve */
+  transition:width .5s var(--ux-ease),height .5s var(--ux-ease),border-radius .45s var(--ux-ease),background .18s,box-shadow .35s}
+@media (min-width:1024px){
+  .lx-coachfab.is-open .lx-coachfab-card{width:400px;height:min(640px,80vh);border-radius:16px;background:var(--ux-page);box-shadow:0 26px 50px -22px var(--ux-shadow-strong),0 0 0 1px var(--ux-line);transition:width .6s var(--ux-spring),height .6s var(--ux-spring),border-radius .45s var(--ux-ease),background .18s,box-shadow .35s}
+}
+
+/* .u450-open */
+.lx-coachfab-open{position:absolute;right:0;bottom:0;z-index:2;width:56px;height:56px;display:grid;place-items:center;padding:0;border:0;border-radius:28px;background:none;color:inherit;cursor:pointer;transition:opacity .2s,transform .45s var(--ux-spring),visibility 0s}
+.lx-coachfab-open:hover svg{transform:rotate(-8deg) scale(1.08)}
+.lx-coachfab-open:active{transform:scale(.9)}
+.lx-coachfab-open svg{transition:transform .4s var(--ux-spring)}
+.lx-coachfab.is-open .lx-coachfab-open{opacity:0;transform:scale(.4) rotate(-30deg);visibility:hidden;transition:opacity .15s,transform .3s var(--ux-ease),visibility 0s .3s}
+/* The card clips its own contents, so the focus ring is drawn on the card (the button's outline would be cut off). */
+.lx-coachfab .lx-coachfab-open:focus-visible{outline:none}
+.lx-coachfab:not(.is-open) .lx-coachfab-card:has(.lx-coachfab-open:focus-visible){outline:2px solid var(--ux-accent);outline-offset:2px}
+
+/* .u450-p — phones/tablets: a full-screen sheet that grows from the FAB centre */
+.lx-coachfab-p{position:fixed;inset:0;background:var(--ux-page);visibility:hidden;clip-path:circle(28px at right var(--lx-fab-cx) bottom var(--lx-fab-cy));transition:clip-path .5s var(--ux-ease),visibility 0s .5s}
+.lx-coachfab.is-open .lx-coachfab-p{visibility:visible;clip-path:circle(125vmax at right var(--lx-fab-cx) bottom var(--lx-fab-cy));transition:clip-path .6s var(--ux-spring),visibility 0s}
+/* desktop (lg): the panel lives inside the swelling card, fixed to its final size and revealed by the card growing */
+@media (min-width:1024px){
+  .lx-coachfab-p{position:absolute;inset:auto;right:0;bottom:0;width:400px;height:min(640px,80vh);background:none;clip-path:none;transition:visibility 0s .15s}
+  .lx-coachfab.is-open .lx-coachfab-p{clip-path:none;transition:visibility 0s}
+}
+/* the content layer fades: out in .15s, in after .12s */
+.lx-coachfab-in{width:100%;height:100%;display:flex;flex-direction:column;opacity:0;transition:opacity .15s}
+.lx-coachfab.is-open .lx-coachfab-in{opacity:1;transition:opacity .25s .12s}
+
+/* .u450-p>* — the staggered children */
+@keyframes lx-stg{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.lx-coachfab.is-open .lx-coachfab-in .lx-stg{animation:lx-stg .4s var(--ux-spring) both;animation-delay:calc(.16s + var(--i,0) * 50ms)}
+
+@media (prefers-reduced-motion:reduce){
+  .lx-coachfab,.lx-coachfab *,.lx-coachfab *::before,.lx-coachfab *::after{
+    animation:none!important;transition:none!important;scroll-behavior:auto!important;
+  }
+}

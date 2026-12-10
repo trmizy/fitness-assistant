@@ -1,0 +1,27 @@
+/* Lucian UX/UI Prompt #450 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#450 */
+@import "./CoachTokens.css";
+
+/* ── Element #450, the "Back to top" half (.u450-top), ported as "jump to the latest message" ──
+   Adaptations: the arrow points down and its flight is mirrored (u450-fly: up/out then in from below  ->  down/out then
+   in from above); the ring shows reading progress and fills to 100% on press (the source unwinds it to 0 because it
+   goes back to the top); the button is positioned by the chat (absolute, bottom-right of the messages area) instead of
+   the demo stage; its resting state is the source's "is-hide" (tucked + invisible) and it springs in when the reader has
+   scrolled away from the latest message. Sizes, ring geometry, shadows, durations and curves are the source's. ── */
+.lx-chat .lx-jump{position:absolute;right:16px;bottom:12px;z-index:5;width:44px;height:44px;display:grid;place-items:center;padding:0;border:0;border-radius:50%;background:var(--ux-surface);color:var(--ux-ink);box-shadow:0 0 0 1px var(--ux-line),0 10px 22px -12px var(--ux-shadow-strong);overflow:hidden;cursor:pointer;
+  transform:translateY(10px) scale(.6);opacity:0;visibility:hidden;transition:transform .35s var(--ux-ease),opacity .25s,visibility 0s .35s}
+.lx-chat .lx-jump.is-on{transform:none;opacity:1;visibility:visible;transition:transform .5s var(--ux-spring),opacity .25s,visibility 0s}
+.lx-chat .lx-jump.is-on:hover{transform:translateY(2px)}
+.lx-chat .lx-jump.is-on:active{transform:scale(.92)}
+.lx-chat .lx-jump>*{grid-area:1/1}
+.lx-chat .lx-jump svg.rg{position:absolute;inset:0;width:44px;height:44px;transform:rotate(-90deg)}
+.lx-chat .lx-jump .rg circle{fill:none;stroke-width:2.5}
+.lx-chat .lx-jump .rg .tr{stroke:var(--ux-line)}
+.lx-chat .lx-jump .rg .pr{stroke:var(--ux-accent);stroke-linecap:round;stroke-dasharray:122.5;stroke-dashoffset:calc(122.5 * (1 - var(--p,0)));transition:stroke-dashoffset var(--pd,.8s) cubic-bezier(.4,0,.2,1)}
+.lx-chat .lx-jump svg.ar{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.lx-chat .lx-jump.is-fly svg.ar{animation:lx-jump-fly .7s cubic-bezier(.5,0,.3,1)}
+@keyframes lx-jump-fly{45%{transform:translateY(30px);opacity:0}46%{transform:translateY(-26px);opacity:0}}
+.lx-chat .lx-jump:focus-visible{outline:2px solid var(--ux-accent);outline-offset:2px}
+
+@media (prefers-reduced-motion:reduce){
+  .lx-chat .lx-jump,.lx-chat .lx-jump *{animation:none!important;transition:none!important}
+}

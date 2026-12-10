@@ -1,0 +1,101 @@
+/* Lucian UX/UI Prompt #453 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#453 */
+/* Lucian UX/UI Prompt #454 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#454 */
+@import "./CoachTokens.css";
+
+/* ── AI Coach "thinking" bubble: #453 header (sweeping light, turning star, "Đã suy nghĩ…" crossfade, disclosure) over a
+      #454 step card (spinner -> check pop, rail fill, shimmering current step). Selectors are the source's .u453-* / .u454-*
+      renamed to .lx-think-* (one prefix, scoped under .lx-chat), motion values unchanged. Dropped from #454: the per-step
+      result column, the Working/Done footer and the rerun button (no real data behind them).
+      Tokens: --ux-* come from CoachTokens.css; --ux-mint / --ux-danger are not in that file, mapped here to the project
+      status colours (they flip per theme). ── */
+.lx-chat .lx-think{
+  --ux-mint:var(--st-success);
+  --ux-danger:var(--st-danger);
+  --lx-think-card:var(--ux-surface-2);
+  --lx-think-ck:var(--background);
+  --lx-think-row:38px;
+  position:relative;
+  max-width:100%;
+  font-size:14px;
+  letter-spacing:-.01em;
+}
+:root[data-theme="light"] .lx-chat .lx-think,
+.light .lx-chat .lx-think{
+  --lx-think-card:var(--ux-surface);
+  --lx-think-ck:#fff;
+}
+
+/* ── #453 header ── */
+.lx-chat .lx-think-h{display:inline-flex;align-items:center;gap:8px;height:34px;max-width:100%;margin-left:-9px;padding:0 9px;border:0;border-radius:11px;background:none;font:inherit;font-size:14px;font-weight:500;letter-spacing:-.01em;color:var(--ux-ink-2);cursor:pointer;transition:background-color .2s var(--ux-ease),color .2s var(--ux-ease)}
+.lx-chat .lx-think-h:hover:not(:disabled){background:color-mix(in srgb,var(--ux-ink) 6%,transparent);color:var(--ux-ink)}
+.lx-chat .lx-think-h:disabled{cursor:default;color:var(--ux-ink-2)}
+.lx-chat .lx-think-h:focus-visible{outline:2px solid var(--ux-accent);outline-offset:1px}
+.lx-chat .lx-think-ic{flex:none;width:18px;height:18px;color:var(--ux-accent);transition:color .5s var(--ux-ease)}
+.lx-chat .lx-think-ic svg{display:block;width:18px;height:18px;fill:currentColor}
+.lx-chat .lx-think.is-done .lx-think-ic,
+.lx-chat .lx-think.is-failed .lx-think-ic{color:var(--ux-ink-3)}
+.lx-chat .lx-think-tx{display:grid;min-width:0;text-align:left}
+.lx-chat .lx-think-tx>span{grid-area:1/1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:opacity .4s var(--ux-ease),transform .5s var(--ux-ease),filter .4s var(--ux-ease)}
+.lx-chat .lx-think-a{color:var(--ux-ink-3);background:linear-gradient(100deg,var(--ux-ink-3) 0 36%,var(--ux-ink) 50%,var(--ux-ink-3) 64% 100%);background-size:280% 100%;background-position:100% 0;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;animation:lx-think-sh 1.9s cubic-bezier(.45,0,.55,1) infinite}
+@keyframes lx-think-sh{to{background-position:0 0}}
+.lx-chat .lx-think-b,
+.lx-chat .lx-think-c{opacity:0;transform:translateY(7px);filter:blur(3px)}
+.lx-chat .lx-think.is-done .lx-think-a,
+.lx-chat .lx-think.is-failed .lx-think-a{opacity:0;transform:translateY(-7px);filter:blur(3px)}
+.lx-chat .lx-think.is-done .lx-think-b,
+.lx-chat .lx-think.is-failed .lx-think-c{opacity:1;transform:none;filter:none}
+.lx-chat .lx-think.is-failed .lx-think-c{color:var(--ux-ink-3)}
+.lx-chat .lx-think-cv{flex:none;width:15px;height:15px;margin-left:-2px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;opacity:.75;transition:transform .45s cubic-bezier(.3,1.5,.5,1)}
+.lx-chat .lx-think-h[aria-expanded="true"] .lx-think-cv{transform:rotate(90deg)}
+.lx-chat .lx-think-slow{margin:0 0 2px;font-size:12.5px;line-height:18px;color:var(--ux-ink-3);animation:lx-think-in .4s var(--ux-ease) both}
+
+/* ── #453 disclosure panel (grid-rows 0fr -> 1fr) holding the #454 step card ── */
+.lx-chat .lx-think-pn{display:grid;grid-template-rows:0fr;visibility:hidden;transition:grid-template-rows .5s cubic-bezier(.3,.9,.3,1),visibility 0s linear .5s}
+.lx-chat .lx-think-h[aria-expanded="true"]~.lx-think-pn{grid-template-rows:1fr;visibility:visible;transition-delay:0s,0s}
+.lx-chat .lx-think-in{min-height:0;overflow:hidden;padding:2px 2px 4px}
+.lx-chat .lx-think-card{position:relative;width:max-content;min-width:200px;max-width:min(100%,340px);margin:4px 0 2px;padding:9px 0;border-radius:18px;background:var(--lx-think-card);box-shadow:0 0 0 1px var(--ux-line-2),0 16px 34px -20px var(--ux-shadow-strong),0 2px 6px -3px var(--ux-shadow);opacity:0;transform:translateY(-4px);transition:opacity .3s var(--ux-ease),transform .45s var(--ux-ease)}
+.lx-chat .lx-think-h[aria-expanded="true"]~.lx-think-pn .lx-think-card{opacity:1;transform:none;transition-delay:.06s}
+
+/* ── #454 step list ── */
+.lx-chat .lx-think-l{position:relative;margin:0;padding:0 16px;list-style:none}
+.lx-chat .lx-think-tr{position:absolute;left:26px;top:19px;width:1.5px;border-radius:2px;background:var(--ux-line-2);overflow:hidden}
+.lx-chat .lx-think-tr i{position:absolute;left:0;top:0;width:100%;background:var(--ux-mint);transition:height .6s cubic-bezier(.5,0,.2,1)}
+.lx-chat .lx-think-s{position:relative;display:flex;align-items:center;gap:12px;height:var(--lx-think-row);animation:lx-think-in .4s var(--ux-ease) both}
+@keyframes lx-think-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.lx-chat .lx-think-sic{position:relative;flex:none;width:21px;height:21px;border-radius:50%;background:var(--lx-think-card)}
+.lx-chat .lx-think-sic>*{position:absolute;left:50%;top:50%;border-radius:50%;transition:opacity .25s var(--ux-ease),transform .5s cubic-bezier(.34,1.7,.5,1)}
+.lx-chat .lx-think-d{width:9px;height:9px;margin:-4.5px;box-shadow:inset 0 0 0 1.5px var(--ux-ink-3);opacity:.7}
+.lx-chat .lx-think-sp{width:17px;height:17px;margin:-8.5px;border:2px solid var(--ux-accent-soft);border-top-color:var(--ux-accent);opacity:0;transform:scale(.4);animation:lx-think-spin .7s linear infinite}
+@keyframes lx-think-spin{to{rotate:360deg}}
+.lx-chat .lx-think-ck{width:21px;height:21px;margin:-10.5px;display:grid;place-items:center;background:var(--ux-mint);color:var(--lx-think-ck);opacity:0;transform:scale(.3)}
+.lx-chat .lx-think-ck svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.lx-chat .lx-think-ck path{stroke-dasharray:18;stroke-dashoffset:18;transition:stroke-dashoffset .35s var(--ux-ease) .12s}
+.lx-chat .lx-think-s[data-s="run"] .lx-think-d,
+.lx-chat .lx-think-s[data-s="done"] .lx-think-d{opacity:0;transform:scale(.3)}
+.lx-chat .lx-think-s[data-s="run"] .lx-think-sp{opacity:1;transform:none}
+.lx-chat .lx-think-s[data-s="done"] .lx-think-ck{opacity:1;transform:none}
+.lx-chat .lx-think-s[data-s="done"] .lx-think-ck path{stroke-dashoffset:0}
+/* Unfinished step of a failed request: no check, a neutral danger-tinted dot. */
+.lx-chat .lx-think-s[data-s="fail"] .lx-think-d{opacity:1;box-shadow:inset 0 0 0 1.5px var(--ux-danger)}
+.lx-chat .lx-think-t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:14px;font-weight:500;color:var(--ux-ink-3);white-space:nowrap;transition:color .35s var(--ux-ease)}
+.lx-chat .lx-think-s[data-s="run"] .lx-think-t{color:var(--ux-ink-3);background:linear-gradient(100deg,var(--ux-ink-3) 0 36%,var(--ux-ink) 50%,var(--ux-ink-3) 64% 100%);background-size:280% 100%;background-position:100% 0;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;animation:lx-think-sh2 1.5s cubic-bezier(.45,0,.55,1) infinite}
+@keyframes lx-think-sh2{to{background-position:0 0}}
+.lx-chat .lx-think-s[data-s="done"] .lx-think-t{color:var(--ux-ink)}
+
+.lx-chat .lx-think-live{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+/* ── Reduced motion: no sweep, no spin, no stagger; every state still reads (running = static ring + solid text,
+      done = check, header text swaps without the slide/blur). Final states are identical. ── */
+@media (prefers-reduced-motion:reduce){
+  .lx-chat .lx-think,
+  .lx-chat .lx-think *{
+    animation:none!important;
+    transition-duration:.001ms!important;
+    transition-delay:0s!important;
+  }
+  .lx-chat .lx-think-a,
+  .lx-chat .lx-think-s[data-s="run"] .lx-think-t{
+    background:none;-webkit-background-clip:border-box;background-clip:border-box;
+    -webkit-text-fill-color:currentColor;color:var(--ux-ink-2);
+  }
+}

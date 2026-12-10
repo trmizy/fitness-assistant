@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router, useFocusEffect } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import Animated, { FadeInDown } from "react-native-reanimated";
-import { AlertCircle, Camera, ChevronLeft, History, ImagePlus, MessageSquare, Pencil, Plus, Send, Sparkles, Trash2, X } from "lucide-react-native";
+import { AlertCircle, Camera, ChevronLeft, History, ImagePlus, MessageSquare, Pencil, Plus, Sparkles, Trash2, X } from "lucide-react-native";
 
-import { BottomSheet, Button, EmptyState, Input, Tappable, inputPlaceholderColor, inputTextColor, useToast } from "../../src/components/ui";
+import { BottomSheet, Button, EmptyState, Input, Tappable, useToast } from "../../src/components/ui";
 import { coachService, fitnessAgentService, inbodyService, type AgentReply, type AiChatSessionSummary } from "../../src/services/api";
 import { useApp } from "../../src/context/AppContext";
 import { useWorkspaceAccent } from "../../src/theme/workspace";
@@ -27,6 +26,9 @@ import {
 import { AgentBlock } from "../../src/features/coach/AgentBlocks";
 import { CoachText, EvidenceSources } from "../../src/features/coach/CoachText";
 import { pickAgentImage, type PickedImage } from "../../src/features/coach/pickImage";
+import { CoachComposer } from "../../src/features/coach/CoachComposer";
+import { MessageEntrance, useFreshMessageIds } from "../../src/features/coach/MessageEntrance";
+import { useReduceMotion } from "../../src/features/coach/useReduceMotion";
 
 const sessionsKey = (userId: string) => ["ai-sessions", userId] as const;
 
@@ -87,6 +89,9 @@ export default function AiCoachScreen() {
   const session = useCoachSession(userId, key);
   const messages = session.messages;
   const processing = session.status === "processing";
+  // Lucian #452 polish: bubbles appended after the thread is on screen rise in; a loaded thread does not.
+  const reduceMotion = useReduceMotion();
+  const freshIds = useFreshMessageIds(key, messages.map((m) => m.id));
 
   useEffect(() => {
     if (previousUserIdRef.current !== userId) {
@@ -355,7 +360,7 @@ export default function AiCoachScreen() {
           <ActivityIndicator color={accent.primary} />
         ) : (
           messages.map((m) => (
-            <Animated.View key={m.id} entering={FadeInDown.springify().stiffness(400).damping(30)} className={`flex-row ${m.from === "user" ? "justify-end" : "justify-start"}`}>
+            <MessageEntrance key={m.id} fresh={freshIds.has(m.id)} reduceMotion={reduceMotion} className={`flex-row ${m.from === "user" ? "justify-end" : "justify-start"}`}>
               <View className={m.from === "user" ? "max-w-[82%] rounded-2xl rounded-br-md bg-primary px-3.5 py-2.5" : "max-w-[92%] rounded-2xl rounded-bl-md bg-panel px-3.5 py-2.5"}>
                 {m.imageUri ? <Image source={{ uri: m.imageUri }} className="mb-1.5 h-40 w-40 rounded-lg" resizeMode="cover" /> : null}
                 {m.from === "user" ? (
@@ -370,7 +375,7 @@ export default function AiCoachScreen() {
                   </>
                 )}
               </View>
-            </Animated.View>
+            </MessageEntrance>
           ))
         )}
       </ScrollView>
@@ -394,7 +399,7 @@ export default function AiCoachScreen() {
       {messages.length <= 1 && !staged ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8, paddingHorizontal: 16, paddingTop: 8 }} className="flex-grow-0">
           {suggestions(history.length > 0).map((s) => (
-            <Tappable key={s} disabled={busy} onPress={() => send(s)} className="rounded-full border border-border bg-panel px-3.5 py-2">
+            <Tappable key={s} disabled={busy} scaleTo={0.92} onPress={() => send(s)} className="rounded-full border border-border bg-panel px-3.5 py-2">
               <Text className="font-body text-xs text-muted-foreground">{s}</Text>
             </Tappable>
           ))}
@@ -413,34 +418,17 @@ export default function AiCoachScreen() {
             </Pressable>
           </View>
         ) : null}
-        <View className="flex-row items-end gap-2">
-          <Pressable
-            accessibilityLabel="Thêm ảnh"
-            disabled={busy}
-            onPress={() => setAttachOpen(true)}
-            className={`h-11 w-11 items-center justify-center rounded-full border border-border bg-panel ${busy ? "opacity-40" : ""}`}
-          >
-            <Plus size={20} color={darkColors.foreground} />
-          </Pressable>
-          <TextInput
-            value={input}
-            onChangeText={setInput}
-            placeholder={staged ? "Hỏi gì về ảnh này?" : "Hỏi AI Coach..."}
-            placeholderTextColor={inputPlaceholderColor}
-            multiline
-            editable={!processing}
-            style={{ color: inputTextColor, maxHeight: 120 }}
-            className="min-h-11 flex-1 rounded-3xl border border-border bg-panel px-4 py-2.5 font-body text-sm"
-          />
-          <Pressable
-            accessibilityLabel="Gửi"
-            disabled={!canSubmit}
-            onPress={() => (staged ? void sendImageChat() : send(input))}
-            className={`h-11 w-11 items-center justify-center rounded-full bg-primary ${canSubmit ? "" : "opacity-40"}`}
-          >
-            {busy ? <ActivityIndicator size="small" color={accent.onPrimary} /> : <Send size={18} strokeWidth={2.5} color={accent.onPrimary} />}
-          </Pressable>
-        </View>
+        <CoachComposer
+          value={input}
+          onChangeText={setInput}
+          placeholder={staged ? "Hỏi gì về ảnh này?" : "Hỏi AI Coach..."}
+          editable={!processing}
+          busy={busy}
+          canSubmit={canSubmit}
+          attachDisabled={busy}
+          onAttach={() => setAttachOpen(true)}
+          onSend={() => (staged ? void sendImageChat() : send(input))}
+        />
         <View className="mt-2 flex-row items-center justify-center gap-1">
           <AlertCircle size={11} color={designTokens.warning} />
           <Text className="font-body text-[11px] text-muted-foreground">Trả lời dựa trên dữ liệu của bạn, không thay thế tư vấn y tế.</Text>

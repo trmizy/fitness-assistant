@@ -1,7 +1,7 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, type CSSProperties } from "react";
 import { buildInitialCoachText } from "../../utils/aiCoachGreeting";
 import { useSearchParams } from "react-router";
-import { RobotIcon as Bot, PaperPlaneTiltIcon as Send, WarningCircleIcon as AlertCircle, ArrowsClockwiseIcon as RefreshCw, UserIcon as User, CircleNotchIcon as Loader2, BookOpenIcon as BookOpen, ArrowSquareOutIcon as ExternalLink, PlusIcon as Plus, ChatTextIcon as MessageSquare, PencilSimpleIcon as Pencil, TrashIcon as Trash2, CheckIcon as Check, XIcon as X, CaretLeftIcon as ChevronLeft, ImageIcon as ImagePlus } from "@phosphor-icons/react";
+import { RobotIcon as Bot, WarningCircleIcon as AlertCircle, UserIcon as User, CircleNotchIcon as Loader2, BookOpenIcon as BookOpen, ArrowSquareOutIcon as ExternalLink, PlusIcon as Plus, ChatTextIcon as MessageSquare, PencilSimpleIcon as Pencil, TrashIcon as Trash2, CheckIcon as Check, XIcon as X, CaretLeftIcon as ChevronLeft, ImageIcon as ImagePlus } from "@phosphor-icons/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { isSafeHttpUrl } from "../../utils/safeUrl";
 import { inbodyService, coachService, type AiChatSessionSummary } from "../../services/api";
@@ -18,6 +18,12 @@ import {
 } from "../../stores/pendingAiTasks";
 import { AutoText } from "../../components/i18n/AutoText";
 import { useAutoTranslate } from "../../hooks/useAutoTranslate";
+import { AiPromptBox452 } from "../../components/lucian/AiPromptBox452";
+import { JumpToLatest450 } from "../../components/lucian/JumpToLatest450";
+import { CoachThinking453 } from "../../components/lucian/CoachThinking453";
+import { thinkingPhase } from "../../components/lucian/coachThinkingLogic";
+import { ScrollFadeRail048 } from "../../components/lucian/ScrollFadeRail048";
+import { CoachSessionsEmpty440, rowStagger } from "../../components/lucian/CoachSessionsEmpty440";
 import { useScrollOverlay } from "../../hooks/useScrollOverlay";
 import {
   AlertDialog,
@@ -52,6 +58,9 @@ const BASE_SUGGESTIONS = [
   "Tôi muốn tăng cơ",
 ] as const;
 
+/** Index of a block in the panel's open animation (.lx-stg, see CoachFabMorph450.css); a no-op on the full page. */
+const stg = (i: number) => ({ "--i": i }) as CSSProperties;
+
 const initialMessage = (latest: any, prev: any) => ({
   id: 1,
   from: "ai" as const,
@@ -69,6 +78,26 @@ function relativeTime(iso: string): string {
   const days = Math.floor(hours / 24);
   if (days < 7) return `${days} ngày trước`;
   return new Date(iso).toLocaleDateString("vi-VN");
+}
+
+/**
+ * Ids of messages appended live (a send adds the question + the answer placeholder), so only they get the
+ * entrance animation. A thread being loaded/hydrated (empty -> many) or switched never animates.
+ */
+function useFreshMessageIds(threadKey: string, ids: Array<number | string>): Set<number | string> {
+  const ref = useRef<{ key: string; known: Set<number | string>; fresh: Set<number | string> } | null>(null);
+  if (!ref.current || ref.current.key !== threadKey) {
+    ref.current = { key: threadKey, known: new Set(ids), fresh: new Set() };
+    return ref.current.fresh;
+  }
+  const state = ref.current;
+  const added = ids.filter((id) => !state.known.has(id));
+  if (added.length > 0) {
+    const hadMessages = state.known.size > 0;
+    added.forEach((id) => state.known.add(id));
+    if (hadMessages && added.length <= 3) added.forEach((id) => state.fresh.add(id));
+  }
+  return state.fresh;
 }
 
 export function AICoachPage({ onClose, compact }: { onClose?: () => void; compact?: boolean }) {
@@ -182,12 +211,15 @@ export function AICoachPage({ onClose, compact }: { onClose?: () => void; compac
     "vi",
   );
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  // The scrolling message list, for the "Xuống tin nhắn mới nhất" button (state, so the button re-binds when the list mounts).
+  const [messagesEl, setMessagesEl] = useState<HTMLDivElement | null>(null);
   const sessionsScrollProps = useScrollOverlay();
   const messagesScrollProps = useScrollOverlay();
   const messages = session.messages;
   const aiLoading = session.status === "processing";
   const isStreaming = aiLoading;
   const latestMessage = messages[messages.length - 1];
+  const freshMessageIds = useFreshMessageIds(sessionKey, messages.map((m) => m.id));
 
   const scrollToLatestMessage = useCallback(
     (behavior: ScrollBehavior = "smooth") => {
@@ -278,6 +310,23 @@ export function AICoachPage({ onClose, compact }: { onClose?: () => void; compac
     setSearchParams({}, { replace: true });
     setMobileView("chat");
   }, [setSearchParams, userScopeId]);
+
+  // A starter question picked from the empty conversation list: open a fresh chat, then send it through the normal send path
+  // once that chat exists (its draft key / greeting are set on the next renders).
+  const [pendingAsk, setPendingAsk] = useState<string | null>(null);
+  const askFromList = useCallback(
+    (text: string) => {
+      setPendingAsk(text);
+      startNewChat();
+    },
+    [startNewChat],
+  );
+  useEffect(() => {
+    if (pendingAsk === null || mobileView !== "chat" || activeSessionId || isLoading || messages.length < 1 || aiLoading) return;
+    const text = pendingAsk;
+    setPendingAsk(null);
+    send(text);
+  }, [pendingAsk, mobileView, activeSessionId, isLoading, messages.length, aiLoading, send]);
 
   const selectSession = useCallback(
     (id: string) => {
@@ -552,25 +601,28 @@ export function AICoachPage({ onClose, compact }: { onClose?: () => void; compac
     <div className="h-full flex bg-zinc-950">
       {/* Session sidebar */}
       <div
-        className={`${mobileView === "chat" ? "hidden" : "flex"} ${wideLayoutClass} flex-col w-full ${wideSidebarWidthClass} bg-zinc-900 border-r border-zinc-800/60 flex-shrink-0`}
+        className={`${mobileView === "chat" ? "hidden" : "flex"} ${wideLayoutClass} flex-col w-full ${wideSidebarWidthClass} bg-zinc-900 border-r border-zinc-800/60 flex-shrink-0 lx-sessions`}
       >
-        <div className="p-3 border-b border-zinc-800/60 flex items-center gap-2">
+        <div className="lx-stg p-3 border-b border-zinc-800/60 flex items-center justify-between gap-2" style={stg(0)}>
           <button
+            type="button"
             onClick={startNewChat}
-            className="flex-1 min-w-0 flex items-center justify-center gap-2 px-3 py-2 bg-green-500 hover:bg-green-400 text-black text-sm font-semibold rounded-xl transition-colors"
+            data-coach-autofocus
+            className={`lx-newchat${compact ? "" : " w-full"}`}
           >
-            <Plus className="w-4 h-4" />
+            <Plus weight="bold" aria-hidden="true" />
             Cuộc trò chuyện mới
           </button>
           {compact && onClose && panelCloseButton}
         </div>
-        <div className="flex-1 overflow-y-auto scroll-overlay" {...sessionsScrollProps}>
+        <div className="lx-stg flex-1 overflow-y-auto scroll-overlay" style={stg(1)} {...sessionsScrollProps}>
           {sessions.length > 0 ? (
-            sessions.map((s) => (
+            sessions.map((s, rowIndex) => (
               <div
                 key={s.id}
                 onClick={() => renamingId !== s.id && selectSession(s.id)}
-                className={`group flex items-start gap-2 px-3 py-3 border-b border-zinc-800/40 cursor-pointer transition-colors ${
+                style={rowStagger(rowIndex)}
+                className={`lx-row group flex items-start gap-2 px-3 py-3 border-b border-zinc-800/40 cursor-pointer transition-colors ${
                   activeSessionId === s.id
                     ? "bg-green-500/8 border-l-2 border-l-green-500"
                     : "hover:bg-zinc-800/40"
@@ -649,22 +701,23 @@ export function AICoachPage({ onClose, compact }: { onClose?: () => void; compac
               </div>
             ))
           ) : (
-            <div className="p-6 text-center">
-              <MessageSquare className="w-8 h-8 text-zinc-800 mx-auto mb-2" />
-              <p className="text-xs text-zinc-600">
-                Chưa có cuộc trò chuyện nào.
-              </p>
-            </div>
+            <CoachSessionsEmpty440
+              icon={<Bot weight="duotone" aria-hidden="true" />}
+              title="Chưa có cuộc trò chuyện nào"
+              hint="Hỏi AI Coach về lịch tập, bữa ăn hoặc chỉ số InBody của bạn."
+              suggestions={suggestions.slice(0, 3)}
+              onAsk={askFromList}
+            />
           )}
         </div>
       </div>
 
       {/* Chat panel */}
       <div
-        className={`${mobileView === "list" ? "hidden" : "flex"} ${wideLayoutClass} flex-col flex-1 min-w-0`}
+        className={`lx-chat ${mobileView === "list" ? "hidden" : "flex"} ${wideLayoutClass} flex-col flex-1 min-w-0`}
       >
         {/* Header */}
-        <div className="bg-zinc-900 border-b border-zinc-800/60 px-4 py-3 flex items-center gap-3 flex-shrink-0">
+        <div className="lx-stg bg-zinc-900 border-b border-zinc-800/60 px-4 py-3 flex items-center gap-3 flex-shrink-0" style={stg(0)}>
           <button
             onClick={() => setMobileView("list")}
             className={`${wideBackButtonHiddenClass} text-zinc-500 hover:text-zinc-300 transition-colors`}
@@ -713,74 +766,90 @@ export function AICoachPage({ onClose, compact }: { onClose?: () => void; compac
         </div>
 
         {/* Messages */}
-        <div
-          className="flex-1 overflow-y-auto scroll-overlay p-4 space-y-4 bg-zinc-950"
-          {...messagesScrollProps}
-          onClick={() => scrollToLatestMessage("smooth")}
-        >
-          {messages.map((msg) => (
-            <div
-              key={msg.id}
-              className={`flex ${msg.from === "user" ? "justify-end" : "justify-start"} gap-2`}
-            >
-              {msg.from === "ai" && (
-                <div className="w-7 h-7 bg-green-500/15 border border-green-500/20 rounded-full flex items-center justify-center flex-shrink-0 mt-1">
+        <div className="lx-stg relative flex min-h-0 flex-1 flex-col" style={stg(1)}>
+          <div
+            ref={setMessagesEl}
+            className="flex-1 overflow-y-auto scroll-overlay p-4 space-y-4 bg-zinc-950"
+            {...messagesScrollProps}
+            onClick={() => scrollToLatestMessage("smooth")}
+          >
+
+            {messages.map((msg) => {
+              // Reply being produced right now: the real processing steps replace the "AI đang trả lời..." placeholder text.
+              const liveReply = msg.from === "ai" && aiLoading && msg.id === latestMessage?.id;
+              const showThinkingOnly = liveReply && !!msg.thinking && thinkingPhase(msg.thinking) === "running";
+              return (
+              <div
+                key={msg.id}
+                className={`flex ${msg.from === "user" ? "justify-end" : "justify-start"} gap-2${freshMessageIds.has(msg.id) ? " lx-msg-in" : ""}`}
+                onAnimationEnd={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  freshMessageIds.delete(msg.id);
+                  e.currentTarget.classList.remove("lx-msg-in");
+                }}
+              >
+                {msg.from === "ai" && (
+                  <div className="w-7 h-7 bg-green-500/15 border border-green-500/20 rounded-full flex items-center justify-center flex-shrink-0 mt-1">
+                    <Bot className="w-4 h-4 text-green-400" />
+                  </div>
+                )}
+                <div
+                  className={`${msg.thinking ? "max-w-[92%]" : "max-w-[85%]"} sm:max-w-[70%] text-sm space-y-1 ${
+                    msg.from === "user"
+                      ? "rounded-2xl rounded-br-sm bg-green-500 px-4 py-3 font-medium text-black"
+                      : "px-1 py-1 leading-relaxed text-zinc-200"
+                  }`}
+                >
+                  {msg.imagePreviewUrl && (
+                    <img src={msg.imagePreviewUrl} alt="" className="mb-1.5 max-h-40 rounded-lg object-cover" />
+                  )}
+                  {msg.from === "ai" && <CoachThinking453 thinking={msg.thinking} live={liveReply} />}
+                  {!showThinkingOnly && renderText(msg.text)}
+                  {renderEvidenceSources(msg)}
+                  {msg.structuredBlocks?.map((block, index) => <FitnessAgentBlock key={`${msg.id}-block-${index}`} block={block} sessionId={activeSessionId ?? undefined} onReply={receiveAgentReply} onQuickReply={send} />)}
+                </div>
+                {msg.from === "user" && (
+                  <div className="w-7 h-7 bg-zinc-800 rounded-full flex items-center justify-center flex-shrink-0 mt-1 border border-zinc-700">
+                    <User className="w-4 h-4 text-zinc-400" />
+                  </div>
+                )}
+              </div>
+              );
+            })}
+            {/* Bounce dots only for non-streaming fallback; streaming messages render inline above. */}
+            {aiLoading && !isStreaming && (
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 bg-green-500/15 border border-green-500/20 rounded-full flex items-center justify-center">
                   <Bot className="w-4 h-4 text-green-400" />
                 </div>
-              )}
-              <div
-                className={`max-w-[85%] sm:max-w-[70%] text-sm space-y-1 ${
-                  msg.from === "user"
-                    ? "rounded-2xl rounded-br-sm bg-green-500 px-4 py-3 font-medium text-black"
-                    : "px-1 py-1 leading-relaxed text-zinc-200"
-                }`}
-              >
-                {msg.imagePreviewUrl && (
-                  <img src={msg.imagePreviewUrl} alt="" className="mb-1.5 max-h-40 rounded-lg object-cover" />
-                )}
-                {renderText(msg.text)}
-                {renderEvidenceSources(msg)}
-                {msg.structuredBlocks?.map((block, index) => <FitnessAgentBlock key={`${msg.id}-block-${index}`} block={block} sessionId={activeSessionId ?? undefined} onReply={receiveAgentReply} onQuickReply={send} />)}
-              </div>
-              {msg.from === "user" && (
-                <div className="w-7 h-7 bg-zinc-800 rounded-full flex items-center justify-center flex-shrink-0 mt-1 border border-zinc-700">
-                  <User className="w-4 h-4 text-zinc-400" />
-                </div>
-              )}
-            </div>
-          ))}
-          {/* Bounce dots only for non-streaming fallback; streaming messages render inline above. */}
-          {aiLoading && !isStreaming && (
-            <div className="flex items-center gap-2">
-              <div className="w-7 h-7 bg-green-500/15 border border-green-500/20 rounded-full flex items-center justify-center">
-                <Bot className="w-4 h-4 text-green-400" />
-              </div>
-              <div className="bg-zinc-900 border border-zinc-800/60 rounded-2xl rounded-bl-sm px-4 py-3">
-                <div className="flex gap-1">
-                  {[0, 1, 2].map((i) => (
-                    <div
-                      key={i}
-                      className="w-2 h-2 bg-green-500 rounded-full animate-bounce"
-                      style={{ animationDelay: `${i * 0.15}s` }}
-                    />
-                  ))}
+                <div className="bg-zinc-900 border border-zinc-800/60 rounded-2xl rounded-bl-sm px-4 py-3">
+                  <div className="flex gap-1">
+                    {[0, 1, 2].map((i) => (
+                      <div
+                        key={i}
+                        className="w-2 h-2 bg-green-500 rounded-full animate-bounce"
+                        style={{ animationDelay: `${i * 0.15}s` }}
+                      />
+                    ))}
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
-          {/* Explicit retry of a failed/uncertain send: re-sends the SAME request id, so the server never creates a duplicate generation. */}
-          {session.status === "failed" && retryable && (
-            <div className="flex justify-center">
-              <button
-                type="button"
-                onClick={() => retryQuestion(handleSessionAdopted)}
-                className="px-4 py-2 rounded-xl border border-green-500/40 text-green-400 text-sm hover:bg-green-500/10"
-              >
-                Thử lại
-              </button>
-            </div>
-          )}
-          <div ref={messagesEndRef} aria-hidden="true" />
+            )}
+            {/* Explicit retry of a failed/uncertain send: re-sends the SAME request id, so the server never creates a duplicate generation. */}
+            {session.status === "failed" && retryable && (
+              <div className="flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => retryQuestion(handleSessionAdopted)}
+                  className="px-4 py-2 rounded-xl border border-green-500/40 text-green-400 text-sm hover:bg-green-500/10"
+                >
+                  Thử lại
+                </button>
+              </div>
+            )}
+            <div ref={messagesEndRef} aria-hidden="true" />
+          </div>
+          <JumpToLatest450 scroller={messagesEl} onJump={scrollToLatestMessage} watch={`${sessionKey}:${messages.length}:${latestMessage?.text.length ?? 0}:${aiLoading}`} />
         </div>
 
         {/* Hidden file input — triggered from the "+" attach menu below,
@@ -854,23 +923,23 @@ export function AICoachPage({ onClose, compact }: { onClose?: () => void; compac
         {/* Suggestions */}
         {messages.length <= 1 && (
           <div className="px-4 pt-2 flex-shrink-0">
-            <div className="flex gap-2 overflow-x-auto g-scroll-x pb-1">
+            <ScrollFadeRail048 className="flex gap-2 pb-1">
               {suggestions.map((s) => (
                 <button
                   key={s}
                   onClick={() => send(s)}
-                  className="whitespace-nowrap rounded-full border border-zinc-800 px-3 py-1.5 text-xs text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
+                  className="lx-chip whitespace-nowrap rounded-full border border-zinc-800 px-3 py-1.5 text-xs text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
                 >
                   {s}
                 </button>
               ))}
-            </div>
+            </ScrollFadeRail048>
           </div>
         )}
 
         {/* Input — one rounded pill, "+" attach menu on the left like ChatGPT's
             composer, instead of a separate always-visible image-upload row. */}
-        <div className="relative flex-shrink-0 p-3">
+        <div className="lx-stg relative flex-shrink-0 p-3" style={stg(2)}>
           {showAttachMenu && (
             <>
               <div className="fixed inset-0 z-10" onClick={() => setShowAttachMenu(false)} />
@@ -922,47 +991,19 @@ export function AICoachPage({ onClose, compact }: { onClose?: () => void; compac
               </button>
             </div>
           )}
-          <div
-            className="flex items-end gap-1.5 rounded-3xl border px-2 py-1.5"
-            style={{ backgroundColor: "var(--card-bg)", borderColor: "var(--border-color)" }}
-          >
-            <button
-              type="button"
-              onClick={() => setShowAttachMenu((s) => !s)}
-              disabled={aiLoading}
-              aria-label="Thêm ảnh"
-              className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-zinc-200 disabled:opacity-50"
-            >
-              <Plus className="h-5 w-5" />
-            </button>
-            <input
-              type="text"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onFocus={() => scrollToLatestMessage("smooth")}
-              onKeyDown={(e) => e.key === "Enter" && !aiLoading && (stagedImageFile ? void sendImageChat() : send(input))}
-              placeholder={stagedImageFile ? "Hỏi gì về ảnh này?" : inputPlaceholder}
-              className="min-h-9 flex-1 bg-transparent py-1.5 text-sm outline-none"
-              disabled={aiLoading}
-            />
-            <button
-              type="button"
-              onClick={() => (stagedImageFile ? void sendImageChat() : send(input))}
-              disabled={(!input.trim() && !stagedImageFile) || aiLoading || imageChatBusy}
-              aria-label={aiLoading || imageChatBusy ? "Đang gửi" : "Gửi tin nhắn"}
-              className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full transition-all disabled:opacity-40"
-              style={{
-                backgroundColor: "var(--button-bg)",
-                color: "var(--button-text)",
-              }}
-            >
-              {aiLoading || imageChatBusy ? (
-                <RefreshCw className="w-4 h-4 animate-spin" />
-              ) : (
-                <Send className="w-4 h-4" />
-              )}
-            </button>
-          </div>
+          <AiPromptBox452
+            value={input}
+            onChange={setInput}
+            onSubmit={() => (stagedImageFile ? void sendImageChat() : send(input))}
+            canSend={Boolean(input.trim()) || Boolean(stagedImageFile)}
+            busy={aiLoading || imageChatBusy}
+            failed={session.status === "failed" || Boolean(imageError)}
+            readOnly={aiLoading}
+            placeholder={stagedImageFile ? "Hỏi gì về ảnh này?" : inputPlaceholder}
+            onFocus={() => scrollToLatestMessage("smooth")}
+            onAttach={() => setShowAttachMenu((s) => !s)}
+            attachDisabled={aiLoading}
+          />
           <p
             className="text-center text-xs mt-2"
             style={{ color: "var(--muted-text-color)" }}
