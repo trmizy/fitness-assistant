@@ -20,6 +20,9 @@ const MONEY_MIN_VND = 10_000, MONEY_MAX_VND = 100_000_000;
 const MONEY_PREFIX = "(?:duoi|toi da|ngan sach|budget|under|khoang|max)";
 const MONEY_UNIT_MULTIPLIER = (unit: string | undefined): number => /^(trieu|tr|m|million)$/.test(unit ?? "") ? 1e6 : /^(k|nghin|ngan)$/.test(unit ?? "") ? 1000 : 1;
 
+const MONEY_NUMBER = String.raw`\d+(?:[.,]\d+)?`;
+const MONEY_UNIT = String.raw`(?:trieu|tr|nghin|k|m)(?![a-z])`;
+
 function moneyVnd(amount: string, unit: string | undefined): number | undefined {
   // "1.500.000" is Vietnamese thousands grouping, never a decimal.
   const grouped = /^\d{1,3}(?:[.,]\d{3}){2,}$/.test(amount);
@@ -30,12 +33,25 @@ function moneyVnd(amount: string, unit: string | undefined): number | undefined 
   return vnd >= MONEY_MIN_VND && vnd <= MONEY_MAX_VND ? vnd : undefined;
 }
 
+/** Khoảng giá "500k-1tr", "500-800k", "tu 2 den 3 trieu", "1tr2 - 1tr5" -> đầu CAO (trần: người dùng chịu được tới đó, không phải đầu thấp).
+ * Số đầu không có đơn vị thì mượn đơn vị của số sau ("500-800k"). Số sau phải có đơn vị tiền: "3-5 buoi", "t2-t6", "2-4" không bao giờ là khoảng giá. */
+export function parseBudgetRangeFromText(s: string): number | undefined {
+  const range = s.match(new RegExp(String.raw`(?<![\d.,])(${MONEY_NUMBER}(?:\s*${MONEY_UNIT}(?:\s*\d{1,3}\b)?)?)\s*(?:-|–|—|~|den|toi)\s*(${MONEY_NUMBER}\s*${MONEY_UNIT}(?:\s*\d{1,3}\b)?)(?![\d.,])`));
+  if (!range) return undefined;
+  const unit2 = range[2].match(new RegExp(MONEY_UNIT))?.[0];
+  const lowText = new RegExp(MONEY_UNIT).test(range[1]) ? range[1] : `${range[1]}${unit2}`;
+  const high = parseBudgetFromText(range[2]), low = parseBudgetFromText(lowText);
+  return high !== undefined && low !== undefined ? Math.max(low, high) : undefined;
+}
+
 /** VND budget from an already-normalized (accent-free, lowercase) sentence. Accepts "duoi 2 trieu" / "ngan sach 1.5tr"
  * (prefix form) AND a bare amount with an explicit money unit: "5 trieu", "5tr", "2,5 trieu", "500k", "500 nghin", "1.5m",
  * "1tr5". Never "70 kg", "60 phut", "5 buoi" (no money unit). */
 export function parseBudgetFromText(s: string): number | undefined {
-  // "1tr5" = 1.5 trieu, "1tr500" = 1.5 trieu
-  const shorthand = s.match(/(?<![\d.,])(\d+)\s*(?:tr|trieu)\s*(\d{1,3})\b/);
+  const ranged = parseBudgetRangeFromText(s);
+  if (ranged !== undefined) return ranged;
+  // "1tr5" = 1.5 trieu, "1tr500" = 1.5 trieu. Số theo sau mà là lượng khác ("5 trieu 8 buoi") thì KHÔNG phải phần lẻ.
+  const shorthand = s.match(/(?<![\d.,])(\d+)\s*(?:tr|trieu)\s*(\d{1,3})\b(?!\s*(?:buoi|phut|ngay|tuan|thang|kg|lan|nguoi))/);
   if (shorthand) {
     const extra = shorthand[2].length === 1 ? Number(shorthand[2]) * 100_000 : Number(shorthand[2]) * 1_000;
     return moneyVnd(String(Number(shorthand[1]) * 1_000_000 + extra), undefined);

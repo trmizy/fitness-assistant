@@ -1,14 +1,15 @@
 import type { SlotDefinition, WorkflowContext, WorkflowDefinition } from "../types";
 import { parseBudgetVnd, parseExperienceLevel, parseGoal, parseMinutes, parseTrainingDays } from "../slot-values";
 import { normalizeAgentText, parseConstraintPhrase, parsePlacePhrase } from "../../services/fitness-agent-intent";
+import { extractPtSearchSlots } from "../../services/pt-search-extract";
 
 /**
  * FIND_PT / FIND_TRAINING_PROGRAM: được hiện thực bằng các intent "PT"/"PROGRAM" có sẵn (nhánh PT/PROGRAM dùng chung của fitness-agent.service.ts::tryTurn). Các slot bắt buộc phản chiếu đúng phép kiểm có sẵn của nhánh đó: `!preferences.goal || !preferences.days?.length || (kind==="PT" && !preferences.budgetVnd)`: không phải yêu cầu mới, chỉ là việc resolve nhiều lượt thật cho một thông báo ngõ cụt một lần có sẵn
  * ("Để tìm lựa chọn phù hợp, hãy cho biết mục tiêu, các ngày bạn tập được...").
  *
  * `days`/`sessionMinutes`/`budgetVnd` đều giữ WORKFLOW_ONLY (quyết định phạm vi của chính đợt này: xem comment của roadmap.workflow.ts về cùng rủi ro quy ước đánh số ngày của `preferredTrainingDays`, và `sessionDurationMinutes`/`ptBudgetVnd` đơn giản không có route nào trong profileSchema thật của user-service mở chúng là người dùng-ghi-được qua PUT /profile/me: docs/conversational-ai-coach-workflow-audit.md §5).
- * WORKFLOW_ONLY thì không có nghĩa là "không bao giờ đọc từ ngữ cảnh": lỗi thật bắt được bởi bộ regression sẵn có của chính module này (fitness-agent-goal-intent-loop.test.ts): `budgetVnd` CÓ trường nền UserProfile thật (`ptBudgetVnd`) và ĐƯỢC `/profile/agent/context` trả là `budgetVnd`: một `readFromContext` luôn trả `undefined` làm workflow hỏi lại ngân sách dù người dùng đã có sẵn, và làm hỏng test một-lượt "tìm pt cho tôi" có sẵn
- * (kỳ vọng một đề xuất thật ngay khi sở thích đã đủ). Mọi slot WORKFLOW_ONLY ở đây vẫn đọc giá trị thật, đã biết từ EnterpriseContext y như slot PROFILE_FACT: WORKFLOW_ONLY chỉ quyết định giá trị MỚI gõ có được ghi ngược lại không, không bao giờ quyết định giá trị đã biết có được tôn trọng không.
+ * Ngoại lệ có chủ đích cho `budgetVnd` (quy tắc sản phẩm do chủ sở hữu quyết định): tìm PT KHÔNG BAO GIỜ đọc ngân sách từ hồ sơ (`UserProfile.ptBudgetVnd`, được /profile/agent/context trả là `budgetVnd`). Ngân sách chỉ đến từ lời người dùng; chưa nói thì hỏi,
+ * và "không giới hạn" vẫn hợp lệ. goal/days/sessionMinutes vẫn đọc từ hồ sơ như trước (WORKFLOW_ONLY chỉ quyết định giá trị MỚI gõ có được ghi ngược lại không).
  */
 
 function profileArray(ctx: WorkflowContext, key: string): number[] | undefined {
@@ -62,13 +63,11 @@ export function resolveBudgetPreference(value: BudgetPreference | undefined): nu
 }
 
 const budgetSlot: SlotDefinition<BudgetPreference> = {
-  key: "budgetVnd", label: "ngân sách cho PT", source: "USER_PROFILE", persistence: "WORKFLOW_ONLY", required: true,
-  // Trường thật: UserProfile.ptBudgetVnd, được /profile/agent/context hiện thành `budgetVnd` (agentic-fitness.service.ts::context). Tôn trọng giá trị đã biết ở đây KHÔNG lưu ngược lại (WORKFLOW_ONLY: không route PUT /profile/me nào mở ptBudgetVnd là agent-ghi-được), nó chỉ tránh hỏi lại một sở thích mà Gymini đã có sẵn.
-  // Giá trị nền profile luôn là một số dương thật: schema profile không có biểu diễn "không giới hạn", có chủ đích (chỉ dẫn của §7: "đừng lưu cái này như một dữ kiện số giả của profile").
-  readFromContext: (ctx) => {
-    const v = (ctx.enterpriseContext.profile as Record<string, unknown>).budgetVnd;
-    return typeof v === "number" && v > 0 ? v : undefined;
-  },
+  key: "budgetVnd", label: "ngân sách cho PT", source: "WORKFLOW", persistence: "WORKFLOW_ONLY", required: true,
+  // QUY TẮC SẢN PHẨM (chủ sở hữu quyết định): tìm PT KHÔNG BAO GIỜ lấy ngân sách từ hồ sơ (UserProfile.ptBudgetVnd). Ngân sách chỉ đến từ chính lời người dùng
+  // trong cuộc trò chuyện này; chưa nói thì HỎI. Trả lời "không giới hạn" vẫn hợp lệ (NO_CAP -> không lọc theo giá). Mục tiêu/ngày/thời lượng vẫn có thể đọc từ hồ sơ.
+  // Cột UserProfile.ptBudgetVnd không có đơn vị (buổi hay gói) nên cũng không thể dùng làm giá trị nền một cách đúng đắn.
+  readFromContext: () => undefined,
   parse: (raw) => {
     if (NO_CAP_PHRASE_RE.test(normalizeAgentText(raw))) {
       return { ok: true, value: NO_BUDGET_CAP };
@@ -119,7 +118,21 @@ const placeSlot: SlotDefinition<string> = {
   format: (v) => v,
 };
 
-export const findPtSlots: SlotDefinition<any>[] = [goalSlot, daysSlot, sessionMinutesSlot, budgetSlot, modeSlot, placeSlot];
+// Đơn vị của `budgetVnd`: giá MỖI BUỔI hay CẢ GÓI. Không bao giờ hỏi (required: false): do bộ trích (LLM có kiểm + regex, services/pt-search-extract.ts) xác định từ chính câu nói, hoặc theo ngưỡng số tiền khi người dùng không nói rõ. Có mặt trong `known` để đi cùng `budgetVnd` qua các lượt hỏi tiếp (resumeKnownSlots) tới `AgentPreferences.budgetUnit`.
+const budgetUnitSlot: SlotDefinition<"SESSION" | "PACKAGE"> = {
+  key: "budgetUnit", label: "cách tính ngân sách", source: "WORKFLOW", persistence: "WORKFLOW_ONLY", required: false,
+  readFromContext: () => undefined,
+  parse: (raw) => {
+    const s = normalizeAgentText(raw);
+    if (/\b(buoi|session)\b/.test(s)) return { ok: true, value: "SESSION" };
+    if (/\b(goi|khoa|thang|tong|combo)\b/.test(s)) return { ok: true, value: "PACKAGE" };
+    return { ok: false, reason: "unrecognized", clarifyingQuestion: "Ngân sách đó là giá mỗi buổi hay cả gói?" };
+  },
+  question: () => "Ngân sách đó là giá mỗi buổi hay cả gói?",
+  format: (v) => (v === "SESSION" ? "theo từng buổi" : "theo cả gói"),
+};
+
+export const findPtSlots: SlotDefinition<any>[] = [goalSlot, daysSlot, sessionMinutesSlot, budgetSlot, budgetUnitSlot, modeSlot, placeSlot];
 
 export const findTrainingProgramWorkflow: WorkflowDefinition = {
   type: "FIND_TRAINING_PROGRAM", gatesIntentKind: "PROGRAM", slots: findProgramSlots,
@@ -139,5 +152,10 @@ export const findPtWorkflow: WorkflowDefinition = {
     const place = parsePlacePhrase(message);
     if (place) out.placeText = place;
     return out;
+  },
+  // Bản chính khi chạy thật: cùng các trường, nhưng câu nói TỰ DO ("tầm 500k-1tr một buổi", "tập cuối tuần") được LLM trích có kiểm quote (xem services/pt-search-extract.ts); lỗi/timeout rơi về đúng kết quả regex ở trên (cộng đơn vị ngân sách).
+  extractFromMessageAsync: async (message, ctx) => {
+    const { slots } = await extractPtSearchSlots(message, ctx.identity.userId);
+    return Object.fromEntries(Object.entries(slots).filter(([, v]) => v !== undefined));
   },
 };

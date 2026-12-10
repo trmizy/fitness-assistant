@@ -48,7 +48,7 @@ test("T11: PT composite — current PT comes from the real READ, recommendation 
     },
     narrateProgramRecommendations: async () => ({ narrations: [], usedFallback: false }),
   };
-  const result = await executeBoundedTurn(ptPlan, { userId: "u1", authorizationHeader: "Bearer t" } as any, "PT hiện tại của tôi là ai và có ai phù hợp hơn không?", "bounded-turn-executor-test", deps);
+  const result = await executeBoundedTurn(ptPlan, { userId: "u1", authorizationHeader: "Bearer t" } as any, "PT hiện tại của tôi là ai và có ai phù hợp hơn không, ngân sách 1,5 triệu cả gói?", "bounded-turn-executor-test", deps);
   assert.ok(result, "must produce a composite answer");
   assert.match(result!.answer, /Minh/, "the current-PT fact must come from the real READ result, not be fabricated");
   assert.match(result!.answer, /PT Lan|PT Khoa/, "the recommendation must name real candidates from findPTCandidates");
@@ -84,9 +84,27 @@ test("T21/partial failure: the READ fails but the recommendation still succeeds 
     narrateRecommendations: async (ranked: any[]) => ({ narrations: ranked.map((r) => ({ candidateId: r.candidate.id, summary: "phù hợp", strengths: [] })), usedFallback: false }),
     narrateProgramRecommendations: async () => ({ narrations: [], usedFallback: false }),
   };
-  const result = await executeBoundedTurn(ptPlan, { userId: "u3" } as any, "...", "bounded-turn-executor-test", deps);
+  const result = await executeBoundedTurn(ptPlan, { userId: "u3" } as any, "ngân sách 1,5 triệu cả gói", "bounded-turn-executor-test", deps);
   assert.ok(result, "a failed READ must not discard an otherwise-successful recommendation");
   assert.match(result!.answer, /PT Lan/);
+});
+
+test("budget rule: a profile budget is NEVER used — a PT composite whose question states no budget falls back to null (the normal flow then asks)", async () => {
+  stubReaderGetForPtContracts();
+  let searched = 0;
+  const deps: BoundedTurnDeps = {
+    tools: {
+      getUserFitnessContext: async () => ({ profile: { goal: "MUSCLE_GAIN", days: [1, 3, 5], sessionMinutes: 60, budgetVnd: 1500000 }, coach: {} }),
+      findPTCandidates: async () => { searched += 1; return { candidates: [ptCandidate("pt-1", "PT Lan", 2)] }; },
+      findTrainingPrograms: async () => ({ programs: [] }),
+      getScientificEvidence: () => [],
+    },
+    narrateRecommendations: async () => ({ narrations: [], usedFallback: false }),
+    narrateProgramRecommendations: async () => ({ narrations: [], usedFallback: false }),
+  };
+  const result = await executeBoundedTurn(ptPlan, { userId: "u5" } as any, "PT hiện tại của tôi là ai và có ai phù hợp hơn không?", "bounded-turn-executor-test", deps);
+  assert.equal(result, null);
+  assert.equal(searched, 0, "no PT search may run on a budget that came from the profile");
 });
 
 test("T22: the recommendation engine itself failing (findPTCandidates throws) returns null — never a hallucinated recommendation", async () => {

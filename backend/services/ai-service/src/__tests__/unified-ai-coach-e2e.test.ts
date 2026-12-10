@@ -175,7 +175,7 @@ test("J3 PT coach: current-PT READ + bounded recommendation (CI-V2 on) -> budget
   readerDeps.get = async (url: string) => (url.endsWith("/contracts/client") ? { status: 200, data: [{ status: "ACTIVE", packageName: "Gói PT hiện tại", ptProfile: { firstName: "Hùng" } }] } : { status: 404, data: {} });
   const session = await newSession(userId);
   try {
-    const r1 = await fitnessAgent.tryTurn("PT hiện tại của tôi là ai và PT nào phù hợp hơn với tôi?", { userId } as any, session.id);
+    const r1 = await fitnessAgent.tryTurn("PT hiện tại của tôi là ai và PT nào phù hợp hơn với tôi, ngân sách 1,5 triệu cả gói?", { userId } as any, session.id);
     assert.ok(r1, "must answer the current-PT READ + bounded recommendation composite");
     assert.match(r1!.answer, /Hùng/, "the current-PT fact must come from the real READ");
     assert.match(r1!.answer, /PT An|PT Bình|PT Cường/, "the composite must include a real recommendation");
@@ -303,7 +303,7 @@ test("J7 failure recovery: current-PT READ fails but the recommendation still su
     readerDeps.get = async () => { throw new Error("user-service unavailable"); };
     fitnessAgentDeps.tools.findPTCandidates = async () => ({ candidates: [ptCandidate("pt-1", "PT An")], historyAuditId: "h1", truncated: false } as any);
     fitnessAgentDeps.narrateRecommendations = async (ranked: any[]) => ({ narrations: ranked.map((r: any) => ({ candidateId: r.candidate.id, summary: "phù hợp", strengths: [], tradeoffs: [], uncertainty: "", evidenceRefs: [] })), usedFallback: false } as any);
-    const rA = await fitnessAgent.tryTurn("PT hiện tại của tôi là ai và PT nào phù hợp hơn với tôi?", { userId } as any, session.id);
+    const rA = await fitnessAgent.tryTurn("PT hiện tại của tôi là ai và PT nào phù hợp hơn với tôi, ngân sách 1,5 triệu cả gói?", { userId } as any, session.id);
     assert.ok(rA, "a failed READ must never discard an otherwise-successful recommendation");
     assert.match(rA!.answer, /PT An/, "the real recommendation must still be reported");
     readerDeps.get = originalReaderGet;
@@ -311,7 +311,7 @@ test("J7 failure recovery: current-PT READ fails but the recommendation still su
     // Sub-case B: narration itself fails — the standalone recommend path must degrade to the static
     // why[] fallback, never throw, never return an empty/error result.
     fitnessAgentDeps.narrateRecommendations = async () => { throw new Error("Qwen timeout"); };
-    const rB = await fitnessAgent.tryTurn("Tìm PT cho tôi", { userId } as any, session.id);
+    const rB = await fitnessAgent.tryTurn("Tìm PT cho tôi, ngân sách 1,5 triệu cả gói", { userId } as any, session.id);
     assert.ok(rB, "a narration failure must degrade to the static fallback, never surface as an error");
     assert.equal((rB!.blocks[0] as any)?.type, "PT_RECOMMENDATIONS");
     assert.equal((rB!.blocks[0] as any)?.usedNarrationFallback, true, "must honestly flag that the static fallback was used, never silently claim a real narration");
@@ -319,7 +319,7 @@ test("J7 failure recovery: current-PT READ fails but the recommendation still su
     // Sub-case C: the recommendation engine itself fails (fitness-service down) — must return null/
     // honest failure, never a hallucinated candidate list.
     fitnessAgentDeps.tools.findPTCandidates = async () => { throw new Error("fitness-service unavailable"); };
-    await assert.rejects(() => fitnessAgent.tryTurn("Tìm PT cho tôi", { userId } as any, session.id), "a hard failure here must surface as a real rejection, never a fabricated empty success");
+    await assert.rejects(() => fitnessAgent.tryTurn("Tìm PT cho tôi, ngân sách 1,5 triệu cả gói", { userId } as any, session.id), "a hard failure here must surface as a real rejection, never a fabricated empty success");
   } finally { readerDeps.get = originalReaderGet; await cleanup(userId, session.id); }
 });
 
@@ -345,7 +345,7 @@ test("J8 cross-user isolation: user B cannot resume A's workflow, exclude agains
     // start has nothing competing to cancel — starting a new recognized workflow while a DIFFERENT one
     // is pending is itself a separate, pre-existing, intentional product behavior ("Workflow switch"),
     // not what this journey is testing.
-    await fitnessAgent.tryTurn("Tìm PT cho tôi", { userId: userA } as any, sessionA.id);
+    await fitnessAgent.tryTurn("Tìm PT cho tôi, ngân sách 1,5 triệu cả gói", { userId: userA } as any, sessionA.id);
     const recA = await prisma.fitnessRecommendation.findFirst({ where: { userId: userA } });
     assert.ok(recA, "A's own PT recommendation must exist");
     await fitnessAgent.tryTurn("Tạo lịch tập cho tôi", { userId: userA } as any, sessionA.id);

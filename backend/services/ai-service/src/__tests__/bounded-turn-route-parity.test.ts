@@ -55,7 +55,7 @@ const cleanup = async (userId: string, sessionId: string) => {
 // Clause 2 must re-mention "PT" explicitly — router.ts::recommendTopic only returns "PT" when the
 // SAME clause (post-splitClauses) still contains N.pt; "có ai phù hợp hơn" alone (no "PT" in that
 // clause) classifies as KNOWLEDGE_QA, not RECOMMEND, confirmed empirically against the real router.
-const PT_COMPOSITE_QUESTION = "PT hiện tại của tôi là ai và PT nào phù hợp hơn với tôi?";
+const PT_COMPOSITE_QUESTION = "PT hiện tại của tôi là ai và PT nào phù hợp hơn với tôi, ngân sách 1,5 triệu cả gói?";
 
 test("flag OFF (default): PT composite gets the existing offer-only answer — byte-identical to pre-Batch-3 behavior", async () => {
   delete process.env.GYMINI_UNIFIED_AI_COACH;

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { AgentPreferencesSchema, GoalIntentSchema, GOAL_SPECIALTIES, FITNESS_SCORING, journeySimilarity, summarizeJourneys, scorePT, type AgentPreferences, type PTCandidate, type DataOrigin } from "@gym-coach/shared";
+import { AgentPreferencesSchema, GoalIntentSchema, GOAL_SPECIALTIES, FITNESS_SCORING, journeySimilarity, summarizeJourneys, scorePT, ptPackageWithinBudget, type AgentPreferences, type PTCandidate, type DataOrigin } from "@gym-coach/shared";
 import { prisma } from "../repositories/profile.repository";
 import { Prisma } from "../generated/prisma";
 import { countSlotsFromRows, findBookedAsPtOrClient } from "./availability.service";
@@ -53,15 +53,19 @@ export const agenticFitnessService = {
     const preferences = AgentPreferencesSchema.parse({ ...request, goal: request.goal ?? profile.goal ?? undefined,
       days: request.days ?? (profile.preferredTrainingDays.length ? profile.preferredTrainingDays : undefined),
       sessionMinutes: request.sessionMinutes ?? profile.sessionDurationMinutes,
-      budgetVnd: request.budgetVnd ?? profile.ptBudgetVnd ?? undefined });
+      // Ngân sách CHỈ từ request (lời người dùng): không lấy ptBudgetVnd của hồ sơ. Vắng = không có trần giá.
+      budgetVnd: request.budgetVnd });
     const origin = originFor(preferences);
     // Budget is OPTIONAL: an explicit "no budget cap" answer reaches this service as an absent budgetVnd (the AI Coach's
     // NO_CAP sentinel is resolved to `undefined` before the call, and scorePT already treats undefined as "no budget term").
     // It used to be REQUIRED here, so answering "không giới hạn" — the exact wording the assistant itself offers — ended in
     // a 422 that the chat surfaced as HTTP 500 (found by the full chat verification).
     if (!preferences.goal || !preferences.days) throw fail("Please provide goal and training days", 422);
+    // Ngân sách theo CẢ GÓI (mặc định) lọc ngay ở DB; theo MỖI BUỔI (price / sessionCount) không biểu diễn được trong where của Prisma nên lọc ở bước ánh xạ gói bên dưới
+    // bằng đúng hàm mà scorePT dùng (ptPackageWithinBudget). Khi đó `servicePackages` lấy rộng hơn (không cắt theo giá) để gói nhiều buổi giá-mỗi-buổi-rẻ không bị `take` loại trước.
+    const perSessionBudget = !!preferences.budgetVnd && preferences.budgetUnit === "SESSION";
     const packageWhere: Prisma.PTServicePackageWhereInput = { isActive: true, archivedAt: null,
-      ...(preferences.budgetVnd ? { price: { lte: preferences.budgetVnd } } : {}), sessionDurationMinutes: { lte: preferences.sessionMinutes },
+      ...(preferences.budgetVnd && !perSessionBudget ? { price: { lte: preferences.budgetVnd } } : {}), sessionDurationMinutes: { lte: preferences.sessionMinutes },
       // HYBRID packages serve both an ONLINE and an OFFLINE preference. (Outside the reference province only ONLINE packages
       // are kept below — HYBRID needs an in-person venue.)
       ...(preferences.mode ? { sessionMode: { in: [preferences.mode, "HYBRID" as const] } } : {}) };
@@ -75,7 +79,7 @@ export const agenticFitnessService = {
         ...(preferences.provinceCode ? { trainingLocations: { some: { provinceCode: preferences.provinceCode, isActive: true } } } : {}),
       }, take: PT_FETCH_CAP, orderBy: { userId: "asc" },
       select: { userId: true, firstName: true, lastName: true, photoUrl: true, specialties: true,
-        servicePackages: { where: packageWhere, take: 10, orderBy: { price: "asc" } },
+        servicePackages: { where: packageWhere, take: perSessionBudget ? 50 : 10, orderBy: { price: "asc" } },
         ptApplication: { select: { yearsOfExperience: true, languages: true, certificates: { select: {
           certificateName: true, issuingOrganization: true, verificationStatus: true, expirationDate: true,
         } } } } },
@@ -112,6 +116,7 @@ export const agenticFitnessService = {
       // there keeps only its ONLINE packages.
       const inReferenceProvince = referenceProvince === null || (info?.provinceCodes.includes(referenceProvince) ?? false);
       const packages = p.servicePackages
+        .filter(pkg => !perSessionBudget || ptPackageWithinBudget({ price: Number(pkg.price), sessions: pkg.sessionCount }, preferences.budgetVnd!, "SESSION"))
         .filter(pkg => inReferenceProvince || pkg.sessionMode === "ONLINE")
         .filter(pkg => (countSlotsFromRows({ ptUserIds: [p.userId], availabilities: slots,
           exceptions, bookedSessions: booked, fromDate: from, toDate: to, sessionDurationMinutes: pkg.sessionDurationMinutes })[p.userId] ?? 0) >= pkg.sessionCount);

@@ -6,14 +6,14 @@ import type { AgentPreferences, PTCandidate } from "@gym-coach/shared";
 
 /**
  * Chỉ dùng cho lượt DÒ "bỏ giới hạn ngân sách": phải gửi một con số (trần của AgentPreferencesSchema), vì gửi thiếu thì
- * user-service tự lấy lại ngân sách trong hồ sơ. Lượt tìm thật không bao giờ gửi số này.
+ * một user-service bản cũ (chưa triển khai quy tắc "không lấy ngân sách từ hồ sơ") vẫn tự lấy lại ngân sách trong hồ sơ. Lượt tìm thật không bao giờ gửi số này.
  */
 export const NO_CAP_BUDGET_VND = 100_000_000;
 
 export type PtSearchOrigins = {
   /** Các điều kiện người dùng đã tự nói trong cuộc trò chuyện này. */
   stated: ReadonlySet<string>;
-  /** Giá trị đang có trong hồ sơ, để chỉ ghi "từ hồ sơ" khi đúng là nó. */
+  /** Giá trị đang có trong hồ sơ, để chỉ ghi "từ hồ sơ" khi đúng là nó. `budgetVnd` KHÔNG BAO GIỜ được dùng: ngân sách tìm PT không đến từ hồ sơ (quy tắc sản phẩm). */
   profile: { goal?: string | null; days?: number[]; sessionMinutes?: number | null; budgetVnd?: number | null };
   noBudgetCap: boolean;
 };
@@ -27,7 +27,7 @@ const DAY_VI: Record<number, string> = { 1: "T2", 2: "T3", 3: "T4", 4: "T5", 5: 
 const money = (v: number) => `${new Intl.NumberFormat("vi-VN").format(v)}đ`;
 const dayList = (days: number[]) => [...days].sort((a, b) => a - b).map((d) => DAY_VI[d] ?? String(d)).join(", ");
 
-function fromProfile(key: "goal" | "days" | "sessionMinutes" | "budgetVnd", preferences: AgentPreferences, origins: PtSearchOrigins): boolean {
+function fromProfile(key: "goal" | "days" | "sessionMinutes", preferences: AgentPreferences, origins: PtSearchOrigins): boolean {
   if (origins.stated.has(key)) return false;
   const used = preferences[key];
   const stored = origins.profile[key];
@@ -42,19 +42,18 @@ export function profileValuesNote(preferences: AgentPreferences, origins: PtSear
   const parts: string[] = [];
   if (preferences.goal && fromProfile("goal", preferences, origins)) parts.push(`mục tiêu ${GOAL_VI[preferences.goal]}`);
   if (preferences.days && fromProfile("days", preferences, origins)) parts.push(`lịch ${dayList(preferences.days)}`);
-  if (preferences.budgetVnd && fromProfile("budgetVnd", preferences, origins)) parts.push(`ngân sách ${money(preferences.budgetVnd)}`);
   if (!parts.length) return null;
   const list = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} và ${parts[parts.length - 1]}` : parts[0];
   return `Mình dùng ${list} trong hồ sơ của bạn — muốn đổi thì cứ nói.`;
 }
 
 function conditionLines(preferences: AgentPreferences, origins: PtSearchOrigins, reference: PtSearchReference): string[] {
-  const from = (key: "goal" | "days" | "sessionMinutes" | "budgetVnd") =>
+  const from = (key: "goal" | "days" | "sessionMinutes") =>
     fromProfile(key, preferences, origins) ? " (lấy từ hồ sơ của bạn)" : origins.stated.has(key) ? " (bạn đã nói)" : "";
   const lines: string[] = [];
   if (preferences.goal) lines.push(`Mục tiêu: ${GOAL_VI[preferences.goal]}${from("goal")}`);
   if (origins.noBudgetCap) lines.push("Ngân sách: không giới hạn (bạn đã nói)");
-  else if (preferences.budgetVnd) lines.push(`Ngân sách: tối đa ${money(preferences.budgetVnd)}/gói${from("budgetVnd")}`);
+  else if (preferences.budgetVnd) lines.push(`Ngân sách: tối đa ${money(preferences.budgetVnd)}/${preferences.budgetUnit === "SESSION" ? "buổi" : "gói"}${origins.stated.has("budgetVnd") ? " (bạn đã nói)" : ""}`);
   if (preferences.days) lines.push(`Ngày tập: ${dayList(preferences.days)}${from("days")}`);
   if (preferences.sessionMinutes) lines.push(`Mỗi buổi: tối đa ${preferences.sessionMinutes} phút${from("sessionMinutes")}`);
   if (preferences.mode) lines.push(`Hình thức: ${preferences.mode === "ONLINE" ? "online" : "tập trực tiếp"} (bạn đã nói)`);
@@ -84,7 +83,9 @@ export async function explainEmptyPtSearch(
 ): Promise<string> {
   const probe = async (change: Partial<AgentPreferences>) =>
     search({ ...preferences, ...change }).then((r) => r.candidates, () => [] as PTCandidate[]);
-  const prices = (list: PTCandidate[]) => list.flatMap((c) => c.packages.map((p) => p.price));
+  // Đơn vị của ngân sách quyết định "rẻ nhất" so theo giá mỗi buổi hay giá cả gói (cùng quy tắc với bộ lọc của user-service).
+  const perSession = preferences.budgetUnit === "SESSION";
+  const prices = (list: PTCandidate[]) => list.flatMap((c) => c.packages.map((p) => (perSession ? p.price / Math.max(1, p.sessions) : p.price)));
 
   const budget = !origins.noBudgetCap && preferences.budgetVnd
     ? probe({ budgetVnd: NO_CAP_BUDGET_VND }).then((list): Relaxation | null => {
@@ -92,8 +93,10 @@ export async function explainEmptyPtSearch(
         if (!list.length || !Number.isFinite(cheapest)) return null;
         const suggested = Math.ceil(cheapest / 10_000) * 10_000;
         return { name: "ngân sách", count: list.length,
-          finding: `gói phù hợp rẻ nhất mình thấy là ${money(cheapest)}, cao hơn ngân sách ${money(preferences.budgetVnd!)}`,
-          say: `Tìm PT ngân sách ${budgetPhrase(suggested)}` };
+          finding: perSession
+            ? `giá rẻ nhất mình thấy là ${money(Math.ceil(cheapest))}/buổi, cao hơn ngân sách ${money(preferences.budgetVnd!)}/buổi`
+            : `gói phù hợp rẻ nhất mình thấy là ${money(cheapest)}, cao hơn ngân sách ${money(preferences.budgetVnd!)}`,
+          say: `Tìm PT ngân sách ${budgetPhrase(suggested)}${perSession ? " một buổi" : ""}` };
       })
     : null;
   const days = preferences.days && preferences.days.length < 7

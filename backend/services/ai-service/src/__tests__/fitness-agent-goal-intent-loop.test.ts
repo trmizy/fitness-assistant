@@ -79,7 +79,7 @@ test("tryTurn PT flow: a confirmed image-derived goalIntent reaches narrateRecom
   const userId = `agent-goal-intent-it-${randomUUID()}`;
   const session = await seedSession(userId);
   try {
-    const result = await fitnessAgent.tryTurn("tìm pt cho tôi", { userId }, session.id);
+    const result = await fitnessAgent.tryTurn("tìm pt cho tôi, ngân sách 2 triệu cả gói", { userId }, session.id);
     assert.ok(result, "PT flow should produce a real answer");
     assert.deepEqual(capturedGoalIntent, {
       primaryGoal: "WEIGHT_LOSS", muscularity: "MODERATE",
@@ -105,7 +105,7 @@ test("tryTurn PT flow: a text-only user with no confirmed goal image still gets 
   const userId = `agent-goal-intent-it-${randomUUID()}`;
   const session = await seedSession(userId);
   try {
-    const result = await fitnessAgent.tryTurn("tìm pt cho tôi", { userId }, session.id);
+    const result = await fitnessAgent.tryTurn("tìm pt cho tôi, ngân sách 2 triệu cả gói", { userId }, session.id);
     assert.ok(result, "PT flow must still work for a text-only user");
     assert.equal(capturedGoalIntent, undefined);
   } finally {

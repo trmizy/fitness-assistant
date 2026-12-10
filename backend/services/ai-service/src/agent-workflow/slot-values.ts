@@ -1,4 +1,4 @@
-import { normalizeAgentText, parseBudgetFromText } from "../services/fitness-agent-intent";
+import { normalizeAgentText, parseBudgetFromText, parseBudgetRangeFromText } from "../services/fitness-agent-intent";
 import type { SlotParseResult } from "./types";
 
 /**
@@ -259,11 +259,15 @@ function validateBudgetVnd(value: number): SlotParseResult<number> {
 export function parseBudgetVnd(raw: string): SlotParseResult<number> {
   const s = normalizeAgentText(raw);
 
+  // Khoảng giá ("500k-1tr", "tu 2 den 3 trieu"): trần là đầu cao, kiểm TRƯỚC dạng viết tắt "1tr2 - 1tr5" để không bị đọc thành đầu thấp.
+  const ranged = parseBudgetRangeFromText(s);
+  if (ranged !== undefined) return validateBudgetVnd(ranged);
+
   // "1tr5" / "1tr500" / "1 triệu 500" — a single trailing digit after
   // tr/triệu means hundred-thousands (5 -> 500,000); 2-3 trailing digits
   // means a literal thousands count (500 -> 500,000). Both spellings mean
   // the same "X.Y triệu" shorthand real Vietnamese speakers use.
-  const shorthand = s.match(/(\d+)\s*(?:tr|trieu)\s*(\d{1,3})\b/);
+  const shorthand = s.match(/(\d+)\s*(?:tr|trieu)\s*(\d{1,3})\b(?!\s*(?:buoi|phut|ngay|tuan|thang|kg|lan|nguoi))/);
   if (shorthand) {
     const base = Number(shorthand[1]) * 1_000_000;
     const digits = shorthand[2];
