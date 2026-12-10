@@ -264,12 +264,42 @@ test("explicit null does NOT suppress regex when the message was truncated for t
   assert.deepEqual(r.slots.days, [2]);
 });
 
-test("budget null (pair) suppresses the regex amount AND unit; a floor-only budget is still vetoed", async () => {
-  const none = await extractPtSearchWith("Ngân sách tối đa 2 triệu nhưng không giới hạn", async () => ({ ...NULLS }));
-  assert.equal(none.slots.budgetVnd, undefined);
-  assert.equal(none.slots.budgetUnit, undefined);
+test("explicit null for goal / days / minutes / budget does NOT suppress regex (rmb-03: model missed the goal in a long message)", async () => {
+  const rmb03 = "Mình 40 tuổi, bị đau lưng nhẹ, 90kg, ăn uống thất thường, muốn tìm PT hỗ trợ giảm cân, khoảng 1,2 triệu một buổi thôi.";
+  const r = await extractPtSearchWith(rmb03, async () => ({ ...NULLS }));
+  assert.equal(r.slots.goal, "WEIGHT_LOSS");
+  assert.equal(r.slots.budgetVnd, 1_200_000);
+  assert.equal(r.slots.budgetUnit, "SESSION");
+  const days = await extractPtSearchWith("Tìm PT tập thứ 3 thứ 5", async () => ({ ...NULLS }));
+  assert.deepEqual(days.slots.days, [2, 4]);
+  const mins = await extractPtSearchWith("Tìm PT tập 90 phút một buổi", async () => ({ ...NULLS }));
+  assert.equal(mins.slots.sessionMinutes, 90);
+});
+
+test("floor-only budget is still vetoed", async () => {
   const floor = await extractPtSearchWith("Tìm PT trên 2 triệu cũng được", async () => ({ ...NULLS, budget: { min: 2_000_000, max: null, unit: "UNSPECIFIED", quote: "trên 2 triệu" } }));
   assert.equal(floor.slots.budgetVnd, undefined);
+});
+
+test("mode: LLM answer is accepted when its quote holds a keyword of ITS OWN mode, even if the quote also names the other mode (neg-01)", async () => {
+  const neg01 = "Không phải online, offline nhé, tìm PT giảm mỡ";
+  assert.equal(extractPtSlotsByRegex(neg01).mode, "ONLINE", "regex alone gets the negation wrong");
+  const r = await extractPtSearchWith(neg01, async () => ({ ...NULLS, goal: { value: "WEIGHT_LOSS", quote: "giảm mỡ" }, mode: { value: "OFFLINE", quote: "Không phải online, offline nhé" } }));
+  assert.equal(r.slots.mode, "OFFLINE");
+  assert.equal(r.slots.goal, "WEIGHT_LOSS");
+});
+
+test("mode: a quote with NO keyword of the claimed mode is dropped and the regex mode is NOT used either (left absent)", async () => {
+  const message = "Tìm PT tập online buổi tối";
+  assert.equal(extractPtSlotsByRegex(message).mode, "ONLINE");
+  const v = validateLlmSlots({ ...NULLS, mode: { value: "OFFLINE", quote: "online" } }, message);
+  assert.equal(v.slots.mode, undefined);
+  assert.equal(v.modeConflict, true);
+  const r = await extractPtSearchWith(message, async () => ({ ...NULLS, mode: { value: "OFFLINE", quote: "online" } }));
+  assert.equal(r.slots.mode, undefined);
+  // quote không nằm trong tin nhắn: không phải mâu thuẫn nội tại, regex vẫn dùng
+  const unverified = await extractPtSearchWith(message, async () => ({ ...NULLS, mode: { value: "OFFLINE", quote: "bịa ra" } }));
+  assert.equal(unverified.slots.mode, "ONLINE");
 });
 
 test("validateLlmSlots reports explicit nulls (null field, null value, null min+max) but not missing keys or dropped values", () => {

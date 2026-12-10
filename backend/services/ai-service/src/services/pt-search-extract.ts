@@ -111,6 +111,9 @@ function verifiedQuote(quote: unknown, message: string): string | null {
   return ` ${squash(message)} `.includes(` ${q} `) ? q : null;
 }
 
+// Từ khoá chế độ: cùng tập với parseConstraintPhrase (fitness-agent-intent.ts), áp lên quote đã bỏ dấu.
+const ONLINE_KEYWORD_RE = /online|truc tuyen/;
+const OFFLINE_KEYWORD_RE = /offline|truc tiep|\btai phong (?:gym|tap)\b|\bo (?:phong )?gym\b|\btai gym\b|\bgan nha\b|\bgan toi\b/;
 const GOALS: ReadonlySet<string> = new Set(["WEIGHT_LOSS", "MUSCLE_GAIN", "MAINTENANCE", "ATHLETIC_PERFORMANCE"]);
 const DAY_CODE: Record<string, number> = { T2: 1, T3: 2, T4: 3, T5: 4, T6: 5, T7: 6, CN: 7 };
 
@@ -132,6 +135,8 @@ function daysMatchQuote(days: number[], quote: string): boolean {
 export interface ValidatedLlmSlots { slots: PtSearchSlots; /** đơn vị LLM khẳng định và có bằng chứng từ vựng trong tin nhắn */ claimedUnit?: PtBudgetUnit; dropped: string[];
   /** Trường mà LLM NÊU RÕ là null (có khoá trong JSON, giá trị null): "đã đọc và câu này không nói". Khác với vắng khoá hoặc giá trị bị bộ kiểm bỏ. Tên theo JSON: goal/days/sessionMinutes/budget/mode/place. */
   explicitNulls: string[];
+  /** LLM nêu một chế độ mà quote của nó KHÔNG chứa từ khoá nào của chế độ đó: mâu thuẫn nội tại, nên bỏ cả giá trị LLM lẫn chế độ regex (để vắng). */
+  modeConflict?: boolean;
   /** LLM đọc được một MỨC SÀN có quote thật ("trên 2 triệu"): không có trần để lọc, nên số "2 triệu" mà regex bắt được không được dùng làm trần. */
   budgetIsFloorOnly?: boolean }
 
@@ -145,6 +150,7 @@ export function validateLlmSlots(raw: unknown, message: string): ValidatedLlmSlo
   const dropped: string[] = [];
   let claimedUnit: PtBudgetUnit | undefined;
   let budgetIsFloorOnly = false;
+  let modeConflict = false;
   const drop = (field: string) => { if (root[field] !== undefined && root[field] !== null) dropped.push(field); };
   const explicitNulls: string[] = [];
   for (const f of ["goal", "days", "sessionMinutes", "mode", "place"]) {
@@ -202,8 +208,11 @@ export function validateLlmSlots(raw: unknown, message: string): ValidatedLlmSlo
   const mode = obj(root.mode);
   const modeValue = typeof mode?.value === "string" ? mode.value.toUpperCase() : "";
   if (mode && (modeValue === "ONLINE" || modeValue === "OFFLINE") && verifiedQuote(mode.quote, message)) {
-    const byRegex = parseConstraintPhrase(mode.quote as string).mode;
-    if (!byRegex || byRegex === modeValue) slots.mode = modeValue; else drop("mode");
+    // Chấp nhận khi quote chứa từ khoá của CHÍNH chế độ LLM nêu, kể cả khi nó nhắc cả chế độ kia ("Không phải online, offline nhé" -> OFFLINE: model đã đọc phủ định).
+    // Quote không có từ khoá nào của chế độ đã nêu = mâu thuẫn: bỏ, và không để regex đoán thay.
+    const q = normalizeAgentText(mode.quote as string);
+    if ((modeValue === "ONLINE" ? ONLINE_KEYWORD_RE : OFFLINE_KEYWORD_RE).test(q)) slots.mode = modeValue;
+    else { drop("mode"); modeConflict = true; }
   } else drop("mode");
 
   // place: phải nằm trong quote, và đi qua đúng bộ lọc của parsePlacePhrase ("gần nhà", "ở gym" không phải địa danh; bỏ đuôi lịch sự).
@@ -215,14 +224,14 @@ export function validateLlmSlots(raw: unknown, message: string): ValidatedLlmSlo
     if (normalized) slots.placeText = normalized; else drop("place");
   } else drop("place");
 
-  return { slots, claimedUnit, dropped, explicitNulls, ...(budgetIsFloorOnly ? { budgetIsFloorOnly } : {}) };
+  return { slots, claimedUnit, dropped, explicitNulls, ...(modeConflict ? { modeConflict } : {}), ...(budgetIsFloorOnly ? { budgetIsFloorOnly } : {}) };
 }
 
 /**
- * Từng trường: giá trị LLM đã qua kiểm thắng; ngược lại giữ regex, TRỪ khi LLM đã đọc TOÀN BỘ tin nhắn và nêu rõ null cho trường đó
- * (regex hay "rò" giá trị: "online hoặc offline" -> ONLINE, "gần công ty" -> địa danh): khi đó trường để VẮNG.
- * Vẫn dùng regex khi: LLM lỗi/không parse được (không vào hàm này), trường vắng khoá trong JSON, LLM cho giá trị khác null nhưng bộ kiểm bỏ,
- * hoặc tin nhắn bị cắt (regex phủ phần LLM không thấy). Ngân sách đi theo cặp (số tiền + đơn vị), không trộn số của nguồn này với đơn vị của nguồn kia.
+ * Từng trường: giá trị LLM đã qua kiểm thắng; ngược lại giữ regex. NGOẠI LỆ chỉ cho mode và place (nơi regex hay "rò": "online hoặc offline" -> ONLINE, "gần công ty" -> địa danh):
+ * nếu LLM đã đọc TOÀN BỘ tin nhắn và nêu rõ null thì trường để VẮNG. Mode còn bị bỏ khi LLM nêu chế độ mà quote không có từ khoá nào của nó.
+ * Vẫn dùng regex khi: LLM lỗi/không parse được (không vào hàm này), trường vắng khoá, LLM cho giá trị khác null nhưng bộ kiểm bỏ, hoặc tin nhắn bị cắt.
+ * goal/days/phút/ngân sách: LLM null vẫn rơi về regex (LLM hay bỏ sót goal trong tin dài). Ngân sách đi theo cặp (số tiền + đơn vị), không trộn số của nguồn này với đơn vị của nguồn kia.
  */
 export function mergePtSlots(regex: PtSearchSlots, llm: ValidatedLlmSlots, message: string): { slots: PtSearchSlots; llmFields: string[]; suppressedByNull: string[] } {
   const slots: PtSearchSlots = { ...regex };
@@ -230,10 +239,12 @@ export function mergePtSlots(regex: PtSearchSlots, llm: ValidatedLlmSlots, messa
   const suppressedByNull: string[] = [];
   const fullyRead = message.length <= PT_LLM_EXTRACT_MAX_CHARS;
   const nulled = (jsonField: string): boolean => fullyRead && llm.explicitNulls.includes(jsonField);
-  const jsonName: Record<string, string> = { goal: "goal", days: "days", sessionMinutes: "sessionMinutes", mode: "mode", placeText: "place" };
+  // CHỈ mode và place: mọi rò rỉ regex quan sát được đều ở hai trường này. goal/days/phút/ngân sách mà LLM trả null thì regex vẫn được dùng (LLM hay bỏ sót goal trong tin dài).
+  const jsonName: Record<string, string> = { mode: "mode", placeText: "place" };
   for (const key of ["goal", "days", "sessionMinutes", "mode", "placeText"] as const) {
     if (llm.slots[key] !== undefined) { (slots as Record<string, unknown>)[key] = llm.slots[key]; llmFields.push(key); }
-    else if (slots[key] !== undefined && nulled(jsonName[key])) { delete slots[key]; suppressedByNull.push(key); }
+    else if (slots[key] !== undefined && jsonName[key] && nulled(jsonName[key])) { delete slots[key]; suppressedByNull.push(key); }
+    else if (key === "mode" && slots.mode !== undefined && llm.modeConflict) { delete slots.mode; suppressedByNull.push("mode"); }
   }
   if (llm.slots.budgetVnd !== undefined) {
     slots.budgetVnd = llm.slots.budgetVnd;
@@ -241,8 +252,6 @@ export function mergePtSlots(regex: PtSearchSlots, llm: ValidatedLlmSlots, messa
     llmFields.push("budgetVnd");
   } else if (llm.budgetIsFloorOnly) {
     delete slots.budgetVnd; delete slots.budgetUnit;
-  } else if (slots.budgetVnd !== undefined && nulled("budget")) {
-    delete slots.budgetVnd; delete slots.budgetUnit; suppressedByNull.push("budget");
   }
   return { slots, llmFields, suppressedByNull };
 }
