@@ -53,12 +53,14 @@ test("candidates(): budget unit PACKAGE (default / explicit) compares the whole 
   } finally { await cleanup({ ptUserId: pt.userId, clientId }); }
 });
 
-test("candidates(): the profile budget (ptBudgetVnd) stays a whole-package budget; the unit applies to the stated amount only through the request", async () => {
+test("candidates(): the profile budget (ptBudgetVnd) is NEVER applied — only the budget in the request filters (absent = no cap)", async () => {
   const { pt, clientId } = await setup();
   try {
     await prisma.userProfile.update({ where: { userId: clientId }, data: { ptBudgetVnd: 600_000 } });
-    assert.deepEqual(await packagesOf(clientId, pt.userId, {}), [], "profile 600,000 as whole package: nothing");
-    assert.deepEqual(await packagesOf(clientId, pt.userId, { budgetVnd: 600_000, budgetUnit: "SESSION" }), ["8 buổi"]);
+    assert.deepEqual(await packagesOf(clientId, pt.userId, {}), ["1 buổi", "8 buổi"], "profile 600,000 ignored: nothing filtered");
+    assert.deepEqual(await packagesOf(clientId, pt.userId, { budgetUnit: "SESSION" }), ["1 buổi", "8 buổi"]);
+    assert.deepEqual(await packagesOf(clientId, pt.userId, { budgetVnd: 600_000, budgetUnit: "SESSION" }), ["8 buổi"], "a stated budget still filters");
+    assert.deepEqual(await packagesOf(clientId, pt.userId, { budgetVnd: 600_000 }), [], "stated whole-package budget filters too");
   } finally { await cleanup({ ptUserId: pt.userId, clientId }); }
 });
 

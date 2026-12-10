@@ -8,8 +8,8 @@ import { extractPtSearchSlots } from "../../services/pt-search-extract";
  * ("Để tìm lựa chọn phù hợp, hãy cho biết mục tiêu, các ngày bạn tập được...").
  *
  * `days`/`sessionMinutes`/`budgetVnd` đều giữ WORKFLOW_ONLY (quyết định phạm vi của chính đợt này: xem comment của roadmap.workflow.ts về cùng rủi ro quy ước đánh số ngày của `preferredTrainingDays`, và `sessionDurationMinutes`/`ptBudgetVnd` đơn giản không có route nào trong profileSchema thật của user-service mở chúng là người dùng-ghi-được qua PUT /profile/me: docs/conversational-ai-coach-workflow-audit.md §5).
- * WORKFLOW_ONLY thì không có nghĩa là "không bao giờ đọc từ ngữ cảnh": lỗi thật bắt được bởi bộ regression sẵn có của chính module này (fitness-agent-goal-intent-loop.test.ts): `budgetVnd` CÓ trường nền UserProfile thật (`ptBudgetVnd`) và ĐƯỢC `/profile/agent/context` trả là `budgetVnd`: một `readFromContext` luôn trả `undefined` làm workflow hỏi lại ngân sách dù người dùng đã có sẵn, và làm hỏng test một-lượt "tìm pt cho tôi" có sẵn
- * (kỳ vọng một đề xuất thật ngay khi sở thích đã đủ). Mọi slot WORKFLOW_ONLY ở đây vẫn đọc giá trị thật, đã biết từ EnterpriseContext y như slot PROFILE_FACT: WORKFLOW_ONLY chỉ quyết định giá trị MỚI gõ có được ghi ngược lại không, không bao giờ quyết định giá trị đã biết có được tôn trọng không.
+ * Ngoại lệ có chủ đích cho `budgetVnd` (quy tắc sản phẩm do chủ sở hữu quyết định): tìm PT KHÔNG BAO GIỜ đọc ngân sách từ hồ sơ (`UserProfile.ptBudgetVnd`, được /profile/agent/context trả là `budgetVnd`). Ngân sách chỉ đến từ lời người dùng; chưa nói thì hỏi,
+ * và "không giới hạn" vẫn hợp lệ. goal/days/sessionMinutes vẫn đọc từ hồ sơ như trước (WORKFLOW_ONLY chỉ quyết định giá trị MỚI gõ có được ghi ngược lại không).
  */
 
 function profileArray(ctx: WorkflowContext, key: string): number[] | undefined {
@@ -63,13 +63,11 @@ export function resolveBudgetPreference(value: BudgetPreference | undefined): nu
 }
 
 const budgetSlot: SlotDefinition<BudgetPreference> = {
-  key: "budgetVnd", label: "ngân sách cho PT", source: "USER_PROFILE", persistence: "WORKFLOW_ONLY", required: true,
-  // Trường thật: UserProfile.ptBudgetVnd, được /profile/agent/context hiện thành `budgetVnd` (agentic-fitness.service.ts::context). Tôn trọng giá trị đã biết ở đây KHÔNG lưu ngược lại (WORKFLOW_ONLY: không route PUT /profile/me nào mở ptBudgetVnd là agent-ghi-được), nó chỉ tránh hỏi lại một sở thích mà Gymini đã có sẵn.
-  // Giá trị nền profile luôn là một số dương thật: schema profile không có biểu diễn "không giới hạn", có chủ đích (chỉ dẫn của §7: "đừng lưu cái này như một dữ kiện số giả của profile").
-  readFromContext: (ctx) => {
-    const v = (ctx.enterpriseContext.profile as Record<string, unknown>).budgetVnd;
-    return typeof v === "number" && v > 0 ? v : undefined;
-  },
+  key: "budgetVnd", label: "ngân sách cho PT", source: "WORKFLOW", persistence: "WORKFLOW_ONLY", required: true,
+  // QUY TẮC SẢN PHẨM (chủ sở hữu quyết định): tìm PT KHÔNG BAO GIỜ lấy ngân sách từ hồ sơ (UserProfile.ptBudgetVnd). Ngân sách chỉ đến từ chính lời người dùng
+  // trong cuộc trò chuyện này; chưa nói thì HỎI. Trả lời "không giới hạn" vẫn hợp lệ (NO_CAP -> không lọc theo giá). Mục tiêu/ngày/thời lượng vẫn có thể đọc từ hồ sơ.
+  // Cột UserProfile.ptBudgetVnd không có đơn vị (buổi hay gói) nên cũng không thể dùng làm giá trị nền một cách đúng đắn.
+  readFromContext: () => undefined,
   parse: (raw) => {
     if (NO_CAP_PHRASE_RE.test(normalizeAgentText(raw))) {
       return { ok: true, value: NO_BUDGET_CAP };

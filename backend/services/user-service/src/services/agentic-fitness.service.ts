@@ -53,7 +53,8 @@ export const agenticFitnessService = {
     const preferences = AgentPreferencesSchema.parse({ ...request, goal: request.goal ?? profile.goal ?? undefined,
       days: request.days ?? (profile.preferredTrainingDays.length ? profile.preferredTrainingDays : undefined),
       sessionMinutes: request.sessionMinutes ?? profile.sessionDurationMinutes,
-      budgetVnd: request.budgetVnd ?? profile.ptBudgetVnd ?? undefined });
+      // Ngân sách CHỈ từ request (lời người dùng): không lấy ptBudgetVnd của hồ sơ. Vắng = không có trần giá.
+      budgetVnd: request.budgetVnd });
     const origin = originFor(preferences);
     // Budget is OPTIONAL: an explicit "no budget cap" answer reaches this service as an absent budgetVnd (the AI Coach's
     // NO_CAP sentinel is resolved to `undefined` before the call, and scorePT already treats undefined as "no budget term").

@@ -1208,7 +1208,7 @@ export const fitnessAgent = {
     }
     const preferencesInput: Record<string, unknown> = {
       goal: context.profile.goal ?? undefined, days: context.profile.days.length ? context.profile.days : undefined,
-      sessionMinutes: context.profile.sessionMinutes, budgetVnd: context.profile.budgetVnd ?? undefined,
+      sessionMinutes: context.profile.sessionMinutes, // KHÔNG đọc ngân sách từ hồ sơ: chỉ lời người dùng (tin nhắn này / workflow vừa resume / đề xuất trước trong cùng cuộc trò chuyện) mới là ngân sách
       ...previousPreferences, ...resumeKnownSlotsForPreferences, ...statedNow,
     };
     if (effectiveKind === "PT") {

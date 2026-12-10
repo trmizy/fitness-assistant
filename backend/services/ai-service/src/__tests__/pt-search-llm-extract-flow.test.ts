@@ -124,16 +124,17 @@ for (const mode of ["off", "on"] as const) {
     assert.equal(calls[0].budgetUnit, undefined, "1,500,000 is at the threshold: whole package = default, not sent");
   });
 
-  test(`[CI-V2 ${mode}] priority: a budget stated in the message beats the profile; without one the profile budget is used as a whole-package budget (no unit)`, async () => {
+  test(`[CI-V2 ${mode}] priority: a budget stated in the message wins; the profile budget is NEVER used (without a stated budget the AI asks and runs no search)`, async () => {
     const calls = arrange({ budgetVnd: 5_000_000 }, mode);
     llmReturns(() => ({ ...NONE, budget: { min: null, max: 600000, unit: "SESSION", quote: "600k một buổi" } }));
     await ask("Tìm PT giá 600k một buổi giúp mình nhé", `u-${randomUUID()}`);
     assert.equal(calls[0].budgetVnd, 600_000);
     assert.equal(calls[0].budgetUnit, "SESSION");
     llmReturns(() => ({ ...NONE }));
-    await ask("Tìm PT phù hợp với mình nhé", `u-${randomUUID()}`);
-    assert.equal(calls[1].budgetVnd, 5_000_000, "profile value used when the message states none");
-    assert.equal(calls[1].budgetUnit, undefined);
+    const asked = await ask("Tìm PT phù hợp với mình nhé", `u-${randomUUID()}`);
+    assert.equal(calls.length, 1, "no search ran: the profile budget (5 triệu) must not be used");
+    assert.equal(asked!.blocks[0].type, "WORKFLOW_MISSING_DATA");
+    assert.match(asked!.answer, /ngân sách/i);
   });
 
   test(`[CI-V2 ${mode}] multi-turn: the unit stated in the opening message survives the days question (resume)`, async () => {
@@ -201,3 +202,65 @@ test("scorePT: the budget component follows the unit and everything else is unch
   assert.equal(scorePT(candidate, { ...base, budgetUnit: "PACKAGE" }).total, asPackage.total);
   assert.equal(scorePT(candidate, { goal: "WEIGHT_LOSS", days: [1, 3, 5], demo: false }).components.budget, 0, "no budget: term is 0 as before");
 });
+
+// ---- quy tắc sản phẩm: tìm PT KHÔNG BAO GIỜ lấy ngân sách từ hồ sơ (UserProfile.ptBudgetVnd) ----------------------------------------
+for (const mode of ["off", "on"] as const) {
+  const PROFILE_BUDGET = { budgetVnd: 600_000 }; // ptBudgetVnd trong hồ sơ: phải bị bỏ qua hoàn toàn
+
+  test(`[CI-V2 ${mode}] profile budget rule (a): "tìm PT giảm mỡ thứ 2 4 6" with a profile budget -> the AI ASKS for the budget, no search yet`, async () => {
+    const calls = arrange(PROFILE_BUDGET, mode);
+    llmDown();
+    const r = await ask("tìm PT giảm mỡ thứ 2 4 6", `u-${randomUUID()}`);
+    assert.equal(r!.blocks[0].type, "WORKFLOW_MISSING_DATA", r!.answer);
+    assert.deepEqual((r!.blocks[0] as any).missing, ["ngân sách cho PT"], JSON.stringify(r!.blocks[0]));
+    assert.match(r!.answer, /Ngân sách/);
+    assert.equal(calls.length, 0, "findPTCandidates must not run on a profile budget");
+  });
+
+  test(`[CI-V2 ${mode}] profile budget rule (b): answering "500k một buổi" searches with 500000 per SESSION`, async () => {
+    const calls = arrange(PROFILE_BUDGET, mode);
+    llmDown();
+    const userId = `u-${randomUUID()}`;
+    await ask("tìm PT giảm mỡ thứ 2 4 6", userId);
+    const r = await ask("500k một buổi", userId);
+    assert.equal(r!.blocks[0].type, "PT_RECOMMENDATIONS", r!.answer);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].budgetVnd, 500_000);
+    assert.equal(calls[0].budgetUnit, "SESSION");
+  });
+
+  test(`[CI-V2 ${mode}] profile budget rule (c): answering "không giới hạn" searches with NO budget (profile budget still ignored)`, async () => {
+    const calls = arrange(PROFILE_BUDGET, mode);
+    llmDown();
+    const userId = `u-${randomUUID()}`;
+    await ask("tìm PT giảm mỡ thứ 2 4 6", userId);
+    const r = await ask("không giới hạn", userId);
+    assert.equal(r!.blocks[0].type, "PT_RECOMMENDATIONS", r!.answer);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].budgetVnd, undefined, "no cap: no budget filter");
+    assert.equal(calls[0].budgetUnit, undefined);
+  });
+
+  test(`[CI-V2 ${mode}] profile budget rule (d): a budget stated in the FIRST message -> no budget question, search runs with it`, async () => {
+    const calls = arrange(PROFILE_BUDGET, mode);
+    llmDown();
+    const r = await ask("tìm PT giảm mỡ thứ 2 4 6 giá 500k một buổi", `u-${randomUUID()}`);
+    assert.equal(r!.blocks[0].type, "PT_RECOMMENDATIONS", r!.answer);
+    assert.doesNotMatch(r!.answer, /Ngân sách của bạn cho PT/);
+    assert.equal(calls[0].budgetVnd, 500_000);
+    assert.equal(calls[0].budgetUnit, "SESSION");
+  });
+
+  test(`[CI-V2 ${mode}] profile budget rule: the program search (FIND_TRAINING_PROGRAM) never needs a budget`, async () => {
+    arrange({ budgetVnd: null }, mode);
+    let programSearched = 0;
+    fitnessAgentDeps.tools.findTrainingPrograms = async (_i: any, p: any) => {
+      programSearched += 1;
+      return { programs: [{ id: "prog-1", name: "Program", goal: p.goal, daysPerWeek: 3, durationWeeks: 8, estimatedMinutes: 60, experienceLevel: "BEGINNER", focusMuscles: [], fingerprint: "fp-1", dataOrigin: "REAL", days: [] }], warnings: [] } as any;
+    };
+    const r = await ask("Gợi ý chương trình tập cho tôi", `u-${randomUUID()}`);
+    assert.equal(r!.blocks[0].type, "PROGRAM_RECOMMENDATIONS", r!.answer);
+    assert.equal(programSearched, 1);
+    assert.doesNotMatch(r!.answer, /ngân sách/i);
+  });
+}

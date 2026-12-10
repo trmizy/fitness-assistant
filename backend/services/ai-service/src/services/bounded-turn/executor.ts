@@ -22,6 +22,7 @@ import type { AgentIdentity } from "../fitness-agent-tools";
 import { readState } from "../../conversational-intelligence/global/readers";
 import type { ReadTopic } from "../../conversational-intelligence/global/router";
 import type { BoundedTurnPlan } from "./types";
+import { extractPtSlotsByRegex } from "../pt-search-extract";
 
 /** The slice of fitnessAgentDeps this executor actually needs — structurally typed so the
  * caller's own `fitnessAgentDeps` object satisfies it without this file importing that module. */
@@ -42,7 +43,7 @@ async function resolvePreferences(identity: AgentIdentity, deps: BoundedTurnDeps
     goal: context.profile.goal ?? undefined,
     days: context.profile.days?.length ? context.profile.days : undefined,
     sessionMinutes: context.profile.sessionMinutes,
-    budgetVnd: context.profile.budgetVnd ?? undefined,
+    // Không có ngân sách từ hồ sơ: tìm PT chỉ dùng ngân sách người dùng nêu. Thiếu ngân sách -> composePtRecommendation trả null -> luồng thường sẽ HỎI.
   });
   if (!parsed.success || !parsed.data.goal || !parsed.data.days?.length) return null;
   return { context, preferences: parsed.data };
@@ -59,6 +60,16 @@ function extractGoalIntentGrounding(raw: unknown): { focusMuscles?: string[] } |
 }
 
 interface ComposedRecommendation { text: string; candidateIds: string[]; evidence: AgentEvidence[] }
+
+/**
+ * Ngân sách tìm PT chỉ đến từ chính câu người dùng nói (regex, không gọi LLM để giữ lượt này nhanh): không bao giờ từ hồ sơ.
+ * Câu không nêu ngân sách -> preferences không có budgetVnd -> composePtRecommendation trả null -> luồng thường sẽ HỎI ngân sách.
+ */
+function withStatedPtBudget(preferences: AgentPreferences, question: string): AgentPreferences {
+  const stated = extractPtSlotsByRegex(question);
+  if (!stated.budgetVnd) return preferences;
+  return { ...preferences, budgetVnd: stated.budgetVnd, ...(stated.budgetUnit === "SESSION" ? { budgetUnit: "SESSION" as const } : {}) };
+}
 
 async function composePtRecommendation(identity: AgentIdentity, preferences: AgentPreferences, context: any, deps: BoundedTurnDeps): Promise<ComposedRecommendation | null> {
   if (!preferences.budgetVnd) return null; // incomplete preferences — fall back, never guess a budget
@@ -130,7 +141,7 @@ export async function executeBoundedTurn(plan: BoundedTurnPlan, identity: AgentI
 
   const kind = plan.recommendation.kind;
   const recommendation = kind === "PT"
-    ? await composePtRecommendation(identity, preferences, context, deps).catch(() => null)
+    ? await composePtRecommendation(identity, withStatedPtBudget(preferences, question), context, deps).catch(() => null)
     : kind === "PROGRAM"
       ? await composeProgramRecommendation(identity, preferences, context, deps).catch(() => null)
       : null;

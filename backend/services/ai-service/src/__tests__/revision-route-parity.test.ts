@@ -65,7 +65,7 @@ test("flag OFF (default): 'Không thích người thứ hai' after a PT recommen
   stubPtSearch();
   const session = await newSession(userId);
   try {
-    const r1 = await fitnessAgent.tryTurn("Tìm PT cho tôi", { userId } as any, session.id);
+    const r1 = await fitnessAgent.tryTurn("Tìm PT cho tôi, ngân sách 1,5 triệu cả gói", { userId } as any, session.id);
     assert.ok(r1 && (r1.blocks[0] as any)?.type === "PT_RECOMMENDATIONS", "must get the real initial recommendation");
     const r2 = await fitnessAgent.tryTurn("Không thích người thứ hai, còn ai khác?", { userId } as any, session.id);
     // With the flag off, the revision hook never runs — the message falls through to whatever the
@@ -83,7 +83,7 @@ test("flag ON: 'Không thích người thứ hai, còn ai khác?' excludes the r
   stubPtSearch();
   const session = await newSession(userId);
   try {
-    const r1 = await fitnessAgent.tryTurn("Tìm PT cho tôi", { userId } as any, session.id);
+    const r1 = await fitnessAgent.tryTurn("Tìm PT cho tôi, ngân sách 1,5 triệu cả gói", { userId } as any, session.id);
     assert.ok(r1);
     assert.equal(narrationCalls, 1);
     const r2 = await fitnessAgent.tryTurn("Không thích người thứ hai, còn ai khác?", { userId } as any, session.id);
@@ -161,7 +161,7 @@ test("T27 cross-domain continuity: a PT recommendation + revision while an UNREL
     assert.ok(nutritionBefore, "a real pending nutrition draft action must exist");
     const beforeSnapshot = { id: nutritionBefore!.id, status: nutritionBefore!.status, payload: JSON.stringify(nutritionBefore!.payload) };
 
-    const r2 = await fitnessAgent.tryTurn("Tìm PT cho tôi", { userId } as any, session.id);
+    const r2 = await fitnessAgent.tryTurn("Tìm PT cho tôi, ngân sách 1,5 triệu cả gói", { userId } as any, session.id);
     assert.ok(r2 && (r2.blocks[0] as any)?.type === "PT_RECOMMENDATIONS");
     const r3 = await fitnessAgent.tryTurn("Không thích người thứ hai, còn ai khác?", { userId } as any, session.id);
     assert.ok(r3);
@@ -185,7 +185,7 @@ test("safety: a pure recommendation-only revision creates zero FitnessAgentActio
   stubPtSearch();
   const session = await newSession(userId);
   try {
-    await fitnessAgent.tryTurn("Tìm PT cho tôi", { userId } as any, session.id);
+    await fitnessAgent.tryTurn("Tìm PT cho tôi, ngân sách 1,5 triệu cả gói", { userId } as any, session.id);
     await fitnessAgent.tryTurn("Không thích người thứ hai, còn ai khác?", { userId } as any, session.id);
     const actionCount = await prisma.fitnessAgentAction.count({ where: { userId } });
     assert.equal(actionCount, 0, "a recommendation revision never creates a FitnessAgentAction — it is read-only until SELECT/prepare/execute");

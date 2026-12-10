@@ -88,10 +88,11 @@ for (const mode of ["off", "on"] as const) {
   test(`[CI-V2 ${mode}] empty result lists every condition with its source and the budget as the blocker; the suggested sentence then finds PTs`, async () => {
     const calls = arrange({}, [candidate("pt-a", 920_000, [3, 6]), candidate("pt-b", 1_500_000, [6])], mode);
     const userId = `u-${randomUUID()}`;
-    const empty = await ask("Tìm PT phù hợp với mình", userId);
+    // Quy tắc sản phẩm: ngân sách KHÔNG lấy từ hồ sơ (profile 600k bị bỏ qua) nên người dùng phải nói; mục tiêu/ngày vẫn từ hồ sơ.
+    const empty = await ask("Tìm PT phù hợp với mình, ngân sách tối đa 600k cả gói", userId);
     const a = empty!.answer;
     assert.match(a, /Mục tiêu: giảm mỡ \(lấy từ hồ sơ của bạn\)/);
-    assert.match(a, /Ngân sách: tối đa 600\.000đ\/gói \(lấy từ hồ sơ của bạn\)/);
+    assert.match(a, /Ngân sách: tối đa 600\.000đ\/gói \(bạn đã nói\)/);
     assert.match(a, /Ngày tập: T4, T7 \(lấy từ hồ sơ của bạn\)/);
     assert.match(a, /Mỗi buổi: tối đa 60 phút/);
     assert.match(a, /Vướng nhất là \*\*ngân sách\*\*: gói phù hợp rẻ nhất mình thấy là 920\.000đ/);
@@ -107,8 +108,12 @@ for (const mode of ["off", "on"] as const) {
 
   test(`[CI-V2 ${mode}] results that rely on the profile say so up front; a fully stated search does not`, async () => {
     arrange({ budgetVnd: 2_000_000 }, [candidate("pt-a", 920_000, [1, 3, 6])], mode);
-    const fromProfile = await ask("Tìm PT phù hợp với mình", `u-${randomUUID()}`);
-    assert.match(fromProfile!.answer, /^Mình dùng mục tiêu giảm mỡ, lịch T4, T7 và ngân sách 2\.000\.000đ trong hồ sơ của bạn — muốn đổi thì cứ nói\./);
+    // Quy tắc sản phẩm: ngân sách trong hồ sơ (2 triệu) KHÔNG được dùng: không nói thì AI hỏi, chưa tìm.
+    const asked = await ask("Tìm PT phù hợp với mình", `u-${randomUUID()}`);
+    assert.equal(asked!.blocks[0].type, "WORKFLOW_MISSING_DATA", asked!.answer);
+    const fromProfile = await ask("Tìm PT phù hợp với mình, ngân sách 2 triệu cả gói", `u-${randomUUID()}`);
+    assert.match(fromProfile!.answer, /^Mình dùng mục tiêu giảm mỡ và lịch T4, T7 trong hồ sơ của bạn — muốn đổi thì cứ nói\./);
+    assert.doesNotMatch(fromProfile!.answer, /ngân sách 2\.000\.000đ trong hồ sơ/);
     assert.doesNotMatch(fromProfile!.answer, INTERNAL_NAMES);
 
     const stated = await ask("Tìm PT giảm mỡ, 3 triệu, tập T2 T4", `u-${randomUUID()}`);
