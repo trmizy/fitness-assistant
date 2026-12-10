@@ -85,13 +85,21 @@ export function summarizeJourneys(rows: JourneyObservation[], origin: DataOrigin
       : "Observed association among similar clients; not a causal effect or guaranteed result.",
   };
 }
+/**
+ * Gói có nằm trong ngân sách không: PACKAGE (mặc định) so giá cả gói, SESSION so giá mỗi buổi (price / số buổi).
+ * Một nguồn duy nhất cho bộ lọc của user-service và điểm `budget` của scorePT, để hai nơi không lệch nhau.
+ */
+export function ptPackageWithinBudget(pkg: { price: number; sessions: number }, budgetVnd: number, unit: AgentPreferences["budgetUnit"]): boolean {
+  if (unit === "SESSION") return pkg.sessions > 0 && pkg.price / pkg.sessions <= budgetVnd;
+  return pkg.price <= budgetVnd;
+}
 export function scorePT(candidate: PTCandidate, preferences: AgentPreferences, config = FITNESS_SCORING): CompatibilityScore {
   const aliases = GOAL_SPECIALTIES[preferences.goal ?? ""] ?? [];
   const days = preferences.days ?? [];
   const components: Record<string, number> = {
     goal: aliases.some(v => candidate.specialties.includes(v)) ? 1 : 0,
     schedule: days.length ? days.filter(d => candidate.availableDays.includes(d)).length / days.length : 0,
-    budget: preferences.budgetVnd ? (candidate.packages.some(p => p.price <= preferences.budgetVnd!) ? 1 : 0) : 0,
+    budget: preferences.budgetVnd ? (candidate.packages.some(p => ptPackageWithinBudget(p, preferences.budgetVnd!, preferences.budgetUnit)) ? 1 : 0) : 0,
     reputation: candidate.reviewCount >= 5 && candidate.averageRating !== null ? candidate.averageRating / 5 : 0,
   };
   // Cold-start fairness: a PT below `minimumCohort` doesn't have enough

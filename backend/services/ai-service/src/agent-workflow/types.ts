@@ -129,4 +129,8 @@ export interface WorkflowDefinition {
    * Chỉ được trả các giá trị mà nó chắc chắn (so khớp mẫu xác định, không bao giờ LLM); orchestrator kiểm lại mọi giá trị trả về qua `validateContext` của chính slot đó trước khi tin, và KHÔNG BAO GIỜ ghi đè slot đã biết: nó chỉ điền các slot mà nếu không thì phải hỏi từng cái một.
    */
   extractFromMessage?: (message: string, ctx: WorkflowContext) => Record<string, unknown>;
+  /**
+   * Bản bất đồng bộ (tuỳ chọn) của `extractFromMessage`, cho workflow cần gọi LLM trích có cấu trúc (hiện chỉ FIND_PT: services/pt-search-extract.ts). Khi có, orchestrator dùng NÓ thay cho bản đồng bộ; bản đồng bộ vẫn giữ nguyên làm phương án dự phòng thuần regex. Mọi giá trị trả về vẫn qua đúng bộ kiểm theo slot của orchestrator và không bao giờ ghi đè slot đã biết.
+   */
+  extractFromMessageAsync?: (message: string, ctx: WorkflowContext) => Promise<Record<string, unknown>>;
 }

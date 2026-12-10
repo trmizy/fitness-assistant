@@ -5,6 +5,8 @@ export const AgentPreferencesSchema = z.object({
   days: z.array(z.number().int().min(1).max(7)).min(1).max(7).refine(v => new Set(v).size === v.length).optional(),
   sessionMinutes: z.number().int().min(15).max(180).optional(),
   budgetVnd: z.number().int().positive().max(100000000).optional(),
+  // Đơn vị của `budgetVnd`: SESSION = giá mỗi buổi, PACKAGE = giá cả gói (mặc định khi vắng, giữ nguyên hành vi cũ). Chỉ có nghĩa khi có `budgetVnd`.
+  budgetUnit: z.enum(["SESSION", "PACKAGE"]).optional(),
   provinceCode: z.number().int().positive().optional(),
   // Optional location reference for PT search (additive). `wardCode`: an admin ward the client named or picked;
   // `placeText`: a free-text place the client wrote ("Gò Vấp", "Thủ Đức") that user-service resolves against the admin

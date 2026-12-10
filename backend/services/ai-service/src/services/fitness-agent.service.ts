@@ -50,6 +50,7 @@ import { workflowStateRepository } from "../agent-workflow/workflow-state.reposi
 import { createRoadmapWorkflow } from "../agent-workflow/workflows/roadmap.workflow";
 import { findPtWorkflow, findTrainingProgramWorkflow, resolveBudgetPreference } from "../agent-workflow/workflows/find-pt-program.workflow";
 import { explainEmptyPtSearch, profileValuesNote, type PtSearchOrigins, type PtSearchReference } from "./pt-search-explain";
+import { extractPtSearchSlots, resolveBudgetUnit, type PtBudgetUnit } from "./pt-search-extract";
 import { createWorkoutPlanWorkflow } from "../agent-workflow/workflows/create-workout-plan.workflow";
 import { createNutritionPlanWorkflow } from "../agent-workflow/workflows/create-nutrition-plan.workflow";
 import { updateGoalWorkflow, UPDATE_GOAL_INTENT_KIND } from "../agent-workflow/workflows/update-goal.workflow";
@@ -1197,14 +1198,32 @@ export const fitnessAgent = {
     const resumeKnownSlotsForPreferences = noBudgetCap
       ? { ...resumeSlots, budgetVnd: resolveBudgetPreference(resumeBudget as never) }
       : resumeSlots;
-    const preferences = AgentPreferencesSchema.parse({
+    // Tìm PT: điều kiện nêu trong CHÍNH tin nhắn này được hiểu tốt hơn regex (LLM trích có kiểm quote, tự rơi về regex khi lỗi: services/pt-search-extract.ts; kết quả được cache theo tin nhắn nên không gọi lại LLM sau lần của workflow).
+    // Mỗi trường: giá trị đã qua kiểm thắng regex của intent ("500k-1tr" -> 1 triệu thay vì 500k). Giá trị nêu trong tin nhắn vẫn thắng hồ sơ như trước.
+    let statedNow: Partial<AgentPreferences> = intent.preferences;
+    if (effectiveKind === "PT") {
+      const extraction = await extractPtSearchSlots(question, identity.userId);
+      statedNow = { ...intent.preferences, ...Object.fromEntries(Object.entries(extraction.slots).filter(([, v]) => v !== undefined)) };
+      if (extraction.budgetVetoed) { delete statedNow.budgetVnd; delete statedNow.budgetUnit; } // "trên 2 triệu" là mức sàn, không phải trần: regex đã đọc nhầm thành trần 2 triệu
+    }
+    const preferencesInput: Record<string, unknown> = {
       goal: context.profile.goal ?? undefined, days: context.profile.days.length ? context.profile.days : undefined,
       sessionMinutes: context.profile.sessionMinutes, budgetVnd: context.profile.budgetVnd ?? undefined,
-      ...previousPreferences, ...resumeKnownSlotsForPreferences, ...intent.preferences,
-    });
+      ...previousPreferences, ...resumeKnownSlotsForPreferences, ...statedNow,
+    };
+    if (effectiveKind === "PT") {
+      // Đơn vị đi theo số tiền ĐƯỢC NÊU lượt này (hoặc trong workflow vừa resume), không bao giờ theo số tiền cũ: số tiền mới mà không có đơn vị đi kèm thì xác định lại theo ngưỡng. Ngân sách từ hồ sơ/đề xuất trước giữ đơn vị đi kèm nó (hồ sơ: mặc định cả gói).
+      const budgetNow = statedNow.budgetVnd ?? (resumeKnownSlotsForPreferences as { budgetVnd?: number }).budgetVnd;
+      if (typeof budgetNow === "number") {
+        preferencesInput.budgetUnit = statedNow.budgetUnit ?? (statedNow.budgetVnd === undefined ? (resumeSlots as { budgetUnit?: PtBudgetUnit }).budgetUnit : undefined) ?? resolveBudgetUnit(budgetNow);
+      }
+      // Cả gói là mặc định của user-service: chỉ gửi đơn vị khi nó đổi cách lọc (SESSION), và không bao giờ gửi đơn vị mồ côi khi không có ngân sách.
+      if (preferencesInput.budgetUnit === "PACKAGE" || preferencesInput.budgetVnd === undefined) delete preferencesInput.budgetUnit;
+    }
+    const preferences = AgentPreferencesSchema.parse(preferencesInput);
     const previouslyStated = (previous?.contextSnapshot as { statedKeys?: string[] } | undefined)?.statedKeys ?? [];
     const origins: PtSearchOrigins = {
-      stated: new Set([...Object.keys(resumeSlots), ...Object.keys(intent.preferences), ...previouslyStated]),
+      stated: new Set([...Object.keys(resumeSlots), ...Object.keys(statedNow), ...previouslyStated]),
       profile: context.profile, noBudgetCap,
     };
     if (!preferences.goal || !preferences.days?.length || (effectiveKind === "PT" && !preferences.budgetVnd && !noBudgetCap)) {

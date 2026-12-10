@@ -124,9 +124,12 @@ export async function runWorkflowTurn(
 async function extractSafeKnownFromMessage(
   def: WorkflowDefinition, message: string, known: Record<string, unknown>, identity: AgentIdentity, deps: OrchestratorDeps,
 ): Promise<Record<string, unknown>> {
-  if (!def.extractFromMessage) return {};
+  if (!def.extractFromMessage && !def.extractFromMessageAsync) return {};
   const ctx = await buildContext(identity, deps, known);
-  const extracted = def.extractFromMessage(message, ctx);
+  // extractFromMessageAsync (LLM trích có cấu trúc, tự rơi về regex khi lỗi) thay cho bản đồng bộ khi workflow định nghĩa nó; một lỗi bất ngờ vẫn không được chặn lượt: dùng bản đồng bộ.
+  const extracted = def.extractFromMessageAsync
+    ? await def.extractFromMessageAsync(message, ctx).catch(() => def.extractFromMessage?.(message, ctx) ?? {})
+    : def.extractFromMessage!(message, ctx);
   const safe: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(extracted)) {
     if (key in known) continue; // never overwrite an already-known value
@@ -336,7 +339,7 @@ async function handleSemanticTurn(
   if (ciMode() === "shadow") return null; // observe only
   // Patch ngữ nghĩa chỉ mang cái CI-V2 đã diễn giải (goal/budget/...). Các slot tuỳ chọn nêu trong cùng câu trả lời ("5 trieu, giam mo, o Go Vap, truc tiep" -> placeText/mode) từng bị bỏ ở đây, khác đường trả lời slot kiểu cũ, nên một lần tìm PT được resume mất chúng.
   const decision = turn.decision;
-  if ((decision.action === "APPLY_AND_CONTINUE" || decision.action === "PROPOSE_PROFILE_CHANGE") && def.extractFromMessage) {
+  if ((decision.action === "APPLY_AND_CONTINUE" || decision.action === "PROPOSE_PROFILE_CHANGE") && (def.extractFromMessage || def.extractFromMessageAsync)) {
     const base = { ...known, ...(decision.patch ?? {}) };
     const extra = await extractSafeKnownFromMessage(def, question, base, identity, deps);
     const optionalOnly = Object.fromEntries(Object.entries(extra).filter(([k]) => def.slots.find((sl) => sl.key === k)?.required === false));

@@ -1,6 +1,7 @@
 import type { SlotDefinition, WorkflowContext, WorkflowDefinition } from "../types";
 import { parseBudgetVnd, parseExperienceLevel, parseGoal, parseMinutes, parseTrainingDays } from "../slot-values";
 import { normalizeAgentText, parseConstraintPhrase, parsePlacePhrase } from "../../services/fitness-agent-intent";
+import { extractPtSearchSlots } from "../../services/pt-search-extract";
 
 /**
  * FIND_PT / FIND_TRAINING_PROGRAM: được hiện thực bằng các intent "PT"/"PROGRAM" có sẵn (nhánh PT/PROGRAM dùng chung của fitness-agent.service.ts::tryTurn). Các slot bắt buộc phản chiếu đúng phép kiểm có sẵn của nhánh đó: `!preferences.goal || !preferences.days?.length || (kind==="PT" && !preferences.budgetVnd)`: không phải yêu cầu mới, chỉ là việc resolve nhiều lượt thật cho một thông báo ngõ cụt một lần có sẵn
@@ -119,7 +120,21 @@ const placeSlot: SlotDefinition<string> = {
   format: (v) => v,
 };
 
-export const findPtSlots: SlotDefinition<any>[] = [goalSlot, daysSlot, sessionMinutesSlot, budgetSlot, modeSlot, placeSlot];
+// Đơn vị của `budgetVnd`: giá MỖI BUỔI hay CẢ GÓI. Không bao giờ hỏi (required: false): do bộ trích (LLM có kiểm + regex, services/pt-search-extract.ts) xác định từ chính câu nói, hoặc theo ngưỡng số tiền khi người dùng không nói rõ. Có mặt trong `known` để đi cùng `budgetVnd` qua các lượt hỏi tiếp (resumeKnownSlots) tới `AgentPreferences.budgetUnit`.
+const budgetUnitSlot: SlotDefinition<"SESSION" | "PACKAGE"> = {
+  key: "budgetUnit", label: "cách tính ngân sách", source: "WORKFLOW", persistence: "WORKFLOW_ONLY", required: false,
+  readFromContext: () => undefined,
+  parse: (raw) => {
+    const s = normalizeAgentText(raw);
+    if (/\b(buoi|session)\b/.test(s)) return { ok: true, value: "SESSION" };
+    if (/\b(goi|khoa|thang|tong|combo)\b/.test(s)) return { ok: true, value: "PACKAGE" };
+    return { ok: false, reason: "unrecognized", clarifyingQuestion: "Ngân sách đó là giá mỗi buổi hay cả gói?" };
+  },
+  question: () => "Ngân sách đó là giá mỗi buổi hay cả gói?",
+  format: (v) => (v === "SESSION" ? "theo từng buổi" : "theo cả gói"),
+};
+
+export const findPtSlots: SlotDefinition<any>[] = [goalSlot, daysSlot, sessionMinutesSlot, budgetSlot, budgetUnitSlot, modeSlot, placeSlot];
 
 export const findTrainingProgramWorkflow: WorkflowDefinition = {
   type: "FIND_TRAINING_PROGRAM", gatesIntentKind: "PROGRAM", slots: findProgramSlots,
@@ -139,5 +154,10 @@ export const findPtWorkflow: WorkflowDefinition = {
     const place = parsePlacePhrase(message);
     if (place) out.placeText = place;
     return out;
+  },
+  // Bản chính khi chạy thật: cùng các trường, nhưng câu nói TỰ DO ("tầm 500k-1tr một buổi", "tập cuối tuần") được LLM trích có kiểm quote (xem services/pt-search-extract.ts); lỗi/timeout rơi về đúng kết quả regex ở trên (cộng đơn vị ngân sách).
+  extractFromMessageAsync: async (message, ctx) => {
+    const { slots } = await extractPtSearchSlots(message, ctx.identity.userId);
+    return Object.fromEntries(Object.entries(slots).filter(([, v]) => v !== undefined));
   },
 };

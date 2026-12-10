@@ -54,7 +54,7 @@ function conditionLines(preferences: AgentPreferences, origins: PtSearchOrigins,
   const lines: string[] = [];
   if (preferences.goal) lines.push(`Mục tiêu: ${GOAL_VI[preferences.goal]}${from("goal")}`);
   if (origins.noBudgetCap) lines.push("Ngân sách: không giới hạn (bạn đã nói)");
-  else if (preferences.budgetVnd) lines.push(`Ngân sách: tối đa ${money(preferences.budgetVnd)}/gói${from("budgetVnd")}`);
+  else if (preferences.budgetVnd) lines.push(`Ngân sách: tối đa ${money(preferences.budgetVnd)}/${preferences.budgetUnit === "SESSION" ? "buổi" : "gói"}${from("budgetVnd")}`);
   if (preferences.days) lines.push(`Ngày tập: ${dayList(preferences.days)}${from("days")}`);
   if (preferences.sessionMinutes) lines.push(`Mỗi buổi: tối đa ${preferences.sessionMinutes} phút${from("sessionMinutes")}`);
   if (preferences.mode) lines.push(`Hình thức: ${preferences.mode === "ONLINE" ? "online" : "tập trực tiếp"} (bạn đã nói)`);
@@ -84,7 +84,9 @@ export async function explainEmptyPtSearch(
 ): Promise<string> {
   const probe = async (change: Partial<AgentPreferences>) =>
     search({ ...preferences, ...change }).then((r) => r.candidates, () => [] as PTCandidate[]);
-  const prices = (list: PTCandidate[]) => list.flatMap((c) => c.packages.map((p) => p.price));
+  // Đơn vị của ngân sách quyết định "rẻ nhất" so theo giá mỗi buổi hay giá cả gói (cùng quy tắc với bộ lọc của user-service).
+  const perSession = preferences.budgetUnit === "SESSION";
+  const prices = (list: PTCandidate[]) => list.flatMap((c) => c.packages.map((p) => (perSession ? p.price / Math.max(1, p.sessions) : p.price)));
 
   const budget = !origins.noBudgetCap && preferences.budgetVnd
     ? probe({ budgetVnd: NO_CAP_BUDGET_VND }).then((list): Relaxation | null => {
@@ -92,8 +94,10 @@ export async function explainEmptyPtSearch(
         if (!list.length || !Number.isFinite(cheapest)) return null;
         const suggested = Math.ceil(cheapest / 10_000) * 10_000;
         return { name: "ngân sách", count: list.length,
-          finding: `gói phù hợp rẻ nhất mình thấy là ${money(cheapest)}, cao hơn ngân sách ${money(preferences.budgetVnd!)}`,
-          say: `Tìm PT ngân sách ${budgetPhrase(suggested)}` };
+          finding: perSession
+            ? `giá rẻ nhất mình thấy là ${money(Math.ceil(cheapest))}/buổi, cao hơn ngân sách ${money(preferences.budgetVnd!)}/buổi`
+            : `gói phù hợp rẻ nhất mình thấy là ${money(cheapest)}, cao hơn ngân sách ${money(preferences.budgetVnd!)}`,
+          say: `Tìm PT ngân sách ${budgetPhrase(suggested)}${perSession ? " một buổi" : ""}` };
       })
     : null;
   const days = preferences.days && preferences.days.length < 7
