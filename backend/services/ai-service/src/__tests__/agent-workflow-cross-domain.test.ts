@@ -132,11 +132,16 @@ test("Workflow switch (real DB): a pending CREATE_WORKOUT_PLAN is cleanly cancel
     // legitimately reused (both slots read the exact same EnterpriseContext
     // fields FIND_PT's own workflow defines), but the workout-specific
     // sessionMinutes slot answer must never leak into FIND_PT's state, and
-    // FIND_PT must ask for its OWN still-missing requirement (budgetVnd is
-    // known here, so nothing should be missing at all — straight to search).
-    const r2 = await fitnessAgent.tryTurn("Khoan, tìm PT cho tôi trước", identity, session.id);
+    // FIND_PT must ask for its OWN still-missing requirement: the PT budget is
+    // never read from the profile (budgetVnd above must be ignored), so it
+    // asks once and then searches.
+    const asked = await fitnessAgent.tryTurn("Khoan, tìm PT cho tôi trước", identity, session.id);
     const cancelledWorkout = await prisma.agentWorkflowSession.findFirst({ where: { userId, workflowType: "CREATE_WORKOUT_PLAN" } });
     assert.equal(cancelledWorkout!.status, "CANCELLED", "switching workflows must cancel the old one explicitly, never leave it dangling as still-active");
+    assert.equal(asked!.blocks[0].type, "WORKFLOW_MISSING_DATA");
+    assert.deepEqual((asked!.blocks[0] as any).missing, ["ngân sách cho PT"], "only the budget is missing — nothing about the abandoned workout workflow");
+    assert.equal(calls.findPTCandidates.length, 0, "the profile budget must not be used to search");
+    const r2 = await fitnessAgent.tryTurn("5 triệu cả gói", identity, session.id);
     assert.ok(calls.findPTCandidates.length > 0, "must reach the real PT search, not get stuck asking about the abandoned workout workflow");
     const searchedPreferences = calls.findPTCandidates[0];
     assert.equal(searchedPreferences.goal, "MUSCLE_GAIN");

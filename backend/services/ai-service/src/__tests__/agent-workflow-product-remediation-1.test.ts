@@ -231,7 +231,9 @@ test("M4-A: nutrition GENERATING -> PT search -> unrelated follow-up is NOT swal
   const rig = stubRig();
   const { userId, identity, sessionId } = await newSession();
   await fitnessAgent.tryTurn("Tạo kế hoạch dinh dưỡng cho tôi, chia 4 bữa", identity, sessionId);
-  const pt = await fitnessAgent.tryTurn("Khoan, tìm PT cho tôi trước", identity, sessionId);
+  const asked = await fitnessAgent.tryTurn("Khoan, tìm PT cho tôi trước", identity, sessionId);
+  assert.equal(asked!.blocks[0].type, "WORKFLOW_MISSING_DATA", "the PT budget is never read from the profile, so it is asked");
+  const pt = await fitnessAgent.tryTurn("5 triệu cả gói", identity, sessionId);
   assert.equal(pt!.blocks[0].type, "PT_RECOMMENDATIONS");
   const unrelated = await fitnessAgent.tryTurn("Chứng chỉ đó có ý nghĩa gì?", identity, sessionId);
   assert.equal(unrelated, null, "must fall through to normal chat, not 'Thực đơn vẫn đang được tính toán'");
