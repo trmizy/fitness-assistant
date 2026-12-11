@@ -71,7 +71,7 @@ const PROFILE_FIELD_LABEL_VI: Record<string, string> = {
   goal: "Mục tiêu", targetWeight: "Cân nặng mục tiêu", age: "Tuổi", gender: "Giới tính",
   heightCm: "Chiều cao", currentWeight: "Cân nặng hiện tại",
 };
-const GOAL_LABEL_VI: Record<string, string> = { WEIGHT_LOSS: "Giảm mỡ", MUSCLE_GAIN: "Tăng cơ", MAINTENANCE: "Duy trì", ATHLETIC_PERFORMANCE: "Hiệu suất thể thao" };
+const GOAL_LABEL_VI: Record<string, string> = { WEIGHT_LOSS: "Giảm mỡ", MUSCLE_GAIN: "Tăng cơ", MAINTENANCE: "Duy trì", ATHLETIC_PERFORMANCE: "Hiệu suất thể thao", RECOMPOSITION: "Giảm mỡ + tăng cơ" };
 const GENDER_LABEL_VI: Record<string, string> = { MALE: "Nam", FEMALE: "Nữ", OTHER: "Khác" };
 function formatProfileFieldValue(field: string, value: unknown): string {
   if (value == null) return "Chưa thiết lập";
@@ -246,7 +246,7 @@ export function FitnessAgentBlock({ block, sessionId, onReply, onQuickReply }: {
     {block.type === "GOAL_ANALYSIS" && <div className="space-y-3">
       <p>{block.note}</p>
       {!block.attributes?.usable && <p className="text-amber-300">Ảnh chưa đủ rõ để gợi ý. Bạn có thể nhập mục tiêu thủ công bên dưới.</p>}
-      <label className="block">Mục tiêu chính<select aria-label="Mục tiêu chính" value={goal} onChange={e => setGoal(e.target.value)} className="block min-h-11 w-full bg-zinc-800 rounded p-2"><option value="MUSCLE_GAIN">Tăng cơ</option><option value="WEIGHT_LOSS">Giảm mỡ</option><option value="MAINTENANCE">Duy trì</option><option value="ATHLETIC_PERFORMANCE">Hiệu suất thể thao</option></select></label>
+      <label className="block">Mục tiêu chính<select aria-label="Mục tiêu chính" value={goal} onChange={e => setGoal(e.target.value)} className="block min-h-11 w-full bg-zinc-800 rounded p-2"><option value="MUSCLE_GAIN">Tăng cơ</option><option value="WEIGHT_LOSS">Giảm mỡ</option><option value="RECOMPOSITION">Giảm mỡ + tăng cơ</option><option value="MAINTENANCE">Duy trì</option><option value="ATHLETIC_PERFORMANCE">Hiệu suất thể thao</option></select></label>
       <label className="block">Mức phát triển cơ mong muốn<select aria-label="Mức phát triển cơ" value={muscularity} onChange={e => setMuscularity(e.target.value)} className="block min-h-11 w-full bg-zinc-800 rounded p-2"><option value="LOW">Nhẹ</option><option value="MODERATE">Vừa</option><option value="HIGH">Rõ nét</option></select></label>
       <label className="block">Diện mạo mong muốn<select aria-label="Diện mạo mong muốn" value={leanness} onChange={e => setLeanness(e.target.value)} className="block min-h-11 w-full bg-zinc-800 rounded p-2"><option value="MODERATE">Cân đối</option><option value="LEAN_APPEARANCE">Gọn, rõ nét</option><option value="VERY_LEAN_APPEARANCE">Rất rõ nét (cần chuyên gia tư vấn)</option></select></label>
       <fieldset><legend>Nhóm cơ ưu tiên</legend><div className="flex flex-wrap gap-2">{Object.entries(focusLabels).map(([key, label]) => <label key={key} className="min-h-11 flex gap-2 items-center"><input type="checkbox" checked={focus.includes(key)} onChange={e => setFocus(v => e.target.checked ? [...v, key] : v.filter(k => k !== key))} />{label}</label>)}</div></fieldset>

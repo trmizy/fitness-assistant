@@ -24,8 +24,8 @@ export interface EffectiveGoal {
 
 /**
  * RoadmapPhaseType -> Goal của engine. Nghịch đảo của mapGoalTypeToFallbackPhaseType trong fitness-roadmap.service.
- * Các phase trung tính về năng lượng ánh xạ về MAINTENANCE (không thâm hụt, không thặng dư). RECOMPOSITION là MAINTENANCE
- * như mặc định thận trọng (quyết định còn mở với chủ sản phẩm): nó không bao giờ được lặng lẽ thành thâm hụt hay thặng dư.
+ * Các phase trung tính về năng lượng ánh xạ về MAINTENANCE (không thâm hụt, không thặng dư). RECOMPOSITION là mục tiêu
+ * riêng "giảm mỡ + tăng cơ" (chủ sản phẩm chốt 11/12: thâm hụt nhẹ ~10%, đạm cao).
  * Giá trị không biết ánh xạ về MAINTENANCE, không bao giờ về thâm hụt/thặng dư.
  */
 export function goalForPhaseType(phaseType: string | null | undefined): Goal {
@@ -37,10 +37,11 @@ export function goalForPhaseType(phaseType: string | null | undefined): Goal {
       return "MUSCLE_GAIN";
     case "PERFORMANCE":
       return "ATHLETIC_PERFORMANCE";
+    case "RECOMPOSITION":
+      return "RECOMPOSITION";
     case "MAINTENANCE":
     case "DIET_BREAK":
     case "RECOVERY":
-    case "RECOMPOSITION":
     default:
       return "MAINTENANCE";
   }

@@ -42,6 +42,7 @@ const QUERY_GOAL_LABELS: Record<string, string> = {
   MUSCLE_GAIN: "Tăng cơ",
   MAINTENANCE: "Duy trì vóc dáng",
   ATHLETIC_PERFORMANCE: "Cải thiện sức khỏe",
+  RECOMPOSITION: "Giảm mỡ + tăng cơ",
 };
 
 /** Plan this plan is an adjusted version of (set by the backend adjust flow in plan._metadata.revision). */

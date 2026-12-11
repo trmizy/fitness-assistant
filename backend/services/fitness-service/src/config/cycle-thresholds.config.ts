@@ -280,6 +280,10 @@ export const cycleThresholds = {
       ADVANCED: num("NUTRITION_BOOTSTRAP_PROTEIN_ADVANCED", 2.0),
     },
     proteinGPerKgMaintenance: num("NUTRITION_BOOTSTRAP_PROTEIN_MAINTENANCE", 1.6),
+    // RECOMPOSITION (giảm mỡ + tăng cơ, chủ sản phẩm duyệt 11/12): ăn thiếu nhẹ ~10% so với mức duy trì và đạm cao,
+    // ở đầu trên của khoảng 1.4-2.0 g/kg (issn-protein-2017). PRODUCT_HEURISTIC, chỉnh được qua env.
+    deficitFractionRecomposition: num("NUTRITION_BOOTSTRAP_DEFICIT_RECOMPOSITION", 0.1),
+    proteinGPerKgRecomposition: num("NUTRITION_BOOTSTRAP_PROTEIN_RECOMPOSITION", 2.0),
     // Sàn chất béo ăn vào, g/kg cân nặng/ngày — dưới mức này, lượng acid béo thiết
     // yếu và vitamin tan trong dầu trở thành mối lo thật dù ngân sách calo còn bao
     // nhiêu chỗ (iom-amdr-macronutrients).

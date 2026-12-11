@@ -21,7 +21,7 @@ export function isBeginnerStartQuestion(rawText: string): boolean {
 }
 
 const GOALS: Record<string, string> = {
-  WEIGHT_LOSS: "giảm mỡ", MUSCLE_GAIN: "tăng cơ", MAINTENANCE: "duy trì thể trạng", ATHLETIC_PERFORMANCE: "cải thiện thể lực", GENERAL_FITNESS: "khỏe hơn mỗi ngày",
+  WEIGHT_LOSS: "giảm mỡ", MUSCLE_GAIN: "tăng cơ", MAINTENANCE: "duy trì thể trạng", ATHLETIC_PERFORMANCE: "cải thiện thể lực", RECOMPOSITION: "giảm mỡ và tăng cơ", GENERAL_FITNESS: "khỏe hơn mỗi ngày",
 };
 
 export function buildBeginnerStartAnswer(profile: { goal?: string | null } | null | undefined): string {

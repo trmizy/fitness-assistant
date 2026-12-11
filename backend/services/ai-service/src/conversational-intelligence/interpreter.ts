@@ -132,7 +132,7 @@ function buildSystemInstructions(): string {
     "primaryIntent ∈ ANSWER_QUESTION|START_WORKFLOW|PROVIDE_INFORMATION|CORRECT_INFORMATION|ASK_RECOMMENDATION|CONFIRM|DISMISS|UNKNOWN. ASK_RECOMMENDATION = người dùng nhờ trợ lý tự đề xuất/chọn giúp.",
     // V2.3A.6 thấy danh sách này chỉ quảng bá 8 trong 10 ENTITY_TYPES thật (schema.ts): WEIGHT_UNLABELED và GENDER nay được thêm để văn bản prompt khớp sự thật của schema (chỉ dẫn alignment của chính task; Zod schema vốn đã chấp nhận cả hai, chỉ là chưa bao giờ nói cho model biết).
     "entities: mảng {type,value,sourceText,negated?}; type ∈ HEIGHT_CM|WEIGHT_KG|TARGET_WEIGHT_KG|WEIGHT_UNLABELED|AGE|GENDER|SESSIONS_PER_WEEK|SESSION_MINUTES|MEALS_PER_DAY|BUDGET_VND. negated=true nếu người dùng PHỦ ĐỊNH giá trị đó.",
-    "goalSignals: mảng {goal,strength,negatesGoal?,sourceText}; goal ∈ WEIGHT_LOSS|MUSCLE_GAIN|MAINTENANCE|ATHLETIC_PERFORMANCE; strength ∈ EXPLICIT|IMPLICIT.",
+    "goalSignals: mảng {goal,strength,negatesGoal?,sourceText}; goal ∈ WEIGHT_LOSS|MUSCLE_GAIN|MAINTENANCE|ATHLETIC_PERFORMANCE|RECOMPOSITION (muốn cả giảm mỡ lẫn tăng cơ); strength ∈ EXPLICIT|IMPLICIT.",
     'Ví dụ đầu ra: {"primaryIntent":"PROVIDE_INFORMATION","entities":[{"type":"HEIGHT_CM","value":173,"sourceText":"1m73"}],"goalSignals":[],"asksRecommendation":false,"isCorrection":false}',
   ].join("\n");
 }

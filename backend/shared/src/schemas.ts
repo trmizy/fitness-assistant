@@ -26,7 +26,7 @@ export const profileSchema = z.object({
   gender: z.enum(["MALE", "FEMALE", "OTHER"]).optional(),
   heightCm: z.number().positive().optional(),
   goal: z
-    .enum(["WEIGHT_LOSS", "MUSCLE_GAIN", "MAINTENANCE", "ATHLETIC_PERFORMANCE"])
+    .enum(["WEIGHT_LOSS", "MUSCLE_GAIN", "MAINTENANCE", "ATHLETIC_PERFORMANCE", "RECOMPOSITION"])
     .optional(),
   activityLevel: z
     .enum([

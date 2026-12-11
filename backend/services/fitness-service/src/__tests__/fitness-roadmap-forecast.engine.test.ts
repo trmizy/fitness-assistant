@@ -104,7 +104,7 @@ test("mapPhaseTypeToNutritionGoal: covers every phaseType with a real, non-fabri
   assert.equal(mapPhaseTypeToNutritionGoal("DIET_BREAK"), "MAINTENANCE");
   assert.equal(mapPhaseTypeToNutritionGoal("MAINTENANCE"), "MAINTENANCE");
   assert.equal(mapPhaseTypeToNutritionGoal("RECOVERY"), "MAINTENANCE");
-  assert.equal(mapPhaseTypeToNutritionGoal("RECOMPOSITION"), "MAINTENANCE");
+  assert.equal(mapPhaseTypeToNutritionGoal("RECOMPOSITION"), "RECOMPOSITION");
 });
 
 // ── forecastPhaseSequence ─────────────────────────────────────────────────

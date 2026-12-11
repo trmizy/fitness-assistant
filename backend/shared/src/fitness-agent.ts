@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export const AgentPreferencesSchema = z.object({
-  goal: z.enum(["WEIGHT_LOSS", "MUSCLE_GAIN", "MAINTENANCE", "ATHLETIC_PERFORMANCE"]).optional(),
+  goal: z.enum(["WEIGHT_LOSS", "MUSCLE_GAIN", "MAINTENANCE", "ATHLETIC_PERFORMANCE", "RECOMPOSITION"]).optional(),
   days: z.array(z.number().int().min(1).max(7)).min(1).max(7).refine(v => new Set(v).size === v.length).optional(),
   sessionMinutes: z.number().int().min(15).max(180).optional(),
   budgetVnd: z.number().int().positive().max(100000000).optional(),
@@ -19,7 +19,7 @@ export const AgentPreferencesSchema = z.object({
 }).strict();
 export type AgentPreferences = z.infer<typeof AgentPreferencesSchema>;
 export const GoalIntentSchema = z.object({
-  primaryGoal: z.enum(["WEIGHT_LOSS", "MUSCLE_GAIN", "MAINTENANCE", "ATHLETIC_PERFORMANCE"]),
+  primaryGoal: z.enum(["WEIGHT_LOSS", "MUSCLE_GAIN", "MAINTENANCE", "ATHLETIC_PERFORMANCE", "RECOMPOSITION"]),
   focusMuscles: z.array(z.enum(["SHOULDERS", "CHEST", "BACK", "ARMS", "LEGS", "GLUTES", "GENERAL"])).max(7),
   muscularity: z.enum(["LOW", "MODERATE", "HIGH"]).optional(),
   relativeLeanness: z.enum(["MODERATE", "LEAN_APPEARANCE", "VERY_LEAN_APPEARANCE"]).optional(),

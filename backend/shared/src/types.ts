@@ -15,7 +15,8 @@ export type Goal =
   | "WEIGHT_LOSS"
   | "MUSCLE_GAIN"
   | "MAINTENANCE"
-  | "ATHLETIC_PERFORMANCE";
+  | "ATHLETIC_PERFORMANCE"
+  | "RECOMPOSITION";
 export type ActivityLevel =
   | "SEDENTARY"
   | "LIGHTLY_ACTIVE"

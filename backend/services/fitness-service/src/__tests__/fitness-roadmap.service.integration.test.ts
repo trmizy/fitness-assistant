@@ -3196,7 +3196,8 @@ test("goalForPhaseType maps every phase type to an engine goal; energy-neutral a
   assert.equal(goalForPhaseType("MINI_CUT"), "WEIGHT_LOSS");
   assert.equal(goalForPhaseType("LEAN_GAIN"), "MUSCLE_GAIN");
   assert.equal(goalForPhaseType("PERFORMANCE"), "ATHLETIC_PERFORMANCE");
-  for (const neutral of ["MAINTENANCE", "DIET_BREAK", "RECOVERY", "RECOMPOSITION", "SOMETHING_NEW", null, undefined]) {
+  assert.equal(goalForPhaseType("RECOMPOSITION"), "RECOMPOSITION");
+  for (const neutral of ["MAINTENANCE", "DIET_BREAK", "RECOVERY", "SOMETHING_NEW", null, undefined]) {
     assert.equal(goalForPhaseType(neutral as any), "MAINTENANCE", String(neutral));
   }
 });

@@ -7,6 +7,7 @@ import { ptCoachService, type RoadmapPhaseType } from "../../services/api";
 const GOAL_OPTIONS = [
   { key: "WEIGHT_LOSS", label: "Giảm mỡ" },
   { key: "MUSCLE_GAIN", label: "Tăng cơ" },
+  { key: "RECOMPOSITION", label: "Giảm mỡ + tăng cơ" },
   { key: "MAINTENANCE", label: "Duy trì vóc dáng" },
   { key: "ATHLETIC_PERFORMANCE", label: "Hiệu suất thể thao" },
 ];

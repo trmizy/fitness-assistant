@@ -14,7 +14,8 @@ type ProfileResponse = {
       | "WEIGHT_LOSS"
       | "MUSCLE_GAIN"
       | "MAINTENANCE"
-      | "ATHLETIC_PERFORMANCE";
+      | "ATHLETIC_PERFORMANCE"
+      | "RECOMPOSITION";
     activityLevel?:
       | "SEDENTARY"
       | "LIGHTLY_ACTIVE"

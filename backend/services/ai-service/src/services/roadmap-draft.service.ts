@@ -38,6 +38,8 @@ function mapGoalTypeToFallbackPhaseType(goalType: string): GenerateRoadmapDraftO
       return "MAINTENANCE";
     case "ATHLETIC_PERFORMANCE":
       return "PERFORMANCE";
+    case "RECOMPOSITION":
+      return "RECOMPOSITION";
     default:
       return "MAINTENANCE";
   }

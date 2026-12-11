@@ -139,6 +139,7 @@ export const internalController = {
 
         if (
           g === "WEIGHT_LOSS" ||
+          g === "RECOMPOSITION" ||
           g === "FAT_LOSS" ||
           g === "GIAM_MO" ||
           g === "LOSE_FAT"

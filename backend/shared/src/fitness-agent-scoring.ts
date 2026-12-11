@@ -35,6 +35,7 @@ export const GOAL_SPECIALTIES: Record<string, string[]> = {
   MUSCLE_GAIN: ["Tăng cơ", "Thể hình", "Muscle Gain", "Hypertrophy", "MUSCLE_GAIN"],
   MAINTENANCE: ["Sức bền", "General Fitness", "GENERAL_FITNESS", "HIIT", "Functional Training"],
   ATHLETIC_PERFORMANCE: ["Powerlifting", "Thể thao thành tích", "Sports Performance", "STRENGTH", "Functional Training"],
+  RECOMPOSITION: ["Giảm mỡ", "Tăng cơ", "Body Recomposition", "Fat Loss", "Muscle Gain", "Hypertrophy", "FAT_LOSS", "MUSCLE_GAIN"],
 };
 /** 1 within `fullKm`, linear decay to 0 at `zeroKm` (defaults 1 / 15 km). */
 export function proximityScore(distanceKm: number, config = FITNESS_SCORING): number {

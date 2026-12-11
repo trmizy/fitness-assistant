@@ -1091,7 +1091,7 @@ export const trainingCycleService = {
      * đề của đánh giá dinh dưỡng không được làm hỏng assessment tập luyện đi cùng. */
   async evaluateNutritionForCycle(params: {
     userId: string;
-    goal: "WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE" | null;
+    goal: "WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE" | "RECOMPOSITION" | null;
     metrics: CycleMetricsResult;
     cycleDurationDays: number;
     now: Date;

@@ -50,6 +50,7 @@ const GOAL_LABEL_VI: Record<string, string> = {
   MUSCLE_GAIN: "Tăng cơ",
   MAINTENANCE: "Duy trì vóc dáng",
   ATHLETIC_PERFORMANCE: "Hiệu suất thể thao",
+  RECOMPOSITION: "Giảm mỡ + tăng cơ",
 };
 const PLACEHOLDER_TITLE_RE = /^Listing [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

@@ -81,7 +81,7 @@ test("high body fat at a normal BMI offers fat loss OR muscle gain, no single di
   const r = recommendGoalFromBody(input({ gender: "FEMALE", heightCm: 165, weightKg: 60, ...inbody(36) })); // BMI 22.0, bf 36% (overweight band 33-38.9)
   assert.equal(r.status, "USER_CHOICE");
   assert.equal(r.recommended, null);
-  assert.deepEqual([...r.options].sort(), ["MUSCLE_GAIN", "WEIGHT_LOSS"]);
+  assert.deepEqual([...r.options].sort(), ["MUSCLE_GAIN", "RECOMPOSITION", "WEIGHT_LOSS"]);
 });
 
 test("underweight BMI with a high body fat is never told to lose weight", () => {

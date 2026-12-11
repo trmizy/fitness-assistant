@@ -205,6 +205,7 @@ const GOAL_LABELS: Record<string, string> = {
   MUSCLE_GAIN: "Tăng cơ",
   MAINTENANCE: "Duy trì",
   ATHLETIC_PERFORMANCE: "Cải thiện sức khỏe",
+  RECOMPOSITION: "Giảm mỡ + tăng cơ",
   lose_fat: "Giảm mỡ",
   gain_muscle: "Tăng cơ",
   maintain: "Duy trì",

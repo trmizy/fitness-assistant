@@ -16,6 +16,14 @@ export function normalizeAgentText(text: string): string {
   return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase();
 }
 
+const LOSS_WORDS = String.raw`(?:giam (?:mo|can|beo)|siet mo|lose (?:fat|weight)|fat loss)`;
+const GAIN_WORDS = String.raw`(?:tang co|len co|xay co|gain muscle|muscle gain)`;
+const BOTH_JOIN = String.raw`\s*(?:\+|&|,?\s*(?:va|vua|dong thoi|ket hop(?: voi)?|kem(?: theo)?|ma van|nhung van|ma cung|and))\s*`;
+/** "Giảm mỡ + tăng cơ" nói trong MỘT ý (trên văn bản đã qua normalizeAgentText). Phải thử trước hai mục tiêu đơn lẻ. */
+export const RECOMPOSITION_RE = new RegExp(
+  `${LOSS_WORDS}${BOTH_JOIN}${GAIN_WORDS}|${GAIN_WORDS}${BOTH_JOIN}${LOSS_WORDS}|\\brecomp(?:osition)?\\b|tai cau truc co the`,
+);
+
 const MONEY_MIN_VND = 10_000, MONEY_MAX_VND = 100_000_000;
 const MONEY_PREFIX = "(?:duoi|toi da|ngan sach|budget|under|khoang|max)";
 const MONEY_UNIT_MULTIPLIER = (unit: string | undefined): number => /^(trieu|tr|m|million)$/.test(unit ?? "") ? 1e6 : /^(k|nghin|ngan)$/.test(unit ?? "") ? 1000 : 1;
@@ -144,7 +152,8 @@ export function parseWeekdayNumbers(s: string): number[] {
 export function parseConstraintPhrase(text: string): Partial<AgentPreferences> {
   const s = normalizeAgentText(text);
   const preferences: Partial<AgentPreferences> = {};
-  if (/giam (mo|can)|fat loss|lose weight/.test(s)) preferences.goal = "WEIGHT_LOSS";
+  if (RECOMPOSITION_RE.test(s)) preferences.goal = "RECOMPOSITION";
+  else if (/giam (mo|can)|fat loss|lose weight/.test(s)) preferences.goal = "WEIGHT_LOSS";
   else if (/tang co|muscle gain|hypertrophy/.test(s)) preferences.goal = "MUSCLE_GAIN";
   else if (/duy tri|maintenance/.test(s)) preferences.goal = "MAINTENANCE";
   else if (/thanh tich|athletic|strength/.test(s)) preferences.goal = "ATHLETIC_PERFORMANCE";

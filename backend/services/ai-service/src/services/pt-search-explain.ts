@@ -21,7 +21,7 @@ export type PtSearchOrigins = {
 export type PtSearchReference = { source?: string; label?: string | null } | null | undefined;
 
 const GOAL_VI: Record<string, string> = {
-  WEIGHT_LOSS: "giảm mỡ", MUSCLE_GAIN: "tăng cơ", MAINTENANCE: "duy trì vóc dáng", ATHLETIC_PERFORMANCE: "hiệu suất thể thao",
+  WEIGHT_LOSS: "giảm mỡ", MUSCLE_GAIN: "tăng cơ", MAINTENANCE: "duy trì vóc dáng", ATHLETIC_PERFORMANCE: "hiệu suất thể thao", RECOMPOSITION: "giảm mỡ + tăng cơ",
 };
 const DAY_VI: Record<number, string> = { 1: "T2", 2: "T3", 3: "T4", 4: "T5", 5: "T6", 6: "T7", 7: "CN" };
 const money = (v: number) => `${new Intl.NumberFormat("vi-VN").format(v)}đ`;

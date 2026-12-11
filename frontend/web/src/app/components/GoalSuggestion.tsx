@@ -1,4 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
+import { useId, useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { SparkleIcon as Sparkle, WarningIcon as Warning } from "@phosphor-icons/react";
 import { fitnessRoadmapService, type GoalRecommendationResult } from "../services/api";
 import "../pages/client/GoalImagePicker.css"; // shared motion tokens (.t-goalimg, .t-goalimg-rise)
@@ -7,13 +8,14 @@ import "../pages/client/GoalImagePicker.css"; // shared motion tokens (.t-goalim
 // chosen (roadmap wizard, onboarding, profile). It only SUGGESTS: the user picks, nothing is saved here. Every figure says whether it is
 // measured, typed by the user or estimated, and the confidence is a word, never a percentage.
 
-export type SuggestedGoal = "WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE";
+export type SuggestedGoal = "WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE" | "RECOMPOSITION";
 
 const GOAL_LABEL: Record<string, string> = {
   WEIGHT_LOSS: "Giảm mỡ",
   MUSCLE_GAIN: "Tăng cơ",
   MAINTENANCE: "Duy trì vóc dáng",
   ATHLETIC_PERFORMANCE: "Hiệu suất thể thao",
+  RECOMPOSITION: "Giảm mỡ + tăng cơ",
 };
 const KIND_LABEL = { MEASURED: "Đo thật", USER_ENTERED: "Bạn nhập", ESTIMATED: "Ước tính" } as const;
 const CONFIDENCE_LABEL = { HIGH: "Cao", MEDIUM: "Vừa", LOW: "Thấp" } as const;
@@ -25,6 +27,78 @@ export interface GoalSuggestionInputs {
   gender?: "MALE" | "FEMALE" | "OTHER";
   bodyFatPct?: number;
   bodyFatMethod?: "manual" | "visual_reference" | "inbody";
+}
+
+// "Hỏi AI": the user says what they want in their own words; the AI picks one of the goals that are safe for this body and says why.
+// It only suggests — choosing still goes through the same onChoose as the buttons above.
+function AskAi({
+  inputs,
+  currentGoal,
+  onChoose,
+  allow,
+}: {
+  inputs?: GoalSuggestionInputs;
+  currentGoal: string | null;
+  onChoose: (goal: SuggestedGoal) => void;
+  allow: (goal: string) => boolean;
+}) {
+  const id = useId();
+  const [wish, setWish] = useState("");
+  const inputsKey = JSON.stringify(inputs ?? {});
+  const ask = useMutation({
+    mutationFn: async (asked: { wish: string; inputsKey: string }) => ({
+      ...(await fitnessRoadmapService.getGoalAdvice({ ...(asked.wish ? { wish: asked.wish } : {}), inputs: inputs ?? {} })),
+      inputsKey: asked.inputsKey,
+    }),
+  });
+  // advice computed from numbers that have since been edited is no longer shown
+  const advice = ask.data && ask.data.inputsKey === inputsKey ? ask.data : null;
+  const goal = advice?.goal && allow(advice.goal) ? advice.goal : null;
+
+  return (
+    <div className="space-y-2 border-t border-zinc-700/60 pt-3">
+      <label htmlFor={id} className="block text-sm font-semibold text-zinc-200">Hỏi AI theo ý bạn</label>
+      <textarea
+        id={id}
+        value={wish}
+        onChange={(e) => setWish(e.target.value)}
+        rows={2}
+        maxLength={300}
+        placeholder="Ví dụ: tôi muốn vừa giảm cân vừa tăng cơ"
+        className="w-full rounded-lg border border-zinc-700/60 bg-zinc-800/60 px-3 py-2 text-sm text-zinc-200 placeholder:text-zinc-500"
+      />
+      <button
+        type="button"
+        data-testid="goal-advice-ask"
+        disabled={ask.isPending}
+        onClick={() => ask.mutate({ wish: wish.trim(), inputsKey })}
+        className="min-h-11 rounded-lg border border-green-500/50 px-4 text-sm font-semibold text-green-300 hover:bg-green-500/10 disabled:opacity-60"
+      >
+        {ask.isPending ? "AI đang xem..." : "AI đề xuất cho tôi"}
+      </button>
+      <div aria-live="polite">
+        {ask.isError && <p className="text-xs text-amber-300">AI chưa trả lời được lúc này. Bạn thử lại sau vài giây nhé.</p>}
+        {advice && !advice.goal && <p className="text-sm text-amber-300">{advice.message}</p>}
+        {advice?.goal && (
+          <div className="space-y-2" data-testid="goal-advice-result">
+            <p className="text-sm font-bold text-green-300">AI đề xuất: {GOAL_LABEL[advice.goal]}</p>
+            <p className="text-sm leading-relaxed text-zinc-300">{advice.explanation}</p>
+            {goal && (
+              <button
+                type="button"
+                data-testid="goal-advice-choose"
+                disabled={currentGoal === goal}
+                onClick={() => onChoose(goal)}
+                className="min-h-11 rounded-lg bg-green-500 px-4 text-sm font-semibold text-black hover:bg-green-400 disabled:cursor-default disabled:opacity-60"
+              >
+                {currentGoal === goal ? `Đang chọn: ${GOAL_LABEL[goal]}` : `Chọn ${GOAL_LABEL[goal]}`}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export function GoalSuggestion({
@@ -126,6 +200,8 @@ export function GoalSuggestion({
           </ul>
         </details>
       )}
+      <AskAi inputs={inputs} currentGoal={currentGoal} onChoose={onChoose} allow={allow} />
+
       <p className="text-xs text-zinc-600">Gợi ý tham khảo từ số đo của bạn, không phải chẩn đoán y tế. Bạn luôn là người quyết định.</p>
     </section>
   );

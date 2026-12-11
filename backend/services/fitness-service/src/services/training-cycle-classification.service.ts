@@ -44,6 +44,14 @@ function classifyBodyComposition(
     return deltaPBF >= c.pbfDecliningMinPct ? "down" : "flat";
   }
 
+  if (goal === "RECOMPOSITION") {
+    // Tiến bộ khi ít nhất một trong hai (cơ tăng, mỡ giảm) đi đúng hướng và cái còn lại không đi lùi.
+    const muscle: SignalLevel = deltaSMM == null ? "flat" : deltaSMM >= c.smmProgressingMinKg ? "up" : deltaSMM <= c.smmDecliningMaxKg ? "down" : "flat";
+    const fat: SignalLevel = deltaPBF == null ? "flat" : deltaPBF <= c.pbfProgressingMaxPct ? "up" : deltaPBF >= c.pbfDecliningMinPct ? "down" : "flat";
+    if (muscle === "down" || fat === "down") return muscle === "up" || fat === "up" ? "flat" : "down";
+    return muscle === "up" || fat === "up" ? "up" : "flat";
+  }
+
   // MAINTENANCE / ATHLETIC_PERFORMANCE / unset — no single clean composition
   // signal; treat as flat and defer to volume/adherence/PR signals instead.
   return "flat";

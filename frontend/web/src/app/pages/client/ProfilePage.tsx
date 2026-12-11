@@ -11,25 +11,26 @@ import { ACTIVITY_LEVELS } from "../../constants/activityLevels";
 
 import { GoalSuggestion } from "../../components/GoalSuggestion";
 import { RadioCards } from "../../components/ui/nav/RadioCards";
-import { FlameIcon, BarbellIcon as GoalBarbellIcon, TrendUpIcon, ScalesIcon, HeartbeatIcon } from "@phosphor-icons/react";
+import { FlameIcon, BarbellIcon as GoalBarbellIcon, TrendUpIcon, ScalesIcon, HeartbeatIcon, ArrowsClockwiseIcon } from "@phosphor-icons/react";
 import { isWebPresentation } from "../../utils/webPresentation";
 
 // WEB UI prototype: web gets the shared navigation patterns; the previous markup is only reachable via the DEV `?ui=legacy` preview.
 const WEB_UI = isWebPresentation();
-// This page keeps its own goal keys; the suggestion speaks the backend enum. Only these three exist on this page.
-const GOAL_KEY_BY_ENUM: Record<string, string> = { WEIGHT_LOSS: "lose_fat", MUSCLE_GAIN: "gain_muscle", MAINTENANCE: "maintain" };
-const GOAL_ENUM_BY_KEY: Record<string, string> = { lose_fat: "WEIGHT_LOSS", gain_muscle: "MUSCLE_GAIN", maintain: "MAINTENANCE" };
+// This page keeps its own goal keys; the suggestion speaks the backend enum. Only these four exist on this page.
+const GOAL_KEY_BY_ENUM: Record<string, string> = { WEIGHT_LOSS: "lose_fat", MUSCLE_GAIN: "gain_muscle", MAINTENANCE: "maintain", RECOMPOSITION: "recomp" };
+const GOAL_ENUM_BY_KEY: Record<string, string> = { lose_fat: "WEIGHT_LOSS", gain_muscle: "MUSCLE_GAIN", maintain: "MAINTENANCE", recomp: "RECOMPOSITION" };
 
 const goals = [
   { key: "lose_fat", label: "Giảm mỡ", emoji: "🔥" },
   { key: "gain_muscle", label: "Tăng cơ", emoji: "💪" },
+  { key: "recomp", label: "Giảm mỡ + tăng cơ", emoji: "🔁" },
   { key: "gain_weight", label: "Tăng cân", emoji: "📈" },
   { key: "maintain", label: "Duy trì vóc dáng", emoji: "⚖️" },
   { key: "improve_health", label: "Cải thiện sức khỏe", emoji: "❤️" },
 ];
 
 // WEB UI: the goal cards use the app icon set instead of emoji.
-const GOAL_ICON: Record<string, React.ElementType> = { lose_fat: FlameIcon, gain_muscle: GoalBarbellIcon, gain_weight: TrendUpIcon, maintain: ScalesIcon, improve_health: HeartbeatIcon };
+const GOAL_ICON: Record<string, React.ElementType> = { lose_fat: FlameIcon, gain_muscle: GoalBarbellIcon, gain_weight: TrendUpIcon, maintain: ScalesIcon, improve_health: HeartbeatIcon, recomp: ArrowsClockwiseIcon };
 
 const activityLevels = [
   "Ít vận động",
@@ -123,6 +124,7 @@ export function ProfilePage() {
           MUSCLE_GAIN: "gain_muscle",
           MAINTENANCE: "maintain",
           ATHLETIC_PERFORMANCE: "improve_health",
+          RECOMPOSITION: "recomp",
         };
         setGoal(goalMap[profileData.goal] || "lose_fat");
       }
@@ -205,7 +207,9 @@ export function ProfilePage() {
             ? "MUSCLE_GAIN"
             : goal === "maintain"
               ? "MAINTENANCE"
-              : "ATHLETIC_PERFORMANCE",
+              : goal === "recomp"
+                ? "RECOMPOSITION"
+                : "ATHLETIC_PERFORMANCE",
       // only a level the user actually chose; never a fallback value
       activityLevel: ACTIVITY_LEVELS.find((a) => a.label === activity)?.key,
       dateOfBirth: dateOfBirth || undefined,
@@ -655,7 +659,7 @@ export function ProfilePage() {
               <GoalSuggestion
                 className="mb-3"
                 currentGoal={GOAL_ENUM_BY_KEY[goal] ?? null}
-                allowedGoals={["WEIGHT_LOSS", "MUSCLE_GAIN", "MAINTENANCE"]}
+                allowedGoals={["WEIGHT_LOSS", "RECOMPOSITION", "MUSCLE_GAIN", "MAINTENANCE"]}
                 onChoose={(g) => setGoal(GOAL_KEY_BY_ENUM[g] ?? goal)}
               />
             )}

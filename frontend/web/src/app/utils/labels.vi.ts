@@ -71,6 +71,7 @@ export const GOAL_VI: Record<string, string> = {
   MUSCLE_GAIN: "Tăng cơ",
   MAINTENANCE: "Duy trì",
   ATHLETIC_PERFORMANCE: "Nâng cao thể lực",
+  RECOMPOSITION: "Giảm mỡ + tăng cơ",
   IMPROVE_HEALTH: "Cải thiện sức khỏe",
   GAIN_WEIGHT: "Tăng cân",
   MAINTAIN_BODY: "Duy trì vóc dáng",

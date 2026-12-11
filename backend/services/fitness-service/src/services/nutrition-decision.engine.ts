@@ -74,10 +74,8 @@ export interface ActiveNutritionPrescription {
 }
 
 export interface NutritionDecisionInput {
-  /** UserProfile.goal — chỉ dùng giá trị enum backend thật (không bịa mục tiêu
-     * "RECOMPOSITION"; đó là khái niệm chỉ có ở chat ai-service, không phải giá trị
-     * được lưu — xem profile_extractor.ts). */
-  goal: "WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE" | null;
+  /** UserProfile.goal — chỉ dùng giá trị enum backend thật. */
+  goal: "WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE" | "RECOMPOSITION" | null;
   targetWeightKg: number | null;
   weightTrend: WeightTrendResult;
   metrics: CycleMetricsResult;
@@ -355,6 +353,19 @@ export function evaluateNutritionAdaptive(input: NutritionDecisionInput): Nutrit
       offTarget = true;
       direction = "increase";
       reasonCodes.push("WEIGHT_LOSS_FASTER_THAN_REFERENCE_PACE_LEAN_MASS_RISK");
+      evidenceIds.push("garthe-2011-weight-loss-rate-athletes");
+    }
+  } else if (goal === "RECOMPOSITION") {
+    // Giảm mỡ + tăng cơ: cân nặng đứng yên hoặc giảm chậm là đúng hướng. Chỉ chỉnh khi cân tăng quá dung sai
+    // hoặc giảm nhanh hơn tốc độ tham chiếu (nguy cơ mất khối nạc).
+    if (rateKgPerWeek != null && rateKgPerWeek > t.maintenanceToleranceKgPerWeek) {
+      offTarget = true;
+      direction = "decrease";
+      reasonCodes.push("RECOMPOSITION_WEIGHT_RISING");
+    } else if (rateKgPerWeek != null && rateKgPerWeek < 0 && pctPerWeek != null && pctPerWeek > t.weightLossPaceFastPctPerWeek) {
+      offTarget = true;
+      direction = "increase";
+      reasonCodes.push("RECOMPOSITION_LOSING_TOO_FAST_LEAN_MASS_RISK");
       evidenceIds.push("garthe-2011-weight-loss-rate-athletes");
     }
   } else if (goal === "MUSCLE_GAIN") {

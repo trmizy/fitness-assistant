@@ -3228,7 +3228,7 @@ export function NutritionPage() {
                     <div role="alert" className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
                       Hồ sơ đang chọn mục tiêu <strong>{goalConflict.goal === "MUSCLE_GAIN" ? "Tăng cơ" : "Giảm cân"}</strong> nhưng cân nặng mong muốn
                       ({goalConflict.targetWeight} kg) {goalConflict.targetWeight < goalConflict.currentWeight ? "thấp hơn" : "cao hơn"} cân nặng hiện tại ({goalConflict.currentWeight} kg).
-                      Mình tạm đề xuất mức <strong>duy trì</strong>. Vào <a href="/client/profile" className="underline">Hồ sơ</a> chọn lại mục tiêu (giảm mỡ / tăng cơ / tái cấu trúc) rồi bấm “AI đề xuất lại”.
+                      Mình tạm đề xuất mức <strong>duy trì</strong>. Vào <a href="/client/profile" className="underline">Hồ sơ</a> chọn lại mục tiêu (giảm mỡ / tăng cơ / giảm mỡ + tăng cơ) rồi bấm “AI đề xuất lại”.
                     </div>
                   )}
                 </div>

@@ -1,4 +1,4 @@
-import { normalizeAgentText } from "../services/fitness-agent-intent";
+import { normalizeAgentText, RECOMPOSITION_RE } from "../services/fitness-agent-intent";
 import type { EntityType, Goal, GoalSignal, ReferenceKind, SemanticCorrection, SemanticEntity, SemanticNegation, SemanticReference } from "./schema";
 
 /**
@@ -28,6 +28,11 @@ export function detectGoalSignals(s: string): GoalSignal[] {
 
   const scrub = neg ? s.replace(neg[0], " ") : s; // do not read the negated phrase again as an assertion
   let m: RegExpExecArray | null;
+  // Cả hai trong một ý là MỘT mục tiêu, không phải hai mục tiêu mâu thuẫn.
+  if (!negatedGoal && (m = RECOMPOSITION_RE.exec(scrub))) {
+    add("RECOMPOSITION", "EXPLICIT", m[0]);
+    return out;
+  }
   if ((m = LOSS_EXPLICIT.exec(scrub))) add("WEIGHT_LOSS", "EXPLICIT", m[0]);
   else if ((m = LOSS_IMPLICIT.exec(scrub))) add("WEIGHT_LOSS", "IMPLICIT", m[0]);
   if ((m = GAIN_EXPLICIT.exec(scrub))) add("MUSCLE_GAIN", "EXPLICIT", m[0]);

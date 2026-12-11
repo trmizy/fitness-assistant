@@ -60,4 +60,5 @@ export const goalLabels: Record<string, string> = {
   MUSCLE_GAIN: "Tăng cơ",
   MAINTENANCE: "Duy trì",
   ATHLETIC_PERFORMANCE: "Nâng cao thể lực", // aligned with utils/labels.vi.ts GOAL_VI (was "Cải thiện sức khỏe")
+  RECOMPOSITION: "Giảm mỡ + tăng cơ",
 };

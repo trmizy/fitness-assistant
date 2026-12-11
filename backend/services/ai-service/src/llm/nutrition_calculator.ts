@@ -183,9 +183,11 @@ export const nutritionCalculator = {
       delta = Math.round(maintenanceCalories * pct);
       targetCalories = maintenanceCalories + delta;
     } else if (goal === "recomposition") {
+      // Người đã CHỌN mục tiêu này trong hồ sơ: cùng mức -10% với đơn của fitness-service (nutrition-bootstrap.engine).
       const bf = profile.inBody?.bodyFatPct;
       const isHighBodyFat = typeof bf === "number" && bf >= 25;
-      delta = isHighBodyFat ? -Math.round(maintenanceCalories * 0.08) : 0;
+      const pct = profile.goal === "RECOMPOSITION" ? 0.1 : isHighBodyFat ? 0.08 : 0;
+      delta = pct ? -Math.round(maintenanceCalories * pct) : 0;
       targetCalories = maintenanceCalories + delta;
     }
 
@@ -195,7 +197,7 @@ export const nutritionCalculator = {
         : goal === "muscle_gain"
           ? 1.8
           : goal === "recomposition"
-            ? 1.9
+            ? (profile.goal === "RECOMPOSITION" ? 2.0 : 1.9)
             : 1.6;
     const proteinMultiplier =
       (goal === "muscle_gain" || goal === "fat_loss") && experienceLevel

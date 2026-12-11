@@ -13,6 +13,7 @@ const GOAL_LABEL: Record<string, string> = {
   MUSCLE_GAIN: "tăng cơ",
   MAINTENANCE: "duy trì vóc dáng",
   ATHLETIC_PERFORMANCE: "hiệu suất thể thao",
+  RECOMPOSITION: "giảm mỡ + tăng cơ",
 };
 
 export function GoalCoherenceBanner({ className = "" }: { className?: string }) {

@@ -173,6 +173,15 @@ export function computeGoalProgressScore(
     if (deltaPBF == null) return null;
     return Math.round(Math.max(0, Math.min(1, 0.5 - deltaPBF / (2 * Math.abs(c.pbfProgressingMaxPct)))) * 100) / 100;
   }
+  if (goal === "RECOMPOSITION") {
+    // Trung bình của hai tín hiệu đang có (cơ tăng, mỡ giảm); thiếu một số đo thì dùng số còn lại.
+    const scores = [
+      computeGoalProgressScore("MUSCLE_GAIN", deltaSMM, deltaPBF),
+      computeGoalProgressScore("WEIGHT_LOSS", deltaSMM, deltaPBF),
+    ].filter((v): v is number => v != null);
+    if (scores.length === 0) return null;
+    return Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 100) / 100;
+  }
   if (goal === "ATHLETIC_PERFORMANCE") {
     // computeStrengthProgressScore đã ở thang 0-1 (0.5 = không đổi), cùng thang mà
     // hàm này trả ở mọi nhánh khác — dùng lại trực tiếp thay vì suy ra một công

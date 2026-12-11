@@ -45,7 +45,7 @@ import { GoalSuggestion } from "../../components/GoalSuggestion";
 type Gender = "MALE" | "FEMALE" | "OTHER";
 type ActivityLevel = "SEDENTARY" | "LIGHTLY_ACTIVE" | "MODERATELY_ACTIVE" | "VERY_ACTIVE" | "EXTREMELY_ACTIVE";
 type BodyFatMethod = "manual" | "visual_reference" | "inbody";
-type GoalKey = "WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE";
+type GoalKey = "WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE" | "RECOMPOSITION";
 
 // Shared with onboarding/profile (constants/activityLevels.ts) so the same level is described the same way everywhere.
 const ACTIVITY_OPTIONS: Array<{ key: ActivityLevel; label: string; hint: string }> = ACTIVITY_LEVELS.map((a) => ({ key: a.key, label: a.label, hint: a.hint }));
@@ -53,6 +53,7 @@ const ACTIVITY_OPTIONS: Array<{ key: ActivityLevel; label: string; hint: string 
 const GOAL_OPTIONS: Array<{ key: GoalKey; label: string; emoji: string; desc: string }> = [
   { key: "WEIGHT_LOSS", label: "Giảm mỡ", emoji: "🔥", desc: "Giảm tỷ lệ mỡ cơ thể, giữ khối cơ" },
   { key: "MUSCLE_GAIN", label: "Tăng cơ", emoji: "💪", desc: "Tăng khối cơ có kiểm soát" },
+  { key: "RECOMPOSITION", label: "Giảm mỡ + tăng cơ", emoji: "🔁", desc: "Ăn thiếu nhẹ, đạm cao: bớt mỡ và thêm cơ" },
   { key: "MAINTENANCE", label: "Duy trì vóc dáng", emoji: "⚖️", desc: "Giữ ổn định hình thể hiện tại" },
   { key: "ATHLETIC_PERFORMANCE", label: "Hiệu suất thể thao", emoji: "🏆", desc: "Ưu tiên sức mạnh/hiệu suất tập luyện" },
 ];

@@ -1,4 +1,4 @@
-import { normalizeAgentText, parseBudgetFromText, parseBudgetRangeFromText } from "../services/fitness-agent-intent";
+import { normalizeAgentText, parseBudgetFromText, parseBudgetRangeFromText, RECOMPOSITION_RE } from "../services/fitness-agent-intent";
 import type { SlotParseResult } from "./types";
 
 /**
@@ -116,8 +116,9 @@ const GOAL_MAP: Record<string, "WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "
  ["duy tri", "MAINTENANCE"], ["maintenance", "MAINTENANCE"],
  ["thanh tich", "ATHLETIC_PERFORMANCE"], ["athletic", "ATHLETIC_PERFORMANCE"], ["strength", "ATHLETIC_PERFORMANCE"]]
   .forEach(([k, v]) => { GOAL_MAP[k] = v as any; });
-export function parseGoal(raw: string): SlotParseResult<"WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE"> {
+export function parseGoal(raw: string): SlotParseResult<"WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE" | "RECOMPOSITION"> {
   const s = normalizeAgentText(raw);
+  if (RECOMPOSITION_RE.test(s)) return { ok: true, value: "RECOMPOSITION" };
   for (const [key, value] of Object.entries(GOAL_MAP)) {
     if (s.includes(key)) return { ok: true, value };
   }

@@ -29,7 +29,7 @@ const goalSlot: SlotDefinition<string> = {
   parse: parseGoal,
   question: () => "Mục tiêu tập luyện của bạn là gì (giảm mỡ/tăng cơ/duy trì/hiệu suất)?",
   // Hiện cho người dùng trong bản tóm tắt đã-biết/thiếu: trước đây là enum thô ("MUSCLE_GAIN").
-  format: (v) => ({ WEIGHT_LOSS: "Giảm mỡ", MUSCLE_GAIN: "Tăng cơ", MAINTENANCE: "Duy trì", ATHLETIC_PERFORMANCE: "Hiệu suất thể thao" }[v] ?? v),
+  format: (v) => ({ WEIGHT_LOSS: "Giảm mỡ", MUSCLE_GAIN: "Tăng cơ", MAINTENANCE: "Duy trì", ATHLETIC_PERFORMANCE: "Hiệu suất thể thao", RECOMPOSITION: "Giảm mỡ + tăng cơ" }[v] ?? v),
 };
 const daysSlot: SlotDefinition<number[]> = {
   key: "days", label: "các ngày tập được", source: "USER_PROFILE", persistence: "WORKFLOW_ONLY", required: true,

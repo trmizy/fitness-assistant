@@ -11,6 +11,7 @@ export const GOAL_LABEL: Record<Goal, string> = {
   MUSCLE_GAIN: "tăng cơ",
   MAINTENANCE: "duy trì",
   ATHLETIC_PERFORMANCE: "nâng cao hiệu suất thể thao",
+  RECOMPOSITION: "giảm mỡ + tăng cơ",
 };
 
 const kg = (n: number) => `${String(Math.round(n * 10) / 10).replace(".", ",")}kg`;

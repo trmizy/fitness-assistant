@@ -16,7 +16,7 @@ export type TargetWeightSafetyInput = {
   heightCm: number;
   currentWeightKg: number;
   targetWeightKg: number;
-  goal: "WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE";
+  goal: "WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE" | "RECOMPOSITION";
 };
 
 export type TargetWeightSafetyResult =

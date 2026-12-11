@@ -71,6 +71,10 @@ export function deriveGoalAchievement(
         return "NO_CHANGE";
       }
       return "UNKNOWN";
+    case "RECOMPOSITION":
+      // Cân nặng có thể đứng yên trong khi cơ tăng và mỡ giảm, nên chỉ tỷ lệ mỡ mới nói được hướng.
+      if (bodyFatDelta !== null) return bodyFatDelta < -0.5 ? "IMPROVED" : bodyFatDelta > 0.5 ? "REGRESSED" : "NO_CHANGE";
+      return "UNKNOWN";
     case "MAINTENANCE":
       return Math.abs(weightDelta) < noiseFloorKg * 2 ? "NO_CHANGE" : "UNKNOWN";
     default:

@@ -40,7 +40,7 @@ test("only the goal's own metric; other goals stay silent", () => {
 
 test("RECOMPOSITION: own name, never judged, never 'Duy trì'", () => {
   const r: VerdictInput = { effectiveGoal: "MAINTENANCE", phaseType: "RECOMPOSITION", coherent: true, cycle: gain.cycle };
-  assert.equal(goalDisplayName(r), "Tái cấu trúc cơ thể");
+  assert.equal(goalDisplayName(r), "Giảm mỡ + tăng cơ");
   assert.equal(goalDisplayName({ effectiveGoal: "MAINTENANCE" }), "Duy trì");
   for (const m of ["muscle", "fat", "weight"] as const) assert.equal(bodyCompVerdict(m, r).label, null);
 });

@@ -123,7 +123,7 @@ export const fitnessDiagnosisInputSchema = z.object({
   // Trung tính theo mục tiêu cho chính phần phân rã năng lượng (xem
   // computeEnergyBreakdown của fitness-diagnosis.engine.ts, luôn gọi với goal="MAINTENANCE"),
   // nhưng vẫn được chấp nhận ở đây vì văn bản lý lẽ và kiểm tra tính thực tế của mục tiêu CÓ biết mục tiêu.
-  goal: z.enum(["WEIGHT_LOSS", "MUSCLE_GAIN", "MAINTENANCE", "ATHLETIC_PERFORMANCE"]).optional(),
+  goal: z.enum(["WEIGHT_LOSS", "MUSCLE_GAIN", "MAINTENANCE", "ATHLETIC_PERFORMANCE", "RECOMPOSITION"]).optional(),
   targetWeightKg: z.number().min(20).max(400).optional(),
   targetBodyFatPercent: z.number().min(3).max(70).optional(),
   timeframeWeeks: z.number().int().min(1).max(104).optional(),

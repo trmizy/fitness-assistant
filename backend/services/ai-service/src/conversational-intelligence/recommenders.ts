@@ -68,6 +68,10 @@ export function recommendTargetWeight(input: TargetWeightInput): TargetWeightRec
     return { kind: "GAIN", checkpoints: cps, recommendedKg: rec, rangeKg: [cps[0], rec], bmiNow, weeklyRateKg: weekly, weeksToRecommended: Math.ceil((rec - w) / weekly), inputs, note: "Tăng chậm (khoảng 0,25% cân nặng mỗi tuần) để ưu tiên khối cơ." };
   }
 
+  if (input.goal === "RECOMPOSITION") {
+    return { kind: "MAINTAIN", checkpoints: [w], recommendedKg: w, rangeKg: [w, w], bmiNow, weeklyRateKg: 0, weeksToRecommended: 0, inputs, note: "Giảm mỡ + tăng cơ: cân nặng thay đổi ít, hãy theo dõi tỷ lệ mỡ và khối cơ thay vì chỉ nhìn cân." };
+  }
+
   if (input.goal === "MAINTENANCE" || input.goal === "ATHLETIC_PERFORMANCE") {
     return { kind: "MAINTAIN", checkpoints: [w], recommendedKg: w, rangeKg: [w, w], bmiNow, weeklyRateKg: 0, weeksToRecommended: 0, inputs, note: "Mục tiêu duy trì: giữ quanh cân nặng hiện tại." };
   }

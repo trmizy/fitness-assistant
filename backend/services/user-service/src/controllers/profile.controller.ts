@@ -1,6 +1,6 @@
 import { Response } from "express";
 import { z } from "zod";
-import { logger } from "@gym-coach/shared";
+import { isPlausibleTargetWeight, logger, targetWeightRange } from "@gym-coach/shared";
 import {
   profileService,
   enrichProfilesWithAuthNames,
@@ -314,6 +314,21 @@ export const profileController = {
           res.status(400).json({
             error: "photoUrl không hợp lệ. Hãy tải ảnh lên bằng chức năng tải ảnh đại diện.",
             code: "PHOTO_URL_NOT_OWNED",
+          });
+          return;
+        }
+      }
+      // Cân nặng mong muốn phải hợp lý với chiều cao (chặn lỗi gõ như 20 kg). Chỉ kiểm khi giá trị THAY ĐỔI, để hồ sơ đã lỡ lưu số cũ vẫn sửa được các mục khác.
+      if (body.targetWeight !== undefined) {
+        const stored = await profileRepository.findByUserId(req.user!.id);
+        const heightCm = body.heightCm ?? stored?.heightCm;
+        const age = body.age ?? stored?.age;
+        const currentWeightKg = body.currentWeight ?? stored?.currentWeight;
+        if (body.targetWeight !== stored?.targetWeight && !isPlausibleTargetWeight(body.targetWeight, { heightCm, age, currentWeightKg })) {
+          const range = targetWeightRange(heightCm, age)!;
+          res.status(400).json({
+            error: `Cân nặng mong muốn ${body.targetWeight} kg không hợp lý với chiều cao ${heightCm} cm. Hãy nhập một số trong khoảng ${range.minKg}–${range.maxKg} kg.`,
+            code: "TARGET_WEIGHT_IMPLAUSIBLE",
           });
           return;
         }

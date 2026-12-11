@@ -44,6 +44,7 @@ const GOAL_LABELS: Record<string, string> = {
   WEIGHT_LOSS: "Giảm mỡ",
   MAINTENANCE: "Duy trì vóc dáng",
   ATHLETIC_PERFORMANCE: "Hiệu suất thể thao",
+  RECOMPOSITION: "Giảm mỡ + tăng cơ",
 };
 const EXPERIENCE_LABELS: Record<string, string> = {
   BEGINNER: "Mới bắt đầu",
@@ -224,6 +225,7 @@ function IntakeForm({ orderId }: { orderId: string }) {
               <option value="">Chọn mục tiêu</option>
               <option value="MUSCLE_GAIN">Tăng cơ</option>
               <option value="WEIGHT_LOSS">Giảm mỡ</option>
+              <option value="RECOMPOSITION">Giảm mỡ + tăng cơ</option>
               <option value="MAINTENANCE">Duy trì vóc dáng</option>
               <option value="ATHLETIC_PERFORMANCE">Hiệu suất thể thao</option>
             </select>

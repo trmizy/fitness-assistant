@@ -134,8 +134,8 @@ export function deriveStrategyGroups<P extends { phaseType: RoadmapPhaseTypeForF
 // ── §8/§9/§10: dự báo theo từng phase ──────────────────────────────────
 
 /** design doc §8 — trong codebase không có hằng số dinh dưỡng riêng cho
- * MINI_CUT/RECOMPOSITION; dùng lại mục tiêu thật gần nhất là lựa chọn thận
- * trọng, không bịa. PERFORMANCE ánh xạ sang ATHLETIC_PERFORMANCE, mà nhánh
+ * MINI_CUT; dùng lại mục tiêu thật gần nhất là lựa chọn thận
+ * trọng, không bịa. RECOMPOSITION có đơn riêng (thâm hụt nhẹ, đạm cao). PERFORMANCE ánh xạ sang ATHLETIC_PERFORMANCE, mà nhánh
  * `else` của computeInitialNutritionPrescription vốn đã xử lý giống hệt
  * MAINTENANCE — hành vi hiện có không đổi. */
 export function mapPhaseTypeToNutritionGoal(phaseType: RoadmapPhaseTypeForForecast): Goal {
@@ -147,10 +147,11 @@ export function mapPhaseTypeToNutritionGoal(phaseType: RoadmapPhaseTypeForForeca
       return "MUSCLE_GAIN";
     case "PERFORMANCE":
       return "ATHLETIC_PERFORMANCE";
+    case "RECOMPOSITION":
+      return "RECOMPOSITION";
     case "DIET_BREAK":
     case "MAINTENANCE":
     case "RECOVERY":
-    case "RECOMPOSITION":
     default:
       return "MAINTENANCE";
   }

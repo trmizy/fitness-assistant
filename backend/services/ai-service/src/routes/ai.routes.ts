@@ -8,6 +8,7 @@ import { roadmapDraftController } from "../controllers/roadmap-draft.controller"
 import { exerciseProgressionExplanationController } from "../controllers/exercise-progression-explanation.controller";
 import { dayMacroEstimateController } from "../controllers/day-macro-estimate.controller";
 import { inbodyExplanationController } from "../controllers/inbody-explanation.controller";
+import { goalAdviceController } from "../controllers/goal-advice.controller";
 import { requireAuth } from "../middleware/auth.middleware";
 import { askRateLimiter, expensiveRateLimiter, internalAiRateLimiter } from "../middleware/ai-rate-limiters";
 import { bindRequestIdentity } from "../services/request-identity";
@@ -57,6 +58,9 @@ router.post("/nutrition/day-estimate", expensiveRateLimiter, dayMacroEstimateCon
 
 // "Giải thích thể trạng" cho một bản ghi InBody (docs/ai-product/inbody-interpretation-design.md): chỉ đọc, mỗi request một lần gọi LLM.
 router.post("/inbody/interpret", expensiveRateLimiter, inbodyExplanationController.interpret);
+
+// "AI đề xuất mục tiêu": model chỉ chọn trong các mục tiêu mà rào an toàn tất định cho phép; chỉ đọc, mỗi request một lần gọi LLM.
+router.post("/goal-advice", expensiveRateLimiter, goalAdviceController.advise);
 
 router.get(
   "/conversations",

@@ -24,13 +24,13 @@ function profileString(ctx: WorkflowContext, key: string): string | undefined {
   return typeof v === "string" ? v : undefined;
 }
 
-const goalSlot: SlotDefinition<"WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE"> = {
+const goalSlot: SlotDefinition<"WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE" | "RECOMPOSITION"> = {
   key: "goal", label: "mục tiêu (giảm mỡ/tăng cơ/duy trì/hiệu suất)",
   source: "USER_PROFILE", persistence: "PROFILE_FACT", profileField: "goal", required: true,
   readFromContext: (ctx) => profileString(ctx, "goal") as any,
   parse: parseGoal,
   question: () => "Mục tiêu của bạn là giảm mỡ, tăng cơ, duy trì hay hiệu suất thể thao?",
-  format: (v) => ({ WEIGHT_LOSS: "Giảm mỡ", MUSCLE_GAIN: "Tăng cơ", MAINTENANCE: "Duy trì", ATHLETIC_PERFORMANCE: "Hiệu suất thể thao" }[v] ?? v),
+  format: (v) => ({ WEIGHT_LOSS: "Giảm mỡ", MUSCLE_GAIN: "Tăng cơ", MAINTENANCE: "Duy trì", ATHLETIC_PERFORMANCE: "Hiệu suất thể thao", RECOMPOSITION: "Giảm mỡ + tăng cơ" }[v] ?? v),
 };
 const ageSlot: SlotDefinition<number> = {
   key: "age", label: "tuổi", source: "USER_PROFILE", persistence: "PROFILE_FACT", profileField: "age", required: true,
@@ -78,7 +78,7 @@ const targetWeightSlot: SlotDefinition<number> = {
     const currentWeightKg = resolvedCurrentWeightKg(ctx);
     const goal = resolvedGoal(ctx);
     if (heightCm == null || currentWeightKg == null || goal == null) return { ok: true };
-    if (goal !== "WEIGHT_LOSS" && goal !== "MUSCLE_GAIN" && goal !== "MAINTENANCE" && goal !== "ATHLETIC_PERFORMANCE") return { ok: true };
+    if (goal !== "WEIGHT_LOSS" && goal !== "MUSCLE_GAIN" && goal !== "MAINTENANCE" && goal !== "ATHLETIC_PERFORMANCE" && goal !== "RECOMPOSITION") return { ok: true };
     const result = assessTargetWeightSafety({ heightCm, currentWeightKg, targetWeightKg: value, goal });
     if (result.verdict === "UNSAFE") return { ok: false, clarifyingQuestion: result.clarifyingQuestion };
     return { ok: true };

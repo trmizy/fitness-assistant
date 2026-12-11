@@ -20,6 +20,7 @@ enum Goal {
   MUSCLE_GAIN
   MAINTENANCE
   ATHLETIC_PERFORMANCE
+  RECOMPOSITION
 }
 
 enum ActivityLevel {

@@ -13,7 +13,7 @@ import { callLlmJson } from "../llm/json_llm_call.util";
 import { normalizeAgentText, parseBudgetFromText, parseConstraintPhrase, parsePlacePhrase } from "./fitness-agent-intent";
 
 export type PtBudgetUnit = "SESSION" | "PACKAGE";
-export type PtSearchGoal = "WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE";
+export type PtSearchGoal = "WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE" | "RECOMPOSITION";
 
 /** Số tiền không nói rõ đơn vị: dưới ngưỡng này coi là giá MỖI BUỔI (không ai trả cả gói PT với vài trăm nghìn), từ ngưỡng trở lên coi là giá CẢ GÓI. */
 export const PT_BUDGET_UNIT_THRESHOLD_VND = 1_500_000;
@@ -63,10 +63,11 @@ export function daysFromPhrase(text: string): number[] | undefined {
 const GOAL_SYNONYMS: Record<string, PtSearchGoal> = {
   FAT_LOSS: "WEIGHT_LOSS", LOSE_WEIGHT: "WEIGHT_LOSS", LOSE_FAT: "WEIGHT_LOSS", WEIGHT_REDUCTION: "WEIGHT_LOSS", FAT_BURNING: "WEIGHT_LOSS", CUTTING: "WEIGHT_LOSS",
   MUSCLE_BUILDING: "MUSCLE_GAIN", BUILD_MUSCLE: "MUSCLE_GAIN", GAIN_MUSCLE: "MUSCLE_GAIN", HYPERTROPHY: "MUSCLE_GAIN", BULKING: "MUSCLE_GAIN",
+  RECOMP: "RECOMPOSITION", BODY_RECOMPOSITION: "RECOMPOSITION",
   MAINTAIN: "MAINTENANCE", MAINTAIN_WEIGHT: "MAINTENANCE", MAINTAIN_SHAPE: "MAINTENANCE", STAY_FIT: "MAINTENANCE",
   PERFORMANCE: "ATHLETIC_PERFORMANCE", ATHLETIC: "ATHLETIC_PERFORMANCE", STRENGTH: "ATHLETIC_PERFORMANCE", ENDURANCE: "ATHLETIC_PERFORMANCE", FITNESS_PERFORMANCE: "ATHLETIC_PERFORMANCE",
 };
-/** Giá trị mục tiêu của model về đúng 4 enum: không phân biệt hoa/thường, dấu cách/gạch nối, từ đồng nghĩa phổ biến, hoặc đọc xác định từ chính cái quote đã được kiểm. */
+/** Giá trị mục tiêu của model về đúng các enum: không phân biệt hoa/thường, dấu cách/gạch nối, từ đồng nghĩa phổ biến, hoặc đọc xác định từ chính cái quote đã được kiểm. */
 function normalizeGoalValue(value: string, quote: string): PtSearchGoal | undefined {
   const key = value.trim().toUpperCase().replace(/[\s-]+/g, "_");
   if (GOALS.has(key)) return key as PtSearchGoal;
@@ -186,7 +187,7 @@ function verifiedQuote(quote: unknown, message: string): string | null {
 // Từ khoá chế độ: cùng tập với parseConstraintPhrase (fitness-agent-intent.ts), áp lên quote đã bỏ dấu.
 const ONLINE_KEYWORD_RE = /online|truc tuyen/;
 const OFFLINE_KEYWORD_RE = /offline|truc tiep|\btai phong (?:gym|tap)\b|\bo (?:phong )?gym\b|\btai gym\b|\bphong (?:gym|tap)\b|\bgan nha\b|\bgan toi\b/;
-const GOALS: ReadonlySet<string> = new Set(["WEIGHT_LOSS", "MUSCLE_GAIN", "MAINTENANCE", "ATHLETIC_PERFORMANCE"]);
+const GOALS: ReadonlySet<string> = new Set(["WEIGHT_LOSS", "MUSCLE_GAIN", "MAINTENANCE", "ATHLETIC_PERFORMANCE", "RECOMPOSITION"]);
 const DAY_CODE: Record<string, number> = { T2: 1, T3: 2, T4: 3, T5: 4, T6: 5, T7: 6, CN: 7 };
 
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
@@ -350,7 +351,7 @@ export const PT_SEARCH_EXTRACT_SYSTEM_PROMPT = [
   "Extract ONLY what the user explicitly states. Never infer, guess or use defaults: when a field is not stated set it to null.",
   "Every non-null field MUST carry \"quote\": the exact words copied from the message that support it (same spelling, same accents).",
   "Fields:",
-  "- goal: {value, quote}. value is exactly one of WEIGHT_LOSS (giảm mỡ, giảm cân, siết mỡ), MUSCLE_GAIN (tăng cơ, lên cơ), MAINTENANCE (duy trì, giữ dáng), ATHLETIC_PERFORMANCE (thể lực, thành tích, sức mạnh, powerlifting, sức bền, chạy bộ, marathon). Injury rehab / pregnancy = null.",
+  "- goal: {value, quote}. value is exactly one of WEIGHT_LOSS (giảm mỡ, giảm cân, siết mỡ), MUSCLE_GAIN (tăng cơ, lên cơ), RECOMPOSITION (muốn CẢ giảm mỡ lẫn tăng cơ cùng lúc, recomp), MAINTENANCE (duy trì, giữ dáng), ATHLETIC_PERFORMANCE (thể lực, thành tích, sức mạnh, powerlifting, sức bền, chạy bộ, marathon). Injury rehab / pregnancy = null.",
   "- days: {value, quote}. value is an array of codes from [\"T2\",\"T3\",\"T4\",\"T5\",\"T6\",\"T7\",\"CN\"]; T2 = thứ hai (Monday) ... T7 = thứ bảy (Saturday), CN = chủ nhật (Sunday). Write the code of the day the user NAMES (\"thứ 4\" -> \"T4\", never shifted). \"cuối tuần\" = [\"T7\",\"CN\"]. A range \"T2-T6\" / \"thứ 2 đến thứ 6\" = T2,T3,T4,T5,T6. A list \"T2-T4-T6\" / \"thứ 2, 4, 6\" = exactly those days. \"mỗi ngày\"/\"hằng ngày\"/\"cả tuần\" = all seven codes T2..CN. A count like \"3 buổi/tuần\" or \"ngày nào cũng được\" = null.",
   "- sessionMinutes: {value, quote}. Minutes of ONE session as an integer (\"1 tiếng\" = 60). Not the price, not sessions per week.",
   "- budget: {min, max, unit, quote}. Amounts are integer VND (\"500k\" = 500000, \"1tr5\" = 1500000, \"2,5 triệu\" = 2500000, slang \"lít\" = 100000 so \"5 lít\" = 500000, \"củ\" = 1000000 so \"2 củ\" = 2000000). A range \"500k-1tr\": min 500000, max 1000000. A single amount or \"dưới/tối đa/khoảng/tầm X\": max = X, min = null. Only a floor (\"trên X\"): min = X, max = null. \"không giới hạn\"/\"không quan trọng\" = budget null. quote covers the amount words only.",

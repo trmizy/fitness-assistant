@@ -51,7 +51,7 @@ const programSchema = z.object({ id: z.string().uuid(), name: z.string(), goal: 
 // mà cứ để WORKFLOW_ONLY, thì sau khi thu thập qua chat và resume sẽ lại gặp "thiếu thông tin profile" và bắt người dùng nhắc lại, đúng lỗi
 // mà danh sách trắng này sinh ra để ngăn.
 export const agentUpdatableProfileFieldsSchema = z.object({
-  goal: z.enum(["WEIGHT_LOSS", "MUSCLE_GAIN", "MAINTENANCE", "ATHLETIC_PERFORMANCE"]).optional(),
+  goal: z.enum(["WEIGHT_LOSS", "MUSCLE_GAIN", "MAINTENANCE", "ATHLETIC_PERFORMANCE", "RECOMPOSITION"]).optional(),
   targetWeight: z.number().positive().max(400).optional(),
   age: z.number().int().min(13).max(120).optional(),
   gender: z.enum(["MALE", "FEMALE", "OTHER"]).optional(),

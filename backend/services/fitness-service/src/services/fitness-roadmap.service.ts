@@ -321,6 +321,8 @@ function mapGoalTypeToFallbackPhaseType(goalType: string): string {
       return "MAINTENANCE";
     case "ATHLETIC_PERFORMANCE":
       return "PERFORMANCE";
+    case "RECOMPOSITION":
+      return "RECOMPOSITION";
     default:
       return "MAINTENANCE";
   }

@@ -22,7 +22,7 @@
  */
 import { computeFfmi } from "./fitness-diagnosis.engine";
 
-export type Goal = "WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE";
+export type Goal = "WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE" | "RECOMPOSITION";
 export type BodyFatSource = "MEASURED" | "USER_ENTERED" | "VISUAL_ESTIMATE";
 export type RecommendationStatus = "RECOMMENDED" | "USER_CHOICE" | "REVIEW_FIRST" | "INSUFFICIENT_DATA";
 export type Confidence = "HIGH" | "MEDIUM" | "LOW";
@@ -64,6 +64,8 @@ export interface GoalRecommendation {
   evidence: EvidenceRow[];
   reasonCodes: string[];
   missing: string[];
+  /** mọi mục tiêu còn an toàn cho cơ thể này. Bộ tư vấn AI chỉ được chọn trong danh sách này. */
+  allowedGoals: Goal[];
 }
 
 /** InBody cũ hơn mức này (90 ngày) là "stale": gợi ý vẫn hiện nhưng ở bậc thấp hơn và kèm lưu ý. */
@@ -107,13 +109,32 @@ export function computeBmi(weightKg: number, heightCm: number): number {
 }
 
 const vn = (n: number, digits = 1) => n.toLocaleString("vi-VN", { minimumFractionDigits: digits, maximumFractionDigits: digits });
-const GOAL_VN: Record<Goal, string> = { WEIGHT_LOSS: "Giảm mỡ", MUSCLE_GAIN: "Tăng cơ", MAINTENANCE: "Duy trì vóc dáng", ATHLETIC_PERFORMANCE: "Hiệu suất thể thao" };
+const GOAL_VN: Record<Goal, string> = { WEIGHT_LOSS: "Giảm mỡ", MUSCLE_GAIN: "Tăng cơ", MAINTENANCE: "Duy trì vóc dáng", ATHLETIC_PERFORMANCE: "Hiệu suất thể thao", RECOMPOSITION: "Giảm mỡ + tăng cơ" };
+const ALL_GOALS: Goal[] = ["WEIGHT_LOSS", "RECOMPOSITION", "MUSCLE_GAIN", "MAINTENANCE", "ATHLETIC_PERFORMANCE"];
+const RECOMP_HINT = "Nếu bạn muốn tăng cơ cùng lúc, hãy chọn Giảm mỡ + tăng cơ: ăn thiếu nhẹ hơn, đạm cao; cân giảm chậm nhưng giữ và thêm được cơ.";
 
-function emptyResult(status: RecommendationStatus, patch: Partial<GoalRecommendation>): GoalRecommendation {
+type RecommendationCore = Omit<GoalRecommendation, "allowedGoals">;
+
+function emptyResult(status: RecommendationStatus, patch: Partial<RecommendationCore>): RecommendationCore {
   return { status, recommended: null, options: [], confidence: null, basis: "NONE", headline: "", reasons: [], caveats: [], evidence: [], reasonCodes: [], missing: [], ...patch };
 }
 
 export function recommendGoalFromBody(input: GoalRecommendationInput): GoalRecommendation {
+  const core = recommendCore(input);
+  return { ...core, allowedGoals: allowedGoalsFor(input, core) };
+}
+
+/** Rào an toàn tất định cho mọi gợi ý: không thâm hụt khi thiếu cân/ít mỡ, không thặng dư khi béo phì. */
+function allowedGoalsFor(input: GoalRecommendationInput, core: RecommendationCore): Goal[] {
+  if (core.status === "INSUFFICIENT_DATA") return [];
+  if (core.status === "REVIEW_FIRST") return ["MAINTENANCE"];
+  const bmi = computeBmi(input.weightKg!, input.heightCm!);
+  if (bmi < BMI.UNDER || core.reasonCodes.includes("BODY_FAT_BELOW_HEALTHY")) return ["MUSCLE_GAIN", "MAINTENANCE", "ATHLETIC_PERFORMANCE"];
+  if (bmi >= BMI.OBESE && !core.reasonCodes.includes("HIGH_BMI_HEALTHY_BODY_FAT")) return ["WEIGHT_LOSS", "RECOMPOSITION", "MAINTENANCE"];
+  return [...ALL_GOALS];
+}
+
+function recommendCore(input: GoalRecommendationInput): RecommendationCore {
   const missing: string[] = [];
   if (!input.heightCm) missing.push("chiều cao");
   if (!input.weightKg) missing.push("cân nặng");
@@ -209,22 +230,23 @@ export function recommendGoalFromBody(input: GoalRecommendationInput): GoalRecom
         // mỡ cao ở cân nặng bình thường: thêm cơ quan trọng ngang giảm mỡ
         reasonCodes.push("HIGH_BODY_FAT_NORMAL_BMI");
         return {
-          status: "USER_CHOICE", recommended: null, options: ["WEIGHT_LOSS", "MUSCLE_GAIN"], confidence: tier("MEDIUM"), basis: "BODY_FAT",
+          status: "USER_CHOICE", recommended: null, options: ["RECOMPOSITION", "WEIGHT_LOSS", "MUSCLE_GAIN"], confidence: tier("MEDIUM"), basis: "BODY_FAT",
           headline: "Tỷ lệ mỡ cao hơn khoảng khoẻ mạnh dù cân nặng bình thường",
           reasons: [
             `Tỷ lệ mỡ ${vn(input.bodyFatPct!)}% cao hơn khoảng tham khảo cho bạn, trong khi BMI ${vn(bmi)} vẫn bình thường.`,
-            "Với người như vậy, tập sức mạnh và ăn đủ đạm quan trọng không kém giảm mỡ. Bạn có thể chọn giảm mỡ hoặc tăng cơ tuỳ ưu tiên.",
+            "Với người như vậy, tập sức mạnh và ăn đủ đạm quan trọng không kém giảm mỡ. Giảm mỡ + tăng cơ làm cả hai cùng lúc; bạn cũng có thể chọn riêng một hướng.",
           ],
           caveats, evidence, reasonCodes, missing: [],
         };
       }
       reasonCodes.push(category === "OBESE" ? "BODY_FAT_OBESE_RANGE" : "BODY_FAT_ABOVE_HEALTHY");
       return {
-        status: "RECOMMENDED", recommended: "WEIGHT_LOSS", options: ["WEIGHT_LOSS"], confidence: tier("HIGH"), basis: "BODY_FAT",
+        status: "RECOMMENDED", recommended: "WEIGHT_LOSS", options: ["WEIGHT_LOSS", "RECOMPOSITION"], confidence: tier("HIGH"), basis: "BODY_FAT",
         headline: `Gợi ý: ${GOAL_VN.WEIGHT_LOSS}`,
         reasons: [
           `Tỷ lệ mỡ ${vn(input.bodyFatPct!)}% cao hơn khoảng khoẻ mạnh tham khảo cho người cùng giới và độ tuổi.`,
           "Khi tỷ lệ mỡ cao hơn khoảng khoẻ mạnh, giảm mỡ từ từ thường là hướng được ưu tiên.",
+          RECOMP_HINT,
         ],
         caveats, evidence, reasonCodes, missing: [],
       };
@@ -281,21 +303,21 @@ export function recommendGoalFromBody(input: GoalRecommendationInput): GoalRecom
 
   if (bmi >= BMI.OBESE) {
     reasonCodes.push("BMI_OBESE_RANGE");
-    return { status: "RECOMMENDED", recommended: "WEIGHT_LOSS", options: ["WEIGHT_LOSS"], confidence: "MEDIUM", basis: "BMI", headline: `Gợi ý: ${GOAL_VN.WEIGHT_LOSS}`,
+    return { status: "RECOMMENDED", recommended: "WEIGHT_LOSS", options: ["WEIGHT_LOSS", "RECOMPOSITION"], confidence: "MEDIUM", basis: "BMI", headline: `Gợi ý: ${GOAL_VN.WEIGHT_LOSS}`,
       reasons: [`BMI ${vn(bmi)} ở mức béo phì theo phân loại của WHO, nên giảm mỡ từ từ là hướng nên ưu tiên.`], caveats, evidence, reasonCodes, missing: [] };
   }
   if (bmi >= BMI.OVER) {
     if (trained) {
       reasonCodes.push("BMI_HIGH_TRAINED");
-      return { status: "USER_CHOICE", recommended: null, options: ["WEIGHT_LOSS", "MAINTENANCE", "MUSCLE_GAIN"], confidence: "LOW", basis: "BMI", headline: "BMI cao, nhưng bạn đã tập luyện nên cần thêm số đo",
+      return { status: "USER_CHOICE", recommended: null, options: ["WEIGHT_LOSS", "RECOMPOSITION", "MAINTENANCE", "MUSCLE_GAIN"], confidence: "LOW", basis: "BMI", headline: "BMI cao, nhưng bạn đã tập luyện nên cần thêm số đo",
         reasons: [`BMI ${vn(bmi)} ở mức thừa cân, nhưng người tập luyện lâu năm có thể có BMI cao do nhiều cơ. Hãy đo InBody trước khi chọn giảm mỡ.`], caveats, evidence, reasonCodes, missing: [] };
     }
-    return { status: "RECOMMENDED", recommended: "WEIGHT_LOSS", options: ["WEIGHT_LOSS", "MAINTENANCE"], confidence: "LOW", basis: "BMI", headline: `Gợi ý: ${GOAL_VN.WEIGHT_LOSS}`,
+    return { status: "RECOMMENDED", recommended: "WEIGHT_LOSS", options: ["WEIGHT_LOSS", "RECOMPOSITION", "MAINTENANCE"], confidence: "LOW", basis: "BMI", headline: `Gợi ý: ${GOAL_VN.WEIGHT_LOSS}`,
       reasons: [`BMI ${vn(bmi)} cao hơn khoảng bình thường (18,5 đến 24,9), nên giảm mỡ là hướng thường được ưu tiên.`], caveats, evidence, reasonCodes, missing: [] };
   }
   if (bmi >= BMI.BORDERLINE_ASIAN) {
     reasonCodes.push("BMI_BORDERLINE_ASIAN");
-    return { status: "USER_CHOICE", recommended: null, options: ["WEIGHT_LOSS", "MAINTENANCE", "MUSCLE_GAIN"], confidence: "LOW", basis: "BMI", headline: "BMI ở ngưỡng cần để ý, bạn tự chọn hướng",
+    return { status: "USER_CHOICE", recommended: null, options: ["RECOMPOSITION", "WEIGHT_LOSS", "MAINTENANCE", "MUSCLE_GAIN"], confidence: "LOW", basis: "BMI", headline: "BMI ở ngưỡng cần để ý, bạn tự chọn hướng",
       reasons: [`BMI ${vn(bmi)} còn trong khoảng bình thường theo WHO, nhưng với người châu Á từ 23 trở lên đã bắt đầu tăng nguy cơ sức khoẻ. Giảm mỡ nhẹ hoặc duy trì đều hợp lý.`], caveats, evidence, reasonCodes, missing: [] };
   }
   if (bmi < BMI.UNDER) {

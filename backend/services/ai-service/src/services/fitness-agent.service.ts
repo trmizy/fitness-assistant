@@ -1849,7 +1849,7 @@ export const fitnessAgent = {
         blocks: [],
       };
     }
-    const goalType = profile.goal as "WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE";
+    const goalType = profile.goal as "WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE" | "RECOMPOSITION";
 
     // Hợp đồng thời gian: lời của chính người dùng (tin nhắn này, rồi các tin trước trong hội thoại, mới nhất trước) quyết định độ dài; chỉ khi họ không nói gì mới dùng mặc định có tên, và câu trả lời nói rõ điều đó.
     const earlier = await prisma.conversation.findMany({ where: { userId: identity.userId, sessionId }, orderBy: { createdAt: "desc" }, take: 8, select: { question: true } });

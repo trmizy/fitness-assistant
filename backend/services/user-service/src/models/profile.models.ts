@@ -46,7 +46,7 @@ export const profileSchema = z.object({
   gender: z.enum(["MALE", "FEMALE", "OTHER"]).optional(),
   heightCm: z.number().min(100, HEIGHT_RANGE_MSG).max(250, HEIGHT_RANGE_MSG).optional(),
   goal: z
-    .enum(["WEIGHT_LOSS", "MUSCLE_GAIN", "MAINTENANCE", "ATHLETIC_PERFORMANCE"])
+    .enum(["WEIGHT_LOSS", "MUSCLE_GAIN", "MAINTENANCE", "ATHLETIC_PERFORMANCE", "RECOMPOSITION"])
     .optional(),
   // Onboarding/Safety redesign — docs/ONBOARDING_PT_INTAKE_SAFETY_REDESIGN.md §3.2. Same
   // .nullable() reasoning as preferredSplit below: the DB column is nullable and the profile

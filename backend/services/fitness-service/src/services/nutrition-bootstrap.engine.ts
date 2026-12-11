@@ -21,7 +21,7 @@ import { cycleThresholds } from "../config/cycle-thresholds.config";
  */
 
 export type Gender = "MALE" | "FEMALE" | "OTHER";
-export type Goal = "WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE";
+export type Goal = "WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE" | "RECOMPOSITION";
 export type ActivityLevel =
   | "SEDENTARY"
   | "LIGHTLY_ACTIVE"
@@ -106,6 +106,7 @@ export function findMissingBootstrapFields(
 // Protein g/kg: giảm mỡ/tăng cơ lấy theo trình độ (mặc định INTERMEDIATE khi chưa rõ); mục tiêu duy trì/hiệu suất dùng một mức phẳng.
 function proteinGPerKgFor(goal: Goal, experienceLevel: ExperienceLevel | null): number {
   const t = cycleThresholds.nutritionBootstrap;
+  if (goal === "RECOMPOSITION") return t.proteinGPerKgRecomposition;
   if (goal === "WEIGHT_LOSS" || goal === "MUSCLE_GAIN") {
     return t.proteinGPerKgByExperience[experienceLevel ?? "INTERMEDIATE"];
   }
@@ -154,6 +155,11 @@ export function computeInitialNutritionPrescription(
     targetCalories = maintenanceCalories + deficitOrSurplusKcal;
     reasonCodes.push("INITIAL_DEFICIT_FOR_WEIGHT_LOSS_GOAL");
     evidenceIds.push("hall-2011-dynamic-energy-balance", "garthe-2011-weight-loss-rate-athletes");
+  } else if (input.goal === "RECOMPOSITION") {
+    deficitOrSurplusKcal = -Math.round(maintenanceCalories * t.deficitFractionRecomposition);
+    targetCalories = maintenanceCalories + deficitOrSurplusKcal;
+    reasonCodes.push("INITIAL_SMALL_DEFICIT_FOR_RECOMPOSITION_GOAL");
+    evidenceIds.push("hall-2011-dynamic-energy-balance");
   } else if (input.goal === "MUSCLE_GAIN") {
     const pct = t.surplusFractionByExperience[experienceKey];
     deficitOrSurplusKcal = Math.round(maintenanceCalories * pct);

@@ -70,6 +70,7 @@ const GOAL_SPECIALTY_ALIASES: Record<Goal, string[]> = {
   MUSCLE_GAIN: ["Tăng cơ", "Hypertrophy"],
   MAINTENANCE: ["General Fitness"],
   ATHLETIC_PERFORMANCE: ["Powerlifting", "Sports Performance"],
+  RECOMPOSITION: ["Body Recomposition", "Giảm mỡ"],
 };
 const EXPERIENCE: ExperienceLevel[] = ["BEGINNER", "INTERMEDIATE", "ADVANCED"];
 const FIRST_NAMES = ["Minh", "Huy", "Linh", "Trang", "Nam", "An", "Hà", "Quân", "Phương", "Đức", "Thảo", "Long", "Vy", "Khoa", "Ngọc"];

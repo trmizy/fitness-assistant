@@ -1792,10 +1792,17 @@ export interface RoadmapPhaseObjective {
   completed?: boolean;
 }
 
+export interface GoalAdviceResult {
+  goal: "WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE" | "RECOMPOSITION" | null;
+  explanation: string | null;
+  /** why there is no advice (not enough data, needs a professional, AI unavailable) */
+  message?: string;
+}
+
 export interface GoalRecommendationResult {
   status: "RECOMMENDED" | "USER_CHOICE" | "REVIEW_FIRST" | "INSUFFICIENT_DATA";
-  recommended: "WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE" | null;
-  options: Array<"WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE">;
+  recommended: "WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE" | "RECOMPOSITION" | null;
+  options: Array<"WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE" | "RECOMPOSITION">;
   confidence: "HIGH" | "MEDIUM" | "LOW" | null;
   basis: "BODY_FAT" | "BMI" | "NONE";
   headline: string;
@@ -1940,7 +1947,7 @@ export interface FitnessDiagnosisInput {
   activityLevel?: "SEDENTARY" | "LIGHTLY_ACTIVE" | "MODERATELY_ACTIVE" | "VERY_ACTIVE" | "EXTREMELY_ACTIVE";
   trainingDaysPerWeek?: number;
   dailyGoalSteps?: number;
-  goal?: "WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE";
+  goal?: "WEIGHT_LOSS" | "MUSCLE_GAIN" | "MAINTENANCE" | "ATHLETIC_PERFORMANCE" | "RECOMPOSITION";
   targetWeightKg?: number;
   targetBodyFatPercent?: number;
   timeframeWeeks?: number;
@@ -2183,6 +2190,12 @@ export const fitnessRoadmapService = {
   getGoalRecommendation: async (inputs: object = {}) => {
     const { data } = await api.post<{ recommendation: GoalRecommendationResult; profileGoal: string | null }>("/fitness-roadmaps/goal-recommendation", inputs);
     return data;
+  },
+
+  // AI picks one goal among the safe ones and explains it, from what the user says they want. Read-only; numbers stay server-computed.
+  getGoalAdvice: async (body: { wish?: string; inputs?: object }): Promise<GoalAdviceResult> => {
+    const { data } = await api.post("/ai/goal-advice", body, { timeout: 35000 });
+    return (data?.data ?? data) as GoalAdviceResult;
   },
 
   // Where the user's goals disagree (profile vs roadmap vs target weight vs calories). Read-only, derived.

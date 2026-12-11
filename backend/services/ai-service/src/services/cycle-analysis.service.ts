@@ -19,6 +19,7 @@ const GOAL_LABEL: Record<string, string> = {
   MUSCLE_GAIN: "tăng cơ (bulk)",
   MAINTENANCE: "duy trì vóc dáng",
   ATHLETIC_PERFORMANCE: "nâng cao hiệu suất vận động",
+  RECOMPOSITION: "giảm mỡ và tăng cơ cùng lúc",
 };
 
 const TREND_LABEL: Record<string, string> = {

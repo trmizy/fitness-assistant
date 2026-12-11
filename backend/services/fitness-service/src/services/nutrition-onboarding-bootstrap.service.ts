@@ -79,6 +79,7 @@ const CYCLE_NAME_BY_GOAL: Record<string, string> = {
   MUSCLE_GAIN: "Giai đoạn nền tảng - Tăng cơ",
   MAINTENANCE: "Giai đoạn duy trì",
   ATHLETIC_PERFORMANCE: "Giai đoạn nền tảng - Hiệu suất",
+  RECOMPOSITION: "Giai đoạn nền tảng - Giảm mỡ + tăng cơ",
 };
 
 function reasonCodesToVietnamese(codes: string[], goal: string): string {
@@ -89,7 +90,9 @@ function reasonCodesToVietnamese(codes: string[], goal: string): string {
         ? "tăng cơ"
         : goal === "ATHLETIC_PERFORMANCE"
           ? "tăng hiệu suất"
-          : "duy trì vóc dáng";
+          : goal === "RECOMPOSITION"
+            ? "giảm mỡ + tăng cơ"
+            : "duy trì vóc dáng";
   const lines: string[] = [
     `Gymini đã tính toán mục tiêu dinh dưỡng ban đầu dựa trên hồ sơ của bạn (mục tiêu: ${goalLabel}).`,
   ];
@@ -101,11 +104,13 @@ function reasonCodesToVietnamese(codes: string[], goal: string): string {
   if (codes.includes("MINOR_AGE_PAEDIATRIC_REVIEW")) {
     lines.push("Vì bạn dưới 18 tuổi và cơ thể còn đang phát triển, Gymini đặt mục tiêu ở mức duy trì (không cắt giảm calo) — hãy cùng phụ huynh trao đổi với bác sĩ nhi khoa hoặc chuyên gia dinh dưỡng trước khi thay đổi chế độ ăn.");
   } else if (codes.includes("GOAL_TARGET_WEIGHT_CONFLICT")) {
-    lines.push("Mục tiêu trong hồ sơ và cân nặng mong muốn đang ngược chiều nhau (ví dụ chọn \"tăng cơ\" nhưng cân nặng mong muốn thấp hơn hiện tại), nên Gymini tạm đặt calo ở mức duy trì — hãy chọn lại mục tiêu trong Hồ sơ (giảm mỡ, tăng cơ hoặc tái cấu trúc cơ thể) để có mục tiêu calo phù hợp.");
+    lines.push("Mục tiêu trong hồ sơ và cân nặng mong muốn đang ngược chiều nhau (ví dụ chọn \"tăng cơ\" nhưng cân nặng mong muốn thấp hơn hiện tại), nên Gymini tạm đặt calo ở mức duy trì — hãy chọn lại mục tiêu trong Hồ sơ (giảm mỡ, tăng cơ hoặc giảm mỡ + tăng cơ) để có mục tiêu calo phù hợp.");
   } else if (codes.includes("MAINTENANCE_ONLY_PENDING_SAFETY_SCREENING_REVIEW")) {
     lines.push("Vì bạn đã báo cáo yếu tố sức khỏe cần lưu ý, Gymini tạm thời đặt mục tiêu ở mức duy trì (không giảm/tăng calo) cho đến khi bạn hoặc chuyên gia xem xét lại.");
   } else if (codes.includes("INITIAL_DEFICIT_FOR_WEIGHT_LOSS_GOAL")) {
     lines.push("Calo mục tiêu thấp hơn mức duy trì một mức vừa phải, an toàn cho chu kỳ đầu tiên — không phải mức cắt giảm cực đoan.");
+  } else if (codes.includes("INITIAL_SMALL_DEFICIT_FOR_RECOMPOSITION_GOAL")) {
+    lines.push("Calo mục tiêu thấp hơn mức duy trì một chút (khoảng 10%) và đạm cao, để vừa giảm mỡ vừa giữ và tăng cơ. Hướng này cho kết quả chậm hơn, nên xem số đo cơ và mỡ thay vì chỉ nhìn cân nặng.");
   } else if (codes.includes("INITIAL_SURPLUS_FOR_MUSCLE_GAIN_GOAL")) {
     lines.push("Calo mục tiêu cao hơn mức duy trì một mức vừa phải để hỗ trợ tăng cơ mà không tăng mỡ quá nhanh.");
   } else {

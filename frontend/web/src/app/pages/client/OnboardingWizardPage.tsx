@@ -43,6 +43,7 @@ const experienceLevels = [
 const goalOptions = [
   { key: "WEIGHT_LOSS", label: "Giảm mỡ", emoji: "🔥" },
   { key: "MUSCLE_GAIN", label: "Tăng cơ", emoji: "💪" },
+  { key: "RECOMPOSITION", label: "Giảm mỡ + tăng cơ", emoji: "🔁" },
   { key: "MAINTENANCE", label: "Duy trì vóc dáng", emoji: "⚖️" },
   { key: "ATHLETIC_PERFORMANCE", label: "Hiệu suất thể thao", emoji: "🏆" },
 ];
@@ -577,7 +578,7 @@ export function OnboardingWizardPage() {
               />
               <div>
                 <label className={lbl}>Mục tiêu chính *</label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                   {goalOptions.map((g) => (
                     <button
                       key={g.key}
@@ -591,7 +592,7 @@ export function OnboardingWizardPage() {
                       }`}
                     >
                       <span className="text-lg">{g.emoji}</span>
-                      <span className="text-xs">{g.label}</span>
+                      <span className="text-center text-xs">{g.label}</span>
                     </button>
                   ))}
                 </div>

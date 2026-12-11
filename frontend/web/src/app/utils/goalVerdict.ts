@@ -27,7 +27,7 @@ export const GOAL_DISPLAY: Record<string, string> = {
   MUSCLE_GAIN: "Tăng cơ",
   MAINTENANCE: "Duy trì",
   ATHLETIC_PERFORMANCE: "Nâng cao thể lực",
-  RECOMPOSITION: "Tái cấu trúc cơ thể",
+  RECOMPOSITION: "Giảm mỡ + tăng cơ",
 };
 
 export interface VerdictInput {
