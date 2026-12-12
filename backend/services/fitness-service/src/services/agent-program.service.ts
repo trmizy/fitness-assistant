@@ -15,7 +15,7 @@ export const agentProgramService = {
     const profile = await agentProgramDeps.fetchUserProfile(userId);
     if (!profile) throw fail("Profile service unavailable", 503);
     if (profile.safetyScreeningStatus === "FOLLOW_UP_SUGGESTED" || profile.safetyScreeningFlags?.length || profile.injuries?.length) {
-      return { programs: [], warnings: ["A PT should review your reported health or injury constraints before applying a generic program."] };
+      return { programs: [], warnings: ["Bạn đã báo vấn đề sức khỏe hoặc chấn thương, nên nhờ PT xem qua trước khi áp dụng một chương trình tập chung."] };
     }
     if (!preferences.days?.length || !preferences.goal || !profile.experienceLevel) throw fail("Provide goal, training days and experience level", 422);
     const templates = await prisma.workoutProgramTemplate.findMany({ where: {
