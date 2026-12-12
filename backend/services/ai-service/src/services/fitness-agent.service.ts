@@ -22,6 +22,7 @@ type PendingBodyPartDecision = { key: BodyPartKey; part: string; reason: "PAIN" 
 import { ApiError, RateLimitedError, RateLimitUnavailableError } from "../errors/api-error";
 import { fingerprintOf } from "./generation-operations";
 import { currentClientRequestId } from "./request-identity";
+import { comparePtRank } from "./pt-ranking";
 import { AgentPreferencesSchema, FITNESS_SCORING, PROGRAM_SCORING_V2, scorePT, scoreTrainingProgramV2, agentActionRisk, logger, type AgentPreferences, type AgentActionKind } from "@gym-coach/shared";
 import { prisma, conversationRepository, PlanStatus } from "../repositories/conversation.repository";
 import { conversationService } from "./conversation.service";
@@ -845,7 +846,7 @@ async function buildAndPersistRecommendation(
     const ranked = retrieval.candidates
       .filter(pt => !excluded.has(pt.id))
       .map(pt => ({ pt, compatibility: scorePT(pt, preferences) }))
-      .sort((a, b) => b.compatibility.total - a.compatibility.total || a.pt.id.localeCompare(b.pt.id))
+      .sort(comparePtRank)
       .slice(0, 5);
     // Recommendation Narrator (docs/ai-agent-system-target-architecture.md §3/§6): khả năng LLM mới DUY NHẤT trong luồng này. Không bao giờ xếp hạng lại hay chấm lại `ranked` ở trên; chỉ giải thích nó. Không bao giờ được làm hỏng chính
     // đề xuất: mọi lỗi (timeout, tắt, bị validate từ chối) hạ về các chuỗi why[] tĩnh ban đầu cho từng ứng viên, không bao giờ ném lỗi hay trả kết quả rỗng.

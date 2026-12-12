@@ -7,7 +7,7 @@ import { availabilityRepository } from "../repositories/availability.repository"
 import { ptReviewRepository } from "../repositories/ptReview.repository";
 import { contractService } from "./contract.service";
 import { toSignedOtherUserPhotoUrl } from "./s3-upload.service";
-import { loadTrainingLocations, resolveReferencePoint, selectByDayCoverage, type PtLocationInfo } from "./agentic-pt-location";
+import { loadTrainingLocations, resolveReferencePoint, orderByDayCoverage, type PtLocationInfo } from "./agentic-pt-location";
 
 const fail = (message: string, status = 400) => Object.assign(new Error(message), { status });
 const DAY_NUMBERS: Record<string, number> = { MONDAY: 1, TUESDAY: 2, WEDNESDAY: 3, THURSDAY: 4, FRIDAY: 5, SATURDAY: 6, SUNDAY: 7 };
@@ -109,7 +109,7 @@ export const agenticFitnessService = {
       const availableDays = [...new Set(slots.map(a => DAY_NUMBERS[a.dayOfWeek]))];
       // Soft day filter: at least one requested day must be available (the schedule score carries the overlap ratio, since
       // availableDays only lists requested days); the package must still fit in the free slots of the next 28 days below.
-      // Full-coverage PTs are preferred after the loop (selectByDayCoverage): partial matches survive only when nobody covers every day.
+      // Full-coverage PTs are ranked first after the loop (orderByDayCoverage); partial-day PTs follow to fill the shortlist (ordering, not filtering).
       if (!availableDays.length) continue;
       const info = locations.get(p.userId);
       // Offline coaching only counts where the client is: when the reference province is known, a PT with no active location
@@ -142,8 +142,8 @@ export const agenticFitnessService = {
     // Rank everything (goal / schedule overlap / budget / reputation / proximity — the same scorePT the AI Coach applies), keep the best.
     const byScore = (list: PTCandidate[]) => list.map(c => ({ c, total: scorePT(c, preferences).total }))
       .sort((a, b) => b.total - a.total || a.c.id.localeCompare(b.c.id)).map(x => x.c);
-    const pool = opts.keepPartialDays ? eligible : selectByDayCoverage(eligible);
-    const shortlist = byScore(pool).slice(0, outputLimit);
+    const rankList = opts.keepPartialDays ? byScore : (xs: PTCandidate[]) => orderByDayCoverage(xs, byScore);
+    const shortlist = rankList(eligible).slice(0, outputLimit);
     const shortIds = shortlist.map(c => c.id);
     // Bound the DB cohort before computing similarity (only for the shortlist). Missing baseline means no evidence.
     const journeys = weight && profile.experienceLevel && shortIds.length ? await prisma.clientJourney.findMany({
@@ -154,7 +154,7 @@ export const agenticFitnessService = {
       orderBy: [{ endedAt: "desc" }, { id: "asc" }], take: 400,
     }) : [];
     const usedJourneyIds: string[] = [];
-    const candidates = byScore(shortlist.map(c => {
+    const candidates = rankList(shortlist.map(c => {
       const cohort = journeys.filter(j => j.ptId === c.id).map(j => ({ j, score: journeySimilarity(baseline, j) }))
         .filter(x => x.score >= 0.65).sort((a, b) => b.score - a.score || a.j.id.localeCompare(b.j.id)).slice(0, FITNESS_SCORING.maximumCohort).map(x => x.j);
       usedJourneyIds.push(...cohort.map(j => j.id));
@@ -164,10 +164,10 @@ export const agenticFitnessService = {
     const signedCandidates = await Promise.all(candidates.map(async c => ({ ...c, photoUrl: await toSignedOtherUserPhotoUrl(c.photoUrl) })));
     const audit = await prisma.auditLog.create({ data: { actorUserId: userId, action: "AGENT_PT_RETRIEVAL", entityType: "PT_PROFILE", entityId: userId,
       metadata: { candidateIds: candidates.map(c => c.id), historicalJourneyIds: usedJourneyIds, similarityVersion: FITNESS_SCORING.similarityVersion, dataOrigin: origin,
-        referenceSource: reference?.source ?? null, eligibleCount: pool.length, partialDayMatchOnly: pool.length > 0 && pool.some(c => (c.dayCoverage?.matched ?? 0) < (c.dayCoverage?.requested ?? 0)) } } });
+        referenceSource: reference?.source ?? null, eligibleCount: eligible.length, partialDayMatchOnly: shortlist.some(c => (c.dayCoverage?.matched ?? 0) < (c.dayCoverage?.requested ?? 0)) } } });
     return { candidates: signedCandidates, preferences, historyAuditId: audit.id,
       reference: reference ? { source: reference.source, label: reference.label, hasPoint: reference.lat !== null } : null,
-      truncated: profiles.length === PT_FETCH_CAP || journeys.length === 400 || pool.length > candidates.length };
+      truncated: profiles.length === PT_FETCH_CAP || journeys.length === 400 || eligible.length > candidates.length };
   },
   async createDraft(userId: string, ptId: string, packageId: string, preferences: AgentPreferences, actionId: string) {
     const hex = createHash("sha256").update(`pt-draft:${userId}:${actionId}`).digest("hex");

@@ -16,6 +16,7 @@
  * comment on `executeBoundedTurn` below for the demonstrated E2E defect this closes).
  */
 import { randomUUID } from "node:crypto";
+import { comparePtRank } from "../pt-ranking";
 import { logger, scorePT, scoreTrainingProgramV2, AgentPreferencesSchema, FITNESS_SCORING, PROGRAM_SCORING_V2, type AgentPreferences, type AgentEvidence } from "@gym-coach/shared";
 import { prisma } from "../../repositories/conversation.repository";
 import type { AgentIdentity } from "../fitness-agent-tools";
@@ -77,7 +78,7 @@ async function composePtRecommendation(identity: AgentIdentity, preferences: Age
   if (!retrieval || retrieval.candidates.length === 0) return null;
   const ranked = retrieval.candidates
     .map((pt) => ({ pt, compatibility: scorePT(pt, preferences) }))
-    .sort((a, b) => b.compatibility.total - a.compatibility.total || a.pt.id.localeCompare(b.pt.id))
+    .sort(comparePtRank)
     .slice(0, 3); // a short inline composite answer, not the full search card list
   const evidence = deps.tools.getScientificEvidence(preferences.goal!); // resolvePreferences already required goal to be set
   const goalIntent = extractGoalIntentGrounding((context.profile as { goalIntent?: unknown }).goalIntent);
