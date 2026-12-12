@@ -1,5 +1,5 @@
 # i (U2): client (pham-thu-uyen) — "Tìm PT": the "Khu vực tìm kiếm" card, province + ward picker with
-# "~x km từ trung tâm <phường>", the GPS button (permission asked ONLY when tapped, "~x km (đường chim bay)"), "Xem thêm"
+# "~x km từ trung tâm <phường>", the GPS button (permission asked ONLY when tapped, "~x km"), "Xem thêm"
 # cursor paging, back to "Toàn quốc". NOT RUN YET (written at the U2 code stage; the device run is the next stage).
 #
 # Run: run.sh i-client-pt-area-gps.yaml -e EMAIL=pham-thu-uyen@seed.gymini.test -e PROVINCE_TYPE="Ho Chi Minh" -e PROVINCE_LABEL="Th.nh.ph..H. Ch. Minh" -e WARD_TYPE="<ASCII part of a ward name>" -e WARD_LABEL="<the same with . for each accented letter>"
@@ -84,7 +84,7 @@ appId: vn.fitnessassistant.app
     visible: "Đang.dùng.GPS"
     timeout: 30000
 - extendedWaitUntil:
-    visible: "~.* km \\(đường chim bay\\)"
+    visible: "~.* km"
     timeout: 30000
 - assertVisible: "Bán.kính.tìm.kiếm"
 - takeScreenshot: i-03-gps-distance
@@ -103,7 +103,7 @@ appId: vn.fitnessassistant.app
     element: "Toàn.quốc"
     direction: UP
 - tapOn: "Toàn.quốc"
-- assertNotVisible: "~.* km \\(đường chim bay\\)"
+- assertNotVisible: "~.* km"
 - assertNotVisible: "~.* km từ trung tâm .*"
 - takeScreenshot: i-05-national
 # log out (client workspace)

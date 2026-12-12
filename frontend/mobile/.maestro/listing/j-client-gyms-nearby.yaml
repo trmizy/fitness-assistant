@@ -72,7 +72,7 @@ appId: vn.fitnessassistant.app
     visible: "~.* km từ trung tâm .*"
     timeout: 30000
 - takeScreenshot: j-02-gym-ward-distance
-# GPS -> "đường chim bay"
+# GPS -> "~x km"
 - tapOn: "Dùng.vị.trí.hiện.tại"
 - runFlow:
     when:
@@ -81,7 +81,7 @@ appId: vn.fitnessassistant.app
       - tapOn: "While using the app|Trong khi dùng ứng dụng|Khi dùng ứng dụng|Chỉ trong lúc dùng ứng dụng"
 # the distance badge sits at the bottom of the first gym card, below the fold on a 1080x2400 phone: scroll to it
 - scrollUntilVisible:
-    element: "~.* km \\(đường chim bay\\)"
+    element: "~.* km"
 - takeScreenshot: j-03-gym-gps-distance
 - runFlow:
     when:
