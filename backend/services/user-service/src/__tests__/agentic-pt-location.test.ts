@@ -67,7 +67,7 @@ test("ranking: ONLINE ignores distance; unknown distance is neutral", () => {
 });
 
 // ---- 2026-12-07: distance curve v3 + day-coverage preference -----------------------------------------------------------------------
-import { selectByDayCoverage } from "../services/agentic-pt-location";
+import { orderByDayCoverage } from "../services/agentic-pt-location";
 
 test("v3 ranking: a PT 0 km away beats one 5.3 km away when everything else is equal (was a 90 = 90 tie)", () => {
   const han = cand("han", { location: { label: "Gò Vấp", distanceKm: 0 } });
@@ -93,13 +93,15 @@ test("v3 ranking: a named ward (wardCode) counts as a stated place too; the scor
   assert.equal(scorePT(near, prefs).scoringVersion, "compatibility-v4");
 });
 
-test("selectByDayCoverage: full-coverage PTs only when any exist; otherwise the partial ones (each carrying its X/Y)", () => {
+test("orderByDayCoverage: full-coverage PTs first, partial ones follow (ordering, never filtering), each group ranked", () => {
   const c = (id: string, matched: number, requested = 3) => ({ id, dayCoverage: { matched, requested } });
-  assert.deepEqual(selectByDayCoverage([c("part", 2), c("full", 3), c("one", 1)]).map(x => x.id), ["full"]);
-  assert.deepEqual(selectByDayCoverage([c("a", 3), c("b", 3)]).map(x => x.id), ["a", "b"]);
-  assert.deepEqual(selectByDayCoverage([c("p2", 2), c("p1", 1)]).map(x => x.id), ["p2", "p1"], "nobody covers all -> partial matches survive");
-  assert.deepEqual(selectByDayCoverage([]), []);
-  assert.deepEqual(selectByDayCoverage<{ id: string; dayCoverage?: { matched: number; requested: number } }>([{ id: "no-info" }]).map(x => x.id), ["no-info"], "a candidate without coverage info is never silently dropped");
+  const byId = <T extends { id: string }>(xs: T[]) => [...xs].sort((a, b) => a.id.localeCompare(b.id));
+  assert.deepEqual(orderByDayCoverage([c("part", 2), c("full", 3), c("one", 1)], byId).map(x => x.id), ["full", "one", "part"]);
+  assert.deepEqual(orderByDayCoverage([c("b", 3), c("a", 3)], byId).map(x => x.id), ["a", "b"]);
+  assert.deepEqual(orderByDayCoverage([c("p2", 2), c("p1", 1)]).map(x => x.id), ["p2", "p1"], "nobody covers all -> partial kept in rank order");
+  assert.deepEqual(orderByDayCoverage([c("part", 2), c("full", 3)]).map(x => x.id), ["full", "part"], "default rank keeps input order inside groups");
+  assert.deepEqual(orderByDayCoverage([]), []);
+  assert.deepEqual(orderByDayCoverage<{ id: string; dayCoverage?: { matched: number; requested: number } }>([{ id: "no-info" }, c("full", 3)]).map(x => x.id), ["full", "no-info"], "no-info candidate is never dropped, sits in the partial group");
 });
 
 // ---- 2026-12-07 v4: neutral proximity for a PT with no known distance, only when the client NAMED a place ----------------------------

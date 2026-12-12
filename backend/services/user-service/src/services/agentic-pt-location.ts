@@ -152,9 +152,9 @@ export async function loadTrainingLocations(ptIds: string[], ref: ReferencePoint
   return pickNearestPerPt(rows.map(r => ({ ...r, distanceKm: r.distanceKm === null ? null : Math.round(Number(r.distanceKm) * 10) / 10 })));
 }
 
-/** Day-coverage rule (2026-12-07): when at least one PT covers EVERY requested day, only those PTs are returned; only when none does
- * are partial matches returned (each carries `dayCoverage` so the AI Coach can say "chỉ khớp X/Y ngày"). */
-export function selectByDayCoverage<T extends { dayCoverage?: { matched: number; requested: number } }>(candidates: T[]): T[] {
-  const full = candidates.filter(c => c.dayCoverage && c.dayCoverage.matched >= c.dayCoverage.requested);
-  return full.length ? full : candidates;
+/** Day-coverage ordering: ORDER, never filter. PTs covering EVERY requested day come first, then the partial ones (and candidates
+ * without coverage info), each group ranked by `rank` (each carries `dayCoverage` so the AI Coach can say "chi khop X/Y ngay"). */
+export function orderByDayCoverage<T extends { dayCoverage?: { matched: number; requested: number } }>(candidates: T[], rank: (xs: T[]) => T[] = xs => xs): T[] {
+  const isFull = (c: T) => !!c.dayCoverage && c.dayCoverage.matched >= c.dayCoverage.requested;
+  return [...rank(candidates.filter(isFull)), ...rank(candidates.filter(c => !isFull(c)))];
 }
