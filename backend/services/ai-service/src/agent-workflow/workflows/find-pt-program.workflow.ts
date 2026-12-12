@@ -55,6 +55,26 @@ export const NO_BUDGET_CAP = "NO_CAP" as const;
 export type BudgetPreference = number | typeof NO_BUDGET_CAP;
 const NO_CAP_PHRASE_RE = /(khong quan trong|khong gioi han|khong can|tuy y|bao nhieu cung duoc|khong co gioi han|uu tien phu hop hon gia)/;
 
+// Câu MỞ ĐẦU đã nói rõ "không giới hạn ngân sách" thì không hỏi lại (bug DEV 12/12: chỉ trả lời ở lượt sau mới được nhận là NO_CAP). Chỉ nhận trong NGỮ CẢNH NGÂN SÁCH để "không giới hạn thời gian"/"lộ trình không giới hạn" không bị đọc nhầm:
+//  (a) từ chỉ tiền (ngân sách/giá/tiền/chi phí) đứng cạnh cụm "không giới hạn" (dùng lại NO_CAP_PHRASE_RE + "thoải mái"/"tùy" CHỈ ở dạng cạnh từ tiền), theo cả hai thứ tự; hoặc
+//  (b) cả MỘT mệnh đề (tách bằng , ; . ! ?) chỉ là "không giới hạn"/"không có giới hạn"/"bao nhiêu cũng được" trần ("..., không giới hạn").
+// Số tiền trong cùng tin luôn thắng: nơi gọi chỉ dùng khi chưa có budgetVnd.
+const NO_CAP_SRC = NO_CAP_PHRASE_RE.source;
+const BUDGET_WORD = "(?:ngan sach|gia|tien|chi phi)";
+const NO_CAP_ADJACENT = `(?:${NO_CAP_SRC}|thoai mai|tuy)`;
+const NOT_BUDGET_FILLER = "(?:thoi|gian|lo|trinh|buoi|ngay|tuan|thang|so|lan|phut|gio|dia|diem|khu|vuc|trieu|tr|k|nghin|ngan|cu|lit|dong|vnd)";
+const BUDGET_THEN_NO_CAP_RE = new RegExp(`\\b${BUDGET_WORD}(?:\\s+(?!${NOT_BUDGET_FILLER}\\b)[a-z]+){0,3}\\s+${NO_CAP_ADJACENT}\\b(?!\\s+${NOT_BUDGET_FILLER}\\b)`);
+const NO_CAP_THEN_BUDGET_RE = new RegExp(`\\b${NO_CAP_ADJACENT}(?:\\s+(?:ve|cho|cua|o))?\\s+${BUDGET_WORD}\\b`);
+// Dạng trần (b) CHỈ nhận cụm nói thẳng về mức không giới hạn; "khong can"/"tuy y"/"khong quan trong" quá chung ("..., không cần") nên chỉ tính khi đứng cạnh từ tiền (a).
+const BARE_NO_CAP_CLAUSE_RE = new RegExp(`^(?:khong gioi han|khong co gioi han|bao nhieu cung duoc)(?:\\s+(?:nhe|a|ha|thoi|luon|nha))?$`);
+
+/** true khi tin nhắn nói rõ ngân sách không giới hạn (xem chú thích trên). Không xét số tiền: nơi gọi chỉ dùng khi chưa có budgetVnd. */
+export function detectNoBudgetCap(rawMessage: string): boolean {
+  const text = normalizeAgentText(stripDirectiveSegment(rawMessage));
+  const clauses = text.split(/[,;.!?\n]+/).map((c) => c.replace(/\s+/g, " ").trim()).filter(Boolean);
+  return clauses.some((c) => BUDGET_THEN_NO_CAP_RE.test(c) || NO_CAP_THEN_BUDGET_RE.test(c) || BARE_NO_CAP_CLAUSE_RE.test(c));
+}
+
 /**
  * Chuyển giá trị slot ngân sách FIND_PT đã resolve (number | "NO_CAP") thành dạng `AgentPreferences.budgetVnd` thật (number | undefined): biên duy nhất mà sentinel được phép tồn tại và được gỡ. Không bao giờ trả 0 hay Number.MAX_VALUE cho "NO_CAP".
  */
@@ -150,6 +170,7 @@ export const findPtWorkflow: WorkflowDefinition = {
     if (p.days?.length) out.days = p.days; else if (phraseDays) out.days = phraseDays;
     if (p.sessionMinutes) out.sessionMinutes = p.sessionMinutes;
     if (p.budgetVnd) out.budgetVnd = p.budgetVnd;
+    else if (detectNoBudgetCap(message)) out.budgetVnd = NO_BUDGET_CAP;
     if (p.mode) out.mode = p.mode;
     const place = parsePlacePhrase(message);
     if (place) out.placeText = place;
@@ -157,7 +178,10 @@ export const findPtWorkflow: WorkflowDefinition = {
   },
   // Bản chính khi chạy thật: cùng các trường, nhưng câu nói TỰ DO ("tầm 500k-1tr một buổi", "tập cuối tuần") được LLM trích có kiểm quote (xem services/pt-search-extract.ts); lỗi/timeout rơi về đúng kết quả regex ở trên (cộng đơn vị ngân sách).
   extractFromMessageAsync: async (message, ctx) => {
-    const { slots } = await extractPtSearchSlots(message, ctx.identity.userId);
-    return Object.fromEntries(Object.entries(slots).filter(([, v]) => v !== undefined));
+    const { slots, budgetVetoed } = await extractPtSearchSlots(message, ctx.identity.userId);
+    const out: Record<string, unknown> = Object.fromEntries(Object.entries(slots).filter(([, v]) => v !== undefined));
+    // Ngân sách "không giới hạn" nói ngay ở câu mở đầu: nhận diện xác định (không qua LLM), chỉ khi không có số tiền nào (kể cả mức sàn bị loại: "trên 2 triệu").
+    if (out.budgetVnd === undefined && !budgetVetoed && detectNoBudgetCap(message)) out.budgetVnd = NO_BUDGET_CAP;
+    return out;
   },
 };

@@ -125,3 +125,60 @@ for (const mode of ["off", "on"] as const) {
     assert.equal(calls[1].goal, "MUSCLE_GAIN");
   });
 }
+
+// ---- DEV 12/12: a budget "không giới hạn" stated in the FIRST message must not be asked again ------------------------------------
+// (find-pt-program.workflow.ts::detectNoBudgetCap -> NO_CAP sentinel; same sentinel as answering "không giới hạn" on the next turn.)
+const NO_CAP_FIRST_MESSAGES = [
+  "tìm PT giảm mỡ, ngân sách không giới hạn, tập T7 và chủ nhật",
+  "tìm PT giảm mỡ, không giới hạn ngân sách, tập T7 và chủ nhật",
+  "tìm PT giảm mỡ, ngân sách thoải mái, tập T7 và chủ nhật",
+  "tìm PT giảm mỡ, tập T7 và chủ nhật, không giới hạn",
+];
+for (const mode of ["off", "on"] as const) {
+  test(`[CI-V2 ${mode}] first message states 'không giới hạn' budget -> no budget question, search runs with no cap (4 phrasings)`, async () => {
+    for (const msg of NO_CAP_FIRST_MESSAGES) {
+      const calls = arrange({ days: [] }, mode);
+      const r = await ask(msg, `u-${randomUUID()}`);
+      assert.equal(r!.blocks[0].type, "PT_RECOMMENDATIONS", `${msg} -> ${r!.answer}`);
+      assert.equal(calls.length, 1, msg);
+      assert.equal(calls[0].budgetVnd, undefined, `${msg}: NO_CAP sentinel must never reach findPTCandidates`);
+      assert.equal(calls[0].goal, "WEIGHT_LOSS", msg);
+      assert.deepEqual([...calls[0].days].sort(), [6, 7], msg);
+    }
+  });
+
+  test(`[CI-V2 ${mode}] 'không giới hạn thời gian' is NOT a budget: the budget is still asked`, async () => {
+    const calls = arrange({ days: [] }, mode);
+    const r = await ask("tìm PT giảm mỡ, tập T7 và chủ nhật, lộ trình không giới hạn thời gian", `u-${randomUUID()}`);
+    assert.equal(r!.blocks[0].type, "WORKFLOW_MISSING_DATA", r!.answer);
+    assert.deepEqual((r!.blocks[0] as any).missing, ["ngân sách cho PT"]);
+    assert.equal(calls.length, 0);
+  });
+
+  test(`[CI-V2 ${mode}] a number budget wins over a 'không giới hạn' that is not about money`, async () => {
+    const calls = arrange({ days: [] }, mode);
+    const r = await ask("tìm PT giảm mỡ, ngân sách 2 triệu, tập T7 và chủ nhật, không giới hạn thời gian", `u-${randomUUID()}`);
+    assert.equal(r!.blocks[0].type, "PT_RECOMMENDATIONS", r!.answer);
+    assert.equal(calls[0].budgetVnd, 2_000_000);
+  });
+
+  test(`[CI-V2 ${mode}] empty result after a first-message 'không giới hạn' says 'Ngân sách: không giới hạn (bạn đã nói)'`, async () => {
+    const calls = arrange({ days: [] }, mode);
+    fitnessAgentDeps.tools.findPTCandidates = async (_i: any, preferences: any) => { calls.push(preferences); return { candidates: [], truncated: false, historyAuditId: null } as any; };
+    const r = await ask("tìm PT giảm mỡ, ngân sách không giới hạn, tập T7 và chủ nhật", `u-${randomUUID()}`);
+    assert.match(r!.answer, /Ngân sách: không giới hạn \(bạn đã nói\)/, r!.answer);
+  });
+}
+
+// CI-V2 "on" is excluded here on purpose: its interpreter reads a trailing "không cần" as a separate NEGATE_ACTION part (MULTI route, no workflow turn) — unrelated to the budget detector.
+for (const mode of ["off"] as const) {
+  test(`[CI-V2 ${mode}] a bare 'không cần' / 'không quan trọng' clause is NOT a budget statement: the budget is still asked`, async () => {
+    for (const msg of ["tìm PT giảm mỡ, tập T7 và chủ nhật, không cần", "tìm PT tăng cơ, tập T7 và chủ nhật, không quan trọng"]) {
+      const calls = arrange({ days: [] }, mode);
+      const r = await ask(msg, `u-${randomUUID()}`);
+      assert.equal(r!.blocks[0].type, "WORKFLOW_MISSING_DATA", `${msg} -> ${r!.answer}`);
+      assert.deepEqual((r!.blocks[0] as any).missing, ["ngân sách cho PT"], msg);
+      assert.equal(calls.length, 0, msg);
+    }
+  });
+}

@@ -329,3 +329,25 @@ test("mode: quote \"phòng gym\" alone (no ở/tại) is a valid OFFLINE keyword
   assert.equal(r.slots.mode, "OFFLINE");
   assert.equal(r.slots.placeText, undefined);
 });
+
+// ---- DEV 12/12: first-message "không giới hạn" ngân sách -> NO_CAP, whatever the (stubbed) LLM says --------------------------------
+test("FIND_PT async extractor: a money 'không giới hạn' gives NO_CAP even when the LLM reads budget as null; a number or a floor-only veto never gets NO_CAP", async () => {
+  const ctx = { identity: { userId: "u-nocap" } } as never;
+  stubLlm(() => ({ goal: { value: "WEIGHT_LOSS", quote: "giảm mỡ" }, days: { value: ["T7", "CN"], quote: "T7 và chủ nhật" }, budget: null }));
+  const msg = "tìm PT giảm mỡ, ngân sách không giới hạn, tập T7 và chủ nhật";
+  assert.deepEqual(await findPtWorkflow.extractFromMessageAsync!(msg, ctx), { goal: "WEIGHT_LOSS", days: [6, 7], budgetVnd: "NO_CAP" });
+  resetPtSearchExtractCache();
+  const endMsg = "tìm PT giảm mỡ, tập T7 và chủ nhật, không giới hạn";
+  assert.equal((await findPtWorkflow.extractFromMessageAsync!(endMsg, ctx)).budgetVnd, "NO_CAP");
+  resetPtSearchExtractCache();
+  const timeMsg = "tìm PT giảm mỡ, tập T7 và chủ nhật, lộ trình không giới hạn thời gian";
+  assert.equal((await findPtWorkflow.extractFromMessageAsync!(timeMsg, ctx)).budgetVnd, undefined);
+  resetPtSearchExtractCache();
+  stubLlm(() => ({ budget: { min: null, max: 2000000, unit: "PACKAGE", quote: "2 triệu" } }));
+  const numMsg = "tìm PT giảm mỡ, ngân sách 2 triệu, không giới hạn thời gian";
+  assert.equal((await findPtWorkflow.extractFromMessageAsync!(numMsg, ctx)).budgetVnd, 2_000_000);
+  resetPtSearchExtractCache();
+  stubLlm(() => ({ budget: { min: 2000000, max: null, unit: "PACKAGE", quote: "trên 2 triệu" } }));
+  const floorMsg = "tìm PT giảm mỡ, ngân sách trên 2 triệu, tập thoải mái";
+  assert.equal((await findPtWorkflow.extractFromMessageAsync!(floorMsg, ctx)).budgetVnd, undefined, "floor-only veto: asked again, never NO_CAP");
+});
