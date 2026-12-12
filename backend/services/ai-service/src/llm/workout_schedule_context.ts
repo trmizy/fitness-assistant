@@ -5,6 +5,7 @@ import {
   PlanStatus,
 } from "../repositories/conversation.repository";
 import type { ResponseLanguage } from "./types";
+import { muscleGroupLabels } from "./muscle_labels";
 
 const TZ = "Asia/Ho_Chi_Minh";
 
@@ -973,6 +974,13 @@ export function workoutScheduleSourceLabel(
   }[source];
 }
 
+const WEEKDAY_TITLE_PREFIX = /^\s*(?:thứ\s*(?:[2-7]|hai|ba|tư|năm|sáu|bảy)|chủ\s*nhật|cn|t[2-7]|(?:mon|tues|wednes|thurs|fri|satur|sun)day|mon|tue|wed|thu|fri|sat|sun)\s*[:\-–—]\s*/iu;
+export function stripWeekdayPrefix(title: string | null | undefined, dateShown: boolean): string | null | undefined {
+  if (!title || !dateShown) return title;
+  const rest = title.replace(WEEKDAY_TITLE_PREFIX, "").trim();
+  return rest || title;
+}
+
 export function formatWorkoutScheduleAnswer(
   context: WorkoutScheduleContext,
   language: ResponseLanguage,
@@ -1022,16 +1030,20 @@ export function formatWorkoutScheduleAnswer(
         ? "lịch hiện tại"
         : "current schedule";
 
+  // Program day titles often start with the weekday the program was written for ("Thứ 7: Thân dưới"); read on another date
+  // that printed "Chủ Nhật 2026-12-13 của bạn là Thứ 7: …" (DEV 2026-12-12). Drop such a prefix when the date is shown.
+  const workoutTitle = stripWeekdayPrefix(context.workoutName, !!context.targetDate);
   const intro = isVi
-    ? `Theo lịch tập đã lưu, ${headingDate} của bạn là **${context.workoutName ?? context.activePlanName ?? "Workout"}**${context.activePlanName ? ` trong plan **${context.activePlanName}**` : ""}.`
-    : `Based on your saved workout schedule, ${headingDate} is **${context.workoutName ?? context.activePlanName ?? "Workout"}**${context.activePlanName ? ` from **${context.activePlanName}**` : ""}.`;
+    ? `Theo lịch tập đã lưu, ${headingDate} của bạn là **${workoutTitle ?? context.activePlanName ?? "Workout"}**${context.activePlanName ? ` trong plan **${context.activePlanName}**` : ""}.`
+    : `Based on your saved workout schedule, ${headingDate} is **${workoutTitle ?? context.activePlanName ?? "Workout"}**${context.activePlanName ? ` from **${context.activePlanName}**` : ""}.`;
 
   const renderExercises = (exercises: WorkoutScheduleExercise[]) =>
     exercises
       .map((ex, idx) => {
-        const sets = ex.sets ?? "?";
-        const reps = ex.reps ?? "?";
-        const rest = ex.restSeconds ? `${ex.restSeconds}s` : "?";
+        // A value the saved program does not carry is shown as "—", never "?" (read as an error by users, DEV 2026-12-12).
+        const sets = ex.sets ?? "—";
+        const reps = ex.reps ?? "—";
+        const rest = ex.restSeconds ? `${ex.restSeconds}s` : "—";
         return `| ${idx + 1} | ${ex.name} | ${sets} | ${reps} | ${rest} |`;
       })
       .join("\n");
@@ -1057,11 +1069,13 @@ export function formatWorkoutScheduleAnswer(
     ].join("\n");
   }
 
+  // Raw catalog values (LOWER_BODY, hamstrings...) must not reach the user — see muscle_labels.ts.
+  const muscleLabels = muscleGroupLabels(context.muscleGroups, language);
   return [
     intro,
     "",
-    context.muscleGroups.length
-      ? `**Nhóm cơ:** ${context.muscleGroups.join(", ")}`
+    muscleLabels.length
+      ? `**${isVi ? "Nhóm cơ" : "Muscle groups"}:** ${muscleLabels.join(", ")}`
       : "",
     "",
     "| # | Bài tập | Sets | Reps | Rest |",

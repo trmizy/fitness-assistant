@@ -8,7 +8,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { prisma } from "../repositories/conversation.repository";
-import { tryReviseRecommendation, type PtProgramRevisionDeps } from "../services/revision/pt-program-revision";
+import { tryReviseRecommendation, tryRevisePtBudgetFollowUp, isPtBudgetOnlyFollowUp, PT_BUDGET_REVISION_FALLBACK, type PtProgramRevisionDeps } from "../services/revision/pt-program-revision";
 
 test.after(async () => { await prisma.$disconnect(); });
 
@@ -156,4 +156,57 @@ test("cross-user isolation: user B can never resolve or revise user A's recommen
     assert.equal(result, null, "a different user's identity must never resolve to someone else's recommendation");
     assert.equal(calls.length, 0);
   } finally { await cleanup(userA, sessionA.id); }
+});
+
+// DEV 2026-12-12: "với ngân sách 2 triệu" after real PT cards fell to GENERAL_QA (flag-gated revision off) and the model invented PTs.
+test("PT budget follow-up: budget-only phrases are recognised; other-domain or multi-constraint turns are not", () => {
+  for (const q of ["với ngân sách 2 triệu", "ngân sách 2 triệu thôi", "dưới 2 triệu", "2tr thôi", "khoảng 1.5 triệu được không"]) {
+    assert.equal(isPtBudgetOnlyFollowUp(q), true, q);
+  }
+  for (const q of ["rẻ hơn chút", "ăn gì với 2 triệu một tháng", "gói tập 2 triệu có ổn không", "dưới 2 triệu, tập thứ 2 thứ 4", "4 buổi dưới 2 triệu", "bỏ người thứ hai, dưới 2 triệu", "heloo"]) {
+    assert.equal(isPtBudgetOnlyFollowUp(q), false, q);
+  }
+});
+
+test("PT budget follow-up: after a PT recommendation it reruns the real pipeline with the new budget and keeps goal/days", async () => {
+  const userId = randomUUID();
+  const session = await seedSession(userId);
+  try {
+    await seedRecommendation(userId, session.id, "PT", ["pt-1", "pt-2"]);
+    const { deps, calls } = stubDeps();
+    const r = await tryRevisePtBudgetFollowUp("với ngân sách 2 triệu", { userId, authorizationHeader: "Bearer x" } as any, session.id, deps);
+    assert.ok(r);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].preferences.budgetVnd, 2000000);
+    assert.equal(calls[0].preferences.goal, "MUSCLE_GAIN");
+    assert.deepEqual(calls[0].preferences.days, [1, 3, 5]);
+    assert.match(r!.answer, /^Mình đã cập nhật theo yêu cầu mới của bạn\./);
+    assert.equal(r!.blocks[0].type, "PT_RECOMMENDATIONS");
+  } finally { await cleanup(userId, session.id); }
+});
+
+test("PT budget follow-up: no PT recommendation in the session (none, or latest is PROGRAM) -> null, the turn is not hijacked", async () => {
+  const userId = randomUUID();
+  const session = await seedSession(userId);
+  try {
+    const { deps, calls } = stubDeps();
+    assert.equal(await tryRevisePtBudgetFollowUp("dưới 2 triệu", { userId } as any, session.id, deps), null);
+    await seedRecommendation(userId, session.id, "PROGRAM", ["prog-1"]);
+    assert.equal(await tryRevisePtBudgetFollowUp("dưới 2 triệu", { userId } as any, session.id, deps), null);
+    assert.equal(calls.length, 0);
+  } finally { await cleanup(userId, session.id); }
+});
+
+test("PT budget follow-up: when the real pipeline throws, the answer is the honest fallback, never free-text PTs", async () => {
+  const userId = randomUUID();
+  const session = await seedSession(userId);
+  try {
+    await seedRecommendation(userId, session.id, "PT", ["pt-1"]);
+    const deps: PtProgramRevisionDeps = {
+      getUserFitnessContext: async () => ({ profile: {}, coach: {} }),
+      build: async () => { throw new Error("user-service down"); },
+    };
+    const r = await tryRevisePtBudgetFollowUp("ngân sách 2 triệu thôi", { userId } as any, session.id, deps);
+    assert.deepEqual(r, { answer: PT_BUDGET_REVISION_FALLBACK, blocks: [] });
+  } finally { await cleanup(userId, session.id); }
 });

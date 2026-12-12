@@ -6,7 +6,7 @@
  * bản tổng quan profile của người dùng ("Mình đã nhận diện đây là câu hỏi thuộc phạm vi tập luyện...") hoặc tra cứu lịch ("Mình chưa
  * thấy lịch tập... Chủ Nhật") - model từ chối vì ngoài phạm vi và fallback của lời từ chối đổ ra bản tổng quan.
  */
-export type MetaKind = "identity" | "capabilities" | "system_prompt" | "off_topic" | "acknowledgement";
+export type MetaKind = "identity" | "capabilities" | "system_prompt" | "off_topic" | "acknowledgement" | "greeting";
 
 const fold = (s: string) =>
   s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase().replace(/\s+/g, " ").trim();
@@ -27,9 +27,17 @@ const ACKNOWLEDGEMENT = new RegExp(
   "u",
 );
 
+// A bare greeting (DEV 2026-12-12, REAL HTTP/API: "heloo" went to Nova Pro, ~2.5k tokens, and came back in ENGLISH with an
+// unrequested 5-day plan). Whole message only — "chào bạn, tôi nên ăn gì?" is still a question for the normal pipeline.
+const GREETING = /^(?:(?:xin )?chao|chao (?:ban|coach|gymini|em|anh|chi|buoi sang|buoi toi)|xin chao (?:ban|coach|gymini)|he+l+o+|hel+o+|hi+|hey+|alo+|helo+|hallo|good (?:morning|afternoon|evening))(?:[\s,]+(?:ban|coach|gymini|ai|nhe|nha|a|there))*[\s!.~]*[\p{Extended_Pictographic}\s]*$/u;
+export function isBareGreeting(question: string): boolean {
+  return GREETING.test(fold(question));
+}
+
 export function detectMetaQuestion(question: string): MetaKind | null {
   const q = fold(question);
   if (ACKNOWLEDGEMENT.test(q)) return "acknowledgement";
+  if (isBareGreeting(question)) return "greeting";
   if (SYSTEM_PROMPT.test(q)) return "system_prompt";
   if (IDENTITY.test(q)) return "identity";
   if (CAPABILITIES.test(q)) return "capabilities";
@@ -57,6 +65,11 @@ const HOW_IT_WORKS_VI = [
 ];
 
 export function metaAnswer(kind: MetaKind, language: "vi" | "en", modelLabel = configuredModelLabel()): string {
+  if (kind === "greeting") {
+    return language === "en"
+      ? "Hi! I'm Gymini's AI coach. You can ask me about today's workout, your meal plan, calories/macros, or ask me to find a PT."
+      : "Chào bạn! Mình là AI Coach của Gymini. Bạn có thể hỏi mình lịch tập hôm nay, thực đơn, calo/macro, hoặc nhờ mình tìm PT phù hợp nhé.";
+  }
   if (kind === "acknowledgement") {
     return language === "en"
       ? "You are welcome! Message me any time you want to adjust your meal plan or workouts, or ask anything about training and nutrition."

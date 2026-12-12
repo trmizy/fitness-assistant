@@ -3,6 +3,7 @@ import axios from "axios";
 import { z } from "zod";
 import { GoalImageSchema } from "./fitness-goal-vision.service";
 import { converseVisionTool } from "./bedrock.client";
+import { redactPiiText } from "../llm/pii-redaction";
 import { VisionUnusableError, geminiConfigured, withGeminiFallback } from "./gemini-vision.client";
 
 /**
@@ -129,7 +130,7 @@ function describeUserContext(ctx: ImageChatUserContext | undefined): string {
 }
 
 const prompt = (question: string, userContext?: ImageChatUserContext) =>
-  `Bạn là AI Coach của Gymini, một trợ lý thể hình. Người dùng gửi 1 ảnh kèm câu hỏi: "${question}".
+  `Bạn là AI Coach của Gymini, một trợ lý thể hình. Người dùng gửi 1 ảnh kèm câu hỏi: "${redactPiiText(question)}".
 
 Dữ liệu THẬT của người dùng hiện có trong hệ thống (LUÔN ưu tiên dùng số liệu này khi so sánh với ảnh, phân tích thể trạng, hoặc lên lộ trình — KHÔNG được tự giả định hay bịa số liệu khi đã có số thật ở đây; chỉ khi mục nào trống thì mới nói rõ là "chưa có dữ liệu" thay vì đoán):
 ${describeUserContext(userContext)}
