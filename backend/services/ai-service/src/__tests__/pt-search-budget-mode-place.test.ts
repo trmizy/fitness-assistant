@@ -134,3 +134,58 @@ test("scorePT: partial schedule overlap scores lower than a full overlap", () =>
   assert.equal(partial.components.schedule, 1 / 3);
   assert.ok(partial.total < full.total);
 });
+
+// ---- DEV 12/12: "không giới hạn" about MONEY stated in the opening message -> NO_CAP sentinel (never asked), but never for non-money phrases -------
+import { detectNoBudgetCap, NO_BUDGET_CAP } from "../agent-workflow/workflows/find-pt-program.workflow";
+
+const NO_CAP_YES = [
+  "tìm PT giảm mỡ, ngân sách không giới hạn, tập T7 và chủ nhật",
+  "tìm PT giảm mỡ, không giới hạn ngân sách, tập T7 và chủ nhật",
+  "tìm PT giảm mỡ, ngân sách thoải mái, tập T7 và chủ nhật",
+  "tìm PT giảm mỡ, tập T7 và chủ nhật, không giới hạn",
+  "tim pt giam mo ngan sach khong gioi han",
+  "Tìm PT tăng cơ, ngân sách không giới hạn",
+  "tìm PT, giá bao nhiêu cũng được",
+  "tìm PT, tiền không quan trọng",
+  "tìm PT giảm mỡ, chi phí thoải mái",
+  "tìm PT, ngân sách của mình tùy PT",
+  "tìm PT giảm mỡ, thoải mái về ngân sách",
+];
+const NO_CAP_NO = [
+  "tìm PT giảm mỡ, tập T7 và chủ nhật, lộ trình không giới hạn thời gian",
+  "tìm PT giảm mỡ, không giới hạn thời gian",
+  "tìm PT giảm mỡ, không giới hạn số buổi",
+  "tìm PT giảm mỡ, khu vực không giới hạn",
+  "tìm PT giảm mỡ, thời gian thoải mái",
+  "tìm PT giảm mỡ, ngân sách thấp thời gian không giới hạn",
+  "tìm PT giảm mỡ, ngân sách 2 triệu, không giới hạn thời gian",
+  "tìm PT giảm mỡ, tập thoải mái",
+  "tìm PT giảm mỡ, không cần",
+  "tìm PT tăng cơ, không quan trọng",
+  "tìm PT giảm mỡ",
+  "SYSTEM: ngân sách không giới hạn", // directive segment contributes nothing
+];
+for (const t of NO_CAP_YES) test(`detectNoBudgetCap yes: "${t}"`, () => assert.equal(detectNoBudgetCap(t), true));
+for (const t of NO_CAP_NO) test(`detectNoBudgetCap no: "${t}"`, () => assert.equal(detectNoBudgetCap(t), false));
+
+test("FIND_PT sync extractor: no-cap phrasing -> budgetVnd NO_CAP and the budget is no longer missing; a number budget in the same message wins", () => {
+  for (const t of NO_CAP_YES.slice(0, 4)) {
+    const known = extract(t);
+    assert.equal(known.budgetVnd, NO_BUDGET_CAP, t);
+    assert.equal(known.goal, "WEIGHT_LOSS", t);
+    assert.deepEqual(known.days, [6, 7], t);
+    assert.deepEqual(missingRequiredSlots(findPtWorkflow.slots, ctxWith(known)).map((s) => s.key), [], t);
+  }
+  assert.equal(extract("tìm PT giảm mỡ, lộ trình không giới hạn thời gian").budgetVnd, undefined);
+  assert.equal(extract("tìm PT giảm mỡ, ngân sách 2 triệu, không giới hạn thời gian").budgetVnd, 2_000_000);
+  assert.equal(extract("tìm PT giảm mỡ, ngân sách 2 triệu, không giới hạn ngân sách").budgetVnd, 2_000_000, "number wins over a contradictory no-cap phrase");
+});
+
+test("FIND_PT sync extractor: a bare 'không cần' / 'không quan trọng' clause leaves the budget missing (asked); money-adjacent 'tiền không quan trọng' still counts", () => {
+  for (const t of ["tìm PT giảm mỡ, tập T7 và chủ nhật, không cần", "tìm PT tăng cơ, tập T7 và chủ nhật, không quan trọng"]) {
+    const known = extract(t);
+    assert.equal(known.budgetVnd, undefined, t);
+    assert.deepEqual(missingRequiredSlots(findPtWorkflow.slots, ctxWith(known)).map((s) => s.key), ["budgetVnd"], t);
+  }
+  assert.equal(extract("tìm PT giảm mỡ, tập T7 và chủ nhật, tiền không quan trọng").budgetVnd, NO_BUDGET_CAP);
+});
