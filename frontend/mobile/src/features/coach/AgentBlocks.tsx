@@ -9,6 +9,8 @@ import { fitnessAgentService, type AgentChatBlock, type AgentReply } from "../..
 import { darkColors } from "../../theme/colors";
 import { useWorkspaceAccent } from "../../theme/workspace";
 import { formatVND } from "../../utils/currency";
+import { resolveMediaUri } from "../../utils/mediaUrl";
+import { apiBaseUrl } from "../../config/serverUrl";
 import { Chip, FieldLabel } from "../plans/PlanWidgets";
 import { FOCUS_LABELS, LEANNESS_LABEL, MUSCULARITY_LABEL } from "../roadmap/roadmap";
 import {
@@ -22,6 +24,7 @@ import {
   workoutPreviewMeta,
 } from "./coach";
 import { CoachText } from "./CoachText";
+import { PtRecommendationCarousel } from "./PtRecommendationCarousel";
 
 /**
  * WB-12 — web's `components/agent/FitnessAgentBlocks.tsx` in React Native: the structured blocks an
@@ -180,14 +183,22 @@ export function AgentBlock({
         </Small>
       ))}
 
-      {(block.type === "PT_RECOMMENDATIONS" || block.type === "PROGRAM_RECOMMENDATIONS") &&
+      {block.type === "PT_RECOMMENDATIONS" && block.candidates?.length ? (
+        // PT cards: swipe carousel (Lucian #339 / #054 / #044). Opens the same PT page the old "Xem hồ sơ & đặt lịch" button did.
+        <PtRecommendationCarousel candidates={block.candidates} onOpenProfile={(id) => openRoute(`/client/services/pt/${encodeURIComponent(id)}`)} />
+      ) : null}
+
+      {block.type === "PROGRAM_RECOMMENDATIONS" &&
         block.candidates?.map((c: any, i: number) => {
           const synthetic = c.dataOrigin === "SYNTHETIC";
           const chosenPkg = packages[c.id] ?? c.packages?.[0]?.id;
           return (
             <Panel key={c.id}>
               <View className="flex-row items-start gap-2">
-                {isHttp(c.photoUrl) ? <Image source={{ uri: c.photoUrl }} className="h-10 w-10 rounded-full" /> : null}
+                {/* Disk storage hands out "/uploads/…" paths; native Image has no origin, so join it with the gateway (same as Avatar). */}
+                {isHttp(c.photoUrl) || (typeof c.photoUrl === "string" && /^\/(?!\/)/.test(c.photoUrl)) ? (
+                  <Image source={{ uri: resolveMediaUri(c.photoUrl, apiBaseUrl()) ?? undefined }} className="h-10 w-10 rounded-full" />
+                ) : null}
                 <View className="min-w-0 flex-1">
                   <Text className="font-body-semibold text-sm text-foreground">
                     {i + 1}. {c.name}

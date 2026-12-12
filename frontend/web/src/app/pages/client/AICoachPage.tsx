@@ -794,7 +794,7 @@ export function AICoachPage({ onClose, compact }: { onClose?: () => void; compac
                   </div>
                 )}
                 <div
-                  className={`${msg.thinking ? "max-w-[92%]" : "max-w-[85%]"} sm:max-w-[70%] text-sm space-y-1 ${
+                  className={`${msg.structuredBlocks?.some(b => b.type === "PT_RECOMMENDATIONS" && b.candidates?.length) ? "max-w-[92%]" : `${msg.thinking ? "max-w-[92%]" : "max-w-[85%]"} sm:max-w-[70%]`} text-sm space-y-1 ${
                     msg.from === "user"
                       ? "rounded-2xl rounded-br-sm bg-green-500 px-4 py-3 font-medium text-black"
                       : "px-1 py-1 leading-relaxed text-zinc-200"

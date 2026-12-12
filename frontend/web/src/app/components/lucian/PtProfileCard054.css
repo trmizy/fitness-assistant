@@ -1,0 +1,104 @@
+/* Lucian UX/UI Prompt #054 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#054 */
+/* Lucian UX/UI Prompt #058 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#058 */
+/* Lucian UX/UI Prompt #044 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#044 */
+@import "./CoachTokens.css";
+
+/* ── Element #054 (profile card) as the AI Coach PT card, with #058's progress ring for the compatibility score.
+      Selectors: the source's .u054-* renamed to .lx-ptc-*, scoped under .lx-chat. Kept from the source: radius, ring + soft shadow,
+      gradient cover with its two highlight blobs, conic-gradient avatar ring, odometer (digit column slides --d rows, .6s spring),
+      pill action button (spring press), 750/800 weights and letter-spacing. Ring (#058): 48 box, r=20, pathLength 100, stroke 4,
+      round cap, --p driven; its fill transition reuses the .8s cubic-bezier(.4,0,.2,1) of the already-ported #450 ring (#058 itself
+      has none).
+      Adaptations: the card grows with its content (the source is a fixed 330x470) and its width comes from the carousel; the cover
+      is 60px instead of 118px; the gradient uses the theme accents instead of the source's hard-coded warm colours; the avatar's
+      "online" dot, the follow/message buttons and the two lower panes are dropped (no data behind them); the ring sits mirrored to
+      the avatar over the cover edge. --ux-mint maps to the project success colour. ── */
+.lx-chat .lx-ptc-card{
+  --ux-mint:var(--st-success);
+  --od-h:22px;
+  position:relative;display:flex;flex-direction:column;min-width:0;height:100%;
+  border-radius:26px;background:var(--ux-surface);color:var(--ux-ink);overflow:hidden;
+  box-shadow:0 0 0 1px var(--ux-line),0 18px 36px -28px var(--ux-shadow-strong);
+  font-size:13px;line-height:1.45;text-align:left;
+}
+.lx-chat .lx-ptc-card,.lx-chat .lx-ptc-card *,.lx-chat .lx-ptc-card *::before,.lx-chat .lx-ptc-card *::after{box-sizing:border-box}
+.lx-chat .lx-ptc-card :is(h3,p,ul,li,small,b){margin:0;padding:0;list-style:none}
+.lx-chat .lx-ptc-card :focus-visible{outline:2px solid var(--ux-accent);outline-offset:2px}
+
+/* cover */
+.lx-chat .lx-ptc-cover{position:relative;flex:none;height:60px;background:linear-gradient(120deg,var(--ux-accent),var(--ux-accent-2) 70%,color-mix(in srgb,var(--ux-accent-2) 55%,var(--ux-mint)));overflow:hidden}
+.lx-chat .lx-ptc-cover-fx i{position:absolute;border-radius:50%}
+.lx-chat .lx-ptc-cover-fx i:nth-child(1){width:130px;height:130px;right:-24px;top:-64px;background:radial-gradient(circle,rgba(255,255,255,.55),transparent 65%)}
+.lx-chat .lx-ptc-cover-fx i:nth-child(2){width:190px;height:96px;left:-50px;bottom:-62px;background:rgba(0,0,0,.2);filter:blur(6px)}
+.lx-chat .lx-ptc-rank{position:absolute;left:14px;top:12px;display:inline-flex;align-items:center;height:24px;padding:0 10px;border-radius:999px;background:rgba(0,0,0,.34);box-shadow:inset 0 0 0 1px rgba(255,255,255,.28);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);font-size:12px;font-weight:800;letter-spacing:.02em;color:#fff;font-variant-numeric:tabular-nums}
+
+/* avatar (left) + compatibility ring (right) straddle the cover edge */
+.lx-chat .lx-ptc-head{position:relative;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-top:-34px;padding:0 14px}
+.lx-chat .lx-ptc-av{display:block;flex:none;width:68px;height:68px;padding:3px;border-radius:50%;background:conic-gradient(from 200deg,var(--ux-accent),var(--ux-accent-2),var(--ux-mint),var(--ux-accent))}
+.lx-chat .lx-ptc-av-in{display:flex;width:100%;height:100%;overflow:hidden;border-radius:50%;border:3px solid var(--ux-surface);background:var(--ux-surface-2)}
+.lx-chat .lx-ptc-av-in img{-webkit-user-drag:none;user-select:none}
+.lx-chat .lx-ring-wrap{display:flex;flex-direction:column;align-items:center;gap:3px;margin-top:-6px}
+.lx-chat .lx-ring{position:relative;width:60px;height:60px;flex:none;border-radius:50%;background:var(--ux-surface);box-shadow:0 0 0 3px var(--ux-surface)}
+.lx-chat .lx-ring svg{display:block;width:100%;height:100%;transform:rotate(-90deg)}
+.lx-chat .lx-ring circle{fill:none;stroke-width:4}
+.lx-chat .lx-ring .t{stroke:var(--ux-surface-3)}
+.lx-chat .lx-ring .p{stroke:var(--ux-accent);stroke-linecap:round;stroke-dasharray:100;stroke-dashoffset:calc(100 - var(--p,0) * 100);transition:stroke-dashoffset .8s cubic-bezier(.4,0,.2,1)}
+.lx-chat .lx-ring-n{position:absolute;inset:0;display:grid;place-items:center;--od-h:18px;font-size:14px;font-weight:800;color:var(--ux-ink)}
+.lx-chat .lx-ring-cap{font-size:10.5px;font-weight:750;letter-spacing:.02em;color:var(--ux-ink-3)}
+
+/* body */
+.lx-chat .lx-ptc-body{display:flex;flex:1;flex-direction:column;gap:11px;padding:6px 16px 16px}
+.lx-chat .lx-ptc-name{margin-top:2px;font-size:18px;font-weight:800;letter-spacing:-.035em;line-height:1.2;overflow-wrap:anywhere}
+.lx-chat .lx-ptc-demo{margin-top:-5px;font-size:11.5px;font-weight:700;color:var(--st-warning,var(--ux-ink-2))}
+.lx-chat .lx-chips{display:flex;flex-wrap:wrap;gap:6px}
+.lx-chat .lx-chips li{padding:4px 10px;border-radius:999px;background:var(--ux-accent-soft);color:var(--ux-accent);font-size:11.5px;font-weight:750;line-height:1.3;overflow-wrap:anywhere}
+.lx-chat .lx-sub{display:block;margin-bottom:5px;font-size:10.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--ux-ink-3)}
+
+/* odometer (#054) */
+.lx-chat .lx-od{display:inline-flex;height:var(--od-h);overflow:hidden;line-height:var(--od-h);font-variant-numeric:tabular-nums;letter-spacing:-.01em;vertical-align:top}
+.lx-chat .lx-od-col{display:flex;flex-direction:column;transform:translateY(calc(var(--d) * var(--od-h) * -1));transition:transform .6s var(--ux-spring)}
+.lx-chat .lx-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.lx-chat .lx-stats{display:flex;flex-wrap:wrap;gap:8px 20px}
+.lx-chat .lx-stat{display:flex;flex-direction:column;font-size:11.5px;font-weight:600;color:var(--ux-ink-3)}
+.lx-chat .lx-stat-v{display:inline-flex;align-items:flex-start;height:var(--od-h);overflow:hidden;font-size:17px;font-weight:800;line-height:var(--od-h);color:var(--ux-ink);letter-spacing:-.01em;white-space:nowrap}
+.lx-chat .lx-stat-v>span:not(.lx-od){white-space:pre}
+.lx-chat .lx-stat-u{font-size:12px;font-weight:700;color:var(--ux-ink-2)}
+
+/* schedule day pills */
+.lx-chat .lx-days ul{display:flex;flex-wrap:wrap;gap:5px}
+.lx-chat .lx-days li{min-width:30px;padding:3px 7px;border-radius:9px;background:var(--ux-surface-2);box-shadow:inset 0 0 0 1px var(--ux-line);font-size:11.5px;font-weight:750;text-align:center;color:var(--ux-ink-2)}
+.lx-chat .lx-loc{display:flex;align-items:flex-start;gap:6px;font-size:12px;font-weight:600;color:var(--ux-ink-2);overflow-wrap:anywhere}
+.lx-chat .lx-loc svg{flex:none;width:14px;height:14px;margin-top:2px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round}
+
+/* packages */
+.lx-chat .lx-pk ul{display:flex;flex-direction:column;gap:6px}
+.lx-chat .lx-pk li{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:13px;background:var(--ux-surface-2);box-shadow:inset 0 0 0 1px var(--ux-line)}
+.lx-chat .lx-pk-main{display:flex;flex-direction:column;min-width:0}
+.lx-chat .lx-pk-main b{font-size:12.5px;font-weight:750;letter-spacing:-.01em;overflow-wrap:anywhere}
+.lx-chat .lx-pk-main small{font-size:11px;font-weight:600;color:var(--ux-ink-3)}
+.lx-chat .lx-pk-price{flex:none;font-size:12.5px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--ux-ink)}
+
+/* reasons (inside the #044 accordion) */
+.lx-chat .lx-acc-a{font-size:12.5px;line-height:1.55;color:var(--ux-ink-2)}
+.lx-chat .lx-acc-a>*+*{margin-top:8px}
+.lx-chat .lx-why{padding-left:16px!important}
+.lx-chat .lx-why li{list-style:disc;margin-top:3px}
+.lx-chat .lx-note{padding:8px 10px;border-radius:12px;background:var(--ux-surface-3);font-size:12px}
+.lx-chat .lx-note p{font-weight:700;color:var(--ux-ink)}
+.lx-chat .lx-note ul{padding-left:14px!important}
+.lx-chat .lx-note li{list-style:disc}
+.lx-chat .lx-hist{font-size:12px}
+.lx-chat .lx-cert{font-size:12px}
+.lx-chat .lx-day strong{color:var(--ux-ink)}
+
+/* action: #054's pill button (.u054-fb) */
+.lx-chat .lx-ptc-act{margin-top:auto;padding-top:2px}
+.lx-chat .lx-ptc-act .lx-ptc-cta{display:flex;width:100%;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:8px 16px;text-align:center;line-height:1.25;border:0;border-radius:999px;background:var(--ux-ink);color:var(--ux-page);font:inherit;font-size:14px;font-weight:750;text-decoration:none;cursor:pointer;transition:transform .35s var(--ux-spring),opacity .2s}
+.lx-chat .lx-ptc-act .lx-ptc-cta:active{transform:scale(.94)}
+.lx-chat .lx-ptc-act .lx-ptc-cta:disabled{opacity:.5;cursor:default}
+.lx-chat .lx-ptc-act:empty{display:none}
+.lx-chat .lx-ptc-hint{font-size:11.5px;font-weight:600;color:var(--ux-ink-3)}
+
+@media (prefers-reduced-motion:reduce){
+  .lx-chat .lx-od-col,.lx-chat .lx-ring .p,.lx-chat .lx-ptc-act .lx-ptc-cta{transition:none!important}
+}
