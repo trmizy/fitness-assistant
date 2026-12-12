@@ -1,0 +1,101 @@
+/* Lucian UX/UI Prompt #452 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#452 */
+
+/* ── Scoped --ux-* tokens, mapped to the project theme (styles/theme.css). Dark is the default (:root / .dark);
+      light is :root[data-theme="light"] / .light. The project variables already flip per theme, so only the
+      values with no theme variable (shadows) are overridden for light below. ── */
+.lx-prompt,
+.lx-chat{
+  --ux-page:var(--background);
+  --ux-surface:var(--card-bg);
+  --ux-surface-2:var(--panel-bg);
+  --ux-surface-3:color-mix(in srgb,var(--foreground) 12%,var(--card-bg));
+  --ux-ink:var(--foreground);
+  --ux-ink-2:color-mix(in srgb,var(--foreground) 70%,var(--card-bg));
+  --ux-ink-3:var(--muted-text-color);
+  --ux-line:color-mix(in srgb,var(--foreground) 9%,transparent);
+  --ux-line-2:color-mix(in srgb,var(--foreground) 17%,transparent);
+  --ux-accent:var(--primary);
+  --ux-accent-2:var(--st-info);
+  --ux-shadow:rgba(0,0,0,.45);
+  --ux-shadow-strong:rgba(0,0,0,.72);
+  --ux-ease:cubic-bezier(.2,.8,.2,1);
+  --ux-spring:cubic-bezier(.34,1.45,.64,1);
+}
+:root[data-theme="light"] .lx-prompt,
+.light .lx-prompt{
+  --ux-shadow:rgba(15,23,42,.14);
+  --ux-shadow-strong:rgba(15,23,42,.3);
+}
+
+/* ── .ux base rules, scoped to this element (project font instead of Pretendard) ── */
+.lx-prompt,.lx-prompt *,.lx-prompt *::before,.lx-prompt *::after{box-sizing:border-box}
+.lx-prompt{
+  font-family:inherit;
+  color:var(--ux-ink);-webkit-font-smoothing:antialiased;
+  -webkit-tap-highlight-color:transparent;
+}
+.lx-prompt :is(button,textarea){font:inherit}
+.lx-prompt button{cursor:pointer}
+@media (prefers-reduced-motion:reduce){
+  .lx-prompt,.lx-prompt *,.lx-prompt *::before,.lx-prompt *::after{
+    animation-duration:.001ms!important;animation-iteration-count:1!important;
+    transition-duration:.001ms!important;scroll-behavior:auto!important;
+  }
+}
+
+/* ── Element #452 ── */
+@property --lx-prompt-a{syntax:'<angle>';inherits:false;initial-value:0deg}
+/* Adaptation: the 340x300 demo stage and its padding-bottom are dropped; the root is fluid (width:100%) so the
+   box fills the chat column (360px phones included). Everything inside the box is unchanged. */
+.lx-prompt{position:relative;width:100%}
+.lx-prompt-box{position:relative;width:100%;padding:15px 11px 10px 17px;border-radius:24px;background:var(--ux-surface-2);box-shadow:0 0 0 1px var(--ux-line-2),0 18px 38px -22px var(--ux-shadow-strong),0 2px 6px -3px var(--ux-shadow);cursor:text;transition:box-shadow .25s var(--ux-ease)}
+/* light theme: replaces light-dark(var(--ux-surface),var(--ux-surface-2)) */
+:root[data-theme="light"] .lx-prompt-box,.light .lx-prompt-box{background:var(--ux-surface)}
+.lx-prompt-box:focus-within{box-shadow:0 0 0 1px color-mix(in srgb,var(--ux-ink) 30%,transparent),0 18px 38px -22px var(--ux-shadow-strong),0 2px 6px -3px var(--ux-shadow)}
+.lx-prompt-glow{position:absolute;inset:-1px;border-radius:inherit;padding:1.5px;background:conic-gradient(from var(--lx-prompt-a),transparent 0 58%,var(--ux-accent-2) 76%,var(--ux-accent) 88%,transparent 100%);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);opacity:0;pointer-events:none;transition:opacity .45s var(--ux-ease);animation:lx-prompt-spin 2.4s linear infinite paused}
+.lx-prompt.is-gen .lx-prompt-glow{opacity:1;animation-play-state:running}
+@keyframes lx-prompt-spin{to{--lx-prompt-a:360deg}}
+.lx-prompt-ta{display:block;width:100%;height:24px;margin:0;padding:0 6px 0 0;border:0;resize:none;background:none;outline:none;font-size:15px;line-height:24px;letter-spacing:-.01em;color:var(--ux-ink);overflow-y:hidden;scrollbar-width:none;word-break:keep-all;transition:height .34s cubic-bezier(.3,1.25,.5,1)}
+.lx-prompt-ta::-webkit-scrollbar{display:none}
+.lx-prompt-ta::placeholder{color:var(--ux-ink-3);opacity:1}
+.lx-prompt .lx-prompt-ta:focus-visible{outline:none}
+.lx-prompt-fly-host{position:absolute;inset:0;pointer-events:none;overflow:visible}
+.lx-prompt-fly{position:absolute;left:0;top:0;font-size:15px;line-height:24px;letter-spacing:-.01em;color:var(--ux-ink);white-space:pre-wrap;word-break:keep-all;overflow-wrap:break-word;pointer-events:none}
+.lx-prompt-bar{display:flex;align-items:center;gap:4px;margin:13px 0 0 -6px}
+.lx-prompt-add,.lx-prompt-send{flex:none;height:34px;padding:0;border:0;display:flex;align-items:center;justify-content:center;transition:background-color .2s var(--ux-ease),color .2s var(--ux-ease),box-shadow .2s,transform .45s var(--ux-spring)}
+.lx-prompt-add{width:34px;border-radius:50%;background:none;color:var(--ux-ink-2);box-shadow:inset 0 0 0 1px var(--ux-line-2)}
+.lx-prompt-add:hover{background:var(--ux-surface-3);color:var(--ux-ink)}
+/* light theme: replaces light-dark(var(--ux-surface-2),var(--ux-surface-3)) */
+:root[data-theme="light"] .lx-prompt-add:hover,.light .lx-prompt-add:hover{background:var(--ux-surface-2)}
+.lx-prompt-add:active{transform:scale(.92);transition-duration:.2s,.2s,.2s,.1s}
+/* Adaptation: the "+" can be disabled while the AI is answering (existing behaviour of the composer). */
+.lx-prompt-add:disabled{opacity:.5;cursor:default}
+.lx-prompt-add:disabled:hover{background:none;color:var(--ux-ink-2)}
+.lx-prompt-add:disabled:active{transform:none}
+.lx-prompt-add svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+/* Adaptation: the send button keeps the app's brand colors (--button-bg / --button-text, as the old composer) instead
+   of the sample's ink-on-surface, so both themes match the rest of the app. */
+.lx-prompt-send{position:relative;width:34px;margin-left:auto;border-radius:50%;background:var(--button-bg);color:var(--button-text)}
+.lx-prompt:not(.is-gen) .lx-prompt-send[aria-disabled="true"]{background:var(--ux-surface-3);color:var(--ux-ink-3);cursor:default}
+.lx-prompt.is-gen .lx-prompt-send{cursor:default}
+.lx-prompt-send:not([aria-disabled="true"]):active{transform:scale(.88);transition-duration:.2s,.2s,.2s,.1s}
+.lx-prompt-send svg,.lx-prompt-sq{position:absolute;left:50%;top:50%;transition:transform .5s cubic-bezier(.34,1.6,.5,1),opacity .22s var(--ux-ease)}
+.lx-prompt-send svg{width:18px;height:18px;margin:-9px 0 0 -9px;fill:none;stroke:currentColor;stroke-width:2.3;stroke-linecap:round;stroke-linejoin:round}
+.lx-prompt-sq{width:11px;height:11px;margin:-5.5px 0 0 -5.5px;border-radius:3px;background:currentColor;opacity:0;transform:scale(.2) rotate(-90deg)}
+.lx-prompt.is-gen .lx-prompt-send svg{opacity:0;transform:translateY(-7px) scale(.3)}
+.lx-prompt.is-gen .lx-prompt-sq{opacity:1;transform:none}
+.lx-prompt .lx-prompt-add:focus-visible,.lx-prompt .lx-prompt-send:focus-visible{outline:2px solid var(--ux-accent);outline-offset:2px}
+.lx-prompt-live{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+/* ── Chat area polish (added on top of #452; scoped under .lx-chat on the chat panel) ──
+   - a newly appended message rises 8px and fades in (never for a thread loaded from history);
+   - the suggestion chips get the same spring press (scale .92) as the #452 buttons. */
+.lx-chat .lx-msg-in{animation:lx-msg-in .3s var(--ux-ease) both}
+@keyframes lx-msg-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.lx-chat .lx-chip{transition:background-color .2s var(--ux-ease),border-color .2s var(--ux-ease),color .2s var(--ux-ease),transform .45s var(--ux-spring)}
+.lx-chat .lx-chip:active{transform:scale(.92);transition-duration:.2s,.2s,.2s,.1s}
+@media (prefers-reduced-motion:reduce){
+  .lx-chat .lx-msg-in{animation:none}
+  .lx-chat .lx-chip{transition:none}
+  .lx-chat .lx-chip:active{transform:none}
+}

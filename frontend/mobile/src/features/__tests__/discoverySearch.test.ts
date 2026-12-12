@@ -47,10 +47,10 @@ import { CLIENT_HEADER, clientHeaderValue, clientIdentityHeaders, listingFlowHea
 const axiosError = (status: number, data: unknown) => ({ response: { status, data } });
 
 describe("distance wording (plan v2.2.5)", () => {
-  it("GPS → '~x km (đường chim bay)' with a Vietnamese decimal comma", () => {
+  it("GPS → '~x km' with a Vietnamese decimal comma", () => {
     assert.deepEqual(formatPtDistanceBadge({ distanceKm: 3.2, distanceBasis: "GPS" }), {
       kind: "GPS",
-      text: "~3,2 km (đường chim bay)",
+      text: "~3,2 km",
     });
   });
   it("ward centre → '~x km từ trung tâm <phường>'", () => {
@@ -85,7 +85,7 @@ describe("distance wording (plan v2.2.5)", () => {
     );
   });
   it("gym badge: GPS wins; ward only when the server really searched near; province/national show nothing", () => {
-    assert.equal(formatGymDistanceBadge({ distanceKm: 1.2, hasGps: true, appliedScope: "near" }).text, "~1,2 km (đường chim bay)");
+    assert.equal(formatGymDistanceBadge({ distanceKm: 1.2, hasGps: true, appliedScope: "near" }).text, "~1,2 km");
     assert.equal(
       formatGymDistanceBadge({ distanceKm: 1.2, hasGps: false, appliedScope: "near", selectedWardName: "Phường 1" }).text,
       "~1,2 km từ trung tâm Phường 1",

@@ -71,7 +71,7 @@ export interface DistanceBadgeView {
 
 /**
  * A PT result's badge, from `distanceBasis` / `distanceKm` of `POST /profile/pts/search`:
- *  - GPS          → "~3,2 km (đường chim bay)"
+ *  - GPS          → "~3,2 km"
  *  - WARD_CENTER  → "~x km từ trung tâm <phường>"
  *  - online tier  → "Dạy online"
  *  - province only / national (no distance) → NONE: no distance is ever invented.
@@ -93,7 +93,7 @@ export function formatPtDistanceBadge(
 
   if (typeof km === "number" && Number.isFinite(km)) {
     const kmText = formatKmVi(km);
-    if (basis === "GPS") return { kind: "GPS", text: `~${kmText} km (đường chim bay)` };
+    if (basis === "GPS") return { kind: "GPS", text: `~${kmText} km` };
     if (basis === "WARD_CENTER") {
       const ward = ctx?.selectedWardName?.trim();
       return {
@@ -114,7 +114,7 @@ export function formatPtDistanceBadge(
 
 /**
  * A gym result's badge, from the user's active location choice + `appliedScope` of `POST /gyms/search`:
- *  - GPS active and distanceKm present                          → "~x km (đường chim bay)"
+ *  - GPS active and distanceKm present                          → "~x km"
  *  - no GPS, a ward chosen, appliedScope "near", distanceKm set  → "~x km từ trung tâm <phường>"
  *  - otherwise (province only / national / server fell back)     → NONE
  */
@@ -127,7 +127,7 @@ export function formatGymDistanceBadge(params: {
   const { distanceKm, appliedScope, hasGps, selectedWardName } = params;
   if (typeof distanceKm !== "number" || !Number.isFinite(distanceKm)) return { kind: "NONE", text: null };
   const kmText = formatKmVi(distanceKm);
-  if (hasGps) return { kind: "GPS", text: `~${kmText} km (đường chim bay)` };
+  if (hasGps) return { kind: "GPS", text: `~${kmText} km` };
   if (selectedWardName?.trim() && appliedScope === "near") {
     return { kind: "WARD_CENTER", text: `~${kmText} km từ trung tâm ${selectedWardName.trim()}` };
   }

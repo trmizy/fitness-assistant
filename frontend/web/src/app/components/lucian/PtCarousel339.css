@@ -1,0 +1,33 @@
+/* Lucian UX/UI Prompt #339 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#339 */
+@import "./CoachTokens.css";
+
+/* ── Element #339, drag-and-snap card carousel, as the row of PT cards. Selectors: the source's .u339-* renamed to .lx-ptc-*,
+      scoped under .lx-chat. Kept from the source: the 12px gap, grab/grabbing cursor, touch-action:pan-y, 32px round arrow buttons
+      (surface-2, inset line, .35 opacity when disabled, .92 press), 2px accent focus ring. Adaptations: no fixed 340x340 box (the
+      width is the chat bubble's, cards are 86% of it capped at 21rem so the next one peeks in), the header has a counter instead
+      of a title, the progress bar is dots (the active one stretches into a pill, .3s), single card = no controls. ── */
+.lx-chat .lx-ptc{position:relative;width:100%;min-width:0;max-width:100%;color:var(--ux-ink)}
+.lx-chat .lx-ptc,.lx-chat .lx-ptc *{box-sizing:border-box}
+.lx-chat .lx-ptc-hd{display:flex;align-items:center;gap:6px;margin-bottom:8px}
+.lx-chat .lx-ptc-count{margin-right:auto;font-size:13px;font-weight:850;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.lx-chat .lx-ptc-nav{display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:50%;background:var(--ux-surface-2);box-shadow:inset 0 0 0 1px var(--ux-line);color:var(--ux-ink);cursor:pointer;transition:opacity .2s,transform .15s}
+.lx-chat .lx-ptc-nav:active{transform:scale(.92)}
+.lx-chat .lx-ptc-nav:disabled{opacity:.35;cursor:default}
+.lx-chat .lx-ptc-nav svg{width:14px;height:14px}
+.lx-chat .lx-ptc-nav:focus-visible,.lx-chat .lx-ptc-dots button:focus-visible,.lx-chat .lx-ptc-slide:focus-visible{outline:2px solid var(--ux-accent);outline-offset:2px}
+
+.lx-chat .lx-ptc-tr{position:relative;overflow:hidden;cursor:grab;touch-action:pan-y}
+.lx-chat .lx-ptc.is-single .lx-ptc-tr{cursor:auto;touch-action:auto}
+.lx-chat .lx-ptc-tr.is-drag{cursor:grabbing;user-select:none;-webkit-user-select:none}
+.lx-chat .lx-ptc-rw{position:relative;display:flex;align-items:stretch;gap:12px;padding:4px 4px 14px;will-change:transform}
+.lx-chat .lx-ptc-slide{flex:none;width:min(86%,21rem);border-radius:26px;min-width:0}
+.lx-chat .lx-ptc.is-single .lx-ptc-slide{width:100%;max-width:24rem}
+
+.lx-chat .lx-ptc-dots{display:flex;justify-content:center;gap:2px;margin-top:-4px}
+.lx-chat .lx-ptc-dots button{display:grid;place-items:center;width:24px;height:24px;padding:0;border:0;border-radius:50%;background:none;cursor:pointer}
+.lx-chat .lx-ptc-dots i{display:block;width:6px;height:6px;border-radius:3px;background:var(--ux-line-2);transition:width .3s,background-color .3s}
+.lx-chat .lx-ptc-dots .is-on i{width:18px;background:var(--ux-ink)}
+
+@media (prefers-reduced-motion:reduce){
+  .lx-chat .lx-ptc-nav,.lx-chat .lx-ptc-dots i{transition:none!important}
+}

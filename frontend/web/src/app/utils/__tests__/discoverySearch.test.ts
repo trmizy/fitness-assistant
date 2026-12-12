@@ -96,7 +96,7 @@ describe("discoverySearch distance labels & radius stepping", () => {
     assert.equal(formatKmVi(3.24), "3,2");
     assert.deepEqual(
       formatPtDistanceBadge({ distanceKm: 3.2, distanceBasis: "GPS" }),
-      { kind: "GPS", text: "~3,2 km (đường chim bay)" },
+      { kind: "GPS", text: "~3,2 km" },
     );
     assert.deepEqual(
       formatPtDistanceBadge(
@@ -124,7 +124,7 @@ describe("discoverySearch distance labels & radius stepping", () => {
   it("derives GymsPage distance labels from active GPS vs WARD_CENTER", () => {
     assert.deepEqual(
       formatGymDistanceBadge({ distanceKm: 1.8, appliedScope: "near", hasGps: true, selectedWardName: "P. Bến Nghé" }),
-      { kind: "GPS", text: "~1,8 km (đường chim bay)" },
+      { kind: "GPS", text: "~1,8 km" },
     );
     assert.deepEqual(
       formatGymDistanceBadge({ distanceKm: 2.6, appliedScope: "near", hasGps: false, selectedWardName: "P. Bến Nghé" }),

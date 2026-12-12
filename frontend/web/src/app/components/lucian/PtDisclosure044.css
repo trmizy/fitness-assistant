@@ -1,0 +1,31 @@
+/* Lucian UX/UI Prompt #044 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#044 */
+@import "./CoachTokens.css";
+
+/* ── Element #044, FAQ accordion, ported as one row inside the PT card ("Lý do và bằng chứng"). Selectors are the source's
+      .u044-it / -q / -t / -pm / -body / -a renamed to .lx-acc-*, scoped under .lx-chat. Motion values, curves and delays are the
+      source's. Adaptations: no number column (a single row), the row is a nested panel (surface-2) instead of a full-width card,
+      the closed body is visibility:hidden so its text leaves the tab order / accessibility tree, and the source's per-row "more"
+      link is not used (no data behind it). ── */
+.lx-chat .lx-acc{position:relative;border-radius:16px;background:var(--ux-surface-2);box-shadow:0 0 0 1px var(--ux-line);transition:background-color .4s var(--ux-ease),box-shadow .5s var(--ux-ease),transform .5s var(--ux-spring)}
+.lx-chat .lx-acc.open{box-shadow:0 0 0 1px var(--ux-line-2),0 18px 32px -22px var(--ux-shadow-strong);transform:translateY(-2px)}
+.lx-chat .lx-acc-q{position:relative;display:flex;align-items:center;gap:12px;width:100%;min-height:48px;padding:0 12px 0 14px;border:0;border-radius:16px;background:none;font:inherit;font-size:13.5px;font-weight:680;letter-spacing:-.02em;color:var(--ux-ink);text-align:left;cursor:pointer}
+.lx-chat .lx-acc-q:focus-visible{outline:2px solid var(--ux-accent);outline-offset:2px}
+.lx-chat .lx-acc-t{flex:1;min-width:0}
+.lx-chat .lx-acc-pm{position:relative;width:28px;height:28px;flex:none;border-radius:50%;background:var(--ux-surface-3);box-shadow:none;transition:background-color .35s var(--ux-ease),box-shadow .35s,transform .45s var(--ux-spring)}
+.lx-chat .lx-acc-q:hover .lx-acc-pm{transform:scale(1.1)}
+.lx-chat .lx-acc-q:active .lx-acc-pm{transform:scale(.9)}
+.lx-chat .lx-acc-pm::before,.lx-chat .lx-acc-pm::after{content:"";position:absolute;left:50%;top:50%;width:11px;height:2px;margin:-1px 0 0 -5.5px;border-radius:2px;background:var(--ux-ink);transition:transform .5s var(--ux-spring),background-color .3s}
+.lx-chat .lx-acc-pm::after{transform:rotate(90deg)}
+.lx-chat .lx-acc.open .lx-acc-pm{background:var(--ux-ink);box-shadow:none}
+.lx-chat .lx-acc.open .lx-acc-pm::before,.lx-chat .lx-acc.open .lx-acc-pm::after{background:var(--ux-page)}
+.lx-chat .lx-acc.open .lx-acc-pm::after{transform:rotate(180deg)}
+.lx-chat .lx-acc-body{display:grid;grid-template-rows:0fr;transition:grid-template-rows .5s var(--ux-ease)}
+.lx-chat .lx-acc.open .lx-acc-body{grid-template-rows:1fr}
+.lx-chat .lx-acc-body>div{overflow:hidden;min-height:0;visibility:hidden;transition:visibility 0s .5s}
+.lx-chat .lx-acc.open .lx-acc-body>div{visibility:visible;transition:visibility 0s}
+.lx-chat .lx-acc-a{padding:0 14px 14px;opacity:0;transform:translateY(-8px);transition:opacity .25s var(--ux-ease),transform .45s var(--ux-spring)}
+.lx-chat .lx-acc.open .lx-acc-a{opacity:1;transform:none;transition-delay:.12s}
+
+@media (prefers-reduced-motion:reduce){
+  .lx-chat .lx-acc,.lx-chat .lx-acc-pm,.lx-chat .lx-acc-pm::before,.lx-chat .lx-acc-pm::after,.lx-chat .lx-acc-body,.lx-chat .lx-acc-body>div,.lx-chat .lx-acc-a{transition:none!important}
+}

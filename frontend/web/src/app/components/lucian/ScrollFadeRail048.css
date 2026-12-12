@@ -1,0 +1,27 @@
+/* Lucian UX/UI Prompt #048 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#048 */
+@import "./CoachTokens.css";
+
+/* ── Element #048, the tab-row edge fade (.u048-tw / .u048-tabs), ported to the suggestion chip row ──
+   The source fades the ends of a horizontally scrolling row to hint there is more, and hides the native scrollbar
+   (scrollbar-width:none + ::-webkit-scrollbar). Adaptations: the fade is a mask instead of a surface-coloured overlay
+   (the row sits on a themed background of its own, so no colour has to be matched), 28px instead of 36px, and the
+   side that has nothing more to show stays unfaded (--fl / --fr are driven by the row's scroll position, as in the
+   source). The row stays scrollable by wheel, drag, touch and keyboard. ── */
+@property --lx-rail-fl{syntax:'<length>';inherits:false;initial-value:0px}
+@property --lx-rail-fr{syntax:'<length>';inherits:false;initial-value:0px}
+.lx-chat .lx-rail{
+  --lx-rail-fl:0px;--lx-rail-fr:0px;
+  overflow-x:auto;scrollbar-width:none;-ms-overflow-style:none;
+  -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 var(--lx-rail-fl),#000 calc(100% - var(--lx-rail-fr)),transparent 100%);
+          mask-image:linear-gradient(90deg,transparent 0,#000 var(--lx-rail-fl),#000 calc(100% - var(--lx-rail-fr)),transparent 100%);
+  transition:--lx-rail-fl .3s,--lx-rail-fr .3s;
+}
+.lx-chat .lx-rail::-webkit-scrollbar{display:none}
+.lx-chat .lx-rail.has-l{--lx-rail-fl:28px}
+.lx-chat .lx-rail.has-r{--lx-rail-fr:28px}
+/* the source's keyboard ring, kept inside the row so the mask does not cut it */
+.lx-chat .lx-rail :focus-visible{outline:2px solid var(--ux-accent);outline-offset:-2px}
+
+@media (prefers-reduced-motion:reduce){
+  .lx-chat .lx-rail{transition:none}
+}

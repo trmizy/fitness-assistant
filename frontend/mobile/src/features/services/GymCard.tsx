@@ -13,7 +13,7 @@ import { amenityChips, fullAddress, gymBlockedReason, type GymRow } from "./gymD
  * One branch in the gym directory: cover photo (the published cover, `coverPhotoUrl`), up to four amenity chips with their icons
  * (+N for the rest), the cheapest plan and why it cannot be bought, if it cannot. Moved out of the services screen so it can be tested.
  *
- * U2: `distanceText` is the already-worded distance badge ("~x km (đường chim bay)" / "~x km từ trung tâm <phường>") from
+ * U2: `distanceText` is the already-worded distance badge ("~x km" / "~x km từ trung tâm <phường>") from
  * `formatGymDistanceBadge`, absent when the search gave none; `showBrand` adds the brand line (the search list is flat,
  * not grouped under brand headings). A branch with no cover photo gets a neutral building tile instead of a blank card.
  */

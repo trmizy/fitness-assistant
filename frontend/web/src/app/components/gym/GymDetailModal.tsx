@@ -446,8 +446,8 @@ export function GymDetailModal({
                         </span>
                       )}
                     </div>
-                    <div className="text-right flex-shrink-0">
-                      <div className="text-sm font-bold text-green-400 mb-2">{formatVND(Number(p.price))}</div>
+                    <div className="flex flex-shrink-0 flex-col items-end text-right">
+                      <div className="text-sm font-bold text-green-400 mb-2 whitespace-nowrap">{formatVND(Number(p.price))}</div>
                       <button
                         type="button"
                         onClick={() => startBuy(p)}

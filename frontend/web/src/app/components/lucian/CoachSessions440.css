@@ -1,0 +1,46 @@
+/* Lucian UX/UI Prompt #440 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#440 */
+/* Lucian UX/UI Prompt #450 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#450 (stagger formula) */
+@import "./CoachTokens.css";
+
+/* ── AI Coach conversation list: new-chat button, first-run empty state, staggered rows ──
+   Element #440 (First-run empty state) supplies the empty state: its soft illustration that floats once, its soft
+   ground shadow (.sh), its heading and its pill call-to-action with a spring press (.u440-go). Adaptations: the
+   folder/document illustration is replaced by the AI Coach mark in a soft accent circle (the folder is a "projects"
+   metaphor), the float plays once instead of looping (a loop would never stop, WCAG 2.2.2), the single CTA is the
+   existing suggestion chips, and the sizes are compact for a 400px panel. The row stagger uses #450's formula
+   (.16s + i * 50ms, 8px rise, .4s spring). Colours come from the --ux-* tokens only. ── */
+.lx-sessions,.lx-sessions *,.lx-sessions *::before,.lx-sessions *::after{box-sizing:border-box}
+.lx-sessions :is(button){font:inherit}
+
+/* new conversation button: soft accent fill + icon, spring press (.92) */
+.lx-sessions .lx-newchat{flex:none;display:inline-flex;align-items:center;justify-content:center;gap:7px;height:36px;padding:0 14px 0 11px;border:0;border-radius:999px;background:var(--ux-accent-soft);color:color-mix(in srgb,var(--ux-accent) 72%,var(--ux-ink));font-size:13px;font-weight:650;letter-spacing:-.01em;white-space:nowrap;cursor:pointer;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ux-accent) 34%,transparent);transform:scale(var(--k,1));transition:transform .45s var(--ux-spring),background-color .2s var(--ux-ease),box-shadow .2s var(--ux-ease)}
+.lx-sessions .lx-newchat:hover{--k:1.03;background:color-mix(in srgb,var(--ux-accent) 22%,transparent)}
+.lx-sessions .lx-newchat:active{--k:.92;transition-duration:.1s,.2s,.2s}
+.lx-sessions .lx-newchat svg{width:15px;height:15px;flex:none}
+.lx-sessions .lx-newchat:focus-visible,.lx-sessions .lx-chip:focus-visible{outline:2px solid var(--ux-accent);outline-offset:2px}
+
+/* rows: staggered entrance */
+.lx-sessions .lx-row{animation:lx-row-in .4s var(--ux-spring) both;animation-delay:calc(.16s + var(--i,0) * 50ms)}
+@keyframes lx-row-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+/* empty state */
+.lx-empty{display:flex;flex-direction:column;align-items:center;text-align:center;padding:28px 20px 20px}
+.lx-empty>*{animation:lx-row-in .4s var(--ux-spring) both;animation-delay:calc(.16s + var(--i,0) * 50ms)}
+.lx-empty-il{position:relative;width:88px;height:84px;display:grid;place-items:start center}
+.lx-empty-ic{display:grid;place-items:center;width:64px;height:64px;border-radius:50%;background:var(--ux-accent-soft);color:var(--ux-accent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ux-accent) 30%,transparent);animation:lx-empty-float 3.2s ease-in-out 1}
+.lx-empty-ic svg{width:30px;height:30px}
+@keyframes lx-empty-float{50%{transform:translateY(-6px)}}
+.lx-empty-sh{position:absolute;left:50%;bottom:6px;width:46px;height:6px;margin-left:-23px;border-radius:50%;background:var(--ux-ink);opacity:.08;animation:lx-empty-sh 3.2s ease-in-out 1}
+@keyframes lx-empty-sh{50%{transform:scaleX(.86);opacity:.05}}
+.lx-empty-h{display:block;margin:6px 0 0;font-size:16px;font-weight:700;letter-spacing:-.025em;color:var(--ux-ink)}
+.lx-empty-p{margin:6px 0 0;max-width:260px;font-size:12.5px;line-height:1.5;color:var(--ux-ink-3)}
+.lx-empty-chips{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:16px}
+.lx-sessions .lx-chip{display:inline-flex;align-items:center;max-width:100%;padding:7px 12px;border:0;border-radius:999px;background:var(--ux-surface-2);color:var(--ux-ink-2);font-size:12px;line-height:1.3;text-align:left;cursor:pointer;box-shadow:inset 0 0 0 1px var(--ux-line-2);transition:background-color .2s var(--ux-ease),color .2s var(--ux-ease),box-shadow .2s var(--ux-ease),transform .45s var(--ux-spring)}
+.lx-sessions .lx-chip:hover{color:var(--ux-ink);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ux-accent) 55%,transparent)}
+.lx-sessions .lx-chip:active{transform:scale(.92);transition-duration:.2s,.2s,.2s,.1s}
+
+@media (prefers-reduced-motion:reduce){
+  .lx-sessions .lx-newchat,.lx-sessions .lx-chip{transition:none}
+  .lx-sessions .lx-newchat:active,.lx-sessions .lx-chip:active{transform:none}
+  .lx-sessions .lx-row,.lx-empty>*,.lx-empty-ic,.lx-empty-sh{animation:none}
+}

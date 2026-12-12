@@ -160,7 +160,7 @@ describe("Tìm PT", () => {
     expect(lastBody(mocked.searchPTs).lat).toBeUndefined();
   });
 
-  it("the GPS button asks once, sends the fix rounded to 3 decimals in the body only, shows 'đường chim bay', and saves nothing", async () => {
+  it("the GPS button asks once, sends the fix rounded to 3 decimals in the body only, shows '~x km', and saves nothing", async () => {
     mocked.searchPTs.mockImplementation(async (body: any) =>
       body.lat != null
         ? page([pt("1", { distanceKm: 3.2, distanceBasis: "GPS" })], { appliedScope: "near" })
@@ -171,7 +171,7 @@ describe("Tìm PT", () => {
 
     await press(view.getByText("Dùng vị trí hiện tại"));
 
-    expect(await view.findByText("~3,2 km (đường chim bay)")).toBeTruthy();
+    expect(await view.findByText("~3,2 km")).toBeTruthy();
     expect(mocked.permission).toHaveBeenCalledTimes(1);
     expect(lastBody(mocked.searchPTs)).toMatchObject({ scope: "near", lat: 10.776, lng: 106.702, radiusKm: 10 });
     expect(view.getByText("Đang dùng GPS")).toBeTruthy();

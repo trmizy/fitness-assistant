@@ -1,0 +1,34 @@
+/* Lucian UX/UI Prompt theme tokens (shared by #450, #048, #440 ports) · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/ */
+
+/* Scoped --ux-* tokens mapped to the project theme (styles/theme.css), same mapping as AiPromptBox452.css. Dark is the
+   default (:root / .dark); light is :root[data-theme="light"] / .light. The project variables already flip per theme, so
+   only the values with no theme variable (shadows) are overridden for light below. No global selectors. */
+.lx-coachfab,
+.lx-sessions,
+.lx-chat{
+  --ux-page:var(--background);
+  --ux-surface:var(--card-bg);
+  --ux-surface-2:var(--panel-bg);
+  --ux-surface-3:color-mix(in srgb,var(--foreground) 12%,var(--card-bg));
+  --ux-ink:var(--foreground);
+  --ux-ink-2:color-mix(in srgb,var(--foreground) 70%,var(--card-bg));
+  --ux-ink-3:var(--muted-text-color);
+  --ux-line:color-mix(in srgb,var(--foreground) 9%,transparent);
+  --ux-line-2:color-mix(in srgb,var(--foreground) 17%,transparent);
+  --ux-accent:var(--primary);
+  --ux-accent-2:var(--st-info);
+  --ux-accent-soft:color-mix(in srgb,var(--primary) 14%,transparent);
+  --ux-shadow:rgba(0,0,0,.45);
+  --ux-shadow-strong:rgba(0,0,0,.72);
+  --ux-ease:cubic-bezier(.2,.8,.2,1);
+  --ux-spring:cubic-bezier(.34,1.45,.64,1);
+}
+:root[data-theme="light"] .lx-coachfab,
+:root[data-theme="light"] .lx-sessions,
+:root[data-theme="light"] .lx-chat,
+.light .lx-coachfab,
+.light .lx-sessions,
+.light .lx-chat{
+  --ux-shadow:rgba(15,23,42,.14);
+  --ux-shadow-strong:rgba(15,23,42,.3);
+}
