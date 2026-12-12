@@ -55,7 +55,7 @@ export const agentProgramService = {
         focusMuscles: [...new Set(exercises.flatMap(e => e.muscleGroupsActivated))], fingerprint,
         dataOrigin: template.dataOrigin, days: parsed.data.map(d => ({ ...d, exercises: d.exercises.map(e => ({ ...e, name: exercises.find(x => x.id === e.exerciseId)!.exerciseName })) })) });
     }
-    return { programs, warnings: programs.length ? [] : ["No eligible program matches your current constraints. Adjust preferences or ask a PT for a reviewed plan."] };
+    return { programs, warnings: programs.length ? [] : ["Chưa có chương trình nào khớp với điều kiện hiện tại của bạn. Bạn có thể đổi số buổi, thời lượng hoặc thiết bị, hoặc nhờ PT soạn kế hoạch riêng."] };
   },
   async apply(userId: string, input: { templateId: string; actionId: string; fingerprint: string; startDate: string; preferences: unknown; confirmed: true }) {
     const existing = await prisma.workoutProgram.findUnique({ where: { agentActionId: input.actionId } });

@@ -360,7 +360,7 @@ export default function AiCoachScreen() {
           <ActivityIndicator color={accent.primary} />
         ) : (
           messages.map((m) => (
-            <MessageEntrance key={m.id} fresh={freshIds.has(m.id)} reduceMotion={reduceMotion} className={`flex-row ${m.from === "user" ? "justify-end" : "justify-start"}`}>
+            <MessageEntrance key={m.id} fresh={freshIds.has(m.id)} reduceMotion={reduceMotion} align={m.from === "user" ? "end" : "start"}>
               <View className={m.from === "user" ? "max-w-[82%] rounded-2xl rounded-br-md bg-primary px-3.5 py-2.5" : "max-w-[92%] rounded-2xl rounded-bl-md bg-panel px-3.5 py-2.5"}>
                 {m.imageUri ? <Image source={{ uri: m.imageUri }} className="mb-1.5 h-40 w-40 rounded-lg" resizeMode="cover" /> : null}
                 {m.from === "user" ? (
