@@ -4,6 +4,7 @@ import { HandshakeIcon as Handshake, CircleNotchIcon as Loader2, CheckIcon as Ch
 import { toast } from "sonner";
 import { collaborationService, gymService, profileService } from "../../services/api";
 import { Modal, ModalTitle } from "../ui/Modal";
+import { BrandCombobox } from "./BrandCombobox";
 import { useApp } from "../../context/AppContext";
 import { collabQueryKeys } from "../../utils/discoverySearch";
 import { mergeUniquePages, nextCursorParam } from "../../utils/ptPaging";
@@ -80,6 +81,9 @@ export function CollaborationPanel({ as }: { as: Viewer }) {
   const [ptRate, setPtRate] = useState("55");
   const [gymRate, setGymRate] = useState("35");
   const [brandId, setBrandId] = useState("");
+  // The PT's pick is kept whole: a new search replaces the option list, and the pick must survive that.
+  const [pickedBrand, setPickedBrand] = useState<BrandOption | null>(null);
+  const [brandListOpen, setBrandListOpen] = useState(false);
   const [brandSearch, setBrandSearch] = useState("");
   const [debouncedBrandSearch, setDebouncedBrandSearch] = useState("");
   const [inviteePtId, setInviteePtId] = useState("");
@@ -212,13 +216,16 @@ export function CollaborationPanel({ as }: { as: Viewer }) {
     setInviteePtId(init.ptUserId ?? "");
     setPtSearch(init.ptName ?? "");
     setBrandId(init.brandId ?? "");
+    setPickedBrand(null);
     setBrandSearch("");
     setDebouncedBrandSearch("");
     setDialog({ type: "propose", ...init });
   };
 
   // PT: the option picked in the select. Owner: the picked one, else their first (usually the only: their brand).
-  const selectedBrand = brandOptions.find((b) => b.brandId === (brandId || (as === "GYM" ? brandOptions[0]?.brandId : "")));
+  const selectedBrand =
+    (as === "PT" && pickedBrand && pickedBrand.brandId === brandId ? pickedBrand : undefined) ??
+    brandOptions.find((b) => b.brandId === (brandId || (as === "GYM" ? brandOptions[0]?.brandId : "")));
   const doorBranchId = dialog?.type === "propose" ? (dialog.doorBranchId ?? selectedBrand?.proposeBranchId ?? "") : "";
   const proposePtId = as === "GYM" ? inviteePtId : "";
   const canSubmitPropose =
@@ -461,7 +468,7 @@ export function CollaborationPanel({ as }: { as: Viewer }) {
       <Section id="current" title="Đang hiệu lực / đang chờ" cards={sections.current} />
       <Section id="ended" title="Đã kết thúc" cards={sections.ended} />
 
-      <Modal open={!!dialog} onClose={() => setDialog(null)} closeOnBackdrop={false} data-testid="collab-dialog">
+      <Modal open={!!dialog} onClose={() => setDialog(null)} closeOnBackdrop={false} closeOnEscape={!brandListOpen} data-testid="collab-dialog">
         {dialog && (
           <div className="bg-zinc-900 border border-zinc-700/60 rounded-2xl w-full max-w-sm shadow-2xl max-h-full overflow-y-auto">
             {dialog.type === "terminate" ? (
@@ -492,44 +499,34 @@ export function CollaborationPanel({ as }: { as: Viewer }) {
                 <div className="p-5 space-y-3">
                   {dialog.type === "propose" && as === "PT" && (
                     <div className="space-y-2">
-                      {!dialog.repartner && !dialog.brandId && (
-                        <div>
-                          <label className="text-xs font-semibold text-zinc-400 mb-1 block" htmlFor="collab-brand-search">Tìm thương hiệu / phòng gym</label>
-                          <input
-                            id="collab-brand-search"
-                            data-testid="collab-brand-search"
-                            value={brandSearch}
-                            onChange={(e) => setBrandSearch(e.target.value)}
-                            placeholder="Gõ tên thương hiệu hoặc thành phố..."
-                            className={INPUT_CLS}
-                          />
-                        </div>
-                      )}
                       <div>
-                        <label className="text-xs font-semibold text-zinc-400 mb-1 block" htmlFor="collab-brand">Hợp tác với</label>
-                        <select id="collab-brand" data-testid="collab-brand-select" value={brandId} disabled={!!dialog.repartner || !!dialog.brandId}
-                          onChange={(e) => setBrandId(e.target.value)} className={INPUT_CLS}>
-                          <option value="">-- Chọn thương hiệu --</option>
-                          {dialog.brandId && !brandOptions.some((b) => b.brandId === dialog.brandId) && (
-                            <option value={dialog.brandId}>{dialog.brandLabel ?? dialog.brandId}</option>
-                          )}
-                          {brandOptions.map((b) => (
-                            <option key={b.brandId} value={b.brandId} disabled={blocked.has(b.brandId)}>
-                              {optionLabel(b)}{blocked.has(b.brandId) ? " — đã có đề xuất/thỏa thuận" : ""}
-                            </option>
-                          ))}
-                        </select>
-                        {brandOptionsQuery.isLoading && <p className="text-[11px] text-zinc-500 mt-1">Đang tải danh sách thương hiệu…</p>}
-                        {!dialog.repartner && !dialog.brandId && brandOptionsQuery.hasNextPage && (
-                          <button
-                            type="button"
-                            data-testid="collab-brand-load-more"
-                            disabled={brandOptionsQuery.isFetchingNextPage}
-                            onClick={() => brandOptionsQuery.fetchNextPage()}
-                            className="mt-1.5 text-[11px] font-semibold text-green-400 hover:underline disabled:opacity-60"
-                          >
-                            {brandOptionsQuery.isFetchingNextPage ? "Đang tải thêm…" : "Tải thêm thương hiệu"}
-                          </button>
+                        {dialog.repartner || dialog.brandId ? (
+                          <>
+                            <span className="text-xs font-semibold text-zinc-400 mb-1 block" id="collab-brand-fixed-label">Hợp tác với</span>
+                            <div data-testid="collab-brand-fixed" role="textbox" aria-readonly="true" aria-labelledby="collab-brand-fixed-label" className={`${INPUT_CLS} opacity-70 cursor-not-allowed break-words`}>
+                              {selectedBrand?.brandName ?? dialog.brandLabel ?? dialog.brandId}
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <label className="text-xs font-semibold text-zinc-400 mb-1 block" htmlFor="collab-brand-search">Tìm thương hiệu / phòng gym</label>
+                            <BrandCombobox
+                              inputId="collab-brand-search"
+                              inputClassName={INPUT_CLS}
+                              search={brandSearch}
+                              onSearchChange={setBrandSearch}
+                              selected={selectedBrand ?? null}
+                              onSelect={(o) => { setPickedBrand(o); setBrandId(o?.brandId ?? ""); }}
+                              options={brandOptions}
+                              blocked={blocked}
+                              loading={brandOptionsQuery.isLoading || brandSearch.trim() !== debouncedBrandSearch}
+                              error={brandOptionsQuery.isError}
+                              hasNextPage={!!brandOptionsQuery.hasNextPage}
+                              fetchingNextPage={brandOptionsQuery.isFetchingNextPage}
+                              onLoadMore={() => brandOptionsQuery.fetchNextPage()}
+                              onOpenChange={setBrandListOpen}
+                            />
+                          </>
                         )}
                         {selectedBrand && (
                           <p data-testid="collab-option-note" className="text-[11px] text-zinc-500 mt-1">{optionNote(selectedBrand)}</p>
