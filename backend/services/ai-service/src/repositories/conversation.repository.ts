@@ -112,9 +112,16 @@ export const conversationRepository = {
     });
   },
 
-  updateFeedback(id: string, feedback: number) {
-    return prisma.conversation.update({
-      where: { id },
+  /**
+   * Ghi feedback cho hội thoại CỦA `userId`, atomically (một câu UPDATE có điều kiện `id` + `userId`). Trả `count`:
+   * 0 nghĩa là không có dòng nào khớp (không tồn tại, của người khác, hoặc hội thoại cũ userId NULL), nơi gọi không phân biệt
+   * các trường hợp đó. `userId` rỗng bị chặn ở đây: Prisma coi `userId: undefined` là "không lọc" nên nếu để lọt
+   * sẽ cập nhật hội thoại của bất kỳ ai.
+   */
+  async updateFeedback(id: string, userId: string, feedback: number): Promise<{ count: number }> {
+    if (typeof userId !== "string" || userId.length === 0) return { count: 0 };
+    return prisma.conversation.updateMany({
+      where: { id, userId },
       data: { feedback, feedbackTimestamp: new Date() },
     });
   },

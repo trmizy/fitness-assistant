@@ -76,8 +76,16 @@ export const conversationService = {
     return { conversations };
   },
 
-  async submitFeedback(conversationId: string, feedback: number) {
-    await conversationRepository.updateFeedback(conversationId, feedback);
+  // Chỉ chủ hội thoại mới ghi được feedback. Không tồn tại, của người khác và hội thoại cũ không có chủ (userId NULL)
+  // đều trả cùng một 404 để không lộ việc id có tồn tại hay không. Thiếu danh tính thì 401, không bao giờ cập nhật không lọc.
+  async submitFeedback(userId: string, conversationId: string, feedback: number) {
+    if (!userId) {
+      throw new ApiError("UNAUTHORIZED", "Bạn cần đăng nhập để gửi đánh giá.", 401);
+    }
+    const { count } = await conversationRepository.updateFeedback(conversationId, userId, feedback);
+    if (count === 0) {
+      throw new ApiError("NOT_FOUND", "Không tìm thấy cuộc trò chuyện.", 404);
+    }
     return { success: true, message: "Feedback recorded" };
   },
 
