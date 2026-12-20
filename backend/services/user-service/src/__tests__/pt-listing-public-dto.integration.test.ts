@@ -135,6 +135,8 @@ const ALLOWED_TOP = new Set([
   "searchDistrict", "searchWard", "ptSuspended", "ptApplication", "trainingLocations", "servicePackages", "fromPricePerSession",
   "fromPackagePrice", "physiquePhotos", "coverPhotoUrl", "avgRating", "ratingCount", "availableSlotsNext28Days", "matchReason",
   "recentReviews", "ratingDistribution",
+  // Cờ công khai "Mới trên Gymini" (duyệt trong 30 ngày, pt-new-trainer.ts); chỉ là boolean, không lộ ngày duyệt.
+  "isNewTrainer",
 ]);
 const ALLOWED_APP = new Set([
   "serviceMode", "operatingAreas", "gymAffiliation", "professionalBio", "yearsOfExperience", "educationBackground",
