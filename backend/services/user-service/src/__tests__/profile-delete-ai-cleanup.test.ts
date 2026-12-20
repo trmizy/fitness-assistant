@@ -12,7 +12,7 @@ import { logger } from "@gym-coach/shared";
  */
 type Call = { functionName: string; method: string; path: string; headers: Record<string, string> };
 let calls: Call[] = [];
-const origDelete = (profileRepository as any).deleteByUserId;
+const origDelete = (profileRepository as any).deleteProfileAndInBodyByUserId;
 const origAxiosDelete = axios.delete;
 const origWarn = logger.warn;
 const origEnv = process.env.AI_LAMBDA_NAME;
@@ -21,11 +21,11 @@ let warns: unknown[][] = [];
 test.beforeEach(() => {
   calls = [];
   warns = [];
-  (profileRepository as any).deleteByUserId = async () => undefined;
+  (profileRepository as any).deleteProfileAndInBodyByUserId = async () => undefined;
   (logger as any).warn = (...a: unknown[]) => { warns.push(a); };
 });
 test.afterEach(() => {
-  (profileRepository as any).deleteByUserId = origDelete;
+  (profileRepository as any).deleteProfileAndInBodyByUserId = origDelete;
   axios.delete = origAxiosDelete;
   (logger as any).warn = origWarn;
   if (origEnv === undefined) delete process.env.AI_LAMBDA_NAME; else process.env.AI_LAMBDA_NAME = origEnv;

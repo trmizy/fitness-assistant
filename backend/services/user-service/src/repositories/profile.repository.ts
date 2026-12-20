@@ -205,8 +205,19 @@ export const profileRepository = {
       },
     }),
 
-  deleteByUserId: (userId: string) =>
-    prisma.userProfile.delete({ where: { userId } }),
+  /**
+   * "Xoá dữ liệu hồ sơ": xoá các lần đo InBody của CHÍNH user này và dòng UserProfile trong MỘT transaction.
+   * InBodyEntry chỉ có cột `userId` thuần, không có quan hệ/cascade tới UserProfile, nên trước đây chỉ xoá profile thì
+   * số đo InBody (cân nặng, mỡ, cơ, BMR...) vẫn nằm lại. Cả hai phải cùng thành công hoặc cùng không đổi gì:
+   * `userProfile.delete` ném P2025 khi không có profile (hành vi cũ giữ nguyên) và kéo theo rollback phần InBody.
+   * Cả hai lệnh đều lọc theo đúng `userId` truyền vào (lấy từ token ở controller), không bao giờ theo id do client gửi.
+   * Dùng chung `prisma` của file này (inbody.repository có PrismaClient riêng, không gộp được vào một transaction).
+   */
+  deleteProfileAndInBodyByUserId: (userId: string) =>
+    prisma.$transaction([
+      prisma.inBodyEntry.deleteMany({ where: { userId } }),
+      prisma.userProfile.delete({ where: { userId } }),
+    ]),
 };
 
 /**

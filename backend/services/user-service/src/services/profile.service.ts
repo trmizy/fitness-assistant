@@ -264,7 +264,8 @@ export const profileService = {
   },
 
   async deleteProfile(userId: string) {
-    await profileRepository.deleteByUserId(userId);
+    // Xoá profile + các lần đo InBody trong một transaction; lỗi thì ném ra (controller trả 500) và KHÔNG gọi dọn dẹp AI bên dưới.
+    await profileRepository.deleteProfileAndInBodyByUserId(userId);
     // Xoá dây chuyền các hội thoại AI (không chặn người dùng: việc xoá profile không chờ nó). Trên AWS Lambda
     // đi bằng invoke AI_LAMBDA_NAME (lambda://), ngoài ra là HTTP tới AI_SERVICE_URL (mặc định ai-service :3003).
     // Lỗi được ghi log cảnh báo (kèm userId, không kèm secret) thay vì nuốt im lặng.
