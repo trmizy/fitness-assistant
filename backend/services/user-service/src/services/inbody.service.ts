@@ -312,6 +312,12 @@ export const inbodyService = {
       return { result, entryData };
     } catch (error: any) {
       if (error?.code === "INBODY_SCAN_UNREADABLE") throw error; // đã đếm metric "unreadable" ở trên
+      if (error?.code === "INBODY_PII_MASK_FAILED") {
+        // Che định danh thất bại (fail-closed): ảnh chưa được gửi cho AI nào. Giữ nguyên lỗi có kiểu (422 + code + thông báo tiếng Việt) để controller trả đúng cho client, không bọc thành "Failed to extract data".
+        ocrExtractionsTotal.inc({ status: "pii_mask_failed" });
+        ocrExtractionDuration.observe((Date.now() - startTime) / 1000);
+        throw error;
+      }
       const durationSec = (Date.now() - startTime) / 1000;
       ocrExtractionsTotal.inc({ status: "failure" });
       ocrExtractionDuration.observe(durationSec);

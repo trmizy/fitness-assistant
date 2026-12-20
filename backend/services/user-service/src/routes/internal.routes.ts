@@ -1,4 +1,4 @@
-import { Router } from "express";
+import express, { Router, type NextFunction, type Request, type Response } from "express";
 import { logger } from "@gym-coach/shared";
 import { serviceSecretMiddleware } from "../middleware/serviceSecret.middleware";
 import { contractController } from "../controllers/contract.controller";
@@ -15,12 +15,64 @@ import { PtRestrictionError, getActiveRestriction, ptRestrictionService } from "
 import { parsePtGymSessionsQuery, ptGymSessionsService } from "../services/pt-gym-sessions.service";
 import gymBookedClientsRoutes from "./internal-gym-booked-clients.routes";
 import { assertContractRefundNotBypassingCase } from "../services/dispute-case/refund-guard";
+import { detectInBodySheet, InBodyImageError, InBodyOcrUnavailableError } from "../services/inbody-pii-mask.service";
 
 const router = Router();
 
 // Mọi route dưới /internal đều đi qua serviceSecretMiddleware (header x-service-secret); gateway không publish ra ngoài.
 // Các route này tin vào service gọi tới: userId/clientId lấy từ URL hoặc body của service đó, không phải từ token người dùng.
 router.use(serviceSecretMiddleware);
+
+/**
+ * ai-service hỏi "ảnh này có phải phiếu InBody không" trước khi chuyển ảnh chat cho AI (phiếu InBody phải đi qua màn quét có che định danh, không được đi thẳng vào chat).
+ * Body là byte ảnh thô (image/jpeg | image/png, tối đa 5 MB), parser raw chỉ gắn riêng cho route này nên express.json() toàn app không đụng tới. OCR chạy cục bộ, không gọi AI ngoài, không lưu ảnh.
+ * 200 { isInBodySheet } CHỈ khi phát hiện thực sự đã chạy xong; ảnh thiếu/sai loại/quá lớn/không giải mã được là 4xx, OCR lỗi hoặc hết giờ là 5xx: bên gọi coi mọi mã khác 200 là "chưa biết" và chặn ảnh, nên không bao giờ trả `false` thay cho một lần chưa chạy.
+ */
+const DETECT_SHEET_MAX_BYTES = 5 * 1024 * 1024;
+const detectSheetBody = express.raw({ type: ["image/jpeg", "image/png"], limit: DETECT_SHEET_MAX_BYTES });
+const isJpeg = (b: Buffer) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+const isPng = (b: Buffer) => b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47;
+router.post(
+  "/inbody/detect-sheet",
+  (req: Request, res: Response, next: NextFunction) =>
+    detectSheetBody(req, res, (err?: unknown) => {
+      if (err && (err as { type?: string }).type === "entity.too.large") {
+        res.status(413).json({ error: "Image too large (max 5 MB)" });
+        return;
+      }
+      if (err) {
+        res.status(400).json({ error: "Invalid image body" });
+        return;
+      }
+      next();
+    }),
+  async (req: Request, res: Response) => {
+    const body = req.body as unknown;
+    if (!Buffer.isBuffer(body) || body.length === 0) {
+      res.status(415).json({ error: "Send the raw image bytes with Content-Type image/jpeg or image/png" });
+      return;
+    }
+    if (!isJpeg(body) && !isPng(body)) {
+      res.status(415).json({ error: "Unsupported image format (JPEG or PNG only)" });
+      return;
+    }
+    try {
+      const { isInBodySheet } = await detectInBodySheet(body);
+      res.json({ isInBodySheet });
+    } catch (err) {
+      if (err instanceof InBodyImageError) {
+        res.status(422).json({ error: "Image could not be decoded" });
+        return;
+      }
+      if (err instanceof InBodyOcrUnavailableError) {
+        res.status(503).json({ error: "InBody sheet detection unavailable", reason: err.reason });
+        return;
+      }
+      logger.error({ err: err instanceof Error ? err.message : "unknown" }, "InBody sheet detection crashed");
+      res.status(500).json({ error: "InBody sheet detection failed" });
+    }
+  },
+);
 
 // D15: lễ tân xem khách có lịch tập PT tại chi nhánh (chỉ id khách, chỉ đọc) - route nằm ở file riêng.
 router.use("/gyms", gymBookedClientsRoutes);
