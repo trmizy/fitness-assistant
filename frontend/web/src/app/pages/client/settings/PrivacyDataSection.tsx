@@ -10,10 +10,14 @@ import { LinkRow } from "./components/LinkRow";
 
 /**
  * Settings → Privacy & Data. The delete action below calls the real
- * `DELETE /profile/me` — confirmed to delete ONLY the UserProfile row
- * (+ a fire-and-forget AI-conversation cascade). It does NOT delete the
- * login account, workouts, contracts, payments, or chat history. Per
- * spec §13 ("do not invent an action if the backend does not support safe
+ * `DELETE /profile/me` — it deletes the UserProfile row AND every InBody
+ * measurement of the caller in one transaction (user-service
+ * profileRepository.deleteProfileAndInBodyByUserId), then fires a
+ * best-effort request to delete the AI conversations (a failure there is
+ * only logged server-side). It does NOT delete the login account,
+ * workouts, roadmap/nutrition data (including body figures already copied
+ * into a roadmap cycle), contracts, payments, or chat messages. Per spec
+ * §13 ("do not invent an action if the backend does not support safe
  * scoped deletion"), this is labeled for exactly what it does — never
  * "Delete Account" — and the confirmation dialog spells out the real scope
  * before the call fires. See impact analysis §11.
@@ -71,11 +75,13 @@ export function PrivacyDataSection() {
           <div className="rounded-lg border border-rose-500/30 bg-rose-500/5 p-3 space-y-2.5">
             <p className="text-xs text-rose-200">
               Thao tác này xoá thông tin hồ sơ (chiều cao, cân nặng, mục tiêu, tuỳ
-              chọn tập luyện...) và lịch sử trò chuyện AI.
+              chọn tập luyện...), toàn bộ số đo InBody đã lưu và yêu cầu xoá lịch
+              sử trò chuyện AI.
               <strong className="block mt-1">
-                Thao tác này KHÔNG xoá tài khoản đăng nhập, lịch sử tập luyện, hợp
-                đồng PT, giao dịch ví, hoặc tin nhắn chat — những dữ liệu đó vẫn
-                còn nguyên.
+                Thao tác này KHÔNG xoá tài khoản đăng nhập, lịch sử tập luyện, lộ
+                trình và dinh dưỡng (kể cả số đo đã được dùng để lập lộ trình),
+                hợp đồng PT, giao dịch ví, hoặc tin nhắn chat — những dữ liệu đó
+                vẫn còn nguyên.
               </strong>
               Không thể hoàn tác.
             </p>
