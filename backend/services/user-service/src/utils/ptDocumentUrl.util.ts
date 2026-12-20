@@ -11,38 +11,61 @@ import { logger } from "@gym-coach/shared";
  * rằng việc sinh link đã được cấp quyền; link hết hạn nhanh để giảm rủi ro nếu bị lộ (ảnh chụp màn hình, lịch sử trình duyệt, log proxy...).
  */
 
-const SECRET = process.env.PT_DOCUMENT_URL_SECRET || process.env.INTERNAL_SERVICE_SECRET || "";
-const IS_PRODUCTION = process.env.NODE_ENV === "production";
+/** Secret dự phòng, CHỈ được dùng khi NODE_ENV chính xác là "development" hoặc "test" và không cấu hình secret nào. Không bao giờ dùng ở production/staging/chưa đặt NODE_ENV. */
+const DEV_TEST_FALLBACK_SECRET = "dev-only-insecure-pt-doc-secret-change-me";
+const MIN_SECRET_LENGTH = 32;
 
-if (IS_PRODUCTION && (!SECRET || SECRET.length < 32)) {
-  logger.error(
-    "PT_DOCUMENT_URL_SECRET/INTERNAL_SERVICE_SECRET missing or under 32 chars in production — PT document links will be rejected.",
-  );
+export type PtDocumentKeyResolution =
+  | { key: string; source: "configured" | "dev-test-fallback" }
+  | { key: null; reason: "missing" | "too-short" };
+
+/**
+ * Chọn khoá ký link giấy tờ PT. Hàm thuần (nhận env làm tham số) để test được mọi tổ hợp NODE_ENV/secret mà không phải nạp lại module.
+ *  - NODE_ENV chính xác "development"/"test": dùng secret đã cấu hình (độ dài nào cũng được, như trước đây), không có thì dùng secret dự phòng.
+ *  - Mọi trường hợp khác (production, staging, chưa đặt NODE_ENV, giá trị lạ): bắt buộc có secret cấu hình dài >= 32 ký tự; thiếu hoặc ngắn thì KHÔNG có khoá hiệu lực (key = null).
+ * Khi key = null, chữ ký không được tính bằng khoá rỗng/ngắn: verify trả false, còn ký trả link không kèm exp/sig (verify sẽ từ chối).
+ */
+export function resolvePtDocumentSigningKey(env: NodeJS.ProcessEnv): PtDocumentKeyResolution {
+  const configured = env.PT_DOCUMENT_URL_SECRET || env.INTERNAL_SERVICE_SECRET || "";
+  const devOrTest = env.NODE_ENV === "development" || env.NODE_ENV === "test";
+  if (devOrTest) return configured ? { key: configured, source: "configured" } : { key: DEV_TEST_FALLBACK_SECRET, source: "dev-test-fallback" };
+  if (!configured) return { key: null, reason: "missing" };
+  if (configured.length < MIN_SECRET_LENGTH) return { key: null, reason: "too-short" };
+  return { key: configured, source: "configured" };
 }
 
-// Secret dự phòng chỉ cho dev/test để chạy local không cần cấu hình thêm. Production đáng lẽ luôn có secret thật (lúc khởi động
-// đã log lỗi nếu secret thiếu hoặc dưới 32 ký tự); đoạn mã này không tự chặn việc dùng secret dự phòng trong production.
-const EFFECTIVE_SECRET = SECRET || "dev-only-insecure-pt-doc-secret-change-me";
+const RESOLUTION = resolvePtDocumentSigningKey(process.env);
+const SIGNING_KEY: string | null = RESOLUTION.key;
+
+// Không crash service lúc khởi động; ghi đúng MỘT dòng lỗi (không kèm giá trị secret) thay vì một dòng cho mỗi link.
+if (RESOLUTION.key === null) {
+  logger.error(
+    `PT document links are disabled: PT_DOCUMENT_URL_SECRET/INTERNAL_SERVICE_SECRET is ${RESOLUTION.reason === "missing" ? "missing" : `under ${MIN_SECRET_LENGTH} chars`} and NODE_ENV is not "development"/"test". Links will not be signed and every document link will be rejected.`,
+  );
+}
 
 const TTL_MS = 5 * 60 * 1000; // 5 phút: đủ để dựng xong một trang, ngắn nếu link bị lộ
 const PT_APPLICATIONS_PREFIX = "/uploads/pt-applications/";
 const PT_APPLICATIONS_S3_REF_PREFIX = "s3://pt-applications/";
 
-// Chữ ký HMAC-SHA256 của "tên file:hạn". Dùng cho giấy tờ lưu trên đĩa local.
-function sign(filename: string, exp: number): string {
-  return crypto.createHmac("sha256", EFFECTIVE_SECRET).update(`${filename}:${exp}`).digest("hex");
+// Chữ ký HMAC-SHA256 của "tên file:hạn". Dùng cho giấy tờ lưu trên đĩa local. Chỉ gọi khi đã có khoá hiệu lực.
+function sign(key: string, filename: string, exp: number): string {
+  return crypto.createHmac("sha256", key).update(`${filename}:${exp}`).digest("hex");
 }
 
 function signedUrlFor(filename: string): string {
+  // Không có khoá hiệu lực: trả link KHÔNG kèm exp/sig (verify luôn từ chối, canonicalizePtDocumentUrl vẫn đưa về đường dẫn lưu).
+  // Không trả null: client gửi lại URL khi lưu nháp, null sẽ xoá mất đường dẫn đã lưu.
+  if (SIGNING_KEY === null) return `/pt-applications/documents/${encodeURIComponent(filename)}`;
   const exp = Date.now() + TTL_MS;
-  const sig = sign(filename, exp);
+  const sig = sign(SIGNING_KEY, filename, exp);
   return `/pt-applications/documents/${encodeURIComponent(filename)}?exp=${exp}&sig=${sig}`;
 }
 
 // Dùng cho giấy tờ lưu trên S3: tiền tố "s3:" trong chuỗi ký để chữ ký của file local và của S3 không dùng lẫn cho nhau được.
-function signS3Key(key: string, exp: number): string {
+function signS3Key(secret: string, key: string, exp: number): string {
   return crypto
-    .createHmac("sha256", EFFECTIVE_SECRET)
+    .createHmac("sha256", secret)
     .update(`s3:${key}:${exp}`)
     .digest("hex");
 }
@@ -58,13 +81,15 @@ function isSafeS3PtApplicationKey(key: string): boolean {
 }
 
 function signedS3UrlFor(key: string): string {
+  // Cùng quy tắc với signedUrlFor: không có khoá thì trả link không kèm exp/sig, không trả null.
+  if (SIGNING_KEY === null) return `/pt-applications/documents/s3?key=${encodeURIComponent(key)}`;
   const exp = Date.now() + TTL_MS;
-  const sig = signS3Key(key, exp);
+  const sig = signS3Key(SIGNING_KEY, key, exp);
   return `/pt-applications/documents/s3?key=${encodeURIComponent(key)}&exp=${exp}&sig=${sig}`;
 }
 
-/** Đổi URL lưu trong DB (`/uploads/pt-applications/<filename>` hoặc `s3://pt-applications/...`) thành link ký có hạn ngắn.
- * Giá trị không khớp (null, URL bên ngoài, ...) được trả nguyên; ref S3 có key không an toàn thì trả null. */
+/** Đổi URL lưu trong DB (`/uploads/pt-applications/<filename>` hoặc `s3://pt-applications/...`) thành link ký có hạn ngắn
+ * (không có khoá hiệu lực thì là link không kèm exp/sig, bị từ chối khi tải). Giá trị không khớp (null, URL bên ngoài, ...) được trả nguyên; ref S3 có key không an toàn thì trả null. */
 export function toSignedPtDocumentUrl(storedUrl: string | null | undefined): string | null {
   if (!storedUrl) return storedUrl ?? null;
   if (storedUrl.startsWith(PT_APPLICATIONS_S3_REF_PREFIX)) {
@@ -79,10 +104,11 @@ export function toSignedPtDocumentUrl(storedUrl: string | null | undefined): str
 
 // Kiểm link file local: phải có exp + sig, chưa hết hạn, và chữ ký khớp (so sánh timingSafeEqual).
 export function verifyDocumentUrl(filename: string, exp?: string, sig?: string): boolean {
+  if (SIGNING_KEY === null) return false; // không có khoá hiệu lực: luôn từ chối, không tính HMAC bằng khoá rỗng/ngắn
   if (!exp || !sig) return false;
   const expNum = Number(exp);
   if (!Number.isFinite(expNum) || Date.now() > expNum) return false;
-  const expected = sign(filename, expNum);
+  const expected = sign(SIGNING_KEY, filename, expNum);
   const expectedBuf = Buffer.from(expected, "utf-8");
   const sigBuf = Buffer.from(sig, "utf-8");
   if (expectedBuf.length !== sigBuf.length) return false;
@@ -91,11 +117,12 @@ export function verifyDocumentUrl(filename: string, exp?: string, sig?: string):
 
 // Giống verifyDocumentUrl nhưng cho key S3; key không an toàn bị loại ngay trước khi kiểm chữ ký.
 export function verifyDocumentS3Key(key: string, exp?: string, sig?: string): boolean {
+  if (SIGNING_KEY === null) return false; // xem verifyDocumentUrl
   if (!isSafeS3PtApplicationKey(key)) return false;
   if (!exp || !sig) return false;
   const expNum = Number(exp);
   if (!Number.isFinite(expNum) || Date.now() > expNum) return false;
-  const expected = signS3Key(key, expNum);
+  const expected = signS3Key(SIGNING_KEY, key, expNum);
   const expectedBuf = Buffer.from(expected, "utf-8");
   const sigBuf = Buffer.from(sig, "utf-8");
   if (expectedBuf.length !== sigBuf.length) return false;
