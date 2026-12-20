@@ -113,11 +113,12 @@ export const PRIVACY: LegalDoc = {
     { h: "Quyền của bạn", list: [
       "Xem và sửa thông tin hồ sơ trong ứng dụng.",
       "Xuất dữ liệu tập luyện của bạn từ mục Xuất dữ liệu trong ứng dụng.",
-      "Xoá dữ liệu hồ sơ ngay trong ứng dụng (Cài đặt, mục Quyền riêng tư & Dữ liệu): xoá hồ sơ, toàn bộ số đo InBody và yêu cầu xoá lịch sử trò chuyện AI. Cách này không xoá tài khoản đăng nhập, lịch sử tập luyện, lộ trình và dinh dưỡng, hợp đồng, giao dịch hay tin nhắn với huấn luyện viên.",
+      "Xoá dữ liệu hồ sơ ngay trong ứng dụng (Cài đặt, mục Quyền riêng tư & Dữ liệu): xoá hồ sơ, toàn bộ số đo InBody và yêu cầu xoá lịch sử trò chuyện AI. Cách này không xoá tài khoản đăng nhập, lịch sử tập luyện, lộ trình và dinh dưỡng, hợp đồng, giao dịch hay tin nhắn với huấn luyện viên. Với huấn luyện viên (kể cả người đã nộp hồ sơ), hồ sơ nghề nghiệp và giấy tờ đăng ký được giữ lại.",
       `Yêu cầu xoá toàn bộ tài khoản và dữ liệu: gửi email tới ${CONTACT}. Một số dữ liệu giao dịch có thể phải lưu lại theo quy định kế toán.`,
     ] },
     { h: "Lưu trữ", p: [
       "Dữ liệu được lưu trong thời gian tài khoản còn hoạt động. Bạn có thể xoá hồ sơ, số đo InBody và lịch sử trò chuyện AI bất cứ lúc nào trong ứng dụng.",
+      "Hồ sơ nghề nghiệp và giấy tờ đăng ký của huấn luyện viên (và của người đã nộp hồ sơ) được giữ lại khi bạn xoá dữ liệu hồ sơ trong ứng dụng.",
       "Số đo đã được dùng để lập lộ trình hoặc chu kỳ tập (ví dụ số đo lúc bắt đầu chu kỳ) nằm trong dữ liệu lộ trình và không bị xoá bằng thao tác trên.",
       "Khi bạn yêu cầu xoá tài khoản qua email, Gymini xoá dữ liệu cá nhân của bạn, trừ dữ liệu giao dịch phải giữ lại theo quy định kế toán.",
     ] },

@@ -529,9 +529,9 @@ export const profileService = {
     return data;
   },
 
-  // Settings Center → Privacy & Data. Xoá dòng UserProfile VÀ mọi số đo InBody của chính user trong một
-  // transaction (user-service), rồi xoá dây chuyền hội thoại AI kiểu fire-and-forget — KHÔNG xoá tài khoản
-  // đăng nhập, workout/chương trình, lộ trình/dinh dưỡng, hợp đồng, thanh toán hay lịch sử chat (xem impact
+  // Settings Center → Privacy & Data. Trong một transaction (user-service) xoá mọi số đo InBody của chính user và
+  // dòng UserProfile (PT / người nộp hồ sơ PT thì giữ dòng, chỉ reset cột cá nhân), rồi xoá dây chuyền hội thoại
+  // AI kiểu fire-and-forget — KHÔNG xoá tài khoản đăng nhập, workout/chương trình, lộ trình/dinh dưỡng, hợp đồng, thanh toán hay lịch sử chat (xem impact
   // analysis §11). UI phải gọi đúng là "xoá dữ liệu hồ sơ", không bao giờ là "xoá tài khoản".
   deleteProfileData: async () => {
     const { data } = await api.delete("/profile/me");

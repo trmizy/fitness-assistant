@@ -10,9 +10,12 @@ import { LinkRow } from "./components/LinkRow";
 
 /**
  * Settings → Privacy & Data. The delete action below calls the real
- * `DELETE /profile/me` — it deletes the UserProfile row AND every InBody
- * measurement of the caller in one transaction (user-service
- * profileRepository.deleteProfileAndInBodyByUserId), then fires a
+ * `DELETE /profile/me` — in one transaction (user-service
+ * profileRepository.deleteProfileDataByUserId) it deletes every InBody
+ * measurement of the caller and, for a normal user, the UserProfile row. For
+ * a trainer or a PT applicant the row is KEPT (professional profile, packages,
+ * registration documents, running contracts) and only the personal
+ * client-side fields are reset (profile-personal-data.ts). Then it fires a
  * best-effort request to delete the AI conversations (a failure there is
  * only logged server-side). It does NOT delete the login account,
  * workouts, roadmap/nutrition data (including body figures already copied
@@ -83,6 +86,8 @@ export function PrivacyDataSection() {
                 hợp đồng PT, giao dịch ví, hoặc tin nhắn chat — những dữ liệu đó
                 vẫn còn nguyên.
               </strong>
+              Với huấn luyện viên (kể cả người đã nộp hồ sơ huấn luyện viên), hồ sơ
+              nghề nghiệp và giấy tờ đăng ký vẫn được giữ lại.
               Không thể hoàn tác.
             </p>
             <div className="flex gap-2">
