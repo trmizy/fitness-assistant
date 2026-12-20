@@ -61,9 +61,9 @@ import type { UnifiedTurnUnderstanding } from "./turn-understanding/types";
 import { planBoundedTurn } from "./bounded-turn/planner";
 import { executeBoundedTurn } from "./bounded-turn/executor";
 import type { BoundedTurnPlan } from "./bounded-turn/types";
-import { tryReviseRecommendation } from "./revision/pt-program-revision";
+import { tryReviseRecommendation, tryRevisePtBudgetFollowUp } from "./revision/pt-program-revision";
 import { tryReviseNutritionTarget } from "./revision/nutrition-revision";
-import { tryExplainUnsupportedPermanentSwap } from "./revision/workout-guards";
+import { tryExplainUnsupportedPermanentAdd, tryExplainUnsupportedPermanentSwap } from "./revision/workout-guards";
 import { parseSubstituteSavedExerciseRequest, parseDayFilter, findOccurrencesByName } from "./revision/substitute-saved-exercise";
 import { exercisesPerDayFor, convertAiPlanToDraft } from "./ai-workout-draft";
 
@@ -1097,6 +1097,14 @@ export const fitnessAgent = {
         }
         // Phase 3 Batch 4 (docs/ai-product/phase3-batch4-conversational-revision.md): sửa theo hội thoại đề xuất PT/PROGRAM mới nhất hoặc mục tiêu dinh dưỡng, và guard trung thực về đổi bài vĩnh viễn, cho các lượt tới đây mà không có intent nhận diện nào khác.
         // Có cổng flag (mặc định tắt): khi GYMINI_UNIFIED_AI_COACH off/shadow khối này không bao giờ chạy, lượt rơi xuống đúng hành vi trước Batch-4.
+        // DEV 2026-12-12: a budget-only follow-up to real PT cards ("với ngân sách 2 triệu") must never reach the free-text model
+        // (it invented PTs). Runs only when the flag-gated revision below is off — with the flag on, that block already covers it.
+        if (unifiedCoachMode() !== "on") {
+          const ptBudgetRevision = await tryRevisePtBudgetFollowUp(question, identity, sessionId, {
+            getUserFitnessContext: fitnessAgentDeps.tools.getUserFitnessContext, build: buildAndPersistRecommendation,
+          });
+          if (ptBudgetRevision) return ptBudgetRevision;
+        }
         if (unifiedCoachMode() === "on") {
           const recommendationRevision = await tryReviseRecommendation(question, identity, sessionId, {
             getUserFitnessContext: fitnessAgentDeps.tools.getUserFitnessContext, build: buildAndPersistRecommendation,
@@ -1122,6 +1130,10 @@ export const fitnessAgent = {
         // reach the food-substitution path below; the guard itself (b4) is unchanged.
         const permanentSwapGuard = isFoodDomainSwap(question) ? null : tryExplainUnsupportedPermanentSwap(question, hasPendingWorkoutDraft, extractExerciseRevisionKeyword);
         if (permanentSwapGuard) return permanentSwapGuard;
+        // Same honest answer for "thêm/tăng thêm 1 bài" on the saved schedule (no add endpoint exists): never let generic chat
+        // present an invented "lịch tập mới" as applied (live DEV finding 2026-12-12, see workout-guards.ts).
+        const permanentAddGuard = tryExplainUnsupportedPermanentAdd(question, hasPendingWorkoutDraft);
+        if (permanentAddGuard) return permanentAddGuard;
         // Không phải PT/PROGRAM/SELECT: kiểm yêu cầu thay thế thực phẩm trước khi rơi xuống pipeline chat RAG/LLM thường (xem docs/agentic-fitness/01_NUTRITION_AGENT_TOOLS_PLAN.md). Cổng từ khoá rẻ trước để không thêm lời gọi LLM cho mọi tin nhắn chat không liên quan.
         if (isLikelyFoodSubstitutionMessage(question)) {
           const substitutionResult = await this.trySubstitution(question, identity, sessionId);

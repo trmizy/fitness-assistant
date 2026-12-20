@@ -32,6 +32,8 @@ export async function invokeHttpLambda(params: {
   headers?: Record<string, string>;
   queryStringParameters?: Record<string, string>;
   body?: unknown;
+  // Byte thô (vd. ảnh): đi theo event dạng base64 thay vì JSON, header content-type do người gọi đặt.
+  rawBody?: Buffer;
 }): Promise<{ statusCode: number; body: any }> {
   const query = new URLSearchParams(params.queryStringParameters ?? {}).toString();
   const event = {
@@ -53,8 +55,8 @@ export async function invokeHttpLambda(params: {
       },
       requestId: `ai-${Date.now()}`,
     },
-    body: params.body === undefined ? undefined : JSON.stringify(params.body),
-    isBase64Encoded: false,
+    body: params.rawBody ? params.rawBody.toString("base64") : params.body === undefined ? undefined : JSON.stringify(params.body),
+    isBase64Encoded: !!params.rawBody,
   };
 
   // Gọi đồng bộ (RequestResponse). Body của response được parse JSON nếu là chuỗi; statusCode lấy từ payload (mặc định StatusCode của invoke, hoặc 500).

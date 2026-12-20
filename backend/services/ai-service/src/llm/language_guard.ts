@@ -1,4 +1,5 @@
 import type { LanguageDecision, ResponseLanguage } from "./types";
+import { isBareGreeting } from "./meta_question";
 
 const userLanguageLock = new Map<string, ResponseLanguage>();
 
@@ -48,6 +49,8 @@ function detectLanguage(message: string): ResponseLanguage {
   const viSignals =
     /(lich tap|bai tap|giam mo|tang co|thuc don|tieng viet|tap gym|buoi tap|tuan nay|hom nay|hom qua|ngay mai|cho toi|minh nen|minh muon|lam sao|nhu the nao|the nao|xin chao|chao ban|cam on|giup toi|giup minh|cho hoi|bao nhieu|bao lau|khi nao|o dau|tai sao|duoc khong|an uong|dinh duong|giam can|tang can|suc khoe|the duc|khong the|khong biet)/i;
   if (hasVietnameseDiacritics || viSignals.test(text)) return "vi";
+  // A bare "hello"/"heloo"/"hi" carries no language signal; Gymini is Vietnamese-first (DEV 2026-12-12: "heloo" got an English answer).
+  if (isBareGreeting(message)) return "vi";
   return looksLikeUnaccentedVietnamese(text) ? "vi" : "en";
 }
 

@@ -16,6 +16,10 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { z } from "zod";
+import { inbodySheetGuardDeps } from "../services/inbody-sheet-guard";
+
+// Các test này kiểm đường nhà cung cấp vision, không kiểm bộ chặn phiếu InBody (đã có inbody-image-guard.test.ts): cho ảnh đi qua.
+inbodySheetGuardDeps.detect = async () => false;
 
 const QDRANT_PORT = 46333;
 process.env.LLM_PROVIDER = "bedrock";

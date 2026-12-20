@@ -114,3 +114,41 @@ export async function tryReviseRecommendation(
     : `Mình đã cập nhật theo yêu cầu mới của bạn. `;
   return { ...result, answer: prefix + result.answer };
 }
+
+/**
+ * DEV finding 2026-12-12 (CloudWatch ai-stream, REAL HTTP/API): after real PT cards were shown, the follow-up
+ * "với ngân sách 2 triệu" had no recognised intent, the Batch-4 revision above is gated behind
+ * GYMINI_UNIFIED_AI_COACH (off on DEV), so the turn fell through to GENERAL_QA and the model invented PTs
+ * ("Gym A", "Huấn luyện viên C"). A budget-ONLY refinement right after a PT recommendation is unambiguous, so
+ * it is handled here regardless of that flag: re-run the real pipeline via tryReviseRecommendation, and if that
+ * cannot run, say so plainly — never hand the turn to the free-text model.
+ */
+const NON_PT_BUDGET_RE = /\b(?:an|thuc don|bua|mon|calo|kcal|protein|thuc pham|sua|whey|thuoc|goi tap|the tap|phong tap|may tap|dung cu|giay|quan ao)\b/;
+
+export function isPtBudgetOnlyFollowUp(question: string): boolean {
+  const s = normalizeAgentText(question);
+  const changes = parseConstraintPhrase(question);
+  const keys = Object.keys(changes);
+  if (keys.length !== 1 || keys[0] !== "budgetVnd") return false;
+  if (detectExcludeCue(question) || DAY_COUNT_RE.test(s) || NON_PT_BUDGET_RE.test(s)) return false;
+  return s.split(/\s+/).filter(Boolean).length <= 12;
+}
+
+export const PT_BUDGET_REVISION_FALLBACK =
+  "Mình chưa lọc lại được danh sách PT theo ngân sách mới trong lượt này. Bạn hãy nói “tìm PT với ngân sách …” (kèm số tiền) để mình tìm lại từ danh sách PT thật trên Gymini nhé.";
+
+export async function tryRevisePtBudgetFollowUp(
+  question: string, identity: AgentIdentity, sessionId: string, deps: PtProgramRevisionDeps,
+): Promise<{ answer: string; blocks: AgentBlock[] } | null> {
+  if (!isPtBudgetOnlyFollowUp(question)) return null;
+  const latest = await prisma.fitnessRecommendation.findFirst({
+    where: { userId: identity.userId, sessionId, type: { in: ["PT", "PROGRAM"] } }, orderBy: { createdAt: "desc" }, select: { type: true },
+  });
+  if (latest?.type !== "PT") return null;
+  try {
+    return (await tryReviseRecommendation(question, identity, sessionId, deps)) ?? { answer: PT_BUDGET_REVISION_FALLBACK, blocks: [] };
+  } catch (err) {
+    logger.warn({ userId: identity.userId, err: (err as Error)?.message }, "[revision] PT budget follow-up failed");
+    return { answer: PT_BUDGET_REVISION_FALLBACK, blocks: [] };
+  }
+}

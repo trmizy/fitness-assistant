@@ -4,6 +4,7 @@ import { logger } from "@gym-coach/shared";
 import type { LLMResponse } from "../models/ai.models";
 import { LlmError } from "../errors/api-error";
 import { currentClientRequestId } from "./request-identity";
+import { emptyPiiCounts, piiRedactionEnabled, redactPii, totalPii } from "../llm/pii-redaction";
 import {
   BEDROCK_CHAT_MODEL,
   BEDROCK_EMBEDDING_MODEL,
@@ -394,9 +395,14 @@ export const llmService = {
 
     if (EMBEDDING_PROVIDER === "bedrock") {
       try {
+        // A search query is the user's own text leaving for Bedrock: strip direct identifiers.
+        // Stored documents (search_document) are left exactly as ingested so vectors stay stable.
+        const inputType = opts?.inputType ?? "search_document";
+        const outgoing =
+          inputType === "search_query" && piiRedactionEnabled() ? redactPii(text).text : text;
         const [vector] = await embedTextsWithCohere(
-          [text],
-          opts?.inputType ?? "search_document",
+          [outgoing],
+          inputType,
           { timeoutMs: opts?.timeoutMs ?? DEFAULT_EMBEDDING_TIMEOUT_MS },
         );
         assertEmbeddingDimension(vector);
@@ -504,6 +510,20 @@ export const llmService = {
           completionTokens,
           totalTokens: promptTokens + completionTokens,
         };
+      }
+
+      // Cloud providers only (Ollama runs on our own host): remove direct identifiers (email,
+      // phone, ID-card and bank-card numbers) from everything sent — the user's text is embedded
+      // in `prompt`, and some callers also put it in `systemPrompt`. Only counts are logged.
+      if ((LLM_PROVIDER === "anthropic" || LLM_PROVIDER === "bedrock") && piiRedactionEnabled()) {
+        const counts = emptyPiiCounts();
+        prompt = redactPii(prompt, counts).text;
+        if (typeof opts?.systemPrompt === "string") {
+          opts = { ...opts, systemPrompt: redactPii(opts.systemPrompt, counts).text };
+        }
+        if (totalPii(counts) > 0) {
+          logger.info({ piiRedacted: counts, provider: LLM_PROVIDER, clientRequestId: currentClientRequestId() }, "llm_pii_redacted");
+        }
       }
 
       if (LLM_PROVIDER === "anthropic") {

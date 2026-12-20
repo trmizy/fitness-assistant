@@ -44,3 +44,33 @@ test("Batch 5 regression: a workout-CREATION request with no exclusion/swap cue 
   const result = tryExplainUnsupportedPermanentSwap("Tạo cho tôi lịch giảm mỡ 4 buổi, tôi tập ở nhà.", false, realisticLooseExtractor);
   assert.equal(result, null, "no đổi/thay/không muốn/... cue is present — must never fire");
 });
+
+// ── ADD on the saved schedule (live AWS DEV finding 2026-12-12) ────────────────────────────────────────────────────────
+import { tryExplainUnsupportedPermanentAdd } from "../services/revision/workout-guards";
+
+test("DEV 2026-12-12: 'tăng thêm 1 bài đi' after a schedule answer gets the honest answer, never an invented 'lịch tập mới'", () => {
+  for (const q of ["tăng thêm 1 bài đi", "Thêm bài vai vào buổi 1", "bổ sung 2 bài tập tay cho tôi", "tăng số bài mỗi buổi lên 6", "Hãy thêm một bài cardio nhé"]) {
+    const r = tryExplainUnsupportedPermanentAdd(q, false);
+    assert.ok(r, q);
+    assert.match(r!.answer, /chưa thể thêm bài vĩnh viễn/, q);
+    assert.match(r!.answer, /vẫn giữ nguyên/, q);
+    assert.equal(r!.blocks.length, 0, `${q}: nothing was changed, so no action/preview block`);
+  }
+});
+
+test("add guard: a pending workout draft owns 'thêm bài' (workout-adjustment-constraints), so the guard stays out", () => {
+  assert.equal(tryExplainUnsupportedPermanentAdd("tăng thêm 1 bài đi", true), null);
+});
+
+test("add guard: questions, sessions, food, weights and lessons are never intercepted", () => {
+  for (const q of [
+    "Có nên thêm bài vai không?",
+    "thêm bài vai được không?",
+    "tăng thêm 1 buổi tập mỗi tuần",
+    "thêm một bữa phụ buổi tối",
+    "tăng tạ bài squat",
+    "thêm bài viết về dinh dưỡng",
+    "kiểm tra lịch tập ngày mai",
+    "heloo",
+  ]) assert.equal(tryExplainUnsupportedPermanentAdd(q, false), null, q);
+});

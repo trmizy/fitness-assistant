@@ -8,6 +8,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { inbodySheetGuardDeps } from "../services/inbody-sheet-guard";
+
+// Các test này kiểm đường nhà cung cấp vision, không kiểm bộ chặn phiếu InBody (đã có inbody-image-guard.test.ts): cho ảnh đi qua.
+inbodySheetGuardDeps.detect = async () => false;
 
 process.env.LLM_PROVIDER = "anthropic";
 process.env.ANTHROPIC_API_KEY = "test-key-not-real";
