@@ -44,3 +44,29 @@ export function tryExplainUnsupportedPermanentSwap(
   if (!extractExerciseRevisionKeyword(question)) return null;
   return { answer: LIMITATION_ANSWER, blocks: [] };
 }
+
+/**
+ * Same hallucination class, ADD instead of swap (found live on AWS DEV, 2026-12-12): "kiểm tra lịch tập ngày mai" got the real
+ * deterministic schedule answer, then "tăng thêm 1 bài đi" carried no đổi/thay/bỏ cue, so the swap guard above stayed silent and
+ * the turn fell through to generic LLM chat. It answered with a whole made-up "Lịch tập mới" (pull exercises filed under "Upper
+ * Push", invented days, "5 ngày/tuần" for a 6-day program) presented as the user's new schedule — nothing was saved, and
+ * fitness-service has no endpoint to add an exercise to the ACTIVE program (only PATCH/DELETE of existing rows).
+ *
+ * Fires only when ALL of: no pending CREATE_WORKOUT_PLAN draft (tryReviseWorkoutPlanDraft / workout-adjustment-constraints own
+ * "thêm bài" on a draft), an explicit add cue next to the word "bài" ("thêm/bổ sung … bài", "tăng thêm … bài", "tăng số bài"),
+ * not a reading/lesson ("bài viết/học/báo/hát"), and the turn is a request rather than a question about whether to add one.
+ */
+const ADD_LIMITATION_ANSWER = "Mình chưa thể thêm bài vĩnh viễn vào chương trình đang áp dụng qua chat, nên lịch tập của bạn vẫn giữ nguyên. Bạn có thể bấm “Thêm bài tập” ngay trong buổi tập ở trang Tập luyện, hoặc nói “tạo lịch tập mới” để mình đề xuất một lịch có nhiều bài hơn cho bạn xem trước.";
+const ADD_EXERCISE_RE = /\b(?:them|bo sung)\b(?:\s+\S+){0,3}?\s+bai\b|\btang\s+(?:them\s+)?(?:so\s+)?(?:luong\s+)?bai\b|\btang them\b(?:\s+\S+){0,2}?\s+bai\b/;
+const NOT_EXERCISE_BAI_RE = /\bbai\s+(?:viet|hoc|bao|hat|giang|thuyet trinh)\b/;
+
+export function tryExplainUnsupportedPermanentAdd(
+  question: string, hasPendingWorkoutDraft: boolean,
+): { answer: string; blocks: AgentBlock[] } | null {
+  if (hasPendingWorkoutDraft) return null;
+  const s = normalizeAgentText(question);
+  if (!ADD_EXERCISE_RE.test(s) || NOT_EXERCISE_BAI_RE.test(s)) return null;
+  // "Có nên thêm bài vai không?" asks for advice, not an edit: let the coach answer it (same rule as the swap guard).
+  if (/\bco nen\b.*\bkhong\b|\bco can\b.*\bkhong\b|\bnen .*\bhay khong\b|\bco duoc khong\b|\?\s*$/.test(s) && !/\b(hay|giup|xin)\s+(them|bo sung|tang)\b/.test(s)) return null;
+  return { answer: ADD_LIMITATION_ANSWER, blocks: [] };
+}
