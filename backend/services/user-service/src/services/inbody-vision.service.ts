@@ -1,11 +1,12 @@
-// Đọc chỉ số từ ảnh phiếu InBody bằng AI vision. Ảnh được đọc từ file tạm, mã hoá base64 và GỬI RA NGOÀI cho nhà cung cấp AI (Anthropic Claude mặc định, Gemini là dự phòng hoặc lựa chọn qua INBODY_VISION_PROVIDER).
+// Đọc chỉ số từ ảnh phiếu InBody bằng AI vision. Ảnh được đọc từ file tạm, CHE thông tin định danh trên server của mình (ô ID/số điện thoại, Name, khối liên hệ phòng gym, mã QR: xem inbody-pii-mask.service.ts), rồi mới mã hoá base64 và gửi ra ngoài cho nhà cung cấp AI (Anthropic Claude mặc định, Gemini là dự phòng hoặc lựa chọn qua INBODY_VISION_PROVIDER).
+// Ảnh gốc KHÔNG BAO GIỜ rời máy: việc che chạy MỘT lần ngay đầu extractInBodyVision, trước khi chọn nhà cung cấp, nên cả Claude, Gemini lẫn hai chiều dự phòng chỉ nhận được ảnh đã che; che không được (OCR lỗi, không định vị được ô ID...) thì ném InBodyPiiMaskError và không gọi nhà cung cấp nào.
 // Chỉ kết quả đã chuẩn hoá (VisionResult) được trả cho bên gọi; file ảnh không được lưu ở đây (controller xoá file tạm sau khi xong). Nhánh Ollama chạy local đang tắt.
 import Anthropic from "@anthropic-ai/sdk";
 // axios/AxiosError chỉ dùng cho extractWithOllama() đang bị tắt bên dưới; import lại khi bật lại nhánh vision local bằng Ollama.
 // import axios, { AxiosError } from "axios";
 import fs from "fs";
-import path from "path";
 import { logger } from "@gym-coach/shared";
+import { maskInBodyPii, type MaskOptions } from "./inbody-pii-mask.service";
 
 export interface VisionResult {
   measurement_date: string | null; // ISO date string "YYYY-MM-DD" extracted from the report
@@ -229,6 +230,8 @@ class VisionValidationError extends Error {}
 type MediaType = "image/png" | "image/jpeg";
 
 export interface VisionDeps {
+  /** Chỉ để test (vd ép hết giờ OCR); không có cách tắt việc che. */
+  maskOptions?: MaskOptions;
   anthropicCreate?: (params: Anthropic.MessageCreateParamsNonStreaming) => Promise<Anthropic.Message>;
   fetchImpl?: typeof fetch;
 }
@@ -372,20 +375,14 @@ function fallbackReason(err: unknown): string {
 
 export async function extractInBodyVision(
   imagePath: string,
-  uploadMimeType?: string,
+  _uploadMimeType?: string,
   deps: VisionDeps = {},
 ): Promise<VisionResult> {
-  const base64Data = fs.readFileSync(imagePath).toString("base64");
-  // Sửa lỗi: multer lưu file tạm bằng tên hex ngẫu nhiên và KHÔNG có đuôi, nên ưu tiên mimetype upload đã được kiểm, chỉ đoán theo đuôi đường dẫn khi không có (Claude từ chối thẳng khi khai sai loại ảnh).
-  // (Claude rejects a wrong declared image type outright).
-  const mediaType: MediaType =
-    uploadMimeType === "image/png"
-      ? "image/png"
-      : uploadMimeType === "image/jpeg" || uploadMimeType === "image/jpg"
-        ? "image/jpeg"
-        : path.extname(imagePath).toLowerCase() === ".png"
-          ? "image/png"
-          : "image/jpeg";
+  // Che định danh TRƯỚC KHI chọn nhà cung cấp và trước mọi base64: từ đây trở xuống không còn biến nào giữ ảnh gốc, nên không đường dự phòng nào gửi nhầm bản chưa che.
+  // Ảnh đầu ra luôn là JPEG đã bỏ metadata, nên media type khai báo là image/jpeg đúng với byte thật (không còn phụ thuộc mimetype do client khai hay đuôi file; tham số `_uploadMimeType` chỉ còn để giữ chữ ký hàm).
+  const masked = await maskInBodyPii(fs.readFileSync(imagePath), deps.maskOptions);
+  const base64Data = masked.buffer.toString("base64");
+  const mediaType: MediaType = masked.mediaType;
 
   const provider = getProvider();
   const hasGemini = !!process.env.GEMINI_API_KEY;

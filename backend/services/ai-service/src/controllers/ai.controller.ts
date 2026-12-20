@@ -186,22 +186,26 @@ export const aiController = {
     }
   },
 
-  // Ghi feedback (+1/-1) cho một hội thoại theo conversationId trong body. Lưu ý: không có bước kiểm hội thoại đó thuộc người dùng nào (cả service lẫn repository.updateFeedback chỉ cập nhật theo id).
+  // Ghi feedback (+1/-1) cho một hội thoại theo conversationId trong body. Chủ hội thoại là người đã xác thực
+  // (req.context.userId do requireAuth gán), không bao giờ lấy từ body; hội thoại của người khác hoặc không tồn tại -> 404.
   async submitFeedback(
     req: Request,
     res: Response,
     next: NextFunction,
   ): Promise<void> {
     const { conversationId, feedback } = req.body as FeedbackRequest;
+    const userId = req.context?.userId;
 
     try {
       const result = await conversationService.submitFeedback(
+        userId,
         conversationId,
         feedback,
       );
       res.json(result);
     } catch (err) {
-      logger.error({ err }, "Error saving feedback");
+      // 401/404 là kết quả nghiệp vụ bình thường, không phải lỗi hệ thống: chỉ log lỗi thật.
+      if (!(err instanceof ApiError)) logger.error({ err, userId }, "Error saving feedback");
       next(err);
     }
   },

@@ -83,7 +83,9 @@ if (!setupError) {
     const { prisma } = await import("../repositories/auth.repository");
     const jsonwebtoken = (await import("jsonwebtoken")).default;
     void jsonwebtoken;
-    await prisma.refreshToken.create({ data: { userId, token, expiresAt: new Date(Date.now() + 86_400_000), platform: "web", sessionId: null } });
+    // Cột token giờ lưu SHA-256 của token gốc (hashRefreshToken); dòng cũ phải được ghi đúng dạng đó để refresh tìm thấy.
+    const { hashRefreshToken } = await import("../repositories/auth.repository");
+    await prisma.refreshToken.create({ data: { userId, token: hashRefreshToken(token), expiresAt: new Date(Date.now() + 86_400_000), platform: "web", sessionId: null } });
   }
   async function signedLegacyToken(userId: string) {
     const jsonwebtoken = (await import("jsonwebtoken")).default;

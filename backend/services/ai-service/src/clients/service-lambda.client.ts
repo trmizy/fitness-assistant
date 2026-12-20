@@ -78,6 +78,8 @@ export async function requestService<T = any>(params: {
   path: string;
   params?: Record<string, unknown>;
   body?: unknown;
+  // Byte thô thay cho JSON (vd. ảnh gửi OCR cục bộ); người gọi tự đặt header content-type.
+  rawBody?: Buffer;
   headers?: Record<string, string>;
   timeoutMs?: number;
 }): Promise<ServiceResponse<T>> {
@@ -95,6 +97,7 @@ export async function requestService<T = any>(params: {
       headers: params.headers,
       queryStringParameters: query,
       body: params.method !== "GET" ? (params.body ?? {}) : undefined,
+      rawBody: params.rawBody,
     });
     throwForLambdaHttpError(result);
     return { status: result.statusCode, data: result.body as T };
@@ -111,7 +114,7 @@ export async function requestService<T = any>(params: {
         ? await axios.put<T>(url, params.body, { headers: params.headers, timeout })
         : params.method === "PATCH"
           ? await axios.patch<T>(url, params.body, { headers: params.headers, timeout })
-          : await axios.post<T>(url, params.body, { headers: params.headers, timeout });
+          : await axios.post<T>(url, params.rawBody ?? params.body, { headers: params.headers, timeout });
 
   return { status: response.status, data: response.data };
 }

@@ -1,9 +1,10 @@
-import test, { beforeEach, afterEach } from "node:test";
+import test, { before, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs";
 import os from "os";
 import path from "path";
 import { extractInBodyVision, type VisionDeps } from "../services/inbody-vision.service";
+import { renderSyntheticSheet } from "./inbody-synthetic-sheet.test-helper";
 
 const GOOD = {
   measurement_date: "2026-01-02",
@@ -16,13 +17,18 @@ const GOOD = {
 };
 
 let imgPath: string;
+// Ảnh vào extractInBodyVision phải qua bước che định danh bằng OCR cục bộ nên cần một phiếu InBody tổng hợp thật (dữ liệu bịa); chuỗi byte giả "fake-image" nay bị từ chối (fail closed) trước khi tới nhà cung cấp.
+let sheetPng: Buffer;
+before(async () => {
+  sheetPng = (await renderSyntheticSheet()).png;
+});
 const saved: Record<string, string | undefined> = {};
 const KEYS = ["GEMINI_API_KEY", "GEMINI_VISION_MODELS", "INBODY_VISION_PROVIDER", "ANTHROPIC_API_KEY"];
 
 beforeEach(() => {
   for (const k of KEYS) saved[k] = process.env[k];
   imgPath = path.join(os.tmpdir(), `inbody-fb-${process.pid}.png`);
-  fs.writeFileSync(imgPath, Buffer.from("fake-image"));
+  fs.writeFileSync(imgPath, sheetPng);
   process.env.GEMINI_API_KEY = "test-key-not-real";
   process.env.GEMINI_VISION_MODELS = "m1,m2";
   delete process.env.INBODY_VISION_PROVIDER;

@@ -1,5 +1,6 @@
 import { PrismaClient } from "../generated/prisma";
 import { computeStartingWeightPatch } from "./profile-starting-weight.util";
+import { PROFILE_PERSONAL_RESET_DATA } from "./profile-personal-data";
 // Circular on purpose: pt-public-dto.ts and pt-discovery.query.ts need `prisma` from here,
 // this file uses their functions at call time (never at module load), so the cycle is safe.
 import {
@@ -205,8 +206,35 @@ export const profileRepository = {
       },
     }),
 
-  deleteByUserId: (userId: string) =>
-    prisma.userProfile.delete({ where: { userId } }),
+  /**
+   * "Xoá dữ liệu hồ sơ" của CHÍNH user này, trong MỘT transaction (đọc trạng thái PT cũng nằm trong transaction).
+   * InBodyEntry chỉ có cột `userId` thuần, không có quan hệ/cascade tới UserProfile, nên luôn phải xoá riêng.
+   *  - Người dùng thường: xoá các InBody rồi xoá dòng UserProfile (cascade mang theo ClientJourney, AgentContractDraft). Không có profile thì
+   *    `userProfile.delete` ném P2025 (hành vi cũ giữ nguyên) và phần InBody được hoàn tác.
+   *  - PT, người đã nộp hồ sơ PT (bất kể trạng thái) hoặc isPT/ptSuspended: KHÔNG xoá dòng UserProfile (cascade sẽ xoá gói/địa điểm/ảnh
+   *    và làm hỏng hợp đồng đang chạy; pt_applications còn FK RESTRICT). Thay vào đó xoá InBody, ClientJourney (userId = mình, không đụng các
+   *    journey mà mình là PT) và AgentContractDraft, rồi đưa các cột cá nhân về mặc định (xem profile-personal-data.ts).
+   * Nếu một hồ sơ PT được nộp xen vào giữa lúc đọc và lúc xoá, FK RESTRICT làm lệnh xoá lỗi và cả transaction hoàn tác (không xoá dở).
+   * Mọi lệnh lọc theo đúng `userId` truyền vào (lấy từ token ở controller), không bao giờ theo id do client gửi.
+   * Dùng chung `prisma` của file này (inbody.repository có PrismaClient riêng, không gộp được vào một transaction).
+   */
+  deleteProfileDataByUserId: (userId: string): Promise<{ mode: "DELETED" | "PT_PERSONAL_RESET" }> =>
+    prisma.$transaction(async (tx) => {
+      const existing = await tx.userProfile.findUnique({
+        where: { userId },
+        select: { isPT: true, ptSuspended: true, ptApplication: { select: { id: true } } },
+      });
+      await tx.inBodyEntry.deleteMany({ where: { userId } });
+      const keepRow = !!existing && (existing.isPT || existing.ptSuspended || existing.ptApplication !== null);
+      if (!keepRow) {
+        await tx.userProfile.delete({ where: { userId } });
+        return { mode: "DELETED" as const };
+      }
+      await tx.clientJourney.deleteMany({ where: { userId } });
+      await tx.agentContractDraft.deleteMany({ where: { userId } });
+      await tx.userProfile.update({ where: { userId }, data: PROFILE_PERSONAL_RESET_DATA });
+      return { mode: "PT_PERSONAL_RESET" as const };
+    }),
 };
 
 /**

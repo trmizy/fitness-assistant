@@ -3,6 +3,7 @@ import axios from "axios";
 import { z } from "zod";
 import { converseVisionTool } from "./bedrock.client";
 import { VisionUnusableError, geminiConfigured, withGeminiFallback } from "./gemini-vision.client";
+import { guardImageBeforeProvider, ImageWithheldError } from "./inbody-sheet-guard";
 
 export const GoalImageSchema = z.object({
   mediaType: z.enum(["image/jpeg", "image/png"]),
@@ -71,6 +72,9 @@ export async function analyzeGoalImage(raw: unknown) {
   const valid = input.mediaType === "image/png" ? buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
     : buffer[0] === 255 && buffer[1] === 216 && buffer[2] === 255;
   if (!valid || buffer.length > 4 * 1024 * 1024) throw Object.assign(new Error("Upload a JPEG or PNG under 4 MB"), { status: 400 });
+  // Phiếu InBody (có tên, số điện thoại) không được đi tới bất kỳ nhà cung cấp nào; chặn ở đây, trước khi analyze chọn provider/fallback.
+  const guard = await guardImageBeforeProvider(input);
+  if (!guard.allowed) throw new ImageWithheldError(guard.reason, guard.message);
   const attributes = GoalVisualAttributesSchema.parse(await fitnessGoalVisionDeps.analyze(input));
   // Raw images are sent only to the configured vision provider; never stored or logged.
   return attributes;

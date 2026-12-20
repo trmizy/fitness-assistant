@@ -122,7 +122,7 @@ export default function SettingsScreen() {
   const confirmDelete = () =>
     Alert.alert(
       "Xoá dữ liệu hồ sơ?",
-      "Xoá thông tin hồ sơ (chiều cao, cân nặng, mục tiêu, tuỳ chọn tập luyện…) và lịch sử trò chuyện AI.\n\nKHÔNG xoá tài khoản đăng nhập, lịch sử tập luyện, hợp đồng PT, giao dịch ví hay tin nhắn chat.\n\nKhông thể hoàn tác. Bạn sẽ được đăng xuất.",
+      "Xoá thông tin hồ sơ (chiều cao, cân nặng, mục tiêu, tuỳ chọn tập luyện…), toàn bộ số đo InBody đã lưu và yêu cầu xoá lịch sử trò chuyện AI.\n\nKHÔNG xoá tài khoản đăng nhập, lịch sử tập luyện, lộ trình và dinh dưỡng (kể cả số đo đã được dùng để lập lộ trình), hợp đồng PT, giao dịch ví hay tin nhắn chat.\n\nVới huấn luyện viên (kể cả người đã nộp hồ sơ huấn luyện viên), hồ sơ nghề nghiệp và giấy tờ đăng ký vẫn được giữ lại.\n\nKhông thể hoàn tác. Bạn sẽ được đăng xuất.",
       [
         { text: "Huỷ", style: "cancel" },
         { text: "Xác nhận xoá", style: "destructive", onPress: () => deleteMutation.mutate() },
