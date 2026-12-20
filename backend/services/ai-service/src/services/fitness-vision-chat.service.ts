@@ -3,6 +3,8 @@ import axios from "axios";
 import { z } from "zod";
 import { GoalImageSchema } from "./fitness-goal-vision.service";
 import { converseVisionTool } from "./bedrock.client";
+import { redactPiiText } from "../llm/pii-redaction";
+import { guardImageBeforeProvider } from "./inbody-sheet-guard";
 import { VisionUnusableError, geminiConfigured, withGeminiFallback } from "./gemini-vision.client";
 
 /**
@@ -129,7 +131,7 @@ function describeUserContext(ctx: ImageChatUserContext | undefined): string {
 }
 
 const prompt = (question: string, userContext?: ImageChatUserContext) =>
-  `Bạn là AI Coach của Gymini, một trợ lý thể hình. Người dùng gửi 1 ảnh kèm câu hỏi: "${question}".
+  `Bạn là AI Coach của Gymini, một trợ lý thể hình. Người dùng gửi 1 ảnh kèm câu hỏi: "${redactPiiText(question)}".
 
 Dữ liệu THẬT của người dùng hiện có trong hệ thống (LUÔN ưu tiên dùng số liệu này khi so sánh với ảnh, phân tích thể trạng, hoặc lên lộ trình — KHÔNG được tự giả định hay bịa số liệu khi đã có số thật ở đây; chỉ khi mục nào trống thì mới nói rõ là "chưa có dữ liệu" thay vì đoán):
 ${describeUserContext(userContext)}
@@ -206,6 +208,9 @@ export async function analyzeImageChat(
     ? buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
     : buffer[0] === 255 && buffer[1] === 216 && buffer[2] === 255;
   if (!valid || buffer.length > 4 * 1024 * 1024) throw Object.assign(new Error("Upload a JPEG or PNG under 4 MB"), { status: 400 });
+  // Phiếu InBody (có tên, số điện thoại) không được đi tới bất kỳ nhà cung cấp nào; chặn ở đây, trước khi analyze chọn provider/fallback.
+  const guard = await guardImageBeforeProvider(image);
+  if (!guard.allowed) return { type: "GENERAL", answer: guard.message };
   const effectiveQuestion = question?.trim() || "Đây là gì? Hãy phân tích ảnh này.";
   // Raw images are sent only to the configured vision provider; never stored or logged
   // (same discipline as fitness-goal-vision.service.ts).

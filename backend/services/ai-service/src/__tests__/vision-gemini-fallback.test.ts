@@ -9,6 +9,10 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
+import { inbodySheetGuardDeps } from "../services/inbody-sheet-guard";
+
+// Các test này kiểm đường nhà cung cấp vision, không kiểm bộ chặn phiếu InBody (đã có inbody-image-guard.test.ts): cho ảnh đi qua.
+inbodySheetGuardDeps.detect = async () => false;
 
 const REAL_GEMINI_KEY = process.env.GEMINI_API_KEY;
 process.env.LLM_PROVIDER = "anthropic";

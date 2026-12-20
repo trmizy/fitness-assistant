@@ -6,6 +6,7 @@ import { fitnessAgent, type AgentBlock } from "../services/fitness-agent.service
 import { fitnessAgentTools } from "../services/fitness-agent-tools";
 import { analyzeGoalImage, GoalImageSchema } from "../services/fitness-goal-vision.service";
 import { analyzeImageChat, type ImageChatUserContext } from "../services/fitness-vision-chat.service";
+import { ImageWithheldError } from "../services/inbody-sheet-guard";
 import { profileExtractor } from "../llm/profile_extractor";
 import { prisma } from "../repositories/conversation.repository";
 
@@ -72,7 +73,14 @@ router.post("/actions/:id/dismiss", handle(async req => {
 router.post("/goal-image", expensiveRateLimiter, handle(async req => {
   const body = z.object({ image: GoalImageSchema, sessionId: uuid.optional() }).strict().parse(req.body);
   const session = await sessionFor(req, body.sessionId);
-  const attributes = await analyzeGoalImage(body.image);
+  let attributes;
+  try {
+    attributes = await analyzeGoalImage(body.image);
+  } catch (error) {
+    // Ảnh bị giữ lại (phiếu InBody / chưa kiểm tra được): trả thành câu trả lời thường mà web và mobile đều đã hiển thị, không phải lỗi 5xx.
+    if (error instanceof ImageWithheldError) return persist(req, session.id, { type: "IMAGE_CHAT", result: { type: "GENERAL", answer: error.message } }, "Phân tích ảnh tham khảo mục tiêu");
+    throw error;
+  }
   return persist(req, session.id, { type: "GOAL_ANALYSIS", attributes,
     note: "Đây là gợi ý đặc điểm hình thể, không phải phép đo cơ thể hay cam kết kết quả. Có đúng đây là đặc điểm bạn muốn hướng tới không?" }, "Phân tích ảnh tham khảo mục tiêu");
 }));
