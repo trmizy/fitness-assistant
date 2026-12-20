@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { PrismaClient, Prisma, Role } from "../generated/prisma";
 import { logger, TEST_ACCOUNT_DOMAIN_PATTERNS } from "@gym-coach/shared";
 import type { DashboardSummary } from "../services/admin-dashboard-summary-query";
@@ -21,6 +22,17 @@ export type AdminListedUser = {
   createdAt: Date;
   updatedAt: Date;
 };
+
+/**
+ * Refresh token chỉ được lưu dưới dạng SHA-256 (hex 64 ký tự) trong cột `refresh_tokens.token`; token gốc chỉ nằm ở máy
+ * client. Lộ database thì kẻ xấu không dùng được các giá trị này để đổi lấy access token. Băm ngay trong repository để
+ * mọi nơi gọi (auth.service, đối tác tự đăng ký...) vẫn truyền token gốc và không đường nào quên băm. Token là JWT có
+ * `jti` ngẫu nhiên (entropy cao) nên SHA-256 không muối là đủ và tra cứu theo giá trị băm vẫn dùng được unique index.
+ * Migration 20261220010000_hash_refresh_tokens đổi các dòng cũ sang cùng công thức này.
+ */
+export function hashRefreshToken(rawToken: string): string {
+  return createHash("sha256").update(rawToken, "utf8").digest("hex");
+}
 
 /** Các dấu kết hợp U+0300..U+036F (phần NFD tách ra từ "ễ") dưới dạng regex Postgres. */
 const COMBINING_MARKS = "[\\u0300-\\u036f]";
@@ -319,11 +331,12 @@ export const authRepository = {
     expiresAt: Date;
     platform?: string;
     sessionId?: string | null;
-  }) => prisma.refreshToken.create({ data }),
+  }) => prisma.refreshToken.create({ data: { ...data, token: hashRefreshToken(data.token) } }),
 
+  // Nhận token gốc; dòng trả về có `token` là giá trị băm (không phải token gốc), nơi gọi đừng dùng nó như token.
   findRefreshToken: (token: string) =>
     prisma.refreshToken.findUnique({
-      where: { token },
+      where: { token: hashRefreshToken(token) },
       include: { user: true },
     }),
 
@@ -361,7 +374,7 @@ export const authRepository = {
     (await prisma.refreshToken.findFirst({ where: { sessionId, revokedAt: { not: null } }, select: { id: true } })) !== null,
 
   deleteRefreshTokenByValue: (token: string) =>
-    prisma.refreshToken.deleteMany({ where: { token } }),
+    prisma.refreshToken.deleteMany({ where: { token: hashRefreshToken(token) } }),
 
   deleteRefreshTokensByUserId: (userId: string, client: DbClient = prisma) =>
     client.refreshToken.deleteMany({ where: { userId } }),
