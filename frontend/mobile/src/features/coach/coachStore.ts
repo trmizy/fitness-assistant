@@ -1,7 +1,7 @@
 import { useCallback, useSyncExternalStore } from "react";
 
 import { coachService, type AgentReply, type AiSessionMessage, type CoachStreamDonePayload } from "../../services/api";
-import { DRAFT_PREFIX, isDraftKey, sessionMessagesToChat, type CoachMessage } from "./coach";
+import { DRAFT_PREFIX, friendlyCoachError, isDraftKey, sessionMessagesToChat, type CoachMessage } from "./coach";
 
 /**
  * WB-12 — web's coach-session store (`stores/pendingAiTasks.ts` → useAiCoachSession) for the phone.
@@ -80,8 +80,45 @@ export function appendAgentReply(userId: string, fromKey: string, reply: AgentRe
   });
 }
 
+export type PendingImageChat = { userMessageId: string; aiMessageId: string };
+
+/**
+ * A photo question is on its way: show the user's bubble (with the photo) and a "đang phân tích" bubble at once,
+ * instead of an empty-looking thread for the 10–25 s the model takes.
+ */
+export function beginImageChat(userId: string, key: string, userText: string, imageUri: string): PendingImageChat {
+  const cur = getCoachSession(userId, key);
+  const now = new Date().toISOString();
+  const pending = { userMessageId: `u-${uid()}`, aiMessageId: `ai-${uid()}` };
+  setCoachSession(userId, key, {
+    ...cur,
+    messages: [
+      ...cur.messages,
+      { id: pending.userMessageId, from: "user", text: userText || "Phân tích ảnh này", time: now, imageUri },
+      { id: pending.aiMessageId, from: "ai", text: "AI đang phân tích ảnh...", time: now },
+    ],
+  });
+  return pending;
+}
+
+/** The photo question failed: keep the user's bubble, turn the pending AI bubble into a friendly error + "Thử lại". */
+export function failImageChat(userId: string, key: string, pending: PendingImageChat, message: string) {
+  const cur = getCoachSession(userId, key);
+  setCoachSession(userId, key, {
+    ...cur,
+    messages: cur.messages.map((m) => (m.id === pending.aiMessageId ? { ...m, text: message, failed: true, retryKind: "image" as const } : m)),
+  });
+}
+
+/** Remove a pending/failed photo-question pair (before retrying it, or once the real exchange replaces it). */
+export function dropImageChat(userId: string, key: string, pending: PendingImageChat) {
+  const cur = getCoachSession(userId, key);
+  setCoachSession(userId, key, { ...cur, messages: cur.messages.filter((m) => m.id !== pending.userMessageId && m.id !== pending.aiMessageId) });
+}
+
 /** Photo + typed question → both bubbles at once (web's appendImageChatExchange). */
-export function appendImageChatExchange(userId: string, fromKey: string, reply: AgentReply, userText: string, imageUri: string) {
+export function appendImageChatExchange(userId: string, fromKey: string, reply: AgentReply, userText: string, imageUri: string, pending?: PendingImageChat) {
+  if (pending) dropImageChat(userId, fromKey, pending);
   adopt(userId, fromKey, reply.sessionId);
   const cur = getCoachSession(userId, reply.sessionId);
   const aiId = `${reply.conversationId}-a`;
@@ -191,8 +228,9 @@ export function sendCoachQuestion(userId: string, key: string, question: string,
         cancels.delete(bucket(userId, liveKey));
       },
       onError: (message) => {
-        const err = message || "AI trả lời thất bại, vui lòng thử lại.";
-        update((s) => ({ ...patchPlaceholder({ text: `⚠️ ${err}` })(s), status: "failed", lastError: err }));
+        // Never show a raw/JSON/English technical string — a short Vietnamese sentence + a retry button instead.
+        const err = friendlyCoachError(message);
+        update((s) => ({ ...patchPlaceholder({ text: err, failed: true, retryText: text, structuredBlocks: [], evidenceUsed: [] })(s), status: "failed", lastError: err }));
         cancels.delete(bucket(userId, liveKey));
       },
     },
@@ -202,6 +240,32 @@ export function sendCoachQuestion(userId: string, key: string, question: string,
   return true;
 }
 
+/**
+ * "Thử lại" on a failed answer: drop the failed bubble and the question bubble before it, then ask again
+ * (so the thread does not fill with duplicate questions).
+ */
+export function retryCoachQuestion(userId: string, key: string, failedMessageId: string, onAdopted?: (sessionId: string) => void): boolean {
+  const cur = getCoachSession(userId, key);
+  if (cur.status === "processing") return false;
+  const idx = cur.messages.findIndex((m) => m.id === failedMessageId && m.failed && m.retryText);
+  if (idx < 0) return false;
+  const text = cur.messages[idx].retryText!;
+  const drop = new Set([failedMessageId]);
+  const prev = cur.messages[idx - 1];
+  if (prev && prev.from === "user" && prev.text === text) drop.add(prev.id);
+  setCoachSession(userId, key, { ...cur, messages: cur.messages.filter((m) => !drop.has(m.id)), status: "idle", lastError: null });
+  return sendCoachQuestion(userId, key, text, onAdopted);
+}
+
+/** Drop every thread of every user held in memory — logout and "Xoá dữ liệu hồ sơ" (web clears its pending-AI-task store too). */
+export function clearCoachStore() {
+  cancels.forEach((c) => c.cancel());
+  cancels.clear();
+  sessions.clear();
+  lastActiveSessionIds.clear();
+  emit();
+}
+
 export function useCoachSession(userId: string, key: string) {
   const getSnapshot = useCallback(() => getCoachSession(userId, key), [userId, key]);
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
@@ -209,9 +273,5 @@ export function useCoachSession(userId: string, key: string) {
 
 /** Test hook — wipe every thread. */
 export function __resetCoachStore() {
-  cancels.forEach((c) => c.cancel());
-  cancels.clear();
-  sessions.clear();
-  lastActiveSessionIds.clear();
-  emit();
+  clearCoachStore();
 }

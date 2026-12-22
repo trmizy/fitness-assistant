@@ -4,6 +4,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useToast } from "../../components/ui";
 import { chatService } from "../../services/api";
 import { conversationIdOf } from "./chat";
+import { useChatBase } from "./chatRoutes";
 
 /**
  * "Nhắn tin" with one person: find or create the direct conversation, then open it. The endpoint
@@ -17,14 +18,21 @@ import { conversationIdOf } from "./chat";
  */
 export function useOpenChat() {
   const toast = useToast();
+  // A trainer in the PT workspace stays there (/pt/messages); the client workspace keeps /client/messages.
+  const chatBase = useChatBase();
   const mutation = useMutation({
     mutationFn: (userId: string) => chatService.createDirectConversation(userId),
     onSuccess: (reply) => {
       const conversationId = conversationIdOf(reply);
-      router.push({ pathname: "/client/messages", params: conversationId ? { conversationId } : {} });
+      router.push({ pathname: chatBase, params: conversationId ? { conversationId } : {} } as any);
     },
     onError: (e: any) =>
-      toast.show(e?.response?.data?.error?.message || e?.response?.data?.error || "Không thể mở đoạn chat.", "danger"),
+      toast.show(
+        e?.response?.status === 403
+          ? "Chưa mở được trò chuyện với người này. Cuộc trò chuyện mở sau khi học viên thanh toán hợp đồng."
+          : e?.response?.data?.error?.message || e?.response?.data?.error || "Không thể mở đoạn chat.",
+        "danger",
+      ),
   });
   return { openChat: (userId: string) => mutation.mutate(userId), opening: mutation.isPending };
 }

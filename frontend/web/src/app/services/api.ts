@@ -430,18 +430,52 @@ export const authService = {
   },
 };
 
+// Bộ ngắt cho /translate: khi dịch thất bại (route không tồn tại trên môi trường đó, provider lỗi, mất mạng) thì KHÔNG gọi lại
+// cho từng chuỗi giao diện — trước đây mỗi nhãn một request bị chặn CORS/404 và console đầy lỗi. Sau một lần thất bại, mọi
+// lời gọi trong TRANSLATE_COOLDOWN_MS bị từ chối ngay (không gửi request); nơi gọi giữ nguyên văn. Cùng một chuỗi đang bay thì dùng chung request.
+export const TRANSLATE_COOLDOWN_MS = 5 * 60 * 1000;
+let translateBlockedUntil = 0;
+const translateInFlight = new Map<string, Promise<string>>();
+
+export function resetTranslationBreaker(): void {
+  translateBlockedUntil = 0;
+  translateInFlight.clear();
+}
+
 export const translationService = {
   translate: async ({
     text,
     targetLang,
     sourceLang = "en",
   }: TranslateRequest): Promise<string> => {
-    const { data } = await api.post("/translate", {
-      text,
-      targetLang,
-      sourceLang,
-    });
-    return data?.translatedText ?? text;
+    if (Date.now() < translateBlockedUntil) {
+      throw new Error("Translation is temporarily unavailable.");
+    }
+    const flightKey = `${sourceLang}:${targetLang}:${text}`;
+    const existing = translateInFlight.get(flightKey);
+    if (existing) return existing;
+    const request = (async () => {
+      try {
+        const { data } = await api.post("/translate", {
+          text,
+          targetLang,
+          sourceLang,
+        });
+        // Server trả nguyên văn kèm fallback:true khi provider chưa cấu hình/lỗi: đó không phải bản dịch, đừng để hook cache nó.
+        if (data?.fallback === true) {
+          translateBlockedUntil = Date.now() + TRANSLATE_COOLDOWN_MS;
+          throw new Error("Translation provider unavailable.");
+        }
+        return data?.translatedText ?? text;
+      } catch (err) {
+        translateBlockedUntil = Date.now() + TRANSLATE_COOLDOWN_MS;
+        throw err;
+      } finally {
+        translateInFlight.delete(flightKey);
+      }
+    })();
+    translateInFlight.set(flightKey, request);
+    return request;
   },
 };
 

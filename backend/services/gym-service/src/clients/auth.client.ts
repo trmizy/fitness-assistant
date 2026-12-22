@@ -57,6 +57,12 @@ export const authClient = {
     return data.user;
   },
 
+  /** Đặt tên hiển thị cho tài khoản CHƯA có tên (tên người đại diện của hồ sơ tự đăng ký). Không ghi đè tên đã có. */
+  async setDisplayNameIfEmpty(userId: string, fullName: string) {
+    const data = await authCall('POST', '/auth/internal/partner-auth/set-display-name-if-empty', { userId, fullName }, 5000);
+    return data as { updated: boolean };
+  },
+
   /** Buộc đăng xuất — huỷ mọi refresh token của tài khoản. */
   async revokeSessions(userId: string) {
     const data = await authCall('POST', '/auth/internal/partner-auth/revoke-sessions', { userId }, 5000);

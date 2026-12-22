@@ -18,7 +18,7 @@ export function ptApplicationReviewNotice(action: string, detail?: string): PtAp
   switch (action) {
     case "APPROVED":
       return {
-        text: "Đơn ứng tuyển huấn luyện viên của bạn đã được duyệt. Mở lại ứng dụng để vào không gian Huấn luyện viên.",
+        text: "Đơn ứng tuyển huấn luyện viên của bạn đã được duyệt. Bạn có thể vào không gian Huấn luyện viên ngay bây giờ.",
         link: APPLICANT_LINK,
       };
     case "REJECTED":

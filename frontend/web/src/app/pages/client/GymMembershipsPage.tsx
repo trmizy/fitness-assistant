@@ -1,14 +1,15 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router";
 import { BarbellIcon as Dumbbell, CircleNotchIcon as Loader2, CheckCircleIcon as CheckCircle, ClockIcon as Clock, XCircleIcon as XCircle, WarningIcon as AlertTriangle, QrCodeIcon as QrCode } from "@phosphor-icons/react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { gymService } from "../../services/api";
 import { openPaymentGateway } from "../../services/paymentGateway";
 import { toast } from "sonner";
-import type { GymMembershipContract, GymMembershipContractStatus } from "../../types";
+import type { GymComplaint, GymMembershipContract, GymMembershipContractStatus } from "../../types";
 import { formatVND } from "../../utils/currency";
 import { CheckinScanModal } from "../../components/gym/CheckinScanModal";
 import { PaymentMethodDialog } from "../../components/payment/PaymentMethodDialog";
-import { ReportIssueDialog } from "../../components/gym/ReportIssueDialog";
+import { ComplaintCard, ReportIssueDialog } from "../../components/gym/ReportIssueDialog";
 import { apiErrorMessage } from "../../utils/apiErrorMessage";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { WarningCircleIcon } from "@phosphor-icons/react";
@@ -48,6 +49,19 @@ export function GymMembershipsPage() {
     queryKey: ["client-gym-memberships"],
     queryFn: () => gymService.listMyMemberships(),
   });
+
+  // "Báo cáo của tôi": mọi báo cáo vấn đề của hội viên kèm trạng thái và phản hồi của Gymini. Thông báo "báo cáo đã được xử lý"
+  // dẫn tới đây bằng ?report=<id> và mục này cuộn tới đúng báo cáo đó. Server chỉ trả báo cáo của chính người gọi.
+  const [searchParams] = useSearchParams();
+  const focusReportId = searchParams.get("report");
+  const { data: myReports = [] } = useQuery<Array<GymComplaint & { gymName?: string | null }>>({
+    queryKey: ["my-complaints"],
+    queryFn: () => gymService.listMyComplaints(),
+  });
+  useEffect(() => {
+    if (!focusReportId || myReports.length === 0) return;
+    document.getElementById(`complaint-${focusReportId}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [focusReportId, myReports.length]);
 
   /**
    * Pay at the chosen gateway. The response is a redirect, not a completed payment — the
@@ -188,6 +202,15 @@ export function GymMembershipsPage() {
         </div>
       )}
 
+      {myReports.length > 0 && (
+        <section className="mt-6 space-y-2" aria-label="Báo cáo của tôi" data-testid="my-reports-section">
+          <h2 className="text-sm font-bold text-zinc-200">Báo cáo của tôi</h2>
+          {myReports.map((c) => (
+            <ComplaintCard key={c.id} complaint={c} highlighted={c.id === focusReportId} showGymName />
+          ))}
+        </section>
+      )}
+
       {scanning && <CheckinScanModal onClose={() => setScanning(false)} />}
 
       {reportTarget && <ReportIssueDialog gymId={reportTarget.gymId} gymName={reportTarget.gymName} onClose={() => setReportTarget(null)} />}
@@ -208,6 +231,7 @@ export function GymMembershipsPage() {
         <PaymentMethodDialog
           amount={Number(payTarget.priceAtPurchase)}
           title="Chọn phương thức thanh toán gói tập"
+          note="Gói tập chỉ được kích hoạt sau khi cổng xác nhận giao dịch thành công."
           isSubmitting={payMutation.isPending}
           onClose={() => setPayTarget(null)}
           onConfirm={(provider) => payMutation.mutate({ id: payTarget.id, provider })}

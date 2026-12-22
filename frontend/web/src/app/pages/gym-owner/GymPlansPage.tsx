@@ -8,6 +8,7 @@ import type { GymBrand, GymMembershipPlan } from "../../types";
 import { formatVND } from "../../utils/currency";
 import { Modal, ModalTitle, ModalClose } from "../../components/ui/Modal";
 import { useStaffRole } from "../../hooks/useStaffRole";
+import { validatePlanForm } from "../../features/gym-owner/members/membersModel";
 
 /** Owner-facing label for a plan's marketing window — mirrors gym-service's isPlanOnSale
  * so the badge here always matches what the public listing would actually show. */
@@ -39,6 +40,8 @@ export function GymPlansPage() {
   const { can } = useStaffRole();
   const canWritePlans = can("plan.write");
   const [plan, setPlan] = useState({ name: "", price: "", durationDays: "30", visitLimit: "", saleStartAt: "", saleEndAt: "" });
+  // Giá âm / 0 / quá trần: báo ngay và khoá nút lưu (server vẫn là nơi quyết định cuối cùng, cùng quy tắc với form tạo gói mới).
+  const priceError = plan.price.trim() ? (validatePlanForm({ ...plan, name: "xx" }).errors.price ?? null) : null;
 
   const { data: brands = [], isLoading: brandsLoading } = useQuery<GymBrand[]>({
     queryKey: ["owned-brands"],
@@ -207,8 +210,11 @@ export function GymPlansPage() {
                 value={plan.price}
                 onChange={(e) => setPlan({ ...plan, price: e.target.value })}
                 placeholder="Giá (VND)"
+                min={1}
+                aria-invalid={priceError ? true : undefined}
                 className="w-full px-3 py-2.5 bg-zinc-800 border border-zinc-700/60 rounded-lg text-sm text-zinc-200 placeholder-zinc-600 outline-none focus:border-green-500/50"
               />
+              {priceError && <p role="alert" className="-mt-2 text-xs text-red-400">{priceError}</p>}
               <input
                 aria-label="Thời hạn (ngày)"
                 type="number"
@@ -259,7 +265,7 @@ export function GymPlansPage() {
               <button
                 type="button"
                 onClick={() => createPlanMutation.mutate()}
-                disabled={!plan.name.trim() || !plan.price || createPlanMutation.isPending}
+                disabled={!plan.name.trim() || !plan.price || !!priceError || createPlanMutation.isPending}
                 className="flex-1 py-2.5 bg-green-500 hover:bg-green-400 disabled:opacity-60 text-black text-sm font-bold rounded-lg transition-[background-color,opacity] flex items-center justify-center gap-2"
               >
                 {createPlanMutation.isPending && <Loader2 className="w-4 h-4 animate-spin" />}

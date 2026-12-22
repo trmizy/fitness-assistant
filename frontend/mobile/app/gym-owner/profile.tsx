@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Alert, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router } from "expo-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -358,7 +358,17 @@ export default function GymOwnerProfileScreen() {
             </StaggerItem>
 
             <StaggerItem>
-              <Button variant="destructive" icon={LogOut} onPress={() => void logout()}>
+              <Button
+                variant="destructive"
+                icon={LogOut}
+                onPress={() =>
+                  // Same confirmation the client and PT workspaces ask for — one stray tap must not end the session.
+                  Alert.alert("Đăng xuất?", "Bạn sẽ cần đăng nhập lại để dùng Gymini.", [
+                    { text: "Huỷ", style: "cancel" },
+                    { text: "Đăng xuất", style: "destructive", onPress: () => void logout() },
+                  ])
+                }
+              >
                 Đăng xuất
               </Button>
             </StaggerItem>

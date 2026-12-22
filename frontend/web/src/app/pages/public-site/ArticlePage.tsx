@@ -48,7 +48,7 @@ export function ArticlePage() {
             <p className="mt-2 leading-relaxed text-ps-ink-2">{a.inGymini}</p>
             <Btn href={APP.register} arrow className="mt-6">Bắt đầu lộ trình</Btn>
           </aside>
-          <p className="mt-8 text-[0.85rem] text-ps-ink-3">Bài viết mẫu, mang tính phổ thông, không thay thế tư vấn y tế. Cần chuyên gia duyệt trước khi phát hành.</p>
+          <p className="mt-8 text-[0.85rem] text-ps-ink-3">Nội dung mang tính tham khảo chung, không thay thế tư vấn y tế hay huấn luyện viên của bạn.</p>
         </div>
       </Wrap>
 

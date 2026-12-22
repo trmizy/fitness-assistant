@@ -119,6 +119,10 @@ export function AdminComplaintsPage() {
     queryFn: () => adminService.listGymsForAdmin(),
     enabled: !!keys,
     ...GYM_QUERY_OPTIONS,
+    // Danh sách phòng gym chỉ để hiện TÊN trên hàng đợi: một lần bị huỷ/lỗi mạng thoáng qua không được để cả hàng đợi rơi về mã.
+    retry: 2,
+    retryDelay: (attempt: number) => 600 * (attempt + 1),
+    refetchOnWindowFocus: true,
   });
   const gymNameById = useMemo(() => {
     const map = new Map<string, string>();

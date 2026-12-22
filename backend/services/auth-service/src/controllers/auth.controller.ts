@@ -784,6 +784,17 @@ export const authController = {
         return;
       }
 
+      // gym-service: người nộp hồ sơ đối tác khai tên người đại diện -> đặt tên hiển thị cho tài khoản nếu nó chưa có tên.
+      if (op === "set-display-name-if-empty") {
+        const { userId, fullName } = req.body ?? {};
+        if (!userId || typeof fullName !== "string" || !fullName.trim()) {
+          res.status(400).json({ error: "userId và fullName là bắt buộc" });
+          return;
+        }
+        res.json(await authService.setDisplayNameIfEmpty(userId, fullName));
+        return;
+      }
+
       res.status(404).json({ error: "Thao tác không tồn tại" });
     } catch (error: any) {
       if (error.status) {

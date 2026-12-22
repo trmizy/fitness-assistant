@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Switch, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router } from "expo-router";
@@ -8,6 +8,7 @@ import { Camera, Target, TrendingDown, TrendingUp } from "lucide-react-native";
 
 import { Avatar, Button, Card, Input, ScreenHeader, useToast } from "../../../src/components/ui";
 import { profileService } from "../../../src/services/api";
+import { useKeyboardScroll } from "../../../src/hooks/useKeyboardScroll";
 import { useApp } from "../../../src/context/AppContext";
 import { useWorkspaceAccent } from "../../../src/theme/workspace";
 import { designTokens } from "../../../src/theme/colors";
@@ -37,6 +38,8 @@ import { fullName } from "../../../src/lib/personName";
  * the same profile field web writes) — ft-in / lb when it is imperial.
  */
 export default function EditProfileScreen() {
+  const scrollRef = useRef<ScrollView>(null);
+  useKeyboardScroll(scrollRef);
   const insets = useSafeAreaInsets();
   const accent = useWorkspaceAccent();
   const toast = useToast();
@@ -124,7 +127,7 @@ export default function EditProfileScreen() {
   return (
     <View className="flex-1 bg-background">
       <ScreenHeader title="Chỉnh sửa hồ sơ" onBack={back} />
-      <ScrollView contentContainerStyle={{ padding: 20, gap: 16, paddingBottom: insets.bottom + 32 }} keyboardShouldPersistTaps="handled">
+      <ScrollView ref={scrollRef} contentContainerStyle={{ padding: 20, gap: 16, paddingBottom: insets.bottom + 32 }} keyboardShouldPersistTaps="handled">
         <View className="items-center">
           <Pressable accessibilityLabel="Đổi ảnh đại diện" onPress={() => void pickPhoto()} disabled={photo.isPending}>
             <Avatar uri={profile?.photoUrl} name={name} size={88} />

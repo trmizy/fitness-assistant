@@ -66,7 +66,9 @@ import {
   changeLabel,
   currentStreak,
   isSameLocalDay as isToday,
+  heroDateLabel,
   selectUpcomingSchedules,
+  weekPlanProgress,
 } from "../../src/features/dashboard/dashboardWeek";
 import { normalizeLogs, sumTotals } from "../../src/features/nutrition/nutritionMath";
 import {
@@ -167,6 +169,17 @@ export default function ClientDashboardScreen() {
       }),
   });
 
+  // This week's real schedules, for the streak card's "X/Y buổi". Same key and request as Tập luyện > Lịch tuần,
+  // so the two screens share one cache entry and cannot disagree about the week.
+  const weekSchedulesQuery = useQuery({
+    queryKey: ["workout-schedules", "week", toDateInputValue(range.weekStart)],
+    queryFn: () =>
+      workoutService.getSchedules(50, {
+        startDate: toDateInputValue(range.weekStart),
+        endDate: toDateInputValue(addDays(range.weekStart, 6)),
+      }),
+  });
+
   // The reference's "Hoạt động tuần" bars. Web's dashboard has no equivalent (its own weekly
   // panel is an explicit "no data" placeholder), so this reads the real activity heatmap the
   // stats screens use instead of inventing a series.
@@ -219,6 +232,7 @@ export default function ClientDashboardScreen() {
     ["inbody-history"],
     ["current-workout-program"],
     ["workout-schedules", "dashboard-upcoming"],
+    ["workout-schedules", "week"],
     ["activity-heatmap", "dashboard-week"],
     ["nutrition-goal"],
     ["nutrition-logs", range.startDate],
@@ -255,8 +269,10 @@ export default function ClientDashboardScreen() {
     range.weekStart,
     activityQuery.data,
   ]);
-  const doneThisWeek = week.filter((d) => d.value >= 1).length;
-  const plannedThisWeek = week.filter((d) => d.state && d.state !== "rest").length;
+  const { planned: plannedThisWeek, done: doneThisWeek } = useMemo(
+    () => weekPlanProgress(weekSchedulesQuery.data, range.weekStart),
+    [weekSchedulesQuery.data, range.weekStart],
+  );
   const weekProgress = plannedThisWeek > 0 ? doneThisWeek / plannedThisWeek : 0;
   const streak = useMemo(() => currentStreak(activityQuery.data?.days), [activityQuery.data]);
 
@@ -281,7 +297,7 @@ export default function ClientDashboardScreen() {
   return (
     <ScrollView
       className="flex-1 bg-background"
-      contentContainerStyle={{ paddingTop: insets.top + 16, paddingBottom: 32 }}
+      contentContainerStyle={{ paddingTop: insets.top + 16, paddingBottom: 112 }}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
@@ -326,7 +342,9 @@ export default function ClientDashboardScreen() {
                   </Text>
                 )}
                 <Text className="mt-1 font-body text-sm text-muted-foreground">
-                  {plannedThisWeek > 0
+                  {weekSchedulesQuery.isLoading
+                    ? "Đang tải lịch tuần…"
+                    : plannedThisWeek > 0
                     ? `Tuần này ${doneThisWeek}/${plannedThisWeek} buổi đã hoàn thành`
                     : "Chưa có buổi nào lên lịch cho tuần này"}
                 </Text>
@@ -362,7 +380,7 @@ export default function ClientDashboardScreen() {
                 <View className="mb-3 flex-row items-center justify-between">
                   <View className="flex-1 flex-row items-center gap-2 pr-2">
                     <Badge tone={isToday(nextSchedule.date) ? "success" : "info"}>
-                      {isToday(nextSchedule.date) ? "Hôm nay" : formatScheduleDate(nextSchedule.date)}
+                      {heroDateLabel(nextSchedule.date, formatScheduleDate(nextSchedule.date), today)}
                     </Badge>
                     <Text className="flex-1 font-body-semibold text-sm text-foreground" numberOfLines={1}>
                       {nextDay?.title ?? nextDay?.name ?? nextSchedule?.name ?? "Buổi tập"}
@@ -389,7 +407,9 @@ export default function ClientDashboardScreen() {
                   <Text className="font-body-semibold text-on-primary">
                     {nextSchedule?.workoutId || nextSchedule?.workout?.id
                       ? "Tiếp tục buổi tập"
-                      : "Bắt đầu buổi tập"}
+                      : isToday(nextSchedule.date)
+                        ? "Bắt đầu buổi tập"
+                        : "Xem lịch tập"}
                   </Text>
                 </Tappable>
               </>
@@ -445,7 +465,7 @@ export default function ClientDashboardScreen() {
               label="Calo hôm nay"
               value={nutritionLoading ? "" : String(Math.round(eaten.calories))}
               sub={
-                nutritionGoal?.calories
+                nutritionGoal?.id && nutritionGoal.calories
                   ? `/ ${nutritionGoal.calories.toLocaleString("vi-VN")} kcal`
                   : "Chưa đặt mục tiêu calo"
               }
@@ -458,7 +478,7 @@ export default function ClientDashboardScreen() {
               label="Đạm hôm nay"
               value={nutritionLoading ? "" : `${Math.round(eaten.protein)}g`}
               sub={
-                nutritionGoal?.protein
+                nutritionGoal?.id && nutritionGoal.protein
                   ? `/ ${Math.round(nutritionGoal.protein)} g`
                   : "Chưa đặt mục tiêu đạm"
               }

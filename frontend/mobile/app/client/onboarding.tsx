@@ -34,6 +34,7 @@ import {
 import { Button, Input, Tappable, useToast } from "../../src/components/ui";
 import { EquipmentPicker, TrainingLocationPresetRow } from "../../src/components/EquipmentPicker";
 import { useApp } from "../../src/context/AppContext";
+import { onboardingDraftKey } from "../../src/features/profile/localUserData";
 import {
   equipmentService,
   profileService,
@@ -227,7 +228,9 @@ export default function ClientOnboardingScreen() {
   const [heightIn, setHeightIn] = useState("");
 
   // ── Draft: restore once, then persist every change ───────────────────────────────────────
-  const draftKey = user?.id ? `onboarding-draft-${user.id}` : null;
+  const draftKey = user?.id ? onboardingDraftKey(user.id) : null;
+  // Once the profile is saved the draft is gone for good — the pre-fill below changes state again, which must not re-write it.
+  const submittedRef = useRef(false);
   const [draftRestored, setDraftRestored] = useState(false);
   const [draftLoadAttempted, setDraftLoadAttempted] = useState(false);
 
@@ -279,7 +282,7 @@ export default function ClientOnboardingScreen() {
 
   useEffect(() => {
     // Wait for the restore attempt, so initial empty state never overwrites an unread draft.
-    if (!draftKey || !draftLoadAttempted) return;
+    if (!draftKey || !draftLoadAttempted || submittedRef.current) return;
     const draft = {
       experienceLevel, goal, trainingDays, sessionDurationMinutes, splitMode, preferredSplit,
       equipment: Array.from(equipment), injuriesText, competesInSport,
@@ -376,6 +379,7 @@ export default function ClientOnboardingScreen() {
     },
     onSuccess: ({ profile, finishedAllSteps }) => {
       queryClient.setQueryData(["profile", user?.id], profile);
+      submittedRef.current = true;
       if (draftKey) AsyncStorage.removeItem(draftKey).catch(() => {});
       haptics.success();
       toast.show(

@@ -1,3 +1,4 @@
+import { uniqueById } from "../../../../src/features/library/uniqueById";
 import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -74,7 +75,7 @@ export default function ExerciseLibraryScreen() {
     placeholderData: keepPreviousData,
   });
 
-  const exercises: any[] = Array.isArray(listQuery.data) ? listQuery.data : [];
+  const exercises: any[] = Array.isArray(listQuery.data) ? uniqueById(listQuery.data) : [];
   const filters: any = filterOptionsQuery.data?.data ?? filterOptionsQuery.data;
 
   const bodyParts: string[] = useMemo(
@@ -88,7 +89,7 @@ export default function ExerciseLibraryScreen() {
 
   // The catalog endpoint returns a page, not a total, so "there may be more" is inferred the
   // same way web does it: a full page means another one probably exists.
-  const hasNextPage = exercises.length === EXERCISE_PAGE_SIZE;
+  const hasNextPage = (Array.isArray(listQuery.data) ? listQuery.data.length : 0) === EXERCISE_PAGE_SIZE;
 
   return (
     <View className="flex-1 bg-background" style={{ paddingTop: insets.top + 12 }}>

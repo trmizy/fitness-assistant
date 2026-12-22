@@ -145,7 +145,8 @@ export function SystemMonitoring() {
 
   // Build latency data for the chart from real service probes
   const latencyData = services
-    .filter((s) => s.latencyMs > 0)
+    // Một lần đo 0ms (làm tròn) vẫn là một số liệu thật: chỉ bỏ dịch vụ không có số đo, không bỏ dịch vụ phản hồi nhanh.
+    .filter((s) => typeof s.latencyMs === "number" && Number.isFinite(s.latencyMs))
     .map((s) => ({
       name: (s.label ?? s.name).replace("Dịch vụ ", ""),
       latency: s.latencyMs,
@@ -371,9 +372,14 @@ export function SystemMonitoring() {
             </h2>
             <span className="text-xs text-zinc-500">Từ lần khởi động lại gần nhất</span>
           </div>
+          {services.every((s) => s.uptimeSeconds === null || s.uptimeSeconds === undefined) && (
+            <p className="py-6 text-center text-xs text-zinc-500" data-testid="uptime-unavailable">
+              Môi trường này không báo thời gian chạy liên tục của từng dịch vụ (chạy theo từng lần gọi nên không có thời điểm khởi động).
+            </p>
+          )}
           <div className="space-y-2">
             {services
-              .filter((s) => s.uptimeSeconds !== null)
+              .filter((s) => s.uptimeSeconds !== null && s.uptimeSeconds !== undefined)
               .map((s) => {
                 const uptimeHours = (s.uptimeSeconds || 0) / 3600;
                 const maxHours = Math.max(

@@ -41,6 +41,9 @@ interface AppContextType {
   login: (email: string, password: string) => Promise<boolean>;
   logout: () => void;
   setUser: (user: User | null) => void;
+  // Đăng ký xong (register/verify đã lưu token): đưa người dùng vào trạng thái đã đăng nhập giống `login`. Trước đây trang đăng ký chỉ
+  // gọi setUser nên isAuthenticated vẫn false và route guard đá về /login ngay sau khi vào onboarding.
+  startSession: (user: User) => void;
   sidebarOpen: boolean;
   setSidebarOpen: (open: boolean) => void;
   updateUser: (updates: Partial<User>) => void;
@@ -206,6 +209,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const startSession = useCallback((nextUser: User) => {
+    void queryClient.cancelQueries();
+    queryClient.clear();
+    setUser(nextUser);
+    setIsAuth(true);
+  }, [queryClient]);
+
   const logout = async () => {
     if (user?.id) {
       clearPendingAiState(user.id);
@@ -249,6 +259,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         login,
         logout,
         setUser,
+        startSession,
         sidebarOpen,
         setSidebarOpen,
         updateUser,

@@ -25,6 +25,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "../../components/ui/avatar"
 import { contractPlaceLabel } from "../../utils/contractPlace";
 import { FilterChips } from "../../components/ui/nav/FilterChips";
 import { isWebPresentation } from "../../utils/webPresentation";
+import { isSessionless, sessionsLabel, sessionsPercent } from "../../utils/contractSessions";
 import { QueryErrorNotice } from "../../components/ui/QueryErrorNotice";
 import { listFailed, QUERY_ERROR_TEXT } from "../../utils/queryErrorState";
 
@@ -179,6 +180,11 @@ const TABS: { label: string; value: string }[] = [
   { label: "Hoàn thành", value: "COMPLETED" },
   { label: "Đã hủy", value: "CANCELLED" },
 ];
+
+/** Ngày kết thúc; hợp đồng dịch vụ 1-1 không có ngày kết thúc nên ghi "Không thời hạn" thay vì "—". */
+function endDateLabel(c: { endDate?: string | null; totalSessions?: number | null }) {
+  return c.endDate ? formatDate(c.endDate) : isSessionless(c) ? "Không thời hạn" : "—";
+}
 
 function formatDate(d?: string | null) {
   if (!d) return "—";
@@ -517,10 +523,7 @@ export function PTContractsPage() {
           {filtered.map((c) => {
             const cfg = STATUS_CONFIG[c.status];
             const isExpanded = expanded === c.id;
-            const sessionPct =
-              c.totalSessions > 0
-                ? Math.round(((c.usedSessions + (c.compensatedSessions ?? 0)) / c.totalSessions) * 100)
-                : 0;
+            const sessionPct = sessionsPercent(c);
 
             return (
               <div
@@ -568,8 +571,7 @@ export function PTContractsPage() {
                           </span>
                         )}
                         <span className="flex items-center gap-1">
-                          <Dumbbell className="w-3 h-3" /> {c.usedSessions + (c.compensatedSessions ?? 0)}/
-                          {c.totalSessions}
+                          <Dumbbell className="w-3 h-3" /> {isSessionless(c) ? "Dịch vụ 1-1" : sessionsLabel(c)}
                         </span>
                         {c.price != null && (
                           <span className="flex items-center gap-1">
@@ -621,7 +623,7 @@ export function PTContractsPage() {
                         {formatDate(c.startDate)}
                       </div>
                       <div className="text-xs text-zinc-600">
-                        {formatDate(c.endDate)}
+                        {endDateLabel(c)}
                       </div>
                     </div>
 
@@ -703,7 +705,7 @@ export function PTContractsPage() {
                           Ngày kết thúc
                         </div>
                         <div className="text-sm text-zinc-300">
-                          {formatDate(c.endDate)}
+                          {endDateLabel(c)}
                         </div>
                       </div>
                       <div>
@@ -724,14 +726,16 @@ export function PTContractsPage() {
                     {/* Session progress */}
                     <div>
                       <div className="text-xs text-zinc-600 mb-2">
-                        Số buổi: {c.usedSessions + (c.compensatedSessions ?? 0)} / {c.totalSessions}
+                        {isSessionless(c) ? "Dịch vụ 1-1: không tính theo buổi" : `Số buổi: ${c.usedSessions + (c.compensatedSessions ?? 0)} / ${c.totalSessions}`}
                       </div>
-                      <div className="h-2.5 bg-zinc-800 rounded-full overflow-hidden">
-                        <div
-                          className={`h-full rounded-full transition-all ${sessionPct >= 90 ? "bg-red-500" : sessionPct >= 60 ? "bg-amber-500" : "bg-green-500"}`}
-                          style={{ width: `${sessionPct}%` }}
-                        />
-                      </div>
+                      {!isSessionless(c) && (
+                        <div className="h-2.5 bg-zinc-800 rounded-full overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all ${sessionPct >= 90 ? "bg-red-500" : sessionPct >= 60 ? "bg-amber-500" : "bg-green-500"}`}
+                            style={{ width: `${sessionPct}%` }}
+                          />
+                        </div>
+                      )}
                     </div>
 
                     {/* Sessions list for active/completed contracts */}

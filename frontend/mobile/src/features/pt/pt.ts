@@ -63,6 +63,21 @@ const PT_CONTRACT_OVERRIDE: Record<string, { label: string; tone: StatusTone; no
   REJECTED: { label: "Bạn đã từ chối", tone: "danger" },
 };
 
+/**
+ * Why the trainer's "Nhắn tin" is closed on this contract, or null when it is open. The server refuses a chat
+ * (403) until the contract is paid; the button used to do nothing visible in that case.
+ */
+export function chatLockedNote(status: string | null | undefined): string | null {
+  switch (status) {
+    case "PENDING_REVIEW":
+    case "PENDING_PAYMENT":
+    case "PENDING_SIGNATURE":
+      return "Trò chuyện sẽ mở sau khi học viên thanh toán hợp đồng này.";
+    default:
+      return null;
+  }
+}
+
 export function ptContractStatus(status: string) {
   return (
     PT_CONTRACT_OVERRIDE[status] ??

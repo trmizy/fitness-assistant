@@ -40,6 +40,8 @@ export function UnitsSection() {
 
   const sampleHeightCm = profile?.heightCm ?? 175;
   const sampleWeightKg = profile?.currentWeight ?? 70;
+  // Chưa nhập số đo thì đây chỉ là số mẫu, không được gọi là "hồ sơ của bạn".
+  const hasOwnMeasurements = profile?.heightCm != null && profile?.currentWeight != null;
   const { feet, inches } = feetInchesFromCm(sampleHeightCm);
 
   return (
@@ -77,7 +79,7 @@ export function UnitsSection() {
           ))}
         </div>
         <p className="text-xs text-zinc-500 mt-2" data-testid="settings-unit-preview">
-          Xem trước — Hồ sơ của bạn:{" "}
+          {hasOwnMeasurements ? "Xem trước — hồ sơ của bạn:" : "Xem trước — ví dụ:"}{" "}
           {unitSystem === "metric"
             ? `${sampleHeightCm} cm, ${sampleWeightKg} kg`
             : `${feet}'${inches}", ${lbFromKg(sampleWeightKg)} lb`}

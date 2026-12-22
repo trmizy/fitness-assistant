@@ -9,7 +9,8 @@ import { socialOf } from './partner-application.service';
 import { applyGymApprovalTx } from './gym-approval.tx';
 import { amenityDto, proposalDto } from './gym-amenity-catalog.service';
 import { appError } from './partner-application.service';
-import { applicantEmails, sendApplicantMail } from './partner-application.emails';
+import { applicantEmails, sendApplicantMail, type ChangeRequestItem } from './partner-application.emails';
+import { trustedWebOrigin } from '../config/web-origin';
 import { userClient } from '../clients/user.client';
 import {
   computeApproveBlockers,
@@ -379,10 +380,14 @@ export const partnerApplicationReviewService = {
         req,
         metadata: { count: input.issues.length + input.documents.length, issues: input.issues.length, documents: input.documents.length },
       });
-      return { email: partner.contactEmail, issues: input.issues.length, documents: input.documents.length };
+      const items: ChangeRequestItem[] = [
+        ...input.issues.map((i): ChangeRequestItem => ({ kind: 'issue', key: i.category, message: i.message })),
+        ...input.documents.map((d): ChangeRequestItem => ({ kind: 'document', key: d.docType, message: d.note })),
+      ];
+      return { email: partner.contactEmail, issues: input.issues.length, documents: input.documents.length, items };
     });
 
-    void sendApplicantMail(outcome.email, applicantEmails.changesRequested(outcome.issues, outcome.documents));
+    void sendApplicantMail(outcome.email, applicantEmails.changesRequested(outcome.items, trustedWebOrigin(req)));
     return { ok: true, issues: outcome.issues, documents: outcome.documents };
   },
 
@@ -409,7 +414,7 @@ export const partnerApplicationReviewService = {
 
   /** Ứng viên nói "đã sửa" nhưng admin thấy chưa đúng: mở lại kèm lời nhắn, hồ sơ quay về NEEDS_INFO. */
   async reopenIssue(partnerId: string, issueId: string, adminId: string, message: string, req?: Request) {
-    const email = await prisma.$transaction(async (tx) => {
+    const reopened = await prisma.$transaction(async (tx) => {
       await lockPartner(tx, partnerId);
       const partner = await loadSelfServicePartner(tx, partnerId);
       const res = await tx.gymPartnerReviewIssue.updateMany({
@@ -430,9 +435,9 @@ export const partnerApplicationReviewService = {
         reason: message,
         metadata: { issueId, category: issue.category, reopened: true, count: 1, movedToNeedsInfo: back.count === 1 },
       });
-      return back.count === 1 ? partner.contactEmail : null;
+      return back.count === 1 ? { email: partner.contactEmail, item: { kind: 'issue', key: issue.category, message } as ChangeRequestItem } : null;
     });
-    if (email) void sendApplicantMail(email, applicantEmails.changesRequested(1, 0));
+    if (reopened) void sendApplicantMail(reopened.email, applicantEmails.changesRequested([reopened.item], trustedWebOrigin(req)));
     return { ok: true };
   },
 
@@ -480,7 +485,7 @@ export const partnerApplicationReviewService = {
       return { gymId: gym.id, email: partner.contactEmail };
     });
 
-    void sendApplicantMail(result.email, applicantEmails.approved());
+    void sendApplicantMail(result.email, applicantEmails.approved(trustedWebOrigin(req)));
     return { ok: true, gymId: result.gymId };
   },
 

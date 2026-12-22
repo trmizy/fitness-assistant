@@ -8,6 +8,7 @@ import { fullName } from "../../utils/fullName";
 import { ActivePill } from "../../components/ui/ActivePill";
 import { FilterChips } from "../../components/ui/nav/FilterChips";
 import { isWebPresentation } from "../../utils/webPresentation";
+import { isSessionless, sessionsLabel, sessionsPercent } from "../../utils/contractSessions";
 
 // WEB UI prototype: web gets the shared navigation patterns; the previous markup is only reachable via the DEV `?ui=legacy` preview.
 const WEB_UI = isWebPresentation();
@@ -199,10 +200,7 @@ export function PTClientList() {
                 </tr>
               ) : (
                 filtered.map((c) => {
-                  const progress =
-                    c.totalSessions > 0
-                      ? Math.round(((c.usedSessions + (c.compensatedSessions ?? 0)) / c.totalSessions) * 100)
-                      : 0;
+                  const progress = sessionsPercent(c);
                   const statusLabel = contractStatusLabel(c.status);
                   const isActive = c.status === "ACTIVE";
                   const isPending = c.status === "PENDING_REVIEW";
@@ -241,7 +239,7 @@ export function PTClientList() {
                         </span>
                       </td>
                       <td className="px-4 py-3 text-sm text-zinc-400">
-                        {c.usedSessions + (c.compensatedSessions ?? 0)}/{c.totalSessions}
+                        {isSessionless(c) ? "Dịch vụ 1-1" : sessionsLabel(c)}
                       </td>
                       <td className="px-4 py-3 text-sm text-zinc-400 max-w-[140px] truncate">
                         {c.packageName}
@@ -305,10 +303,7 @@ export function PTClientList() {
             </div>
           ) : (
             filtered.map((c) => {
-              const progress =
-                c.totalSessions > 0
-                  ? Math.round(((c.usedSessions + (c.compensatedSessions ?? 0)) / c.totalSessions) * 100)
-                  : 0;
+              const progress = sessionsPercent(c);
               const statusLabel = contractStatusLabel(c.status);
               const isActive = c.status === "ACTIVE";
               const isPending = c.status === "PENDING_REVIEW";
@@ -346,7 +341,7 @@ export function PTClientList() {
                     <div>
                       <div className="text-zinc-600">Số buổi</div>
                       <div className="text-zinc-300 font-semibold">
-                        {c.usedSessions + (c.compensatedSessions ?? 0)}/{c.totalSessions}
+                        {isSessionless(c) ? "Dịch vụ 1-1" : sessionsLabel(c)}
                       </div>
                     </div>
                     <div>

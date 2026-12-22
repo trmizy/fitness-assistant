@@ -32,6 +32,7 @@ import { darkColors, designTokens } from "../../../src/theme/colors";
 import { useWorkspaceAccent } from "../../../src/theme/workspace";
 import { Chip } from "../../../src/features/plans/PlanWidgets";
 import { useUnitPreferences } from "../../../src/features/profile/useUnitPreferences";
+import { clearLocalProfileData } from "../../../src/features/profile/localUserData";
 
 // Web's ConnectionsSection — deliberately non-interactive: none of these integrations exist.
 const CONNECTIONS = [
@@ -112,8 +113,10 @@ export default function SettingsScreen() {
   });
   const deleteMutation = useMutation({
     mutationFn: () => profileService.deleteProfileData(),
-    onSuccess: () => {
+    onSuccess: async () => {
       toast.show("Đã xoá dữ liệu hồ sơ", "success");
+      // Cuộc chat AI đang giữ trong bộ nhớ và bản nháp onboarding cục bộ phải bị xoá cùng dữ liệu trên máy chủ.
+      await clearLocalProfileData(user?.id);
       void logout();
     },
     onError: () => toast.show("Không thể xoá dữ liệu — thử lại sau", "danger"),

@@ -6,6 +6,7 @@
  * tests share one reading of it.
  */
 import type { AgentChatBlock, AgentImage, AiSessionMessage, CoachEvidenceItem } from "../../services/api";
+import { formatInt } from "../../utils/number";
 
 export type CoachMessage = {
   id: string;
@@ -16,6 +17,11 @@ export type CoachMessage = {
   structuredBlocks?: AgentChatBlock[];
   /** Local file URI of a photo the user sent with the image-chat flow (this device only). */
   imageUri?: string;
+  /** The answer failed: the bubble shows the (friendly) reason plus a "Thử lại" button that resends `retryText`. */
+  failed?: boolean;
+  retryText?: string;
+  /** "image" = the failed answer was a photo question, retried from the screen (the photo is kept there). */
+  retryKind?: "image";
 };
 
 // ── Markdown-ish answer text ───────────────────────────────────────────────
@@ -206,13 +212,36 @@ export const dayLabel = (d: number) => (d === 7 ? "CN" : `T${d + 1}`);
 export const AGENT_ERROR_FALLBACK = "Thao tác thất bại. Hãy thử lại.";
 
 /**
+ * A raw machine error (zod issues array, JSON body, stack trace, "Unknown error"…) must never reach the screen.
+ * Seen live 22/12: an image-chat answer missing `answer` showed `[{"code":"invalid_type","path":["answer"]…}]` in red.
+ */
+const TECHNICAL_ERROR = /^\s*[[{]|"code"\s*:|invalid_type|ZodError|"path"\s*:|\bundefined\b|at \S+ \(|unexpected error|unknown error|internal server error|status code|network error|econn|timeout of|connection lost/i;
+
+export const COACH_ERROR_FALLBACK = "AI Coach chưa trả lời được lúc này. Bạn thử lại sau ít phút nhé.";
+
+export function isTechnicalErrorText(text: unknown): boolean {
+  return typeof text !== "string" || !text.trim() || TECHNICAL_ERROR.test(text);
+}
+
+/** Any error text that is about to be shown for an AI Coach action → a short Vietnamese sentence. */
+export function friendlyCoachError(raw: unknown, fallback = COACH_ERROR_FALLBACK): string {
+  if (typeof raw === "string" && /connection lost/i.test(raw)) return "Kết nối bị gián đoạn. Bạn thử gửi lại nhé.";
+  return isTechnicalErrorText(raw) ? fallback : (raw as string).trim();
+}
+
+/**
  * A 4xx from ai-service carries a message meant for the user (e.g. "đề xuất đã hết hạn"); a 5xx
- * carries a generic English one ("An unexpected error occurred") that must not reach the screen.
+ * carries a generic English one ("An unexpected error occurred") that must not reach the screen,
+ * and neither may a raw validation dump (see friendlyCoachError).
  */
 export function agentErrorMessage(e: any, fallback = AGENT_ERROR_FALLBACK): string {
   const status = e?.response?.status;
   if (typeof status === "number" && status >= 500) return fallback;
-  return e?.response?.data?.error?.message ?? (typeof e?.message === "string" && !/status code|Network Error/i.test(e.message) ? e.message : fallback);
+  const serverMessage = e?.response?.data?.error?.message;
+  if (typeof serverMessage === "string" && !isTechnicalErrorText(serverMessage)) return serverMessage;
+  if (serverMessage != null) return fallback;
+  const own = e?.message;
+  return typeof own === "string" && !isTechnicalErrorText(own) ? own : fallback;
 }
 
 /**
@@ -263,5 +292,5 @@ export function nutritionPreviewTargets(b: {
     b.carbTargetGrams != null ? `C${Math.round(b.carbTargetGrams)}g` : "",
     b.fatTargetGrams != null ? `F${Math.round(b.fatTargetGrams)}g` : "",
   ].filter(Boolean);
-  return `~${b.dailyCaloriesTarget ?? "?"} kcal/ngày · ${b.mealsPerDay ?? "?"} bữa/ngày${macros.length ? ` · ${macros.join(" ")}` : ""}`;
+  return `~${b.dailyCaloriesTarget != null ? formatInt(b.dailyCaloriesTarget) : "?"} kcal/ngày · ${b.mealsPerDay ?? "?"} bữa/ngày${macros.length ? ` · ${macros.join(" ")}` : ""}`;
 }

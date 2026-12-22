@@ -91,3 +91,33 @@ export function selectUpcomingSchedules(schedules: unknown) {
     .sort((a, b) => parseApiDateOnly(a.date).getTime() - parseApiDateOnly(b.date).getTime());
   return { upcoming, next: upcoming[0] as any, later: upcoming.slice(1, 4) };
 }
+
+/**
+ * "Tuần này X/Y buổi" of the streak card, read from the week's real schedules — the same source as the
+ * Tập luyện > Lịch tuần segment. It used to count days of the activity heatmap, which is retrospective only:
+ * a future day is `null` there, so a week whose sessions are all still ahead read "Chưa có buổi nào lên lịch"
+ * (0%) while the very same screen listed tomorrow's session (seen 22/12).
+ */
+export function weekPlanProgress(schedules: unknown, weekStart: Date): { planned: number; done: number } {
+  const list: any[] = Array.isArray(schedules) ? schedules : [];
+  const first = toDateInputValue(weekStart);
+  const last = toDateInputValue(addDays(weekStart, 6));
+  let planned = 0;
+  let done = 0;
+  for (const s of list) {
+    if (!s?.date || s.status === "CANCELLED") continue;
+    const key = toDateInputValue(parseApiDateOnly(s.date));
+    if (key < first || key > last) continue;
+    planned += 1;
+    if (s.status === "COMPLETED") done += 1;
+  }
+  return { planned, done };
+}
+
+/** Badge text of the hero session: "Hôm nay", "Ngày mai · T.4, 23/12", or just the date. */
+export function heroDateLabel(date: string | Date, formatted: string, now: Date = new Date()): string {
+  const key = toDateInputValue(parseApiDateOnly(date));
+  if (key === toDateInputValue(now)) return "Hôm nay";
+  if (key === toDateInputValue(addDays(now, 1))) return `Ngày mai · ${formatted}`;
+  return formatted;
+}

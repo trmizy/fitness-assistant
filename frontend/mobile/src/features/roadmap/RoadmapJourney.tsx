@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { formatInt } from "../../utils/number";
 import { ActivityIndicator, Alert, Text, View } from "react-native";
 import { router } from "expo-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -401,7 +402,7 @@ function ActivePhase({
   const stats: [string, string][] = [];
   if (cycle) {
     stats.push(["Bắt đầu chu kỳ", formatDate(cycle.startDate)], ["Dự kiến kết thúc", formatDate(cycle.endDate)]);
-    if (goal) stats.push(["Dinh dưỡng hiện tại", `${goal.calories} kcal · ${goal.protein}g đạm`]);
+    if (goal) stats.push(["Dinh dưỡng hiện tại", `${formatInt(goal.calories)} kcal · ${goal.protein}g đạm`]);
     if (total > 0) stats.push(["Buổi tập", `${done}/${total} hoàn thành`]);
     if (metrics?.hasScheduledSessions) stats.push(["Tuân thủ lịch tập", `${Math.round(metrics.adherenceRate * 100)}%`]);
     if (weightTrend) stats.push(["Xu hướng cân nặng", weightTrend]);

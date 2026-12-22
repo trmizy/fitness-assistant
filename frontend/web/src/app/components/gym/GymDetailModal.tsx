@@ -540,6 +540,7 @@ export function GymDetailModal({
               ? `Gia hạn gói tập — hết hạn mới ${renewalDate(projectRenewal(latestEnd, buyTarget.durationDays).endsAt)}`
               : "Chọn phương thức thanh toán gói tập"
           }
+          note="Gói tập chỉ được kích hoạt sau khi cổng xác nhận giao dịch thành công."
           isSubmitting={buyMutation.isPending}
           onClose={() => setBuyTarget(null)}
           onConfirm={(provider) => buyMutation.mutate({ planId: buyTarget.id, provider })}

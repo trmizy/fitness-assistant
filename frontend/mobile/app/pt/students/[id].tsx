@@ -25,6 +25,7 @@ import { useApp } from "../../../src/context/AppContext";
 import { useWorkspaceAccent } from "../../../src/theme/workspace";
 import { formatVND } from "../../../src/utils/currency";
 import {
+  chatLockedNote,
   clientName,
   goalLabel,
   ptContractStatus,
@@ -85,6 +86,7 @@ export default function PtStudentDetailScreen() {
   // "Nhắn tin" opens the conversation WITH this student (creating it the first time) — it used to
   // open the message list, which is empty when the two have never talked.
   const { openChat, opening } = useOpenChat();
+  const toast = useToast();
 
   if (contractsQuery.isLoading) {
     return (
@@ -152,7 +154,13 @@ export default function PtStudentDetailScreen() {
                   icon={MessageCircle}
                   className="flex-1"
                   disabled={opening}
-                  onPress={() => openChat(contract.clientUserId)}
+                  onPress={() => {
+                    // Chat only opens once the contract is paid; before that the server refuses (403) and the
+                    // button used to look dead. Say why instead of calling.
+                    const note = chatLockedNote(contract.status);
+                    if (note) toast.show(note, "danger");
+                    else openChat(contract.clientUserId);
+                  }}
                 >
                   Nhắn tin
                 </Button>

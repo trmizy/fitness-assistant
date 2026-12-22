@@ -85,7 +85,7 @@ export function AiCoachFab() {
   if (!visible) return null;
 
   return (
-    <Animated.View pointerEvents="box-none" style={[{ position: "absolute", right: 16, bottom: insets.bottom + TAB_BAR_HEIGHT + 20 }, enterStyle]}>
+    <Animated.View pointerEvents="box-none" style={[{ position: "absolute", right: 16, bottom: insets.bottom + TAB_BAR_HEIGHT + 10 }, enterStyle]}>
       <Tappable
         accessibilityLabel="Mở AI Coach"
         onPress={() => router.push("/client/ai-coach")}

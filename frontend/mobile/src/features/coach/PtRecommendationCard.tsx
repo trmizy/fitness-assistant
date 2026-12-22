@@ -58,7 +58,7 @@ export function PtRecommendationCard({
       <View
         accessible
         accessibilityLabel={model.positionLabel}
-        style={{ position: "absolute", left: 14, top: 12, borderRadius: 999, backgroundColor: tokens.surface, borderWidth: 1, borderColor: tokens.line2, paddingHorizontal: 10, paddingVertical: 3 }}
+        style={{ position: "absolute", right: 14, top: 12, borderRadius: 999, backgroundColor: tokens.surface, borderWidth: 1, borderColor: tokens.line2, paddingHorizontal: 10, paddingVertical: 3 }}
       >
         <Text style={{ color: tokens.ink }} className="font-display text-xs" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           {model.rankLabel}
@@ -88,7 +88,7 @@ export function PtRecommendationCard({
             {model.locationLabel ? (
               <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                 <MapPin size={13} color={tokens.ink3} />
-                <Text style={{ flex: 1, color: tokens.ink3 }} className="font-body-semibold text-xs" numberOfLines={1}>
+                <Text style={{ flex: 1, flexShrink: 1, paddingRight: 4, color: tokens.ink3 }} className="font-body-semibold text-xs" numberOfLines={2} ellipsizeMode="tail">
                   {model.locationLabel}
                 </Text>
               </View>

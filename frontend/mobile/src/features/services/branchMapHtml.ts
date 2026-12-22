@@ -70,6 +70,7 @@ html,body,#m{height:100%;margin:0;background:var(--ux-surface-2)}
 .u262-bb small.is-off{color:var(--ux-ink-3)}
 .u262-bb button{display:inline-block;margin-top:6px;padding:7px 12px;border:0;border-radius:7px;background:var(--ux-ink);color:var(--ux-surface);font-size:11px;font-weight:850}
 .u262-me{display:block;width:14px;height:14px;border-radius:50%;background:var(--ux-me);box-shadow:0 0 0 3px var(--ux-me-ring),0 0 0 8px rgba(37,99,235,.2)}
+.leaflet-control-attribution{font-size:9px!important}
 .rm .u262-pn,.rm .u262-bb{transition:none}
 .rm .u262-pn.is-bop{animation:none}
 `;
@@ -94,7 +95,7 @@ function script(o: BranchMapHtmlOptions): string {
   var ll=d.pins.map(function(b){return [b.lat,b.lng];});
   if(!ll.length){post({type:"ready"});return;}
   /* The view must exist before any marker: Leaflet only builds a marker's element once the map is loaded. */
-  if(ll.length>1) map.fitBounds(ll,full?{paddingTopLeft:[28,120],paddingBottomRight:[28,28],maxZoom:16}:{padding:[28,28],maxZoom:16}); else map.setView(ll[0],16);
+  if(ll.length>1) map.fitBounds(ll,full?{paddingTopLeft:[28,120],paddingBottomRight:[28,48],maxZoom:16}:{padding:[28,28],maxZoom:16}); else map.setView(ll[0],16);
   d.pins.forEach(function(b){
     var p=[b.lat,b.lng];
     var icon=L.divIcon({className:"u262-ic",html:'<button type="button" class="u262-pn'+(b.off?' is-off':'')+'" aria-label="'+esc(b.name)+'" aria-pressed="false">'+PIN+'</button>',iconSize:[30,38],iconAnchor:[15,38]});
@@ -125,11 +126,14 @@ function script(o: BranchMapHtmlOptions): string {
     bbEl.innerHTML='<b>'+esc(e.b.name)+'</b>'+(e.b.badge?'<small class="'+(e.b.badge.state==="open"?'':'is-off')+'">'+esc(e.b.badge.text)+'</small>':'')+'<button type="button">Chỉ đường</button>';
     timer=setTimeout(function(){ if(cur===id) bbEl.classList.add("is-on"); }, (rm||o.silent)?0:380);
     if(o.fly){
-      var z=Math.max(map.getZoom(),15), pt=map.project(e.p,z); pt.y-=44;
+      /* The bubble opens ABOVE the pin (~150 px tall), so the pin sits below the view's centre: shift the
+         centre up by a share of the map's height (never more than the bubble needs, never so much the pin
+         drops onto the attribution line). */
+      var z=Math.max(map.getZoom(),15), pt=map.project(e.p,z); pt.y-=Math.min(70,Math.round(map.getSize().y*.18));
       var c=map.unproject(pt,z);
-      if(rm) map.setView(c,z,{animate:false}); else map.flyTo(c,z,{duration:.7});
+      if(rm||o.silent) map.setView(c,z,{animate:false}); else map.flyTo(c,z,{duration:.7});
     } else if(o.fromMap && map.panInside){
-      map.panInside(e.p,{paddingTopLeft:[24,120],paddingBottomRight:[24,24],animate:!rm});
+      map.panInside(e.p,{paddingTopLeft:[24,150],paddingBottomRight:[24,48],animate:!rm});
     }
   }
   window.__sel=function(id,o){ sel(String(id),o); };
@@ -138,7 +142,18 @@ function script(o: BranchMapHtmlOptions): string {
     if(meM){ meM.setLatLng([lat,lng]); return; }
     meM=L.marker([lat,lng],{icon:L.divIcon({className:"u262-ic",html:'<span class="u262-me"></span>',iconSize:[14,14],iconAnchor:[7,7]}),interactive:false,keyboard:false,zIndexOffset:-500}).addTo(map);
   };
-  if(byId[d.currentId]) sel(d.currentId,{silent:true});
+  /* First open: land ON the selected branch (pin + bubble in view), not on the all-branches fit — and do it again
+     if the WebView reports its real size late (it can start at 0 px or at the full-screen height, which put the
+     first view on an unrelated street with the bubble off the screen, seen 22/12). */
+  var settled=false;
+  function land(){ if(full && byId[d.currentId]) sel(d.currentId,{silent:true,fly:true}); else if(byId[d.currentId]) sel(d.currentId,{silent:true}); }
+  land();
+  function relayout(){ map.invalidateSize({pan:false}); if(!settled) land(); }
+  window.addEventListener("resize",relayout);
+  window.addEventListener("load",relayout);
+  setTimeout(relayout,200); setTimeout(relayout,700);
+  setTimeout(function(){ settled=true; },1500);
+  if(full){ document.getElementById("m").addEventListener("touchstart",function(){ settled=true; },{passive:true}); }
   post({type:"ready"});
 })();`;
 }

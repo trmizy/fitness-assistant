@@ -96,6 +96,13 @@ export const formatDistance = (km: number) => String(Math.round(km * 10) / 10);
 export function experienceStat(raw: unknown): PtCardStat | null {
   const text = typeof raw === "number" ? String(raw) : typeof raw === "string" ? raw.trim() : "";
   if (!text) return null;
+  // A range ("5-10", "5 - 10 năm") reads as one phrase: rolling only its first number printed "5 -10 Kinh nghiệm" (22/12).
+  const range = /^(\d+(?:[.,]\d+)?)\s*[-–—]\s*(\d+(?:[.,]\d+)?)\s*(.*)$/.exec(text);
+  if (range) {
+    const unit = range[3].trim() || "năm";
+    const value = `${range[1]}–${range[2]} ${unit}`;
+    return { key: "experience", prefix: "", suffix: "", value, roll: false, caption: "Kinh nghiệm", a11y: `Kinh nghiệm: ${value}` };
+  }
   const m = /^(\d+(?:\.\d+)?)\s*(.*)$/.exec(text.replace(",", "."));
   if (!m) return { key: "experience", prefix: "", suffix: "", value: text, roll: false, caption: "Kinh nghiệm", a11y: `Kinh nghiệm: ${text}` };
   const rest = m[2].trim();

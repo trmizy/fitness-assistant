@@ -2,7 +2,8 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { DownloadSimpleIcon as Download, CircleNotchIcon as Loader2, ArrowLeftIcon as ArrowLeft, FileCodeIcon as FileJson, TableIcon as FileSpreadsheet } from "@phosphor-icons/react";
 import { useNavigate } from "react-router";
-import { exportService, triggerBrowserDownload } from "../../services/api";
+import { exportService, inbodyService, profileService, triggerBrowserDownload } from "../../services/api";
+import { buildExportBundle } from "../../utils/exportBundle";
 
 /**
  * Roadmap P2.5 "Export / data portability"
@@ -10,8 +11,10 @@ import { exportService, triggerBrowserDownload } from "../../services/api";
  *
  * Strictly read-only — this page never mutates anything, it only
  * downloads what's already there. JSON = everything exportable
- * (workout history + body metrics); CSV = workout history only, one row
- * per set (matching §19's own wording — see the impact analysis).
+ * (profile + InBody scans from user-service, workout history + body
+ * metrics from fitness-service, merged into one file here — no second
+ * source of truth); CSV = workout history only, one row per set
+ * (matching §19's own wording — see the impact analysis).
  */
 export function ExportDataPage() {
   const navigate = useNavigate();
@@ -19,10 +22,18 @@ export function ExportDataPage() {
   const [isDownloadingCsv, setIsDownloadingCsv] = useState(false);
 
   const handleDownloadJson = async () => {
+    if (isDownloadingJson) return;
     setIsDownloadingJson(true);
     try {
-      const { blob, fileName } = await exportService.downloadJson();
-      triggerBrowserDownload(blob, fileName);
+      const [fitnessFile, profileRes, inbodyHistory] = await Promise.all([
+        exportService.downloadJson(),
+        profileService.getProfile().catch(() => null),
+        inbodyService.getHistory().catch(() => []),
+      ]);
+      const fitness = JSON.parse(await fitnessFile.blob.text());
+      const bundle = buildExportBundle({ fitness, profile: profileRes?.profile ?? null, inbodyHistory });
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+      triggerBrowserDownload(blob, fitnessFile.fileName);
       toast.success("Đã tải file JSON.");
     } catch (error: any) {
       toast.error(error?.response?.data?.error || "Không thể xuất dữ liệu.");
@@ -32,6 +43,7 @@ export function ExportDataPage() {
   };
 
   const handleDownloadCsv = async () => {
+    if (isDownloadingCsv) return;
     setIsDownloadingCsv(true);
     try {
       const { blob, fileName } = await exportService.downloadCsv();
@@ -70,7 +82,7 @@ export function ExportDataPage() {
           </div>
           <div className="flex-1">
             <p className="text-sm font-semibold text-zinc-200">JSON — toàn bộ dữ liệu</p>
-            <p className="text-xs text-zinc-600 mt-0.5">Lịch sử tập luyện đầy đủ và số đo cơ thể</p>
+            <p className="text-xs text-zinc-600 mt-0.5">Hồ sơ, phiếu InBody, số đo cơ thể và lịch sử tập luyện</p>
           </div>
         </div>
         <button

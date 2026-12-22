@@ -27,13 +27,24 @@ test("bucket CORS: no configuration yet -> a rule that allows presigned POST fro
 
 test("api CORS: unions headers and origins, never drops an existing one, leaves methods and max-age alone", () => {
   const cur = { AllowOrigins: ["https://gymini.vn"], AllowHeaders: ["authorization", "content-type"], AllowMethods: ["GET", "*"], MaxAge: 300, AllowCredentials: false };
-  const { next, changed } = mergeApiCors(cur, ORIGINS, DESIRED.api.allowHeaders);
+  const { next, changed } = mergeApiCors(cur, ORIGINS, DESIRED.api.allowHeaders, DESIRED.api.exposeHeaders);
   assert.equal(changed, true);
   assert.deepEqual(next.AllowOrigins, ORIGINS);
   assert.deepEqual(next.AllowHeaders, DESIRED.api.allowHeaders);
+  assert.deepEqual(next.ExposeHeaders, DESIRED.api.exposeHeaders);
   assert.deepEqual(next.AllowMethods, ["GET", "*"]);
   assert.equal(next.MaxAge, 300);
-  assert.equal(mergeApiCors(next, ORIGINS, DESIRED.api.allowHeaders).changed, false);
+  assert.equal(mergeApiCors(next, ORIGINS, DESIRED.api.allowHeaders, DESIRED.api.exposeHeaders).changed, false);
+});
+
+test("api CORS: Idempotency-Key (dispute-cases, complaint-cases, money-exceptions, plan-reviews, plans/adjust) is allowed, lowercase, and the read response headers are exposed", () => {
+  assert.ok(DESIRED.api.allowHeaders.includes("idempotency-key"));
+  for (const h of DESIRED.api.allowHeaders) assert.equal(h, h.toLowerCase(), h);
+  for (const h of ["x-total-count", "idempotent-replay"]) assert.ok(DESIRED.api.exposeHeaders.includes(h), h);
+  // a preflight asking for authorization,content-type,idempotency-key must be fully covered
+  const want = "authorization,content-type,idempotency-key,x-gymini-client".split(",");
+  const { next } = mergeApiCors({ AllowHeaders: ["authorization", "content-type"] }, ORIGINS, DESIRED.api.allowHeaders);
+  for (const h of want) assert.ok(next.AllowHeaders.includes(h), h);
 });
 
 test("api CORS: the three x-gymini-* headers the web app sends are part of the desired state", () => {

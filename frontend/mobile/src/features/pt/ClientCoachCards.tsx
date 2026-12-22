@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { formatInt } from "../../utils/number";
 import { ActivityIndicator, Text, View } from "react-native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, Dumbbell, Pencil, Ruler, TrendingDown, TrendingUp, Utensils, X } from "lucide-react-native";
@@ -229,11 +230,11 @@ export function ClientNutritionCoachCard({ clientUserId }: { clientUserId: strin
           {goal ? (
             <Row
               label="Mục tiêu hiện tại"
-              value={`${goal.calories} kcal · ${Math.round(goal.protein)}g đạm`}
+              value={`${formatInt(goal.calories)} kcal · ${Math.round(goal.protein)}g đạm`}
               sub={NUTRITION_TRIGGER_LABEL[goal.triggeredBy ?? ""] ?? "Không rõ nguồn"}
             />
           ) : null}
-          {program ? <Row label="Thực đơn hiện tại" value={`${program.dailyCaloriesTarget ?? "–"} kcal · ${program.name}`} /> : null}
+          {program ? <Row label="Thực đơn hiện tại" value={`${formatInt(program.dailyCaloriesTarget, "–")} kcal · ${program.name}`} /> : null}
           {consistency ? (
             <View className="flex-row items-center justify-between gap-3">
               <Text className="font-body text-sm text-muted-foreground">Khớp mục tiêu</Text>

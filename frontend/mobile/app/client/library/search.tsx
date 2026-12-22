@@ -1,3 +1,4 @@
+import { uniqueById } from "../../../src/features/library/uniqueById";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -56,7 +57,7 @@ export default function GlobalSearchScreen() {
         foodService.search(query),
       ]);
       return {
-        exercises: (Array.isArray(exercises) ? exercises : []).slice(0, MAX_GROUP_RESULTS),
+        exercises: uniqueById(Array.isArray(exercises) ? exercises : []).slice(0, MAX_GROUP_RESULTS),
         muscles: (Array.isArray(muscles) ? muscles : [])
           .filter((m) => textMatches(query, [m.code, m.nameVi, m.nameEn, m.anatomyRegion]))
           .slice(0, MAX_GROUP_RESULTS),

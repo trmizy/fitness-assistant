@@ -26,6 +26,49 @@ const STATUS_META: Record<ComplaintStatus, { label: string; cls: string; icon: t
 const MAX_PHOTOS = 5;
 
 /**
+ * Một báo cáo của hội viên: loại, trạng thái, mô tả, ảnh và PHẢN HỒI của Gymini. Dùng chung cho tab "Báo cáo của tôi" trong hộp thoại
+ * và mục "Báo cáo của tôi" ở trang Hội viên gym (nơi thông báo "báo cáo đã được xử lý" dẫn tới).
+ */
+export function ComplaintCard({ complaint: c, highlighted = false, showGymName = false }: { complaint: GymComplaint & { gymName?: string | null }; highlighted?: boolean; showGymName?: boolean }) {
+  const meta = STATUS_META[c.status];
+  return (
+    <div
+      id={`complaint-${c.id}`}
+      data-testid={`complaint-card-${c.id}`}
+      className={`bg-zinc-900 rounded-xl border p-3 space-y-1.5 ${highlighted ? "border-green-500/60 ring-1 ring-green-500/30" : "border-zinc-800/60"}`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold text-zinc-300">
+          {ISSUE_TYPE_LABEL[c.issueType]}
+          {showGymName && c.gymName ? <span className="font-normal text-zinc-500"> · {c.gymName}</span> : null}
+        </span>
+        <span className={`inline-flex shrink-0 items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${meta.cls}`}>
+          <meta.icon className="size-3" /> {meta.label}
+        </span>
+      </div>
+      <p className="text-xs text-zinc-400">{c.description}</p>
+      {c.photoTokens.length > 0 && (
+        <div className="flex gap-1.5">
+          {c.photoTokens.map((token) => (
+            <AuthenticatedImage key={token} fetchBlob={() => gymService.fetchComplaintPhotoBlob(token)} alt="Ảnh minh chứng" className="size-10" />
+          ))}
+        </div>
+      )}
+      {c.adminResponse && (
+        <div className="bg-zinc-800/60 rounded-lg px-2.5 py-2 text-xs">
+          <span className="text-zinc-500">Phản hồi từ Gymini: </span>
+          <span className="text-zinc-300">{c.adminResponse}</span>
+        </div>
+      )}
+      <p className="text-[10px] text-zinc-600">
+        Gửi ngày {new Date(c.createdAt).toLocaleDateString("vi-VN")}
+        {c.resolvedAt ? ` · xử lý xong ${new Date(c.resolvedAt).toLocaleDateString("vi-VN")}` : ""}
+      </p>
+    </div>
+  );
+}
+
+/**
  * GYM_MANAGEMENT master spec, Phase 5 — "Báo cáo vấn đề". Two tabs: compose a new report,
  * or see past reports (and admin's response) for THIS gym — deliberately scoped per-gym
  * rather than a separate global page, since the button that opens this already knows which
@@ -203,34 +246,7 @@ export function ReportIssueDialog({ gymId, gymName, onClose }: { gymId: string; 
             ) : myReportsForGym.length === 0 ? (
               <p className="text-sm text-zinc-500 text-center py-8">Bạn chưa gửi báo cáo nào cho chi nhánh này.</p>
             ) : (
-              myReportsForGym.map((c) => {
-                const meta = STATUS_META[c.status];
-                return (
-                  <div key={c.id} className="bg-zinc-900 rounded-xl border border-zinc-800/60 p-3 space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-zinc-300">{ISSUE_TYPE_LABEL[c.issueType]}</span>
-                      <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${meta.cls}`}>
-                        <meta.icon className="size-3" /> {meta.label}
-                      </span>
-                    </div>
-                    <p className="text-xs text-zinc-400">{c.description}</p>
-                    {c.photoTokens.length > 0 && (
-                      <div className="flex gap-1.5">
-                        {c.photoTokens.map((token) => (
-                          <AuthenticatedImage key={token} fetchBlob={() => gymService.fetchComplaintPhotoBlob(token)} alt="Ảnh minh chứng" className="size-10" />
-                        ))}
-                      </div>
-                    )}
-                    {c.adminResponse && (
-                      <div className="bg-zinc-800/60 rounded-lg px-2.5 py-2 text-xs">
-                        <span className="text-zinc-500">Phản hồi từ Gymini: </span>
-                        <span className="text-zinc-300">{c.adminResponse}</span>
-                      </div>
-                    )}
-                    <p className="text-[10px] text-zinc-600">{new Date(c.createdAt).toLocaleDateString("vi-VN")}</p>
-                  </div>
-                );
-              })
+              myReportsForGym.map((c) => <ComplaintCard key={c.id} complaint={c} />)
             )}
           </div>
         )}

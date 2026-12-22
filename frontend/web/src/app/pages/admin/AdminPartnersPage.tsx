@@ -56,7 +56,7 @@ import {
 import { useRestoreFocus, useReturnFocus } from "./shared/b9aReturnFocus";
 import { ISSUE_TYPE_LABEL, SOURCE_LABEL, statusMeta, ComplaintDetailDialog } from "./AdminComplaintsPage";
 import { onTablistKeyDown, tabProps } from "./shared/tablistKeys";
-import { docTypeVi, partnerAuditActionVi, partnerAuditDetailVi } from "../../utils/adminPartnerLabels";
+import { docTypeVi, partnerAuditActionVi, partnerAuditDetailVi, partnerRoleVi } from "../../utils/adminPartnerLabels";
 
 const DOC_TYPE_LABEL: Record<string, { label: string; required: boolean }> = {
   BUSINESS_LICENSE: { label: "Giấy phép kinh doanh", required: true },
@@ -735,13 +735,13 @@ function AccountsTab({ partner, identities, invitations, onChange }: { partner: 
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <p className="text-sm font-semibold text-zinc-200">
-                    {name} <span className={`text-[10px] px-1.5 py-0.5 rounded-full border ${a.role === "OWNER" ? "bg-st-pending-bg border-st-pending-border text-st-pending" : "bg-st-info-bg border-st-info-border text-st-info"}`}>{a.role === "OWNER" ? "Chủ sở hữu" : "Quản lý"}</span>
+                    {name} <span className={`text-[10px] px-1.5 py-0.5 rounded-full border ${a.role === "OWNER" ? "bg-st-pending-bg border-st-pending-border text-st-pending" : "bg-st-info-bg border-st-info-border text-st-info"}`}>{partnerRoleVi(a.role)}</span>
                   </p>
                   <p className="text-xs text-zinc-500 mt-0.5">{identity?.email}</p>
                   {a.role === "MANAGER" && <p className="text-[11px] text-zinc-600 mt-0.5">{a.scopedGymIds?.length ?? 0} chi nhánh được gán</p>}
                 </div>
                 <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border whitespace-nowrap ${a.status === "ACTIVE" ? "bg-green-500/10 border-green-500/20 text-st-success" : "bg-zinc-700/50 border-zinc-700 text-zinc-400"}`}>
-                  {a.status === "ACTIVE" ? "Hoạt động" : a.status}
+                  {a.status === "ACTIVE" ? "Hoạt động" : a.status === "REVOKED" ? "Đã thu hồi" : a.status === "INVITED" ? "Đã mời" : "Không hoạt động"}
                 </span>
               </div>
               {editingNameFor === a.id && (
@@ -809,7 +809,7 @@ function AccountsTab({ partner, identities, invitations, onChange }: { partner: 
               return (
                 <div key={inv.id} className="bg-zinc-900 rounded-xl border border-zinc-800/60 p-3 flex items-center justify-between gap-2">
                   <div>
-                    <p className="text-xs text-zinc-300">{inv.email} <span className="text-zinc-600">· {inv.role === "OWNER" ? "Chủ sở hữu" : "Quản lý"}</span></p>
+                    <p className="text-xs text-zinc-300">{inv.email} <span className="text-zinc-600">· {partnerRoleVi(inv.role)}</span></p>
                     <p className={`text-[11px] mt-0.5 ${isOld ? "text-st-warning" : "text-zinc-600"}`}>
                       Mời {relativeOrAbsolute(inv.createdAt)} {isOld && "⚠️"}
                     </p>
@@ -1358,7 +1358,7 @@ function ViewAsPartnerModal({ partnerId, onClose }: { partnerId: string; onClose
             <p><span className="text-zinc-500">Số chi nhánh:</span> {viewQuery.data.gyms?.length ?? 0}</p>
             <div className="space-y-1">
               {(viewQuery.data.gyms ?? []).map((g: any) => (
-                <div key={g.id} className="bg-zinc-800/50 rounded-lg px-3 py-2">{g.approvedName ?? g.name} — {g.status}</div>
+                <div key={g.id} className="flex flex-wrap items-center justify-between gap-2 bg-zinc-800/50 rounded-lg px-3 py-2"><span>{g.approvedName ?? g.name}</span><GymStatusPill status={g.status} /></div>
               ))}
             </div>
           </div>

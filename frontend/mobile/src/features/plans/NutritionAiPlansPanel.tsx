@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { formatInt } from "../../utils/number";
 import { ActivityIndicator, RefreshControl, ScrollView, Switch, Text, View } from "react-native";
 import { router } from "expo-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -196,7 +197,7 @@ export function NutritionAiPlans() {
             </Text>
             {plan.status === "COMPLETED" ? (
               <Text className="mt-1 font-body text-xs text-muted-foreground">
-                {`${nutritionGoalLabel(plan.goal)} · ${content.dailyCaloriesTarget ?? 0} kcal/ngày · ${plan.mealsPerDay ?? 3} bữa/ngày`}
+                {`${nutritionGoalLabel(plan.goal)} · ${formatInt(content.dailyCaloriesTarget ?? 0)} kcal/ngày · ${plan.mealsPerDay ?? 3} bữa/ngày`}
               </Text>
             ) : null}
             {plan.status === "FAILED" ? (
@@ -277,7 +278,7 @@ export function NutritionAiPlans() {
                     }
                   >
                     <Text className="flex-1 font-body-semibold text-sm text-foreground">{day.title || `Ngày ${day.dayNumber ?? i + 1}`}</Text>
-                    <Text className="font-body text-xs text-muted-foreground">{`${m.kcal} kcal · P${m.p} C${m.c} F${m.f}`}</Text>
+                    <Text className="font-body text-xs text-muted-foreground">{`${formatInt(m.kcal)} kcal · P${m.p} C${m.c} F${m.f}`}</Text>
                     {dayOpen ? <ChevronDown size={14} color="#8b9299" /> : <ChevronRight size={14} color="#8b9299" />}
                   </Tappable>
                   {dayOpen ? (

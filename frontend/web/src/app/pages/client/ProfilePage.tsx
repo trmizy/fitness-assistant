@@ -68,6 +68,12 @@ const inputClass =
 const selectClass =
   "w-full px-3 py-2 border border-zinc-700/60 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-green-500/40 bg-zinc-800/60 text-zinc-200";
 
+/** "2000-05-17" -> "17/05/2000" (ô nhập ngày vẫn dùng dạng ISO; chỉ phần đọc mới đổi). */
+function isoDateToVi(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : iso;
+}
+
 export function ProfilePage() {
   const { user, isPT, setActiveView, updateUser } = useApp();
   const navigate = useNavigate();
@@ -479,7 +485,7 @@ export function ProfilePage() {
                     />
                   ) : (
                     <div className="text-sm font-medium text-zinc-300 py-2">
-                      {f.value || "Chưa thiết lập"}
+                      {(f.setter ? isoDateToVi(f.value) : f.value) || "Chưa thiết lập"}
                     </div>
                   )}
                 </div>
@@ -883,7 +889,7 @@ export function ProfilePage() {
           <div>
             <div className="text-sm font-semibold text-zinc-200">Xuất dữ liệu</div>
             <div className="text-xs text-zinc-600 mt-0.5">
-              Tải lịch sử tập luyện và số đo cơ thể về máy (JSON hoặc CSV)
+              Tải hồ sơ, phiếu InBody, số đo cơ thể và lịch sử tập luyện về máy (JSON hoặc CSV)
             </div>
           </div>
         </div>

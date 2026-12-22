@@ -3,6 +3,7 @@ import { CaretLeftIcon, CaretRightIcon, MagnifyingGlassIcon, MoneyIcon, XIcon } 
 import { formatMoneyExact } from "../../adminFinanceOverview.utils";
 import { formatDateTimeVi } from "../../adminReconciliation.utils";
 import { FOCUS, ShortIdCopy, TxnStatusPill } from "./TransactionParts";
+import { useAdminUserNames } from "../../shared/useAdminUserNames";
 import { providerLabel, purposeLabel, PROVIDER_LABELS, PURPOSE_LABELS, STATUS_LABEL } from "./transactionsLabels";
 import { PAYMENT_PROVIDERS, PAYMENT_PURPOSES, PAYMENT_STATUSES, type TxnSummary } from "./transactionsTypes";
 import { MAX_Q_LENGTH, hasActiveFilters, pageCount, type TransactionFilters } from "./transactionsUrlState";
@@ -135,6 +136,8 @@ function OpenButton({ t, onOpen, children }: { t: TxnSummary; onOpen: (id: strin
 }
 
 export function TransactionsTable({ rows, activeId, onOpen, dimmed }: { rows: TxnSummary[]; activeId: string | null; onOpen: (id: string) => void; dimmed: boolean }) {
+  // Tên người trả: một lần tra cho cả trang; chưa có (hoặc ví/phòng gym không phải tài khoản) thì giữ mã rút gọn.
+  const payerNames = useAdminUserNames(rows.map((t) => t.payerId)).data;
   return (
     <div
       role="table"
@@ -180,7 +183,11 @@ export function TransactionsTable({ rows, activeId, onOpen, dimmed }: { rows: Tx
             <div role="cell" className="hidden text-right text-sm font-semibold tabular-nums text-adm-text xl:block">{formatMoneyExact(t.amount)}</div>
             <div role="cell" className="flex min-w-0 items-center gap-1.5 text-xs">
               <span className="text-adm-text-2 xl:hidden">Người trả</span>
-              <ShortIdCopy id={t.payerId} label="mã người trả" />
+              {payerNames?.get(t.payerId)?.name ? (
+                <span className="min-w-0 truncate text-sm text-adm-text" title={`Mã ${t.payerId.slice(0, 8)}`}>{payerNames.get(t.payerId)!.name}</span>
+              ) : (
+                <ShortIdCopy id={t.payerId} label="mã người trả" />
+              )}
             </div>
             <div role="cell" className="min-w-0"><Related t={t} /></div>
           </div>

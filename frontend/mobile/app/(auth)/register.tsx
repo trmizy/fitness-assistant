@@ -17,6 +17,7 @@ import { authService } from "../../src/services/api";
 import { ONBOARDING_PATH } from "../../src/config/landing";
 import { designTokens } from "../../src/theme/colors";
 import { useWorkspaceAccent } from "../../src/theme/workspace";
+import { useKeyboardScroll } from "../../src/hooks/useKeyboardScroll";
 import { emailInputProps, normalizeEmail } from "../../src/lib/email";
 import { serverMessage } from "../../src/lib/serverMessage";
 
@@ -44,6 +45,8 @@ export default function RegisterScreen() {
 }
 
 function AccountStep({ onSent }: { onSent: (email: string) => void }) {
+  const scrollRef = useRef<ScrollView>(null);
+  useKeyboardScroll(scrollRef, { toEnd: true });
   const toast = useToast();
   const accent = useWorkspaceAccent();
 
@@ -91,6 +94,7 @@ function AccountStep({ onSent }: { onSent: (email: string) => void }) {
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       <ScrollView
+        ref={scrollRef}
         className="flex-1"
         contentContainerClassName="flex-grow px-6 pb-8"
         keyboardShouldPersistTaps="handled"
@@ -164,6 +168,8 @@ const OTP_LENGTH = 6;
 const RESEND_AFTER_SECONDS = 60;
 
 function OtpStep({ email }: { email: string }) {
+  const scrollRef = useRef<ScrollView>(null);
+  useKeyboardScroll(scrollRef, { toEnd: true });
   const { setUser } = useApp();
   const toast = useToast();
   const accent = useWorkspaceAccent();
@@ -269,6 +275,7 @@ function OtpStep({ email }: { email: string }) {
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
       <ScrollView
+        ref={scrollRef}
         className="flex-1"
         contentContainerClassName="flex-grow px-6 pb-8"
         keyboardShouldPersistTaps="handled"

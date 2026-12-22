@@ -26,7 +26,7 @@ const steps = ["Tài khoản", "Xác nhận"];
 const RESEND_AFTER_SECONDS = 60;
 
 export function RegisterPage() {
-  const { setUser } = useApp();
+  const { startSession } = useApp();
   const navigate = useNavigate();
   const [step, setStep] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -109,7 +109,7 @@ export function RegisterPage() {
     try {
       const result = await authService.verifyRegistration(email, otp);
       if (result.success) {
-        setUser(result.user);
+        startSession(result.user);
         toast.success("Xác minh email thành công — hãy thiết lập hồ sơ tập luyện của bạn");
         // Straight into the ONE real onboarding flow — RequireOnboarding would have
         // forced this redirect anyway (hasCompletedOnboarding is still false for a

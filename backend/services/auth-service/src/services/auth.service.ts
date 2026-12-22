@@ -22,7 +22,7 @@ import type {
   UpdateMeDto,
   UpdateUserRoleDto,
 } from "../models/auth.models";
-import { sendOtpEmail, sendPlainEmail } from "./email.service";
+import { joinDisplayName, sendOtpEmail, sendPlainEmail } from "./email.service";
 import {
   SESSION_REPLACED_CODE,
   SESSION_REPLACED_MESSAGE,
@@ -203,7 +203,7 @@ export const authService = {
     const emailResult = await sendOtpEmail(
       data.email,
       otp,
-      data.firstName,
+      joinDisplayName(data.firstName, data.lastName),
       OTP_EXPIRY_MINUTES,
     );
 
@@ -334,7 +334,7 @@ export const authService = {
     const emailResult = await sendOtpEmail(
       pending.email,
       otp,
-      pending.firstName ?? undefined,
+      joinDisplayName(pending.firstName, pending.lastName),
       OTP_EXPIRY_MINUTES,
     );
 
@@ -850,5 +850,23 @@ export const authService = {
   async updateUserNameAsAdmin(userId: string, data: { firstName?: string; lastName?: string }) {
     const updated = await authRepository.updateUserById(userId, data).catch(rethrowMissingUserAs404);
     return { user: updated };
+  },
+
+  /**
+   * Tài khoản đối tác tự đăng ký chỉ có email (không có tên), nên màn admin phải hiện phần đầu email. Khi người đó khai tên người đại
+   * diện trong hồ sơ, gym-service gọi hàm này để đặt tên hiển thị CHỈ KHI tài khoản chưa có tên (không bao giờ ghi đè tên người dùng
+   * tự đặt). Tách theo quy ước của đăng ký: từ đầu là firstName, phần còn lại là lastName.
+   */
+  async setDisplayNameIfEmpty(userId: string, fullName: string) {
+    const parts = fullName.trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) throw { status: 400, message: "Tên không hợp lệ" };
+    const user = await authRepository.findUserById(userId);
+    if (!user) throw { status: 404, message: "Không tìm thấy người dùng" };
+    if (user.firstName?.trim()) return { updated: false as const };
+    await authRepository.updateUserById(userId, {
+      firstName: parts[0].slice(0, 100),
+      lastName: parts.slice(1).join(" ").slice(0, 100) || undefined,
+    });
+    return { updated: true as const };
   },
 };

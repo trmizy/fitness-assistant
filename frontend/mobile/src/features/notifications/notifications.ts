@@ -144,6 +144,8 @@ export function notificationMeta(eventType: string | null): { title: string; ico
     case "GYM_BRANCH_REOPENED":
       return { title: "Chi nhánh mở cửa lại", icon: "check", tone: "primary" };
     // Front desk (item 6): a check-in exception request waits for the owner / manager to approve it (opens "Quầy lễ tân").
+    case "GYM_COMPLAINT_RESOLVED":
+      return { title: "Báo cáo đã được xử lý", icon: "check", tone: "primary" };
     case "GYM_CHECKIN_EXCEPTION_REQUESTED":
       return { title: "Ngoại lệ check-in chờ duyệt", icon: "alert", tone: "warning" };
     // Plan review (PT <-> client): the client asked a PT to review a plan / the PT answered.
@@ -216,6 +218,18 @@ export function gymFrontDeskRoute(link: string): string | null {
 const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /**
+ * Báo cáo vấn đề gym đã được xử lý (GYM_COMPLAINT_RESOLVED): gym-service links it to the web's `/client/gym-memberships?report=<id>`.
+ * On mobile "Báo cáo của tôi" lives in Dịch vụ > Hội viên, which scrolls to / outlines that report (and shows Gymini's reply).
+ */
+export function gymMembershipsRoute(link: string, entityType?: string | null, entityId?: string | null): string | null {
+  const [rawPath, query = ""] = link.split("#")[0].split("?");
+  if (rawPath.replace(/\/+$/, "") !== "/client/gym-memberships") return null;
+  const fromQuery = /(?:^|&)report=([A-Za-z0-9_-]{1,64})(?:&|$)/.exec(query)?.[1];
+  const id = fromQuery ?? (entityType === "GYM_COMPLAINT" && entityId && SAFE_ID.test(entityId) ? entityId : null);
+  return id ? `/client/services?tab=memberships&reportId=${id}` : "/client/services?tab=memberships";
+}
+
+/**
  * N15M-11 — land on the exact thing. A contract notice opens Dịch vụ > Hợp đồng with that contract
  * highlighted; a session notice opens "Buổi tập" with that session's sheet open. The id is only added
  * when it really is that entity's id (a dispute-case notice carries the CASE id, which is not a session
@@ -250,6 +264,8 @@ export function notificationRoute(n: Pick<AppNotification, "link" | "entityType"
     if (gymBranch) return gymBranch;
     const gymFrontDesk = gymFrontDeskRoute(n.link);
     if (gymFrontDesk) return gymFrontDesk;
+    const gymMemberships = gymMembershipsRoute(n.link, n.entityType, entityId);
+    if (gymMemberships) return gymMemberships;
     const path = n.link.split("?")[0].replace(/\/+$/, "");
     if (LINK_MAP[path]) return refine(LINK_MAP[path], n.entityType, entityId);
     for (const [prefix, target] of Object.entries(LINK_MAP)) if (path.startsWith(`${prefix}/`)) return refine(target, n.entityType, entityId);
