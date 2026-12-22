@@ -689,12 +689,15 @@ function ActivePhaseDetail({
           {nutritionReadiness && nutritionReadiness.status === "NEEDS_GENERATION" && (
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3" data-testid="cycle-nutrition-readiness-needs-generation">
               <p className="text-sm font-semibold text-amber-300">Chưa có mục tiêu dinh dưỡng</p>
+              <p className="mt-1 text-xs text-amber-200/80">
+                AI sẽ ước tính mức calo/macro từ hồ sơ của bạn; bạn xem lại rồi bấm áp dụng — chưa có gì được lưu cho tới lúc đó.
+              </p>
               <button
                 type="button"
-                onClick={() => navigate("/client/nutrition")}
-                className="mt-2 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-bold text-black transition-all hover:bg-amber-400"
+                onClick={() => navigate("/client/nutrition?goal=recommended")}
+                className="mt-2 min-h-11 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-bold text-black transition-all hover:bg-amber-400"
               >
-                Thiết lập dinh dưỡng
+                Xem gợi ý dinh dưỡng
               </button>
             </div>
           )}

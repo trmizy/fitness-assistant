@@ -1,5 +1,6 @@
 import { prisma } from "../repositories/prisma";
 import { estimate1RM } from "../utils/estimated-1rm.util";
+import { todayAsScheduleDate } from "../utils/schedule-lock.util";
 
 function weekIndexOf(date: Date, cycleStart: Date): number {
   const days = Math.floor((date.getTime() - cycleStart.getTime()) / 86_400_000);
@@ -13,6 +14,21 @@ export interface AdherenceMetric {
      * bao giờ được đọc là 0% (không có dữ liệu bị nhầm là thất bại hoàn toàn)
      * hay 100% (không có dữ liệu bị nhầm là tuân thủ hoàn hảo). */
   percent: number | null;
+  /** Buổi đã hoàn thành NGOÀI kế hoạch của cycle (WorkoutSchedule không gắn trainingCycleId, vd lịch thêm tay)
+     * trong cùng khoảng thời gian. Không bao giờ tính vào completed/total/percent. Chỉ có khi basis = "CYCLE_SCHEDULES". */
+  extraSessions?: number;
+  /** Nguồn đếm: "CYCLE_SCHEDULES" = chỉ các WorkoutSchedule gắn trainingCycleId của cycle (cùng định nghĩa với
+     * trang Lộ trình "x/y buổi"); "DATE_WINDOW" = dữ liệu cũ chưa có schedule nào gắn cycle, hoặc cửa sổ phân tích
+     * không thuộc một cycle — đếm theo khoảng ngày như trước đây. */
+  basis?: "CYCLE_SCHEDULES" | "DATE_WINDOW";
+}
+
+/** Cận trên ngày "đến hạn": WorkoutSchedule.date là nhãn ngày UTC-midnight theo múi giờ app, nên từ 00:00 đến 07:00 giờ VN
+ * nhãn của "hôm nay" còn lớn hơn instant hiện tại (UTC) — nếu dùng thẳng `lte: asOf` thì buổi vừa tập hôm nay bị loại khỏi
+ * adherence và volume. Nâng cận lên nhãn của chính ngày asOf. */
+export function scheduleDueUpperBound(asOf: Date): Date {
+  const dayLabel = todayAsScheduleDate(asOf);
+  return dayLabel.getTime() > asOf.getTime() ? dayLabel : asOf;
 }
 
 export interface VolumeWeek {
@@ -36,18 +52,55 @@ export interface RirTrend {
   trend: "stable" | "increasing" | "decreasing";
 }
 
-/** Adherence tính đến nay: số buổi hoàn thành so với số buổi kế hoạch trong [startDate, asOf]. */
+/**
+ * Adherence tính đến nay: số buổi hoàn thành so với số buổi kế hoạch đã đến hạn.
+ *
+ * Có `cycleId`: nguồn đếm DUY NHẤT là các WorkoutSchedule gắn `trainingCycleId = cycleId` (liên kết program↔cycle chính
+ * thức; TrainingCycle.planId không được ghi) — cùng tập schedule với "Buổi tập x/y" của trang Lộ trình. Buổi thêm tay
+ * không gắn cycle KHÔNG tính vào completed/total mà được báo riêng ở `extraSessions`. Cycle chưa có schedule nào gắn
+ * (dữ liệu cũ) thì rơi về đếm theo khoảng ngày như trước (total = 0 vẫn cho percent = null, không chia 0).
+ * Không có `cycleId` (cửa sổ phân tích theo người dùng): giữ hành vi đếm theo khoảng ngày.
+ */
 export async function computeAdherence(
   userId: string,
   planId: string | null,
   startDate: Date,
   asOf: Date,
+  cycleId?: string | null,
 ): Promise<AdherenceMetric> {
+  const upper = scheduleDueUpperBound(asOf);
+
+  if (cycleId) {
+    const linked = await prisma.workoutSchedule.findMany({
+      where: { userId, trainingCycleId: cycleId },
+      select: { status: true, date: true },
+    });
+    if (linked.length > 0) {
+      const due = linked.filter((s) => s.date.getTime() <= upper.getTime());
+      const completed = due.filter((s) => s.status === "COMPLETED").length;
+      const extraSessions = await prisma.workoutSchedule.count({
+        where: {
+          userId,
+          trainingCycleId: null,
+          status: "COMPLETED",
+          date: { gte: startDate, lte: upper },
+        },
+      });
+      return {
+        completed,
+        total: due.length,
+        percent: due.length > 0 ? Math.round((completed / due.length) * 100) : null,
+        extraSessions,
+        basis: "CYCLE_SCHEDULES",
+      };
+    }
+  }
+
   const schedules = await prisma.workoutSchedule.findMany({
     where: {
       userId,
       ...(planId ? { sourcePlanId: planId } : {}),
-      date: { gte: startDate, lte: asOf },
+      date: { gte: startDate, lte: upper },
     },
     select: { status: true },
   });
@@ -57,6 +110,7 @@ export async function computeAdherence(
     completed,
     total,
     percent: total > 0 ? Math.round((completed / total) * 100) : null,
+    ...(cycleId ? { basis: "DATE_WINDOW" as const } : {}),
   };
 }
 
@@ -94,7 +148,7 @@ async function fetchCompletedSets(
   const workouts = await prisma.workout.findMany({
     where: {
       userId,
-      date: { gte: start, lte: end },
+      date: { gte: start, lte: scheduleDueUpperBound(end) },
       ...(sourcePlanId ? { schedules: { some: { sourcePlanId } } } : {}),
     },
     select: {
@@ -153,6 +207,21 @@ export function computeVolumeByWeek(
     }
   }
   return [...weeks.values()].sort((a, b) => a.week - b.week);
+}
+
+/** Tổng reps theo tuần của các set KHÔNG có tạ ngoài (weight null hoặc 0 — bài tự trọng). Số đo riêng để biểu đồ có
+ * cái để hiện khi volume kg×reps = 0; KHÔNG đổi công thức volume và không thay thế volumeByWeek. */
+export function computeBodyweightRepsByWeek(
+  sets: SetRow[],
+  cycleStart: Date,
+): Array<{ week: number; totalReps: number }> {
+  const weeks = new Map<number, number>();
+  for (const s of sets) {
+    if (s.reps == null || s.reps <= 0 || (s.weight != null && s.weight > 0)) continue;
+    const week = weekIndexOf(s.date, cycleStart);
+    weeks.set(week, (weeks.get(week) ?? 0) + s.reps);
+  }
+  return [...weeks.entries()].sort(([a], [b]) => a - b).map(([week, totalReps]) => ({ week, totalReps }));
 }
 
 /** % thay đổi tổng volume: tuần cuối có dữ liệu so với tuần đầu của cycle. */
@@ -318,6 +387,7 @@ export async function computeWorkoutMetrics(
   return {
     sets,
     volumeByWeek,
+    bodyweightRepsByWeek: computeBodyweightRepsByWeek(sets, cycleStart),
     volumeChangePct: computeVolumeChangePct(volumeByWeek),
     e1rmTrend: computeE1rmTrend(sets, cycleStart),
     rpeTrend: computeRpeTrend(sets, cycleStart),

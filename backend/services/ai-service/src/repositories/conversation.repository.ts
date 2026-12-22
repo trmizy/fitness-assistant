@@ -1,6 +1,7 @@
 import { PrismaClient, PlanStatus, Prisma } from "../generated/prisma";
 import type { PlanContent } from "../schemas/plan.schemas";
 import { runFenced, expectOneRowInWorker } from "../services/generation-lease-context";
+import { workoutPlanName } from "../services/workout-plan-name";
 
 export { PlanStatus };
 export const prisma = new PrismaClient();
@@ -662,7 +663,7 @@ export const conversationRepository = {
         ...(data.id ? { id: data.id } : {}),
         ...(data.jobId ? { jobId: data.jobId } : {}),
         userId: data.userId,
-        name: data.name?.trim() || `${data.goal} Plan`,
+        name: data.name?.trim() || workoutPlanName(data.goal),
         description: `Đã điều chỉnh theo yêu cầu: ${String(data.adjustments ?? "").slice(0, 300)}`,
         goal: data.goal,
         duration: data.duration,

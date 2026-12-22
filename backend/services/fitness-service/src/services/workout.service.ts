@@ -7,6 +7,7 @@ import { prisma } from "../repositories/prisma";
 import { workoutRepository } from "../repositories/workout.repository";
 import { invalidateCycleProgressCache, trainingCycleService } from "./training-cycle.service";
 import { assertScheduleDateEditable, todayAsScheduleDate, compareScheduleDate, scheduledDateLabel } from "../utils/schedule-lock.util";
+import { buildSequentialScheduleEntries, buildWeekdayScheduleEntries } from "../utils/ai-plan-schedule.util";
 import { createPersistentNotification } from "../clients/notification.client";
 import { withIdempotentEvent } from "../utils/workout-idempotency.util";
 import { estimate1RM } from "../utils/estimated-1rm.util";
@@ -366,6 +367,7 @@ async function recomputeScheduleProgress(
   scheduleId: string,
   userId: string,
   patch: Partial<WorkoutProgressSummary> = {},
+  options: { sessionDurationMinutes?: number } = {},
 ) {
   const schedule = await tx.workoutSchedule.findFirst({
     where: { id: scheduleId, userId },
@@ -467,6 +469,20 @@ async function recomputeScheduleProgress(
     },
   });
 
+  // Thời lượng buổi: Workout.duration (phút) đã có sẵn — ghi MỘT lần khi buổi vừa hoàn thành và chưa có giá trị.
+  // Ưu tiên số phút thật client gửi; không có thì suy từ startedAt→completedAt, kẹp 1..600 phút. Không đổi schema.
+  if (completed && schedule.workoutId && schedule.workout && schedule.workout.duration == null) {
+    const derived = schedule.startedAt
+      ? Math.ceil(((completedAt as Date).getTime() - new Date(schedule.startedAt).getTime()) / 60_000)
+      : null;
+    const minutes = options.sessionDurationMinutes ?? derived;
+    if (minutes != null && Number.isFinite(minutes)) {
+      const clamped = Math.min(600, Math.max(1, Math.round(minutes)));
+      await tx.workout.update({ where: { id: schedule.workoutId }, data: { duration: clamped } });
+      await tx.workoutSchedule.update({ where: { id: scheduleId }, data: { durationSeconds: clamped * 60 } });
+    }
+  }
+
   // Adaptive Training Cycle Evaluation: tiến độ buổi này vừa đổi — xóa cache tóm
   // tắt tiến độ cycle nếu buổi được liên kết với một cycle. Fire-and-forget
   // (best-effort, cùng kiểu xóa cache với exercise.repository.ts) để Redis chậm/không
@@ -533,6 +549,67 @@ function nextDateForWeekday(
   const daysAhead = (weekday - plannedDate.getUTCDay() + 7) % 7;
   plannedDate.setUTCDate(plannedDate.getUTCDate() + daysAhead + weekOffset * 7);
   return plannedDate;
+}
+
+/**
+ * Sinh các dòng WorkoutSchedule cho một plan AI (dùng chung cho cả program mới lẫn lưu lại program đã có). Số buổi tạo ra == repeatWeeks x số buổi/tuần,
+ * không buổi nào trước startDate; một ngày đã bị chiếm (buổi đã hoàn thành còn giữ lại, hoặc chế độ "thêm vào lịch hiện tại") làm buổi mới dời sang tuần/ngày kế
+ * tiếp thay vì bị createMany(skipDuplicates) lặng lẽ bỏ (QA 2026-12-22: hứa 12 buổi nhưng chỉ có 11).
+ */
+async function buildAiPlanScheduleRows(
+  tx: any,
+  args: {
+    userId: string;
+    startDate: Date;
+    selectedWeekdays?: number[];
+    repeatWeeks: number;
+    programDays: Array<{ id: string; dayNumber: number }>;
+    linkedCycleId: string | undefined;
+    sourcePlanId: string;
+    planLabel: string;
+  },
+) {
+  const { userId, startDate, selectedWeekdays, repeatWeeks, linkedCycleId, sourcePlanId, planLabel } = args;
+  const programDays = [...args.programDays].sort((a, b) => a.dayNumber - b.dayNumber);
+  const occupiedRows: Array<{ date: Date }> = await tx.workoutSchedule.findMany({
+    where: { userId, date: { gte: startDate } },
+    select: { date: true },
+  });
+  const occupiedDates = occupiedRows.map((row) => formatDateOnly(row.date));
+  const entries = selectedWeekdays
+    ? buildWeekdayScheduleEntries({ startDate, selectedWeekdays, dayCount: programDays.length, repeatWeeks, occupiedDates })
+    : buildSequentialScheduleEntries({ startDate, dayCount: programDays.length, repeatWeeks, occupiedDates });
+  const scheduleRows: any[] = [];
+  const schedulePreview: any[] = [];
+  for (const entry of entries) {
+    const day = programDays[entry.dayIndex];
+    scheduleRows.push({
+      userId,
+      date: entry.date,
+      trainingCycleId: linkedCycleId,
+      programDayId: day.id,
+      sourcePlanId,
+      sourceType: "AI_PLAN",
+      notes: `${planLabel} - Week ${entry.weekIndex + 1} Day ${day.dayNumber}`,
+    });
+    if (schedulePreview.length < 14) {
+      schedulePreview.push({
+        date: formatDateOnly(entry.date),
+        programDayId: day.id,
+        dayLabel:
+          entry.weekday !== undefined
+            ? CLEAN_WEEKDAY_LABELS[entry.weekday] || WEEKDAY_LABELS[entry.weekday]
+            : `Day ${day.dayNumber}`,
+      });
+    }
+  }
+  return {
+    scheduleRows,
+    schedulePreview,
+    requestedScheduleCount: scheduleRows.length,
+    firstSessionDate: entries.length ? formatDateOnly(entries[0].date) : null,
+    lastSessionDate: entries.length ? formatDateOnly(entries[entries.length - 1].date) : null,
+  };
 }
 
 async function validateExerciseIds(ids: string[], userId: string): Promise<void> {
@@ -1218,20 +1295,34 @@ export const workoutService = {
       }
     }
 
-    const totalVolumeKg = workout.exercises.reduce((sum: number, ex: any) => {
-      if (ex.weight == null) return sum;
-      return sum + ex.weight * (ex.reps ?? 1) * (ex.sets ?? 1);
-    }, 0);
-    const totalSets = workout.exercises.reduce(
-      (sum: number, ex: any) => sum + (ex.sets ?? 0),
-      0,
-    );
+    // Volume/số set tính từ các dòng WorkoutSet đã hoàn thành (nguồn sự thật theo từng set — cùng quy ước
+    // với stats.service getSessionDetail / recomputeScheduleProgress). Chỉ khi một bài KHÔNG có dòng set nào mới
+    // dùng lại field tổng của WorkoutExercise (dữ liệu cũ / log kiểu một dòng cho cả bài). Trước đây luôn dùng
+    // field tổng nên buổi log theo từng set báo volume 0 và 0 set trên màn hoàn thành (QA 2026-12-22).
+    let totalVolumeKg = 0;
+    let totalSets = 0;
+    // Tổng reps của các set KHÔNG có tạ ngoài (bài tự trọng) — hiển thị riêng, không phải công thức volume mới.
+    let bodyweightReps = 0;
+    for (const ex of workout.exercises as any[]) {
+      const completedSets = (ex.workoutSets ?? []).filter((set: any) => set.completed);
+      if ((ex.workoutSets ?? []).length > 0) {
+        totalSets += completedSets.length;
+        for (const set of completedSets) {
+          if (set.weight != null && set.reps != null) totalVolumeKg += set.weight * set.reps;
+          if (!(set.weight > 0) && set.reps != null) bodyweightReps += set.reps;
+        }
+        continue;
+      }
+      totalSets += ex.sets ?? 0;
+      if (ex.weight != null) totalVolumeKg += ex.weight * (ex.reps ?? 1) * (ex.sets ?? 1);
+    }
 
     return {
       workoutId,
       exerciseCount: workout.exercises.length,
       totalSets,
       totalVolumeKg: Math.round(totalVolumeKg * 10) / 10,
+      bodyweightReps,
       prs,
     };
   },
@@ -1259,7 +1350,7 @@ export const workoutService = {
         userId,
         data.completed === false ? "SET_UNDONE" : "SET_COMPLETED",
         async () => {
-          const { segments, ...setData } = data;
+          const { segments, sessionDurationMinutes, ...setData } = data;
           const updated = await tx.workoutSet.update({
             where: { id: setId },
             data: {
@@ -1294,12 +1385,18 @@ export const workoutService = {
               select: { id: true },
             });
             if (schedule) {
-              progress = await recomputeScheduleProgress(tx, schedule.id, userId, {
-                sessionId: workoutExercise.workoutId!,
-                workoutId: workoutExercise.workoutId!,
-                exerciseId: workoutExercise.exerciseId,
-                programExerciseId: workoutExercise.programExerciseId ?? undefined,
-              });
+              progress = await recomputeScheduleProgress(
+                tx,
+                schedule.id,
+                userId,
+                {
+                  sessionId: workoutExercise.workoutId!,
+                  workoutId: workoutExercise.workoutId!,
+                  exerciseId: workoutExercise.exerciseId,
+                  programExerciseId: workoutExercise.programExerciseId ?? undefined,
+                },
+                { sessionDurationMinutes },
+              );
             }
           }
           return { ...updated, progress };
@@ -1751,13 +1848,19 @@ export const workoutService = {
         data: { completed: true },
       });
 
-      return recomputeScheduleProgress(tx, schedule.id, userId, {
-        sessionId: workoutId,
-        workoutId,
-        exerciseId: finalExerciseId,
-        programExerciseId,
-        exerciseCompleted: true,
-      });
+      return recomputeScheduleProgress(
+        tx,
+        schedule.id,
+        userId,
+        {
+          sessionId: workoutId,
+          workoutId,
+          exerciseId: finalExerciseId,
+          programExerciseId,
+          exerciseCompleted: true,
+        },
+        { sessionDurationMinutes: performed?.sessionDurationMinutes },
+      );
     }));
   },
 
@@ -2688,68 +2791,16 @@ export const workoutService = {
           },
         });
 
-        const scheduleRows: any[] = [];
-        const schedulePreview: any[] = [];
-        const programDays = [...(program.days as any[])].sort(
-          (a: any, b: any) => a.dayNumber - b.dayNumber,
-        );
-
-        if (selectedWeekdays) {
-          for (let weekIndex = 0; weekIndex < repeatWeeks; weekIndex += 1) {
-            for (const [weekdayIndex, weekday] of selectedWeekdays.entries()) {
-              const day = programDays[weekdayIndex];
-              if (!day) continue;
-              const plannedDate = nextDateForWeekday(
-                startDate,
-                weekday,
-                weekIndex,
-              );
-              scheduleRows.push({
-                userId,
-                date: plannedDate,
-                trainingCycleId: linkedCycleId,
-                programDayId: day.id,
-                sourcePlanId: input.sourcePlanId,
-                sourceType: "AI_PLAN",
-                notes: `${input.sourcePlanName || goalLabel(input.goal)} - Week ${weekIndex + 1} Day ${day.dayNumber}`,
-              });
-              if (schedulePreview.length < 14) {
-                schedulePreview.push({
-                  date: formatDateOnly(plannedDate),
-                  programDayId: day.id,
-                  dayLabel:
-                    CLEAN_WEEKDAY_LABELS[weekday] || WEEKDAY_LABELS[weekday],
-                });
-              }
-            }
-          }
-        } else {
-          for (let weekIndex = 0; weekIndex < repeatWeeks; weekIndex += 1) {
-            for (const day of programDays) {
-              const plannedDate = new Date(startDate);
-              // UTC — xem doc của nextDateForWeekday ở trên để biết lý do.
-              plannedDate.setUTCDate(
-                plannedDate.getUTCDate() + weekIndex * 7 + (day.dayNumber - 1),
-              );
-              scheduleRows.push({
-                userId,
-                date: plannedDate,
-                trainingCycleId: linkedCycleId,
-                programDayId: day.id,
-                sourcePlanId: input.sourcePlanId,
-                sourceType: "AI_PLAN",
-                notes: `${input.sourcePlanName || goalLabel(input.goal)} - Week ${weekIndex + 1} Day ${day.dayNumber}`,
-              });
-              if (schedulePreview.length < 14) {
-                schedulePreview.push({
-                  date: formatDateOnly(plannedDate),
-                  programDayId: day.id,
-                  dayLabel: `Day ${day.dayNumber}`,
-                });
-              }
-            }
-          }
-        }
+        const { scheduleRows, schedulePreview, requestedScheduleCount, firstSessionDate, lastSessionDate } = await buildAiPlanScheduleRows(tx, {
+          userId,
+          startDate,
+          selectedWeekdays,
+          repeatWeeks,
+          programDays: program.days as any[],
+          linkedCycleId,
+          sourcePlanId: input.sourcePlanId,
+          planLabel: input.sourcePlanName || goalLabel(input.goal),
+        });
 
         const createResult =
           scheduleRows.length > 0
@@ -2767,6 +2818,9 @@ export const workoutService = {
             0,
             scheduleRows.length - createResult.count,
           ),
+          requestedScheduleCount,
+          firstSessionDate,
+          lastSessionDate,
           schedulePreview,
         };
       });
@@ -2784,6 +2838,9 @@ export const workoutService = {
         createdScheduleCount: result.createdScheduleCount,
         cancelledScheduleCount: result.cancelledScheduleCount,
         skippedDuplicateCount: result.skippedDuplicateCount,
+        requestedScheduleCount: result.requestedScheduleCount,
+        firstSessionDate: result.firstSessionDate,
+        lastSessionDate: result.lastSessionDate,
         alreadyExists: true,
         // Minh bạch cho client: việc lưu plan này có làm đổi program đang được tập không?
         contentSynced,
@@ -2861,8 +2918,8 @@ export const workoutService = {
       const createdProgram = await (tx.workoutProgram as any).create({
         data: {
           userId,
-          name: input.sourcePlanName || `${goalLabel(input.goal)} Plan`,
-          description: `Imported from AI plan ${input.sourcePlanId}`,
+          name: input.sourcePlanName || `Kế hoạch tập luyện - ${goalLabel(input.goal)}`,
+          description: "Lưu từ kế hoạch AI",
           sourcePlanId: input.sourcePlanId,
           sourceType: "AI_PLAN",
           aiPlanVersion: input.sourcePlanVersion ?? null,
@@ -2902,68 +2959,16 @@ export const workoutService = {
         },
       });
 
-      const scheduleRows: any[] = [];
-      const schedulePreview: any[] = [];
-      const programDays = [...(createdProgram.days as any[])].sort(
-        (a: any, b: any) => a.dayNumber - b.dayNumber,
-      );
-
-      if (selectedWeekdays) {
-        for (let weekIndex = 0; weekIndex < repeatWeeks; weekIndex += 1) {
-          for (const [weekdayIndex, weekday] of selectedWeekdays.entries()) {
-            const day = programDays[weekdayIndex];
-            if (!day) continue;
-            const plannedDate = nextDateForWeekday(
-              startDate,
-              weekday,
-              weekIndex,
-            );
-            scheduleRows.push({
-              userId,
-              date: plannedDate,
-              trainingCycleId: linkedCycleId,
-              programDayId: day.id,
-              sourcePlanId: input.sourcePlanId,
-              sourceType: "AI_PLAN",
-              notes: `${input.sourcePlanName || goalLabel(input.goal)} - Week ${weekIndex + 1} Day ${day.dayNumber}`,
-            });
-            if (schedulePreview.length < 14) {
-              schedulePreview.push({
-                date: formatDateOnly(plannedDate),
-                programDayId: day.id,
-                dayLabel:
-                  CLEAN_WEEKDAY_LABELS[weekday] || WEEKDAY_LABELS[weekday],
-              });
-            }
-          }
-        }
-      } else {
-        for (let weekIndex = 0; weekIndex < repeatWeeks; weekIndex += 1) {
-          for (const day of programDays) {
-            const plannedDate = new Date(startDate);
-            // UTC — xem doc của nextDateForWeekday ở trên để biết lý do.
-            plannedDate.setUTCDate(
-              plannedDate.getUTCDate() + weekIndex * 7 + (day.dayNumber - 1),
-            );
-            scheduleRows.push({
-              userId,
-              date: plannedDate,
-              trainingCycleId: linkedCycleId,
-              programDayId: day.id,
-              sourcePlanId: input.sourcePlanId,
-              sourceType: "AI_PLAN",
-              notes: `${input.sourcePlanName || goalLabel(input.goal)} - Week ${weekIndex + 1} Day ${day.dayNumber}`,
-            });
-            if (schedulePreview.length < 14) {
-              schedulePreview.push({
-                date: formatDateOnly(plannedDate),
-                programDayId: day.id,
-                dayLabel: `Day ${day.dayNumber}`,
-              });
-            }
-          }
-        }
-      }
+      const { scheduleRows, schedulePreview, requestedScheduleCount, firstSessionDate, lastSessionDate } = await buildAiPlanScheduleRows(tx, {
+        userId,
+        startDate,
+        selectedWeekdays,
+        repeatWeeks,
+        programDays: createdProgram.days as any[],
+        linkedCycleId,
+        sourcePlanId: input.sourcePlanId,
+        planLabel: input.sourcePlanName || goalLabel(input.goal),
+      });
 
       const createResult = await (tx.workoutSchedule as any).createMany({
         data: scheduleRows,
@@ -2978,6 +2983,9 @@ export const workoutService = {
           0,
           scheduleRows.length - createResult.count,
         ),
+        requestedScheduleCount,
+        firstSessionDate,
+        lastSessionDate,
         schedulePreview,
       };
     });
@@ -2990,6 +2998,9 @@ export const workoutService = {
       createdScheduleCount: result.createdScheduleCount,
       cancelledScheduleCount: result.cancelledScheduleCount,
       skippedDuplicateCount: result.skippedDuplicateCount,
+      requestedScheduleCount: result.requestedScheduleCount,
+      firstSessionDate: result.firstSessionDate,
+      lastSessionDate: result.lastSessionDate,
       alreadyExists: false,
       selectedWeekdays,
       schedulePreview: result.schedulePreview,

@@ -49,6 +49,8 @@ export interface CycleMetricsResult {
   hasScheduledSessions: boolean;
   workoutsPerWeek: number;
   weeklyVolumeByMuscleGroup: VolumeWeek[];
+  /** Tổng reps theo tuần của set không có tạ ngoài (tự trọng) — để UI hiện khi volume kg×reps = 0. */
+  weeklyBodyweightReps?: Array<{ week: number; totalReps: number }>;
   volumeTrendPercent: number | null;
   /** % thay đổi volume mỗi tuần, từ hồi quy bình phương tối thiểu trên MỌI tuần
      * có dữ liệu (không chỉ đầu-so-cuối như volumeTrendPercent) — một tuần đầu/cuối
@@ -403,7 +405,7 @@ export async function computeCycleMetrics(params: {
   priorityExercises?: string[]; // from TrainingCycle.configuration.priorityExercises
 }): Promise<CycleMetricsResult> {
   const [adherence, workoutMetrics, sessionFeedbackRows, nutritionConsistencyScore] = await Promise.all([
-    computeAdherence(params.userId, params.planId, params.startDate, params.asOf),
+    computeAdherence(params.userId, params.planId, params.startDate, params.asOf, params.cycleId),
     computeWorkoutMetrics(params.userId, params.startDate, params.asOf, params.planId),
     prisma.cycleSessionFeedback.findMany({
       where: { cycleId: params.cycleId },
@@ -474,6 +476,7 @@ export async function computeCycleMetrics(params: {
     hasScheduledSessions: adherence.total > 0,
     workoutsPerWeek: Math.round((adherence.completed / cycleWeeks) * 10) / 10,
     weeklyVolumeByMuscleGroup: workoutMetrics.volumeByWeek,
+    weeklyBodyweightReps: workoutMetrics.bodyweightRepsByWeek,
     volumeTrendPercent: workoutMetrics.volumeChangePct,
     volumeProgressionSlope: computeVolumeProgressionSlope(workoutMetrics.volumeByWeek),
     exerciseProgression,

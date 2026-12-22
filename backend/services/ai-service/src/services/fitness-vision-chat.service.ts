@@ -60,7 +60,10 @@ const toolSchema = {
 
 const FlatResultSchema = z.object({
   type: z.enum(["EQUIPMENT", "WORKOUT_SCHEDULE", "GENERAL"]),
-  answer: z.string(),
+  // Mô hình thị giác thỉnh thoảng bỏ sót `answer` (output bị cắt / tool_use thiếu field). Trước đây đây là một
+  // ZodError → HTTP 400 kèm JSON thô và người dùng phải gửi lại ảnh lần 2. Nay `answer` là tuỳ chọn và được suy ra
+  // từ các field đã đọc được (xem fallbackAnswer); nếu hoàn toàn không có gì để nói thì analyzeImageChat thử lại một lần.
+  answer: z.string().nullish(),
   equipmentName: z.string().nullable().optional(),
   targetMuscles: z.array(z.enum(MUSCLE_GROUPS)).max(7).default([]),
   howToUse: z.string().nullable().optional(),
@@ -69,7 +72,24 @@ const FlatResultSchema = z.object({
   days: z.array(z.object({ label: z.string(), exercises: z.array(z.string()) })).default([]),
 });
 
+/** Câu trả lời dự phòng dựng từ các field có thật; trả chuỗi rỗng khi không có gì đáng nói (→ coi là kết quả không dùng được). */
+function fallbackAnswer(v: z.infer<typeof FlatResultSchema>): string {
+  if (v.type === "EQUIPMENT") {
+    const name = v.equipmentName?.trim();
+    const how = v.howToUse?.trim();
+    const safety = v.safetyNote?.trim();
+    if (!name && !how) return "";
+    return [name ? `Đây là ${name}.` : "", how ? `Cách dùng cơ bản: ${how}` : "", safety ? `Lưu ý: ${safety}` : ""].filter(Boolean).join(" ");
+  }
+  if (v.type === "WORKOUT_SCHEDULE") {
+    const summary = v.summary?.trim();
+    return summary ? `Đây là lịch tập. ${summary}` : v.days.length > 0 ? `Đây là lịch tập gồm ${v.days.length} buổi.` : "";
+  }
+  return "";
+}
+
 export const ImageChatResultSchema = FlatResultSchema.transform((v) => {
+  const answer = v.answer?.trim() || fallbackAnswer(v) || "";
   if (v.type === "EQUIPMENT") {
     return {
       type: "EQUIPMENT" as const,
@@ -77,7 +97,7 @@ export const ImageChatResultSchema = FlatResultSchema.transform((v) => {
       targetMuscles: v.targetMuscles,
       howToUse: v.howToUse ?? "",
       safetyNote: v.safetyNote ?? "",
-      answer: v.answer,
+      answer,
     };
   }
   if (v.type === "WORKOUT_SCHEDULE") {
@@ -85,10 +105,10 @@ export const ImageChatResultSchema = FlatResultSchema.transform((v) => {
       type: "WORKOUT_SCHEDULE" as const,
       summary: v.summary ?? "",
       days: v.days,
-      answer: v.answer,
+      answer,
     };
   }
-  return { type: "GENERAL" as const, answer: v.answer };
+  return { type: "GENERAL" as const, answer };
 });
 export type ImageChatResult = z.infer<typeof ImageChatResultSchema>;
 
@@ -214,5 +234,15 @@ export async function analyzeImageChat(
   const effectiveQuestion = question?.trim() || "Đây là gì? Hãy phân tích ảnh này.";
   // Raw images are sent only to the configured vision provider; never stored or logged
   // (same discipline as fitness-goal-vision.service.ts).
-  return ImageChatResultSchema.parse(await fitnessVisionChatDeps.analyze(image, effectiveQuestion, userContext));
+  // Kết quả không có câu trả lời dùng được (thiếu `answer` mà cũng không đủ field để dựng) hoặc sai schema thì thử
+  // lại đúng một lần trước khi báo lỗi — trước đây người dùng phải tự gửi lại lần 2 mới ra kết quả.
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const result = ImageChatResultSchema.parse(await fitnessVisionChatDeps.analyze(image, effectiveQuestion, userContext));
+      if (result.answer) return result;
+    } catch (err) {
+      if (!(err instanceof z.ZodError)) throw err;
+    }
+  }
+  throw Object.assign(new Error("AI chưa đọc rõ ảnh này. Bạn thử gửi lại hoặc chụp ảnh rõ hơn nhé."), { status: 422 });
 }

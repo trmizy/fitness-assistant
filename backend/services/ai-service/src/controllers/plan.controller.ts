@@ -1036,6 +1036,10 @@ export const planController = {
             sourcePlanId: plan.id,
             createdProgramId: fitnessPayload.createdProgramId,
             createdScheduleCount: fitnessPayload.createdScheduleCount ?? 0,
+            // Số buổi đã hứa vs đã tạo + khoảng ngày thật: để client hiện đúng con số thay vì tự suy ra (QA 2026-12-22).
+            requestedScheduleCount: fitnessPayload.requestedScheduleCount ?? fitnessPayload.createdScheduleCount ?? 0,
+            firstSessionDate: fitnessPayload.firstSessionDate ?? null,
+            lastSessionDate: fitnessPayload.lastSessionDate ?? null,
             cancelledScheduleCount: fitnessPayload.cancelledScheduleCount,
             skippedDuplicateCount: fitnessPayload.skippedDuplicateCount ?? 0,
             alreadyExists: Boolean(fitnessPayload.alreadyExists),

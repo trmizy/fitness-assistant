@@ -70,7 +70,9 @@ export function GoalCoherenceBanner({ className = "" }: { className?: string }) 
         navigate("/client/profile?focus=targetWeight");
         return;
       case "OPEN_NUTRITION":
-        navigate("/client/nutrition");
+        // ?goal=recommended makes the Nutrition page open its goal dialog with the AI recommendation — this also works when the
+        // user is already on /client/nutrition (a plain navigate to the same path did nothing, so the button looked dead).
+        navigate("/client/nutrition?goal=recommended");
         return;
     }
   }

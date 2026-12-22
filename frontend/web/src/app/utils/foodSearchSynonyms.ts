@@ -256,3 +256,33 @@ export function translateFoodQuery(query: string): TranslationResult {
 
   return { searchQuery: query, translated: false, originalQuery: original };
 }
+
+export interface FoodLibrarySearchOutcome<T> {
+  foods: T[];
+  /** the query that produced `foods` (the user's own words, or the English fallback) */
+  usedQuery: string;
+  /** true only when the library had no hit for the user's own words and the English fallback found something */
+  usedTranslation: boolean;
+}
+
+/**
+ * Search the food library with what the user typed FIRST (the library already matches Vietnamese names, aliases and
+ * unaccented spellings). The VI→EN synonym table is only a fallback when the library has no hit — it must never
+ * replace a library hit ("cơm" used to become "white rice cooked" and find nothing; "trứng" became "egg" and found baby food).
+ */
+export async function searchFoodLibraryFirst<T>(
+  query: string,
+  search: (q: string) => Promise<T[]>,
+): Promise<FoodLibrarySearchOutcome<T>> {
+  const q = query.trim();
+  const direct = await search(q);
+  if (direct.length > 0) return { foods: direct, usedQuery: q, usedTranslation: false };
+
+  const translation = translateFoodQuery(q);
+  const fallbackQuery = translation.searchQuery.trim();
+  if (translation.translated && fallbackQuery && fallbackQuery.toLowerCase() !== q.toLowerCase()) {
+    const fallback = await search(fallbackQuery);
+    if (fallback.length > 0) return { foods: fallback, usedQuery: fallbackQuery, usedTranslation: true };
+  }
+  return { foods: direct, usedQuery: q, usedTranslation: false };
+}

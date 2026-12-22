@@ -212,9 +212,13 @@ export const nutritionService = {
     return nutritionRepository.update(id, data);
   },
 
+  // Không có dòng NutritionGoal ACTIVE => KHÔNG phải một mục tiêu: DEFAULT_NUTRITION_GOAL chỉ là số giữ chỗ
+  // (không id) để các client cũ không vỡ. Cờ `hasGoal:false`/`isDefault:true` cho client biết đó là số mặc định,
+  // không phải đơn kê (PRESCRIBED) hay gợi ý đã tính (ESTIMATED) — gợi ý thật lấy từ GET /nutrition/target-preview?fresh=true
+  // và chỉ thành mục tiêu khi người dùng bấm áp dụng (PUT /nutrition/goals). Không bao giờ tự ghi ở đây.
   async getGoal(userId: string) {
     const goal = await nutritionRepository.findGoalByUserId(userId);
-    return goal ?? DEFAULT_NUTRITION_GOAL;
+    return goal ? { ...goal, hasGoal: true, isDefault: false } : { ...DEFAULT_NUTRITION_GOAL, hasGoal: false, isDefault: true };
   },
 
   async upsertGoal(userId: string, data: UpsertNutritionGoalDto) {
@@ -969,16 +973,23 @@ export const nutritionService = {
       tableTotalsSum.protein += consumedTotals.protein;
       tableTotalsSum.carbs += consumedTotals.carbs;
       tableTotalsSum.fat += consumedTotals.fat;
-      if (
-        completion &&
-        completion.status !== "SKIPPED" &&
-        completion.status !== "PENDING"
-      ) {
-        totalCal += consumedTotals.calories;
-        totalPro += consumedTotals.protein;
-        totalCarb += consumedTotals.carbs;
-        totalFat += consumedTotals.fat;
-      }
+      // `actualProgress` (thẻ "Calo"/"Tiến độ hôm nay" của web) = những gì người dùng THỰC SỰ đã ăn:
+      //   COMPLETED/PARTIAL -> consumedTotals (snapshot của completion + log thêm sau đó)
+      //   SKIPPED           -> 0
+      //   chưa có completion / PENDING -> chỉ các dòng NutritionLog người dùng tự ghi cho bữa này. Các món CỦA PLAN chưa
+      //                        đánh dấu thì chưa phải "đã ăn" (khác `dailySummary`, vốn tạm cộng cả món plan — xem trên).
+      // Trước đây nhánh cuối bị bỏ => sau khi lưu plan 7 ngày, calo ghi tay (775 kcal) rơi về 0 vì có plan nên web không
+      // còn rơi về tổng log.
+      const actualMealTotals =
+        completion && completion.status === "SKIPPED"
+          ? { calories: 0, protein: 0, carbs: 0, fat: 0 }
+          : completion && (completion.status === "COMPLETED" || completion.status === "PARTIAL")
+            ? consumedTotals
+            : sumNutritionItems(logItems);
+      totalCal += actualMealTotals.calories;
+      totalPro += actualMealTotals.protein;
+      totalCarb += actualMealTotals.carbs;
+      totalFat += actualMealTotals.fat;
       return {
         ...meal,
         calories: Math.round(tableTotals.calories),
@@ -1014,6 +1025,11 @@ export const nutritionService = {
       tableTotalsSum.protein += unmatchedTotals.protein;
       tableTotalsSum.carbs += unmatchedTotals.carbs;
       tableTotalsSum.fat += unmatchedTotals.fat;
+      // Log tay ở loại bữa mà plan hôm nay không có (vd "snack") cũng là đã ăn thật.
+      totalCal += unmatchedTotals.calories;
+      totalPro += unmatchedTotals.protein;
+      totalCarb += unmatchedTotals.carbs;
+      totalFat += unmatchedTotals.fat;
     }
 
     const dayTarget = {

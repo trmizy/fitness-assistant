@@ -12,10 +12,10 @@ import {
   CartesianGrid,
 } from "recharts";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { nutritionService, foodService } from "../../services/api";
 import type { NutritionGoalPlanConsistency } from "../../services/api";
-import { translateFoodQuery } from "../../utils/foodSearchSynonyms";
+import { searchFoodLibraryFirst } from "../../utils/foodSearchSynonyms";
 import { toast } from "sonner";
 import { activityLevelInfo } from "../../constants/activityLevels";
 import { DayMacroQuickEstimate } from "../../components/nutrition/DayMacroEstimate";
@@ -90,6 +90,9 @@ interface NutritionGoal {
   // Optional so older cached goal objects (before this field existed)
   // don't break the type.
   goalMode?: "RECOMMENDED" | "CUSTOM";
+  /** GET /nutrition/goals: false/true for the id-less placeholder (no NutritionGoal saved) — never a prescription */
+  hasGoal?: boolean;
+  isDefault?: boolean;
 }
 
 interface EditForm {
@@ -119,7 +122,8 @@ const MEAL_TIMES: Record<MealType, string> = {
   dinner: "18–21",
   snack: "anytime",
 };
-const WEEK_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+// Date#getDay(): 0 = Chủ nhật. Nhãn tiếng Việt cho biểu đồ 7 ngày.
+const WEEK_DAYS = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -546,16 +550,16 @@ export function NutritionPage() {
     ? (weeklyRaw as RawNutritionLog[]).map(normalizeLog)
     : [];
 
-  const translation = translateFoodQuery(debouncedQuery);
-
-  // queryKey uses translation.searchQuery intentionally:
-  // "ức gà" and "uc ga" both map to "chicken breast" → shared cache entry
-  const { data: searchedFoods = [] as FoodItem[], isFetching: searchingFood } =
-    useQuery({
-      queryKey: ["food-search", translation.searchQuery],
-      queryFn: () => foodService.search(translation.searchQuery),
-      enabled: translation.searchQuery.trim().length >= 2,
-    });
+  // Tìm bằng CHÍNH chữ người dùng gõ trước (thư viện đã khớp tên/alias tiếng Việt, có/không dấu); bảng dịch VI→EN
+  // chỉ là phương án dự phòng khi thư viện không có kết quả — không bao giờ thay thế một kết quả của thư viện.
+  const trimmedFoodQuery = debouncedQuery.trim();
+  const { data: foodSearchOutcome, isFetching: searchingFood } = useQuery({
+    queryKey: ["nutrition-add-food-search", trimmedFoodQuery],
+    queryFn: () => searchFoodLibraryFirst(trimmedFoodQuery, (q) => foodService.search(q)),
+    enabled: trimmedFoodQuery.length >= 2,
+  });
+  const searchedFoods = (foodSearchOutcome?.foods ?? []) as FoodItem[];
+  const searchFellBackTo = foodSearchOutcome?.usedTranslation ? foodSearchOutcome.usedQuery : null;
 
   // getCurrentProgram removed — plan data is already available via dailyTask (getDailyTask)
   // Using dailyTask.meals (planMeal) as the single source of truth for planned items
@@ -563,7 +567,9 @@ export function NutritionPage() {
   // ── Sync form states ────────────────────────────────────────────────────
 
   useEffect(() => {
-    if (goal) {
+    // Chỉ đồng bộ từ MỤC TIÊU THẬT (có id). Số mặc định giữ chỗ (2000/150/200/65) không phải đơn kê, đừng đưa vào form
+    // rồi gắn nhãn "Được đề xuất".
+    if (goal?.id) {
       setGoalForm({
         calories: goal.calories,
         protein: goal.protein,
@@ -651,7 +657,7 @@ export function NutritionPage() {
     type: "warning" | "success" | "info";
     text: string;
   }> = [];
-  if (isToday && goal && todayLogs.length > 0) {
+  if (isToday && goal?.id && todayLogs.length > 0) {
     const calPct = totals.calories / goal.calories;
     const protPct = totals.protein / goal.protein;
     const fatPct = totals.fat / goal.fat;
@@ -693,7 +699,20 @@ export function NutritionPage() {
     }
   }
 
-  const isDefaultGoal = !goal?.id;
+  const isDefaultGoal = !loadingGoal && !goal?.id;
+
+  // Chưa có NutritionGoal: lấy GỢI Ý (ESTIMATED) từ chính engine dinh dưỡng của backend (BMR/TDEE từ hồ sơ/InBody) — chỉ
+  // đọc, không ghi. Gợi ý chỉ thành mục tiêu khi người dùng bấm "Áp dụng" (PUT /nutrition/goals).
+  const { data: goalSuggestionRaw, isLoading: loadingGoalSuggestion } = useQuery({
+    queryKey: ["nutrition-target-suggestion"],
+    queryFn: () => nutritionService.getTargetPreview(true),
+    enabled: isDefaultGoal,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const goalSuggestion = goalSuggestionRaw?.status === "COMPUTED" ? goalSuggestionRaw : null;
+  // Mốc so sánh cho thẻ macro/biểu đồ: mục tiêu thật, hoặc (khi chưa có) gợi ý ước tính, không bao giờ "2000" tự nhận là đề xuất.
+  const targetBasis = isDefaultGoal && goalSuggestion ? goalSuggestion : goal;
 
   // Add food preview
   const addQtyNum = parseFloat(addQty) || 0;
@@ -763,6 +782,10 @@ export function NutritionPage() {
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ["nutrition-goal"] });
       queryClient.invalidateQueries({ queryKey: ["nutrition-goal-history"] });
+      queryClient.invalidateQueries({ queryKey: ["nutrition-target-suggestion"] });
+      // Lộ trình/Tổng quan dùng cùng NutritionGoal: làm mới để hết báo "Chưa có mục tiêu dinh dưỡng".
+      queryClient.invalidateQueries({ queryKey: ["fitness-roadmap"] });
+      queryClient.invalidateQueries({ queryKey: ["goal-coherence"] });
       queryClient.setQueryData(["nutrition-active-state"], result.planConsistency);
       toast.success("Mục tiêu đã lưu");
       setShowGoalModal(false);
@@ -783,6 +806,8 @@ export function NutritionPage() {
         const LABEL: Record<string, string> = { activityLevel: "mức độ vận động", age: "tuổi", gender: "giới tính", heightCm: "chiều cao", weightKg: "cân nặng", goal: "mục tiêu" };
         const missing = result.missingFields?.map((f) => LABEL[f] ?? f).join(", ") || "hồ sơ/InBody";
         toast.error(`Chưa đủ dữ liệu để AI đề xuất mục tiêu: thiếu ${missing}. Bổ sung trong trang Hồ sơ rồi bấm lại.`);
+        // Chưa có mục tiêu thật và AI không tính được: số trong form là số tự nhập, không được lưu với nhãn "Được đề xuất".
+        if (isDefaultGoal) setGoalMode("CUSTOM");
         return;
       }
       setGoalForm({
@@ -805,6 +830,24 @@ export function NutritionPage() {
     queryKey: ["nutrition-active-state"],
     queryFn: () => nutritionService.getActiveState(),
   });
+
+  // Mở hộp thoại mục tiêu. Khi chưa có mục tiêu thật, đổ ngay gợi ý AI vào form (thay vì để 2000 kcal mặc định).
+  function openGoalModal(fetchRecommended = false) {
+    setShowGoalModal(true);
+    if (fetchRecommended || isDefaultGoal) recommendedGoalMutation.mutate();
+  }
+
+  // ?goal=recommended: các nút "Xem mục tiêu dinh dưỡng đề xuất"/"Thiết lập dinh dưỡng" (banner đồng bộ mục tiêu, Lộ trình)
+  // đưa người dùng tới đây. Dùng query-param để nút cũng hoạt động khi họ ĐÃ đang ở trang Dinh dưỡng (navigate cùng đường dẫn).
+  const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    if (searchParams.get("goal") !== "recommended" || loadingGoal) return;
+    openGoalModal(true);
+    const next = new URLSearchParams(searchParams);
+    next.delete("goal");
+    setSearchParams(next, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, loadingGoal]);
 
   // ── Handlers ─────────────────────────────────────────────────────────────
 
@@ -985,7 +1028,7 @@ export function NutritionPage() {
         </div>
         <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
           <button
-            onClick={() => setShowGoalModal(true)}
+            onClick={() => openGoalModal()}
             className="flex items-center gap-1.5 px-3 py-2 border border-zinc-700/60 text-zinc-400 hover:text-zinc-200 hover:border-zinc-600 text-sm rounded-xl transition-colors"
           >
             <Target className="w-4 h-4" /> Mục tiêu
@@ -1132,15 +1175,63 @@ export function NutritionPage() {
 
       {/* ── Default goal banner ── */}
       {isDefaultGoal && (
-        <div className="flex items-center gap-2.5 px-4 py-3 bg-zinc-800/60 border border-zinc-700/40 rounded-xl text-xs text-zinc-400">
-          <Info className="w-4 h-4 text-blue-400 flex-shrink-0" />
-          Đang dùng mục tiêu mặc định —{" "}
-          <button
-            onClick={() => setShowGoalModal(true)}
-            className="text-green-400 hover:text-green-300 underline underline-offset-2"
-          >
-            bấm vào đây để thiết lập cá nhân hóa
-          </button>
+        <div
+          data-testid="nutrition-no-goal-banner"
+          className="flex items-start gap-2.5 px-4 py-3 bg-zinc-800/60 border border-zinc-700/40 rounded-xl text-xs text-zinc-400"
+        >
+          <Info className="w-4 h-4 text-blue-400 flex-shrink-0 mt-0.5" />
+          <div className="min-w-0 flex-1 space-y-2">
+            {goalSuggestion ? (
+              <>
+                <p>
+                  <strong className="text-zinc-200">Bạn chưa đặt mục tiêu dinh dưỡng.</strong> AI ước tính từ hồ sơ của bạn khoảng{" "}
+                  <strong className="text-orange-400">{Math.round(goalSuggestion.calories).toLocaleString("vi-VN")} kcal/ngày</strong>
+                  {" "}(đạm {Math.round(goalSuggestion.protein)}g · tinh bột {Math.round(goalSuggestion.carbs)}g · béo {Math.round(goalSuggestion.fat)}g).
+                  Đây chỉ là gợi ý ước tính — chưa được lưu cho đến khi bạn bấm áp dụng.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    data-testid="nutrition-apply-suggestion"
+                    disabled={goalMutation.isPending}
+                    onClick={() =>
+                      goalMutation.mutate({
+                        calories: Math.round(goalSuggestion.calories),
+                        protein: Math.round(goalSuggestion.protein),
+                        carbs: Math.round(goalSuggestion.carbs),
+                        fat: Math.round(goalSuggestion.fat),
+                        goalMode: "RECOMMENDED",
+                      })
+                    }
+                    className="min-h-11 rounded-lg bg-green-500 px-4 text-sm font-bold text-black transition-colors hover:bg-green-400 disabled:opacity-60"
+                  >
+                    {goalMutation.isPending ? "Đang lưu..." : "Áp dụng gợi ý"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openGoalModal(true)}
+                    className="min-h-11 rounded-lg border border-zinc-600 px-4 text-sm font-semibold text-zinc-300 transition-colors hover:border-green-500/50"
+                  >
+                    Xem chi tiết / chỉnh
+                  </button>
+                </div>
+              </>
+            ) : loadingGoalSuggestion ? (
+              <p>Bạn chưa đặt mục tiêu dinh dưỡng. Đang tính gợi ý từ hồ sơ của bạn...</p>
+            ) : (
+              <p>
+                Bạn chưa đặt mục tiêu dinh dưỡng, và hồ sơ chưa đủ dữ liệu để AI ước tính. Số hiển thị bên dưới chỉ là mức mặc định —{" "}
+                <button
+                  type="button"
+                  onClick={() => openGoalModal()}
+                  className="text-green-400 hover:text-green-300 underline underline-offset-2"
+                >
+                  bấm vào đây để thiết lập
+                </button>
+                .
+              </p>
+            )}
+          </div>
         </div>
       )}
 
@@ -1837,7 +1928,7 @@ export function NutritionPage() {
       {/* Missing-profile-data notice — Part 3's explicit requirement:
           "Đây là ước tính ban đầu..." shown whenever the user has no real
           saved goal yet (still on the DEFAULT_NUTRITION_GOAL fallback). */}
-      {!goal?.id && (
+      {isDefaultGoal && !goalSuggestion && !loadingGoalSuggestion && (
         <div
           data-testid="nutrition-low-confidence-notice"
           className="flex items-start gap-2.5 px-4 py-3 rounded-xl text-sm border bg-blue-500/10 border-blue-500/20 text-blue-300"
@@ -1885,7 +1976,7 @@ export function NutritionPage() {
               dailyTask?.actualProgress?.calories ?? totals.calories,
             ),
             target:
-              dailyTask?.program?.dailyCaloriesTarget ?? goal?.calories ?? 2000,
+              dailyTask?.program?.dailyCaloriesTarget ?? targetBasis?.calories ?? 2000,
             unit: "kcal",
             color: "#f97316",
             textColor: "text-orange-400",
@@ -1896,7 +1987,7 @@ export function NutritionPage() {
               dailyTask?.actualProgress?.protein ?? totals.protein
             ).toFixed(1),
             target:
-              dailyTask?.program?.proteinTargetGrams ?? goal?.protein ?? 150,
+              dailyTask?.program?.proteinTargetGrams ?? targetBasis?.protein ?? 150,
             unit: "g",
             color: "#22c55e",
             textColor: "text-green-400",
@@ -1906,7 +1997,7 @@ export function NutritionPage() {
             consumed: +(
               dailyTask?.actualProgress?.carbs ?? totals.carbs
             ).toFixed(1),
-            target: dailyTask?.program?.carbTargetGrams ?? goal?.carbs ?? 200,
+            target: dailyTask?.program?.carbTargetGrams ?? targetBasis?.carbs ?? 200,
             unit: "g",
             color: "#60a5fa",
             textColor: "text-blue-400",
@@ -1916,7 +2007,7 @@ export function NutritionPage() {
             consumed: +(dailyTask?.actualProgress?.fat ?? totals.fat).toFixed(
               1,
             ),
-            target: dailyTask?.program?.fatTargetGrams ?? goal?.fat ?? 65,
+            target: dailyTask?.program?.fatTargetGrams ?? targetBasis?.fat ?? 65,
             unit: "g",
             color: "#f59e0b",
             textColor: "text-amber-400",
@@ -2639,7 +2730,7 @@ export function NutritionPage() {
               </BarChart>
             </ResponsiveContainer>
             <div className="text-xs text-center text-zinc-600 mt-1">
-              Mục tiêu: {goal?.calories ?? 2000} kcal/ngày
+              {isDefaultGoal && goalSuggestion ? "Gợi ý ước tính" : "Mục tiêu"}: {Math.round(targetBasis?.calories ?? 2000)} kcal/ngày
             </div>
           </div>
         </div>
@@ -2721,12 +2812,12 @@ export function NutritionPage() {
                         Nhập ít nhất 2 ký tự để tìm kiếm
                       </p>
                     )}
-                    {translation.translated && debouncedQuery.length >= 2 && (
+                    {searchFellBackTo && debouncedQuery.length >= 2 && (
                       <div className="mt-1.5 space-y-0.5">
                         <p className="text-xs text-zinc-500">
-                          Đang tìm:{" "}
+                          Thư viện chưa có món này, đang hiển thị kết quả cho:{" "}
                           <span className="text-zinc-300 font-medium">
-                            {translation.searchQuery}
+                            {searchFellBackTo}
                           </span>
                         </p>
                         <p className="text-xs text-zinc-600">
@@ -2739,10 +2830,7 @@ export function NutritionPage() {
                       !searchingFood &&
                       searchedFoods.length === 0 && (
                         <p className="text-xs text-zinc-600 mt-2 text-center">
-                          Không tìm thấy kết quả.{" "}
-                          {!translation.translated
-                            ? "Thử từ khóa tiếng Anh (VD: chicken breast, white rice)."
-                            : "Thử lại với tên khác hoặc từ khóa tiếng Anh."}
+                          Không tìm thấy kết quả. Thử tên khác hoặc từ khóa tiếng Anh (VD: chicken breast, white rice).
                         </p>
                       )}
                     {searchedFoods.length > 0 && (

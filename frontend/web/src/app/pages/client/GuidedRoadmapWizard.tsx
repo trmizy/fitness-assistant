@@ -176,6 +176,9 @@ export function GuidedRoadmapWizard({ onClose, onCreated }: { onClose: () => voi
     // The wizard used to start from a hard-coded "Giảm mỡ", whatever the profile said. Start from the profile's goal/target instead.
     if (GOAL_OPTIONS.some((g) => g.key === p.goal)) setGoal(p.goal as GoalKey);
     if (typeof p.targetWeight === "number" && p.targetWeight > 0) setTargetWeightKg(String(p.targetWeight));
+    // QA 2026-12-22: the activity level the user already gave in onboarding/profile pre-selects here (still editable). Nothing is
+    // invented when the profile has none: the step then keeps requiring an explicit choice.
+    if (ACTIVITY_OPTIONS.some((a) => a.key === p.activityLevel)) setActivityLevel(p.activityLevel as ActivityLevel);
 
     const history = Array.isArray(inbodyHistoryQuery.data) ? inbodyHistoryQuery.data : [];
     const latest = history[0];

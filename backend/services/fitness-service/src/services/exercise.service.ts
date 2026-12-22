@@ -2,6 +2,7 @@ import { logger } from "@gym-coach/shared";
 import { exerciseRepository } from "../repositories/exercise.repository";
 import { prisma } from "../repositories/prisma";
 import { detectDuplicate, type ExerciseMatchCandidate } from "./exercise-duplicate-detector";
+import { dedupeByNormalizedName, rankExerciseSearch } from "../utils/exercise-search-ranking.util";
 
 const BODY_PARTS = new Set(["UPPER_BODY", "LOWER_BODY", "CORE", "FULL_BODY"]);
 const EQUIPMENTS = new Set([
@@ -163,6 +164,11 @@ export const exerciseService = {
         { exerciseName: { contains: filters.search, mode: "insensitive" } },
         { instructions: { contains: filters.search, mode: "insensitive" } },
       ];
+      // Nhiều từ ("bench dumbbell"): tên chứa MỌI từ dù không liền nhau (xếp hạng ở bước sau).
+      const searchTokens = search.split(/\s+/).filter(Boolean);
+      if (searchTokens.length > 1) {
+        searchOr.push({ AND: searchTokens.map((token) => ({ exerciseName: { contains: token, mode: "insensitive" } })) });
+      }
       if (searchEnum && BODY_PARTS.has(searchEnum))
         searchOr.push({ bodyPart: searchEnum });
       if (searchEnum && EQUIPMENTS.has(searchEnum))
@@ -174,19 +180,48 @@ export const exerciseService = {
     }
 
     const where = and.length > 0 ? { AND: and } : {};
-    const [result, total, options] = await Promise.all([
-      exerciseRepository.findMany(where, {
-        skip: (page - 1) * limit,
-        take: limit,
-      }),
-      exerciseRepository.count(where),
+
+    // Tra cứu theo id: giữ nguyên (mọi id được yêu cầu phải trả về đúng như đã yêu cầu, không khử trùng/xếp hạng lại).
+    if (idsFilter?.length) {
+      const [result, total, options] = await Promise.all([
+        exerciseRepository.findMany(where, { skip: (page - 1) * limit, take: limit }),
+        exerciseRepository.count(where),
+        exerciseRepository.getFilterOptions(),
+      ]);
+      if (result.fromCache) logger.info("Cache hit for exercises");
+      return { success: true, data: { exercises: result.data, pagination: { page, limit, total }, filters: options } };
+    }
+
+    // Duyệt/tìm catalog: một bài chỉ xuất hiện MỘT lần (catalog có nhiều dòng PUBLISHED cùng tên — không xóa dòng nào, chỉ khử trùng khi hiển thị),
+    // và khi có `search` thì xếp theo độ liên quan (khớp tên trước, hướng dẫn chỉ khi không còn gì tốt hơn) thay vì A-Z trên mọi nơi khớp.
+    const [all, options] = await Promise.all([
+      exerciseRepository.findMany(where),
       exerciseRepository.getFilterOptions(),
     ]);
-    if (result.fromCache) logger.info("Cache hit for exercises");
+    if (all.fromCache) logger.info("Cache hit for exercises");
+    const rows = all.data as Array<Record<string, any>>;
+    let visible: Array<Record<string, any>>;
+    if (search) {
+      const searchEnum = normalizeEnum(search);
+      const searchLower = search.toLowerCase();
+      visible = rankExerciseSearch({
+        rows: rows as any,
+        query: search,
+        isStructuredMatch: (row: any) =>
+          (!!searchEnum && ((BODY_PARTS.has(searchEnum) && row.bodyPart === searchEnum)
+            || (EQUIPMENTS.has(searchEnum) && row.typeOfEquipment === searchEnum)
+            || (ACTIVITY_TYPES.has(searchEnum) && row.typeOfActivity === searchEnum)))
+          || (Array.isArray(row.muscleGroupsActivated) && row.muscleGroupsActivated.includes(searchLower)),
+      });
+    } else {
+      visible = dedupeByNormalizedName(rows as any);
+    }
+    const total = visible.length;
+    const pageRows = visible.slice((page - 1) * limit, page * limit);
     return {
       success: true,
       data: {
-        exercises: result.data,
+        exercises: pageRows,
         pagination: { page, limit, total },
         filters: options,
       },

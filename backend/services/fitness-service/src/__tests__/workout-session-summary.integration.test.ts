@@ -335,3 +335,59 @@ test(
     }
   },
 );
+
+test(
+  "getSessionSummary tính volume/số set từ các dòng WorkoutSet đã hoàn thành khi buổi log theo từng set (field tổng của bài rỗng)",
+  {
+    skip: canUseIntegrationDb
+      ? false
+      : "Requires FITNESS_DATABASE_URL or DATABASE_URL pointing at a test database.",
+  },
+  async () => {
+    const { prisma: db, workoutService: service } = await loadModules();
+    const userId = `session-summary-sets-it-${Date.now()}`;
+    await deleteSeed(db, userId);
+
+    try {
+      const exA = await seedExercise(db, `${userId}-ex-a`);
+      const exB = await seedExercise(db, `${userId}-ex-b`);
+      // QA 2026-12-22: buổi log theo từng set (weight/reps của WorkoutExercise để null) từng báo volume 0 / 0 set.
+      const workout = await db.workout.create({
+        data: {
+          userId,
+          name: "Per-set logged workout",
+          date: new Date(),
+          exercises: {
+            create: [
+              {
+                exerciseId: exA.id,
+                sets: 0,
+                order: 0,
+                workoutSets: {
+                  create: [
+                    { setNumber: 1, weight: 60, reps: 10, completed: true },
+                    { setNumber: 2, weight: 60, reps: 8, completed: true },
+                    { setNumber: 3, weight: 60, reps: 8, completed: false }, // bỏ qua: chưa hoàn thành
+                  ],
+                },
+              },
+              {
+                exerciseId: exB.id,
+                weight: 20,
+                reps: 10,
+                sets: 3, // không có dòng set nào -> dùng lại field tổng: 20*10*3
+                order: 1,
+              },
+            ],
+          },
+        },
+      });
+
+      const summary = await service.getSessionSummary(userId, workout.id);
+      assert.equal(summary.totalSets, 2 + 3);
+      assert.equal(summary.totalVolumeKg, 60 * 10 + 60 * 8 + 20 * 10 * 3);
+    } finally {
+      await deleteSeed(db, userId);
+    }
+  },
+);

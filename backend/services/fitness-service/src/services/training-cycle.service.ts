@@ -223,9 +223,10 @@ async function buildRollingSummary(
   startDate: Date,
   asOf: Date,
   goal: string | null,
+  cycleId?: string,
 ) {
   const [adherence, workoutMetrics, inBodySeries] = await Promise.all([
-    computeAdherence(userId, planId, startDate, asOf),
+    computeAdherence(userId, planId, startDate, asOf, cycleId),
     computeWorkoutMetrics(userId, startDate, asOf, planId),
     fetchInBodySeries(userId, startDate, asOf),
   ]);
@@ -801,6 +802,7 @@ export const trainingCycleService = {
       cycle.startDate,
       clock.now(),
       await resolveCycleGoal(cycle),
+      cycle.id,
     );
 
     return { cycle, summary };
@@ -830,7 +832,7 @@ export const trainingCycleService = {
       lowConfidence = true; // completed without a fresh, explicitly-chosen end measurement
     }
 
-    const rolling = await buildRollingSummary(userId, cycle.planId, cycle.startDate, now, await resolveCycleGoal(cycle));
+    const rolling = await buildRollingSummary(userId, cycle.planId, cycle.startDate, now, await resolveCycleGoal(cycle), cycle.id);
 
     // Cổng đủ dữ liệu — khớp các cổng CYCLE_TOO_SHORT / TOO_FEW_COMPLETED_SESSIONS
     // của luồng /evaluate mới (cycle-decision.engine.ts), áp thêm ở đây vì đường

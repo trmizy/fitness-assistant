@@ -1,7 +1,8 @@
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
-import { nutritionService, planService } from "../../services/api";
+import { fitnessRoadmapService, nutritionService, planService } from "../../services/api";
+import { planGoalFromUserGoal } from "../../utils/nutritionPlanGoal";
 import { BrainIcon as Brain, CalendarBlankIcon as CalendarDays, CircleNotchIcon as Loader2, TargetIcon as Target, XIcon as X, PlusIcon as Plus, SparkleIcon as Sparkles, CaretDownIcon as ChevronDown, CaretRightIcon as ChevronRight, TrashIcon as Trash2, WarningIcon as AlertTriangle, CheckCircleIcon as CheckCircle, ArrowsClockwiseIcon as RefreshCw, ChatTextIcon as MessageSquare, SlidersIcon as SlidersHorizontal, EyeIcon as Eye, ArchiveIcon as Archive } from "@phosphor-icons/react";
 import { toast } from "sonner";
 
@@ -312,6 +313,14 @@ export function CurrentNutritionProgram() {
     queryFn: () => nutritionService.getActiveState(),
   });
 
+  // Mục tiêu hiệu lực của người dùng (cùng nguồn mà backend dùng để tính dinh dưỡng: pha lộ trình đang chạy, nếu không thì hồ sơ).
+  const { data: goalCoherence } = useQuery({
+    queryKey: ["goal-coherence"],
+    queryFn: fitnessRoadmapService.getGoalCoherence,
+    retry: false,
+    staleTime: 30_000,
+  });
+  const userGoalForPlan = goalCoherence?.effectiveGoal?.goal ?? goalCoherence?.profileGoal ?? null;
   const activeProgramTarget = goalPlanConsistency?.activeProgram;
   const activeGoalTarget = goalPlanConsistency?.activeGoal;
   const hasGoalPlanMismatch =
@@ -338,7 +347,8 @@ export function CurrentNutritionProgram() {
   };
 
   const openGenerateModal = () => {
-    setGenerateForm(DEFAULT_GENERATE_FORM);
+    // Mục tiêu mặc định của form = mục tiêu của người dùng (hồ sơ/lộ trình), không phải "Tăng cơ" cố định.
+    setGenerateForm({ ...DEFAULT_GENERATE_FORM, goal: planGoalFromUserGoal(userGoalForPlan) });
     setShowAdvancedForm(false);
     setShowGenerateModal(true);
   };
@@ -925,7 +935,7 @@ export function CurrentNutritionProgram() {
                       type="number"
                       min={1000}
                       max={6000}
-                      placeholder="AI tu tinh"
+                      placeholder="AI tự tính"
                       value={generateForm.dailyCaloriesTarget}
                       onChange={(e) =>
                         setGenerateForm({

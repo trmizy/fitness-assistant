@@ -701,6 +701,8 @@ export interface WorkoutSessionSummary {
   exerciseCount: number;
   totalSets: number;
   totalVolumeKg: number;
+  /** Total reps of completed sets without external load (bodyweight). Shown instead of a "0 kg" volume. */
+  bodyweightReps?: number;
   prs: WorkoutSessionPr[];
 }
 
@@ -1044,6 +1046,8 @@ export const workoutService = {
       distanceMeters?: number | null;
       setType?: string | null;
       tempo?: string | null;
+      /** Real whole-session minutes on the client clock; the server stores it once, when this set finishes the session. */
+      sessionDurationMinutes?: number;
       segments?: Array<{
         segmentNumber: number;
         technique: "DROP_SET" | "REST_PAUSE";
@@ -1185,6 +1189,8 @@ export const workoutService = {
       rpe?: number;
       rir?: number;
       notes?: string;
+      /** Real whole-session minutes on the client clock; the server stores it once, when this exercise finishes the session. */
+      sessionDurationMinutes?: number;
     },
   ): Promise<WorkoutExerciseCompletionResponse> => {
     const { data } = await api.post(
@@ -1284,6 +1290,9 @@ export interface CycleAdherence {
    * substitute for 0% (no data mistaken for failure) or 100% (no data
    * mistaken for perfect adherence). */
   percent: number | null;
+  /** Finished sessions outside the cycle's plan (e.g. a manually added day not linked to the cycle).
+   * Never part of completed/total/percent. */
+  extraSessions?: number;
 }
 
 export interface CycleVolumeWeek {
@@ -1503,6 +1512,8 @@ export interface CycleMetrics {
   hasScheduledSessions: boolean;
   workoutsPerWeek: number;
   weeklyVolumeByMuscleGroup: CycleVolumeWeek[];
+  /** Weekly total reps of sets with no external load (bodyweight) — shown when kg x reps volume is 0. */
+  weeklyBodyweightReps?: Array<{ week: number; totalReps: number }>;
   volumeTrendPercent: number | null;
   exerciseProgression: Array<{ exerciseName: string; firstWeekE1rm: number; lastWeekE1rm: number; changePct: number | null; isPriority: boolean }>;
   estimated1RmTrend: Array<{ exerciseName: string; weeklyTop: Array<{ week: number; e1rm: number }> }>;
@@ -3574,6 +3585,10 @@ export const planService = {
     sourcePlanId: string;
     createdProgramId?: string;
     createdScheduleCount: number;
+    /** Sessions the server planned for this save (repeatWeeks x days/week); equals createdScheduleCount unless something failed. */
+    requestedScheduleCount?: number;
+    firstSessionDate?: string | null;
+    lastSessionDate?: string | null;
     cancelledScheduleCount?: number;
     skippedDuplicateCount: number;
     alreadyExists?: boolean;
@@ -3606,6 +3621,14 @@ export const planService = {
           typeof unwrapped.createdScheduleCount === "number"
             ? unwrapped.createdScheduleCount
             : 0,
+        requestedScheduleCount:
+          typeof unwrapped.requestedScheduleCount === "number"
+            ? unwrapped.requestedScheduleCount
+            : undefined,
+        firstSessionDate:
+          typeof unwrapped.firstSessionDate === "string" ? unwrapped.firstSessionDate : null,
+        lastSessionDate:
+          typeof unwrapped.lastSessionDate === "string" ? unwrapped.lastSessionDate : null,
         cancelledScheduleCount:
           typeof unwrapped.cancelledScheduleCount === "number"
             ? unwrapped.cancelledScheduleCount

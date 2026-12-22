@@ -410,3 +410,79 @@ test(
     }
   },
 );
+
+// ── Partner QA 2026-12-22 ────────────────────────────────────────────────────
+// "Calo hôm nay" dropped from 775 to 0 right after saving a 7-day plan: with an active program `actualProgress` only
+// counted COMPLETED/PARTIAL plan meals, so manually logged food (NutritionLog) vanished from the web's calorie card.
+// Intended semantics: actualProgress = what the user really ate = completion snapshots + every manual log that is not
+// in a SKIPPED meal. Planned-but-unmarked plan items are NOT eaten (they only count provisionally in dailySummary).
+
+test(
+  "QA 2026-12-22: a manual NutritionLog on a plan day with a PENDING meal still counts in actualProgress (not 0), planned items do not",
+  skipOpts,
+  async () => {
+    const { prisma, nutritionService } = await loadModules();
+    const userId = randomUUID();
+    try {
+      await seedProgramWithOneMeal(prisma, userId); // BREAKFAST, one 400-kcal PLAN item, never completed
+      await prisma.nutritionLog.create({
+        data: { userId, date: TODAY, mealType: "breakfast", foodName: "Trứng luộc", calories: 150, protein: 12, carbs: 1, fats: 10 },
+      });
+      const result = await nutritionService.getDailyTask(userId, TODAY_STR);
+      assert.equal(result.actualProgress?.calories, 150, "only the manual log was eaten — the planned 400 kcal was not marked eaten");
+      assert.equal(result.actualProgress?.protein, 12);
+    } finally {
+      await cleanup(prisma, userId);
+    }
+  },
+);
+
+test(
+  "QA 2026-12-22: a manual log under a meal type the plan day does not have (snack) counts in actualProgress too; a SKIPPED meal's logs stay 0",
+  skipOpts,
+  async () => {
+    const { prisma, nutritionService } = await loadModules();
+    const userId = randomUUID();
+    try {
+      const { meal } = await seedProgramWithOneMeal(prisma, userId);
+      await prisma.nutritionLog.create({
+        data: { userId, date: TODAY, mealType: "snack", foodName: "Chuối", calories: 90, protein: 1, carbs: 23, fats: 0 },
+      });
+      let result = await nutritionService.getDailyTask(userId, TODAY_STR);
+      assert.equal(result.actualProgress?.calories, 90);
+
+      await nutritionService.upsertMealCompletion(userId, meal.id, TODAY_STR, { status: "SKIPPED" });
+      await prisma.nutritionLog.create({
+        data: { userId, date: TODAY, mealType: "breakfast", foodName: "Trứng", calories: 150, protein: 12, carbs: 1, fats: 10 },
+      });
+      result = await nutritionService.getDailyTask(userId, TODAY_STR);
+      assert.equal(result.actualProgress?.calories, 90, "an explicitly SKIPPED meal stays 0 (unchanged rule); only the snack counts");
+    } finally {
+      await cleanup(prisma, userId);
+    }
+  },
+);
+
+test(
+  "QA 2026-12-22: getGoal with no NutritionGoal row returns the id-less placeholder flagged hasGoal:false/isDefault:true; a saved goal is hasGoal:true",
+  skipOpts,
+  async () => {
+    const { prisma, nutritionService } = await loadModules();
+    const userId = randomUUID();
+    try {
+      const none: any = await nutritionService.getGoal(userId);
+      assert.equal(none.hasGoal, false);
+      assert.equal(none.isDefault, true);
+      assert.equal(none.id, undefined, "the placeholder must stay id-less (other callers treat it as 'absent')");
+
+      await nutritionService.upsertGoal(userId, { calories: 2200, protein: 150, carbs: 250, fat: 67, goalMode: "CUSTOM" } as any);
+      const saved: any = await nutritionService.getGoal(userId);
+      assert.equal(saved.hasGoal, true);
+      assert.equal(saved.isDefault, false);
+      assert.equal(saved.calories, 2200);
+      assert.ok(saved.id);
+    } finally {
+      await prisma.nutritionGoal.deleteMany({ where: { userId } });
+    }
+  },
+);

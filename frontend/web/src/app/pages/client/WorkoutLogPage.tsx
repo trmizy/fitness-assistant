@@ -1,9 +1,10 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { SegmentedControl } from "../../components/ui/nav/SegmentedControl";
 import { isWebPresentation } from "../../utils/webPresentation";
+import { ACTIVITY_TYPE_VI, MOVEMENT_TYPE_VI, bodyRegionLabel, equipmentLabel } from "../../utils/labels.vi";
 import { useNavigate, useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BarbellIcon as Dumbbell, CaretLeftIcon as ChevronLeft, CaretRightIcon as ChevronRight, PlusIcon as Plus, LockIcon as Lock, WarningCircleIcon as AlertCircle, ShareNetworkIcon as Share2, StarIcon as Star, ArrowsDownUpIcon as ArrowUpDown, CaretDownIcon as ChevronDown, ClockIcon as Clock, ChatTextIcon as MessageSquare, TimerIcon as Timer, TargetIcon as Target, ChartBarHorizontalIcon as BarChart3, LightningIcon as Zap, CalendarIcon as Calendar, CalendarBlankIcon as CalendarDays, TrendUpIcon as TrendingUp, PlayIcon as Play, DotsSixVerticalIcon as GripVertical, TrashIcon as Trash2, CheckIcon as Check, XIcon as X, SkipForwardIcon as SkipForward, PauseIcon as Pause, ArrowCounterClockwiseIcon as RotateCcw, TrophyIcon as Trophy, ConfettiIcon as PartyPopper, MagnifyingGlassIcon as Search, SlidersIcon as SlidersHorizontal, CircleNotchIcon as Loader2, RepeatIcon as Repeat } from "@phosphor-icons/react";
+import { BarbellIcon as Dumbbell, CaretLeftIcon as ChevronLeft, CaretRightIcon as ChevronRight, PlusIcon as Plus, LockIcon as Lock, WarningCircleIcon as AlertCircle, ShareNetworkIcon as Share2, ArrowsDownUpIcon as ArrowUpDown, CaretDownIcon as ChevronDown, ClockIcon as Clock, ChatTextIcon as MessageSquare, TimerIcon as Timer, TargetIcon as Target, ChartBarHorizontalIcon as BarChart3, LightningIcon as Zap, CalendarIcon as Calendar, CalendarBlankIcon as CalendarDays, TrendUpIcon as TrendingUp, PlayIcon as Play, DotsSixVerticalIcon as GripVertical, TrashIcon as Trash2, CheckIcon as Check, XIcon as X, SkipForwardIcon as SkipForward, PauseIcon as Pause, ArrowCounterClockwiseIcon as RotateCcw, TrophyIcon as Trophy, ConfettiIcon as PartyPopper, MagnifyingGlassIcon as Search, SlidersIcon as SlidersHorizontal, CircleNotchIcon as Loader2, RepeatIcon as Repeat } from "@phosphor-icons/react";
 import confetti from "canvas-confetti";
 import { toast } from "sonner";
 import {
@@ -55,6 +56,14 @@ import {
   scheduleLockDirection,
   APP_SCHEDULE_TIME_ZONE,
 } from "./schedule-lock.utils";
+import {
+  elapsedSessionSeconds,
+  formatSessionDuration,
+  isScheduleCompleted,
+  repsMustBeEntered,
+  selectUpcomingSchedules,
+  sessionDurationMinutes,
+} from "./workout-session.utils";
 import { requestWakeLockSafe, releaseWakeLockSafe } from "./wake-lock.utils";
 import {
   playRestTimerFeedback,
@@ -224,17 +233,22 @@ const MUSCLE_FILTERS = [
   { label: "Toàn thân", bodyPart: "FULL_BODY", muscleGroup: "" },
 ];
 
-function labelizeEnum(value?: string | null) {
-  if (!value) return "--";
-  return value
-    .replace(/_/g, " ")
-    .toLowerCase()
-    .replace(/\b\w/g, (c) => c.toUpperCase());
+// QA 2026-12-22: catalog enums (BARBELL, UPPER_BODY, STRENGTH, PUSH...) used to be shown as English Title Case.
+// They now go through the shared Vietnamese maps in utils/labels.vi.ts; an unknown code falls back to readable lowercase text.
+function activityTypeLabel(value?: string | null) {
+  if (!value) return "";
+  return ACTIVITY_TYPE_VI[value.toUpperCase()] ?? value.replace(/_/g, " ").toLowerCase();
 }
 
+function movementTypeLabel(value?: string | null) {
+  if (!value) return "";
+  return MOVEMENT_TYPE_VI[value.toUpperCase()] ?? value.replace(/_/g, " ").toLowerCase();
+}
+
+// Takes an already-localized label (see the *Label helpers above) and only guards the empty group.
 function groupTitle(value?: string | null) {
   if (!value) return "Khác";
-  return labelizeEnum(value);
+  return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
 function toDateInputValue(date: Date) {
@@ -1583,7 +1597,7 @@ function CreateCustomExerciseModal({
                     {(exerciseOptions.bodyParts || ["UPPER_BODY", "LOWER_BODY", "CORE", "FULL_BODY"]).map(
                       (v: string) => (
                         <option key={v} value={v}>
-                          {labelizeEnum(v)}
+                          {bodyRegionLabel(v)}
                         </option>
                       ),
                     )}
@@ -1598,7 +1612,7 @@ function CreateCustomExerciseModal({
                   >
                     {(exerciseOptions.equipments || ["BODYWEIGHT"]).map((v: string) => (
                       <option key={v} value={v}>
-                        {labelizeEnum(v)}
+                        {equipmentLabel(v)}
                       </option>
                     ))}
                   </select>
@@ -1612,7 +1626,7 @@ function CreateCustomExerciseModal({
                   >
                     {(exerciseOptions.activityTypes || ["STRENGTH"]).map((v: string) => (
                       <option key={v} value={v}>
-                        {labelizeEnum(v)}
+                        {activityTypeLabel(v)}
                       </option>
                     ))}
                   </select>
@@ -1626,7 +1640,7 @@ function CreateCustomExerciseModal({
                   >
                     {(exerciseOptions.types || ["PUSH", "PULL", "HOLD", "STRETCH"]).map((v: string) => (
                       <option key={v} value={v}>
-                        {labelizeEnum(v)}
+                        {movementTypeLabel(v)}
                       </option>
                     ))}
                   </select>
@@ -1641,7 +1655,7 @@ function CreateCustomExerciseModal({
                   className="w-full rounded-lg bg-zinc-800/60 border border-zinc-700/60 p-2 text-xs text-zinc-200"
                 >
                   <option value="REPS_LOAD">Tạ × Reps</option>
-                  <option value="BODYWEIGHT_REPS">Reps (bodyweight)</option>
+                  <option value="BODYWEIGHT_REPS">Reps (tự trọng)</option>
                   <option value="TIME">Thời gian</option>
                   <option value="TIME_LOAD">Tạ + Thời gian</option>
                   <option value="DISTANCE_TIME">Quãng đường + Thời gian</option>
@@ -2170,18 +2184,13 @@ export function WorkoutLogPage() {
   // whenever the loaded page/month started before today). Also excludes
   // duplicate-date rows sharing a calendar day (kept the earliest-created
   // one) so this list can't show the same day twice under two labels.
-  const upcomingSchedules = (() => {
-    const seenDates = new Set<string>();
-    return (aiSchedules || [])
-      .filter((s) => !isScheduleDateApiValuePast(s.date))
-      .filter((s) => {
-        const label = scheduledDateLabelFromApi(s.date);
-        if (seenDates.has(label)) return false;
-        seenDates.add(label);
-        return true;
-      })
-      .sort((a, b) => a.date.localeCompare(b.date));
-  })();
+  // A COMPLETED session (e.g. the one just finished today) is history, not
+  // "upcoming" — selectUpcomingSchedules drops it (QA 2026-12-22).
+  const upcomingSchedules = selectUpcomingSchedules(
+    aiSchedules,
+    isScheduleDateApiValuePast,
+    scheduledDateLabelFromApi,
+  );
 
   // Real muscle-group / activity-type distribution, computed from actual
   // logged workout history in workoutCache — replaces what used to be two
@@ -2710,6 +2719,13 @@ export function WorkoutLogPage() {
   );
   const [timerRunning, setTimerRunning] = useState(false);
   const [timerSeconds, setTimerSeconds] = useState(0);
+  // `timerSeconds` is the per-exercise stopwatch ("Bắt giờ") and is reset to 0 after EVERY exercise,
+  // so it can never be the duration of the whole session (QA 2026-12-22: completion screen said 00:00).
+  // The real session time runs from when the active-workout view was entered; the completion screen
+  // freezes it once, and a "view result of an already finished day" entry has no honest elapsed time.
+  const sessionStartedAtRef = useRef<number | null>(null);
+  const [completionElapsedSeconds, setCompletionElapsedSeconds] = useState<number | null>(null);
+  const [isReviewingCompletedDay, setIsReviewingCompletedDay] = useState(false);
   const [restTimerRunning, setRestTimerRunning] = useState(false);
   const [restSeconds, setRestSeconds] = useState(90);
   const defaultRestSeconds = workoutSettings.defaultRestSeconds;
@@ -2946,7 +2962,10 @@ export function WorkoutLogPage() {
     );
   }, [exercisesQuery.data, exercisesQuery.isError, exercisesQuery.isFetching]);
 
-  const sortedDbExercises = [...dbExercises].sort((a, b) => {
+  // While searching, the server already ranked by relevance (exact name > starts with > ...): keep that order and
+  // show one flat list instead of re-sorting A-Z / regrouping by body part or equipment (QA 2026-12-22).
+  const isSearchingDb = debouncedDbSearch.trim().length > 0;
+  const sortedDbExercises = isSearchingDb ? dbExercises : [...dbExercises].sort((a, b) => {
     if (pickerSort === "bodyPart") {
       return (
         String(a.bodyPart || "").localeCompare(String(b.bodyPart || "")) ||
@@ -2966,12 +2985,14 @@ export function WorkoutLogPage() {
     );
   });
 
-  const groupedDbExercises = sortedDbExercises.reduce(
+  const groupedDbExercises: Record<string, any[]> = isSearchingDb
+    ? { "": sortedDbExercises }
+    : sortedDbExercises.reduce(
     (groups: Record<string, any[]>, exercise) => {
       const key =
         pickerSort === "equipment"
-          ? groupTitle(exercise.typeOfEquipment)
-          : groupTitle(exercise.bodyPart);
+          ? groupTitle(equipmentLabel(exercise.typeOfEquipment))
+          : groupTitle(bodyRegionLabel(exercise.bodyPart));
       groups[key] = groups[key] || [];
       groups[key].push(exercise);
       return groups;
@@ -3548,7 +3569,28 @@ export function WorkoutLogPage() {
     frame();
   }, []);
 
+  // Freeze the real session duration once, the moment the completion screen appears (the
+  // per-exercise stopwatch above is already reset by then). Reviewing a day that was finished
+  // earlier has no honest elapsed time, so it stays null and the tile is simply not shown.
+  useEffect(() => {
+    if (!showCompletion) {
+      setCompletionElapsedSeconds(null);
+      return;
+    }
+    if (isReviewingCompletedDay) return;
+    setCompletionElapsedSeconds(
+      (previous) => previous ?? elapsedSessionSeconds(sessionStartedAtRef.current, Date.now()),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showCompletion]);
+
   const loadCompletionSummary = async (workoutId: string) => {
+    // Every whole-workout completion lands here, after the server committed. The Roadmap/Journey and
+    // Training-cycle pages read this same session (completed count, adherence, volume) from their own
+    // React Query cache — drop it so they never show the pre-workout numbers (QA 2026-12-22).
+    void queryClient.invalidateQueries({ queryKey: ["fitness-roadmap"] });
+    void queryClient.invalidateQueries({ queryKey: ["training-cycle"] });
+    void queryClient.invalidateQueries({ queryKey: ["training-cycles"] });
     try {
       const summary = await workoutService.getSessionSummary(workoutId);
       setCompletionSummary(summary);
@@ -3570,7 +3612,10 @@ export function WorkoutLogPage() {
       scheduleId,
       name: `Buổi tập ngày ${saveDate.toLocaleDateString("vi-VN")}`,
       date: toApiDateTime(saveDate),
-      duration: Math.max(1, Math.ceil(timerSeconds / 60)),
+      // Whole-session minutes, not the per-exercise stopwatch (reset after every exercise → always 1).
+      duration: sessionDurationMinutes(
+        elapsedSessionSeconds(sessionStartedAtRef.current, Date.now()),
+      ) ?? 1,
       exercises: dayExercises.map((exercise, index) => {
         const log = activeExerciseLogsRef.current[index] ?? activeExerciseLogs[index];
         const weight = log?.noWeight ? undefined : Number(log?.weightKg);
@@ -3582,7 +3627,10 @@ export function WorkoutLogPage() {
         // a real editable reps control, so only it can override the fixed
         // program prescription here.
         const repsValue =
-          exerciseLoggingMode(exercise) === "BODYWEIGHT_REPS" ? Number(log?.reps) : NaN;
+          exerciseLoggingMode(exercise) === "BODYWEIGHT_REPS" ||
+          repsMustBeEntered(exerciseLoggingMode(exercise), exercise?.reps)
+            ? Number(log?.reps)
+            : NaN;
         // exercise.dbId already reflects any session-only swap (see
         // handleSelectSwap) — logging the substitute's real id here is the
         // ACCURATE record of what was actually performed, not a corruption
@@ -3651,6 +3699,22 @@ export function WorkoutLogPage() {
       }
     }
     const completingLoggingMode = exerciseLoggingMode(dayExercises[activeExIdx]);
+    {
+      const exerciseForReps = dayExercises[activeExIdx] as any;
+      const nextOpenSet = exerciseForReps?.programExerciseId
+        ? workoutSetsByExercise[exerciseForReps.programExerciseId]?.find((row) => !row.completed)
+        : undefined;
+      const plannedRepsForSet =
+        exerciseForReps?.setPrescriptions?.find((p: any) => p.setNumber === nextOpenSet?.setNumber)?.targetReps ??
+        exerciseForReps?.reps;
+      if (repsMustBeEntered(completingLoggingMode, plannedRepsForSet)) {
+        const reps = Number(currentLog?.reps);
+        if (!Number.isFinite(reps) || reps <= 0) {
+          toast.error("Vui lòng nhập số reps thực tế của set này.");
+          return;
+        }
+      }
+    }
     if (completingLoggingMode === "TIME" || completingLoggingMode === "TIME_LOAD") {
       const duration = Number(currentLog?.durationSeconds);
       if (!Number.isFinite(duration) || duration <= 0) {
@@ -3760,7 +3824,8 @@ export function WorkoutLogPage() {
         // prescription for them (workout.service.ts completeScheduleExercise,
         // unchanged).
         const repsValue =
-          exerciseLoggingMode(currentExercise) === "BODYWEIGHT_REPS"
+          exerciseLoggingMode(currentExercise) === "BODYWEIGHT_REPS" ||
+          repsMustBeEntered(exerciseLoggingMode(currentExercise), currentExercise?.reps)
             ? Number(currentLog?.reps)
             : NaN;
         const notesParts = [
@@ -3781,6 +3846,8 @@ export function WorkoutLogPage() {
           // exact bug this replaces (duration silently stored as kg).
           durationSeconds: Number.isFinite(durationSecondsValue) && durationSecondsValue > 0 ? durationSecondsValue : undefined,
           distanceMeters: Number.isFinite(distanceMetersValue) && distanceMetersValue > 0 ? distanceMetersValue : undefined,
+          // Real whole-session minutes; the server stores it once, when this exercise finishes the session.
+          sessionDurationMinutes: sessionDurationMinutes(elapsedSessionSeconds(sessionStartedAtRef.current, Date.now())),
           rpe: currentLog?.rpe,
           rir: currentLog?.rir,
           notes: notesParts.length > 0 ? notesParts.join(" · ") : undefined,
@@ -3960,7 +4027,8 @@ export function WorkoutLogPage() {
       );
       const acceptsEditableReps =
         exerciseLoggingMode(currentExercise) === "BODYWEIGHT_REPS" ||
-        plannedSet?.isAmrap === true;
+        plannedSet?.isAmrap === true ||
+        repsMustBeEntered(exerciseLoggingMode(currentExercise), plannedSet?.targetReps ?? currentExercise?.reps);
       const repsValue =
         acceptsEditableReps
           ? Number(currentLog?.reps)
@@ -3985,6 +4053,8 @@ export function WorkoutLogPage() {
         tempo: normalizeTempo(currentLog?.tempo),
         setType: currentLog?.setType || "WORKING",
         segments: currentLog ? buildSetChainSegments(currentLog) : [],
+        // Real whole-session minutes; the server stores it once, when this set finishes the session.
+        sessionDurationMinutes: sessionDurationMinutes(elapsedSessionSeconds(sessionStartedAtRef.current, Date.now())),
         completed: true,
       };
 
@@ -4308,6 +4378,14 @@ export function WorkoutLogPage() {
 
   // Reset workout when leaving active view
   useEffect(() => {
+    if (planView === "activeExercise") {
+      // Real session clock starts when the active-workout view is entered.
+      if (sessionStartedAtRef.current == null) sessionStartedAtRef.current = Date.now();
+    } else {
+      sessionStartedAtRef.current = null;
+      setCompletionElapsedSeconds(null);
+      setIsReviewingCompletedDay(false);
+    }
     if (planView !== "activeExercise") {
       setActiveExIdx(0);
       setCompletedExercises(new Set());
@@ -4613,17 +4691,22 @@ export function WorkoutLogPage() {
               <Share2 className="w-4 h-4 text-white/50" />
             </span>
 
-            <div className="absolute top-4 right-4 flex gap-2">
-              <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/10 border border-amber-500/15 text-[11px] text-amber-300 backdrop-blur-md">
-                <Star className="w-3 h-3" /> 4.8
-              </span>
-              <span className="px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/15 text-[11px] text-emerald-300 backdrop-blur-md">
-                At Gym
-              </span>
-              <span className="px-3 py-1.5 rounded-xl bg-zinc-500/10 border border-zinc-500/15 text-[11px] text-zinc-300 backdrop-blur-md">
-                Intermediate
-              </span>
-            </div>
+            {/* QA 2026-12-22: these chips used to be hard-coded ("4.8", "At Gym", "Intermediate") and read as real
+                data. Only values the program itself carries (daysPerWeek / durationWeeks) are shown now. */}
+            {(currentProgram?.daysPerWeek || currentProgram?.durationWeeks) && (
+              <div className="absolute top-4 right-4 flex gap-2">
+                {currentProgram?.daysPerWeek ? (
+                  <span className="px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/15 text-[11px] text-emerald-300 backdrop-blur-md">
+                    {currentProgram.daysPerWeek} buổi/tuần
+                  </span>
+                ) : null}
+                {currentProgram?.durationWeeks ? (
+                  <span className="px-3 py-1.5 rounded-xl bg-zinc-500/10 border border-zinc-500/15 text-[11px] text-zinc-300 backdrop-blur-md">
+                    {currentProgram.durationWeeks} tuần
+                  </span>
+                ) : null}
+              </div>
+            )}
 
             <div className="absolute bottom-0 left-0 right-0 p-6">
               <span className="text-[10px] text-emerald-400 mb-1.5 block">
@@ -5626,19 +5709,14 @@ export function WorkoutLogPage() {
                       // log controls inside are separately disabled via
                       // isSelectedDayLocked once there).
                       const blockedByLock = isSelectedDayLocked && !hasExistingSession;
-                      return (
-                    <button
-                      data-testid="start-workout-button"
-                      onClick={async () => {
-                        if (blockedByLock) {
-                          toast.error(
-                            lockedDayMessage(
-                              detailSchedule?.date ?? toApiDateTime(selectedDate),
-                              "tạo buổi tập mới",
-                            ),
-                          );
-                          return;
-                        }
+                      // Today's session is already finished: the primary action must not
+                      // re-open exercise 1 as if nothing happened (QA 2026-12-22) — it shows
+                      // the result instead. Re-opening to correct numbers stays available as
+                      // a secondary action below. A locked past day keeps its read-only
+                      // exercise-by-exercise view ("XEM LẠI").
+                      const showFinishedResult =
+                        isScheduleCompleted(detailSchedule) && !isSelectedDayLocked;
+                      const openActiveWorkout = async () => {
                         if (detailSchedule?.id) {
                           try {
                             const started = await workoutService.startSchedule(
@@ -5667,19 +5745,61 @@ export function WorkoutLogPage() {
                           );
                         }
                         setPlanView("activeExercise");
+                      };
+                      const showFinishedResultScreen = () => {
+                        const finishedWorkoutId =
+                          detailSchedule?.workoutId || detailSchedule?.workout?.id || null;
+                        if (detailSchedule?.id) setSelectedScheduleId(detailSchedule.id);
+                        setCurrentWorkoutId(finishedWorkoutId);
+                        setIsReviewingCompletedDay(true);
+                        setShowCompletion(true);
+                        setPlanView("activeExercise");
+                        if (finishedWorkoutId) void loadCompletionSummary(finishedWorkoutId);
+                      };
+                      return (
+                    <>
+                    <button
+                      data-testid="start-workout-button"
+                      onClick={async () => {
+                        if (blockedByLock) {
+                          toast.error(
+                            lockedDayMessage(
+                              detailSchedule?.date ?? toApiDateTime(selectedDate),
+                              "tạo buổi tập mới",
+                            ),
+                          );
+                          return;
+                        }
+                        if (showFinishedResult) {
+                          showFinishedResultScreen();
+                          return;
+                        }
+                        await openActiveWorkout();
                       }}
                       disabled={blockedByLock}
                       className="w-full py-3.5 rounded-xl bg-emerald-500 text-black text-sm tracking-wider transition-all hover:bg-emerald-400 hover:shadow-[0_0_30px_rgba(16,185,129,0.3)] active:scale-[0.98] flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-emerald-500 disabled:hover:shadow-none"
                     >
-                      <Play className="w-4 h-4" />{" "}
+                      {showFinishedResult ? <Trophy className="w-4 h-4" /> : <Play className="w-4 h-4" />}{" "}
                       {blockedByLock
                         ? scheduleLockDirection(detailSchedule?.date ?? toApiDateTime(selectedDate)) === "future"
                           ? "CHƯA ĐẾN NGÀY — KHÔNG THỂ TẠO"
                           : "NGÀY ĐÃ QUA — KHÔNG THỂ TẠO"
                         : isSelectedDayLocked
                           ? "XEM LẠI (CHỈ XEM)"
-                          : "BẮT ĐẦU TẬP"}
+                          : showFinishedResult
+                            ? "ĐÃ HOÀN THÀNH — XEM KẾT QUẢ"
+                            : "BẮT ĐẦU TẬP"}
                     </button>
+                    {showFinishedResult && (
+                      <button
+                        data-testid="reopen-finished-workout-button"
+                        onClick={() => void openActiveWorkout()}
+                        className="w-full mt-2 py-2 rounded-xl border border-zinc-700/40 text-[11px] text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800/40 transition-all flex items-center justify-center gap-1.5"
+                      >
+                        Mở lại để chỉnh số liệu buổi tập
+                      </button>
+                    )}
+                    </>
                       );
                     })()}
 
@@ -6195,9 +6315,12 @@ export function WorkoutLogPage() {
                 (prescription: any) => prescription.setNumber === activeSetRow.setNumber,
               )
             : undefined;
+          // Also editable when the plan gives a weighted exercise no reps at all — otherwise the set keeps
+          // reps = null and its kg x reps volume is 0 (QA 2026-12-22).
           const showsEditableReps =
             curExLoggingMode === "BODYWEIGHT_REPS" ||
-            activePlannedSet?.isAmrap === true;
+            activePlannedSet?.isAmrap === true ||
+            repsMustBeEntered(curExLoggingMode, activePlannedSet?.targetReps ?? curEx?.reps);
           const tempoIsValid = isValidTempo(activeLog.tempo);
           const setChainIsValid = isSetChainValid(activeLog);
           const currentInterleavedStep = activeSetRow
@@ -7473,18 +7596,24 @@ export function WorkoutLogPage() {
             </div>
 
             {/* Stats */}
-            <div className="flex items-center justify-center gap-6">
+            <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-6">
               {[
                 {
                   label: "Bài tập",
                   value: `${dayExercises.length}/${dayExercises.length}`,
                   icon: Dumbbell,
                 },
-                {
-                  label: "Thời gian",
-                  value: formatTime(timerSeconds || 0),
-                  icon: Clock,
-                },
+                // Real whole-session time (see completionElapsedSeconds). Hidden — not "00:00" —
+                // when this screen is only a review of a day finished earlier.
+                ...(completionElapsedSeconds != null
+                  ? [
+                      {
+                        label: "Thời gian",
+                        value: formatSessionDuration(completionElapsedSeconds),
+                        icon: Clock,
+                      },
+                    ]
+                  : []),
                 { label: "Trạng thái", value: "Hoàn thành", icon: Check },
               ].map((s) => (
                 <div
@@ -7544,15 +7673,43 @@ export function WorkoutLogPage() {
                     </div>
                   </div>
                 )}
+                {/* Volume is kg × reps — a session of bodyweight/time-only exercises has none,
+                    and "0 kg" there reads like a bug, so the row is only shown when there is load. */}
+                {completionSummary.totalVolumeKg <= 0 && (completionSummary.bodyweightReps ?? 0) > 0 && (
+                  <div
+                    className="rounded-2xl bg-zinc-900/50 border border-zinc-800/30 p-4 flex items-center justify-between"
+                    data-testid="workout-completion-reps"
+                  >
+                    <span className="text-xs text-zinc-400 flex items-center gap-1.5">
+                      <TrendingUp className="w-3.5 h-3.5 text-emerald-500/60" /> Tổng số reps (không dùng tạ)
+                    </span>
+                    <span className="text-sm text-emerald-300">
+                      {(completionSummary.bodyweightReps ?? 0).toLocaleString("vi-VN")} reps
+                    </span>
+                  </div>
+                )}
+                {completionSummary.totalVolumeKg > 0 && (
+                  <div
+                    className="rounded-2xl bg-zinc-900/50 border border-zinc-800/30 p-4 flex items-center justify-between"
+                    data-testid="workout-completion-volume"
+                  >
+                    <span className="text-xs text-zinc-400 flex items-center gap-1.5">
+                      <TrendingUp className="w-3.5 h-3.5 text-emerald-500/60" /> Tổng khối lượng buổi tập
+                    </span>
+                    <span className="text-sm text-emerald-300">
+                      {completionSummary.totalVolumeKg.toLocaleString("vi-VN")} kg
+                    </span>
+                  </div>
+                )}
                 <div
                   className="rounded-2xl bg-zinc-900/50 border border-zinc-800/30 p-4 flex items-center justify-between"
-                  data-testid="workout-completion-volume"
+                  data-testid="workout-completion-sets"
                 >
                   <span className="text-xs text-zinc-400 flex items-center gap-1.5">
-                    <TrendingUp className="w-3.5 h-3.5 text-emerald-500/60" /> Tổng khối lượng buổi tập
+                    <Dumbbell className="w-3.5 h-3.5 text-emerald-500/60" /> Số set đã hoàn thành
                   </span>
                   <span className="text-sm text-emerald-300">
-                    {completionSummary.totalVolumeKg.toLocaleString("vi-VN")} kg
+                    {completionSummary.totalSets.toLocaleString("vi-VN")} set
                   </span>
                 </div>
               </div>
@@ -8485,7 +8642,7 @@ export function WorkoutLogPage() {
                     {(exerciseOptions.equipments || []).map(
                       (equipment: string) => (
                         <option key={equipment} value={equipment}>
-                          {labelizeEnum(equipment)}
+                          {equipmentLabel(equipment)}
                         </option>
                       ),
                     )}
@@ -8501,7 +8658,7 @@ export function WorkoutLogPage() {
                   {(exerciseOptions.activityTypes || []).map(
                     (activity: string) => (
                       <option key={activity} value={activity}>
-                        {labelizeEnum(activity)}
+                        {activityTypeLabel(activity)}
                       </option>
                     ),
                   )}
@@ -8565,10 +8722,10 @@ export function WorkoutLogPage() {
                           <p className="text-sm text-zinc-200 truncate">{ex.exerciseName}</p>
                           <div className="flex flex-wrap gap-1.5 mt-2">
                             <span className="text-[10px] px-2 py-0.5 rounded-md border border-zinc-700/40 text-zinc-400">
-                              {labelizeEnum(ex.bodyPart)}
+                              {bodyRegionLabel(ex.bodyPart)}
                             </span>
                             <span className="text-[10px] px-2 py-0.5 rounded-md border border-zinc-700/40 text-zinc-400">
-                              {labelizeEnum(ex.typeOfEquipment)}
+                              {equipmentLabel(ex.typeOfEquipment)}
                             </span>
                           </div>
                         </div>
@@ -8636,6 +8793,7 @@ export function WorkoutLogPage() {
                       const groupExercises = exercises as any[];
                       return (
                         <section key={group} className="space-y-2">
+                          {group !== "" && (
                           <div className="sticky top-0 z-10 bg-zinc-900/95 backdrop-blur-sm py-1 flex items-center gap-2">
                             <div className="text-[11px] text-emerald-300 font-semibold">
                               {group}
@@ -8645,6 +8803,7 @@ export function WorkoutLogPage() {
                               {groupExercises.length} bài
                             </div>
                           </div>
+                          )}
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                             {groupExercises.map((ex: any) => (
                               <button
@@ -8666,13 +8825,13 @@ export function WorkoutLogPage() {
                                   </p>
                                   <div className="flex flex-wrap gap-1.5 mt-2">
                                     <span className="text-[10px] px-2 py-0.5 rounded-md border border-zinc-700/40 text-zinc-400">
-                                      {labelizeEnum(ex.bodyPart)}
+                                      {bodyRegionLabel(ex.bodyPart)}
                                     </span>
                                     <span className="text-[10px] px-2 py-0.5 rounded-md border border-zinc-700/40 text-zinc-400">
-                                      {labelizeEnum(ex.typeOfEquipment)}
+                                      {equipmentLabel(ex.typeOfEquipment)}
                                     </span>
                                     <span className="text-[10px] px-2 py-0.5 rounded-md border border-zinc-700/40 text-zinc-400">
-                                      {labelizeEnum(ex.typeOfActivity)}
+                                      {activityTypeLabel(ex.typeOfActivity)}
                                     </span>
                                   </div>
                                   {Array.isArray(ex.muscleGroupsActivated) &&

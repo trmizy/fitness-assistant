@@ -620,7 +620,7 @@ export function OnboardingWizardPage() {
                     </button>
                   ))}
                 </div>
-                <p className="text-[11px] text-zinc-600 mt-1.5">Đã chọn {trainingDays.length} ngày/tuần</p>
+                <p className="text-[11px] text-zinc-600 mt-1.5">{trainingDays.length > 0 ? `Đã chọn ${trainingDays.length} ngày/tuần` : "Chưa chọn ngày nào, hệ thống sẽ tự đề xuất lịch phù hợp"}</p>
               </div>
               <div>
                 <label className={lbl}>Thời lượng mỗi buổi (phút)</label>
@@ -894,7 +894,7 @@ export function OnboardingWizardPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
                 <ReviewRow label="Trình độ" value={experienceLevels.find((l) => l.key === experienceLevel)?.label} onEdit={() => setCurrentStep(0)} />
                 <ReviewRow label="Mục tiêu" value={goalOptions.find((g) => g.key === goal)?.label} onEdit={() => setCurrentStep(0)} />
-                <ReviewRow label="Ngày tập/tuần" value={`${trainingDays.length} ngày`} onEdit={() => setCurrentStep(1)} />
+                <ReviewRow label="Ngày tập/tuần" value={trainingDays.length > 0 ? `${trainingDays.length} ngày` : "Hệ thống tự đề xuất"} onEdit={() => setCurrentStep(1)} />
                 <ReviewRow label="Kiểu chia lịch" value={splitMode === "manual" ? preferredSplit || "Chưa có ý kiến" : "Hệ thống tự đề xuất"} onEdit={() => setCurrentStep(1)} />
                 <ReviewRow
                   label="Thiết bị"

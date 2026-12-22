@@ -75,6 +75,9 @@ type SaveOutcome = {
   programVersion?: number | null;
   alreadyExists: boolean;
   createdScheduleCount: number;
+  requestedScheduleCount?: number;
+  firstSessionDate?: string | null;
+  lastSessionDate?: string | null;
   createdProgramId?: string;
   selectedWeekdays?: number[];
   schedulePreview?: unknown[];
@@ -325,6 +328,30 @@ function formatLlmTechnicalDetails(
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+/** "yyyy-mm-dd" -> "dd/mm/yyyy" (nhãn ngày lịch, không qua múi giờ). */
+function formatScheduleDay(value?: string | null): string | null {
+  const match = typeof value === "string" ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(value) : null;
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : null;
+}
+
+/** Số buổi THỰC SỰ đã tạo (đúng số server trả) kèm khoảng ngày, để người dùng đối chiếu với số buổi đã hứa. */
+function describeCreatedSessions(outcome: {
+  createdScheduleCount: number;
+  requestedScheduleCount?: number;
+  firstSessionDate?: string | null;
+  lastSessionDate?: string | null;
+}): string {
+  const first = formatScheduleDay(outcome.firstSessionDate);
+  const last = formatScheduleDay(outcome.lastSessionDate);
+  const range = first && last ? ` từ ${first} đến ${last}` : "";
+  const short =
+    typeof outcome.requestedScheduleCount === "number" &&
+    outcome.createdScheduleCount < outcome.requestedScheduleCount
+      ? ` (dự kiến ${outcome.requestedScheduleCount} buổi)`
+      : "";
+  return `Đã xếp ${outcome.createdScheduleCount} buổi tập vào lịch${range}${short}.`;
 }
 
 function formatDate(dateValue?: string): string {
@@ -943,6 +970,9 @@ export function AIPlansPage() {
         programVersion: result.programVersion,
         alreadyExists,
         createdScheduleCount: result.createdScheduleCount,
+        requestedScheduleCount: result.requestedScheduleCount,
+        firstSessionDate: result.firstSessionDate,
+        lastSessionDate: result.lastSessionDate,
         createdProgramId: result.createdProgramId,
         selectedWeekdays: result.selectedWeekdays,
         schedulePreview: result.schedulePreview,
@@ -2231,7 +2261,8 @@ export function AIPlansPage() {
                             </div>
                             <div className="text-xs text-zinc-500">
                               Day 1 đến Day {saveDaysPerWeek} sẽ được xếp theo
-                              thứ tự ngày đã chọn.
+                              thứ tự ngày đã chọn. Mọi buổi bắt đầu từ ngày bắt
+                              đầu trở đi, không có buổi nào nằm trước đó.
                             </div>
                             {weekdayWarning && (
                               <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-amber-200">
@@ -2281,7 +2312,7 @@ export function AIPlansPage() {
                           </div>
                           <div className="text-emerald-200/90">
                             {saveOutcome.createdScheduleCount > 0
-                              ? `Tạo/đồng bộ ${saveOutcome.createdScheduleCount} lịch tập.`
+                              ? describeCreatedSessions(saveOutcome)
                               : "Không có lịch tập mới được tạo thêm."}
                           </div>
                           {saveOutcome.selectedWeekdays?.length ? (

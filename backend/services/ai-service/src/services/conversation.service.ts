@@ -13,6 +13,7 @@ import { ApiError, LlmGenerationError } from "../errors/api-error";
 import { parseWorkoutAdjustment, resolveExercisesPerDay } from "./revision/workout-adjustment-constraints";
 import { isCleanDayLabel } from "./revision/vietnamese-text-guard";
 import { nutritionPlanName } from "./nutrition-plan-name";
+import { workoutPlanName, workoutPlanDescription } from "./workout-plan-name";
 
 // Schema bài tập của workout nhanh, đơn giản hơn plan nhiều tuần đầy đủ.
 const QuickExerciseSchema = z.object({
@@ -160,8 +161,8 @@ Return ONLY a JSON array of exercises. No markdown, no explanation.
       idempotencyKey: params.idempotencyKey ?? `auto:${randomUUID()}`,
       planCreate: {
         userId,
-        name: `${goal} Plan`,
-        description: `${durationWeeks}-week ${goal} program, ${daysPerWeek} days/week`,
+        name: workoutPlanName(goal),
+        description: workoutPlanDescription(goal, durationWeeks, daysPerWeek),
         goal,
         duration: durationWeeks,
         daysPerWeek,

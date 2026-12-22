@@ -227,6 +227,11 @@ function ActiveCycleCard() {
             style={{ width: `${summary.adherence.percent ?? 0}%` }}
           />
         </div>
+        {(summary.adherence.extraSessions ?? 0) > 0 && (
+          <p className="mt-1.5 text-[11px] text-zinc-500" data-testid="cycle-extra-sessions">
+            + {summary.adherence.extraSessions} buổi tập ngoài kế hoạch (không tính vào tỷ lệ tuân thủ)
+          </p>
+        )}
       </div>
 
       {summary.volumeChangePct != null && (
@@ -582,6 +587,12 @@ function CycleProgressSection({ cycleId }: { cycleId: string }) {
     week: `Tuần ${w.week + 1}`,
     volume: Math.round(w.totalVolumeKg),
   }));
+  // Bodyweight sessions have no kg x reps volume: show the weekly total reps instead of a row of empty bars.
+  const bodyweightRepsData = (metrics.weeklyBodyweightReps ?? []).map((w) => ({
+    week: `Tuần ${w.week + 1}`,
+    reps: w.totalReps,
+  }));
+  const showRepsChart = bodyweightRepsData.length > 0 && !volumeChartData.some((w) => w.volume > 0);
 
   return (
     <div className="bg-zinc-900 rounded-2xl border border-zinc-800/60 p-6 space-y-4">
@@ -622,7 +633,24 @@ function CycleProgressSection({ cycleId }: { cycleId: string }) {
         <div>Hồi phục: {metrics.recoveryScore != null ? `${Math.round(metrics.recoveryScore * 100)}%` : "—"}</div>
       </div>
 
-      {volumeChartData.length > 0 && (
+      {showRepsChart && (
+        <div data-testid="cycle-reps-chart">
+          <p className="text-xs text-zinc-500 mb-2">Tổng số reps theo tuần (bài không dùng tạ)</p>
+          <ResponsiveContainer width="100%" height={140}>
+            <BarChart data={bodyweightRepsData}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#27272a" />
+              <XAxis dataKey="week" tick={{ fontSize: 10, fill: "#71717a" }} axisLine={false} tickLine={false} />
+              <YAxis tick={{ fontSize: 10, fill: "#71717a" }} axisLine={false} tickLine={false} />
+              <Tooltip
+                contentStyle={{ fontSize: 12, borderRadius: 8, border: "1px solid #27272a", backgroundColor: "#111111", color: "#f4f4f5" }}
+              />
+              <Bar dataKey="reps" fill="#22c55e" radius={[4, 4, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+
+      {!showRepsChart && volumeChartData.length > 0 && (
         <div>
           <p className="text-xs text-zinc-500 mb-2">Volume tập luyện theo tuần</p>
           <ResponsiveContainer width="100%" height={140}>

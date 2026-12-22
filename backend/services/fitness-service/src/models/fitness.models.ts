@@ -234,6 +234,9 @@ export const updateWorkoutSetSchema = z.object({
   distanceMeters: z.number().nonnegative().max(1000000).optional().nullable(),
   completed: z.boolean().optional(),
   segments: z.array(workoutSetSegmentSchema).max(10).optional(),
+  // Số phút thật của buổi theo đồng hồ của client — chỉ dùng khi set này làm buổi hoàn thành (xem
+  // recomputeScheduleProgress); không bao giờ được ghi vào WorkoutSet.
+  sessionDurationMinutes: z.number().int().min(1).max(600).optional(),
   ...advancedSetFields,
 }).superRefine((data, ctx) => {
   if (!data.segments) return;
@@ -277,16 +280,20 @@ export const completeScheduleExerciseSchema = z.object({
   // sửa; xem mục "Bugs found" của báo cáo về cơ chế).
   durationSeconds: z.number().int().positive().max(36000).optional(),
   distanceMeters: z.number().nonnegative().max(1000000).optional(),
+  // Số phút thật của buổi theo đồng hồ của client — chỉ dùng khi bài này làm buổi hoàn thành.
+  sessionDurationMinutes: z.number().int().min(1).max(600).optional(),
 });
 
 export const createNutritionSchema = z.object({
   date: z.string().datetime().optional(),
   mealType: z.enum(["breakfast", "lunch", "dinner", "snack"]),
   foodName: z.string().min(1),
-  calories: z.number().int().positive(),
-  protein: z.number().positive().optional(),
-  carbs: z.number().positive().optional(),
-  fats: z.number().positive().optional(),
+  // 0 là giá trị hợp lệ (nước/cà phê đen: 0 kcal; trứng/thịt: 0 g carb) — `.positive()` cũ
+  // làm POST /nutrition trả 400 khi một món có 0 g carb/fat và các món sau trong lượt lưu bị mất.
+  calories: z.number().int().nonnegative(),
+  protein: z.number().nonnegative().optional(),
+  carbs: z.number().nonnegative().optional(),
+  fats: z.number().nonnegative().optional(),
   notes: z.string().optional(),
 });
 
@@ -305,8 +312,9 @@ export const upsertNutritionGoalSchema = z.object({
       `Calo phải từ ${cycleThresholds.nutritionAdaptive.minPrescriptionCalories} kcal trở lên`,
     ),
   protein: z.number().positive(),
-  carbs: z.number().positive(),
-  fat: z.number().positive(),
+  // Carb/chất béo = 0 là hợp lệ (chế độ keto/low-carb); sàn calo ở trên vẫn là rào chắn an toàn.
+  carbs: z.number().nonnegative(),
+  fat: z.number().nonnegative(),
   waterMl: z.number().int().positive().optional().nullable(),
   // "RECOMMENDED" (do app tính, mặc định) | "CUSTOM" (người dùng tự nhập tay).
   // Tùy chọn để các caller hiện có không bao giờ gửi nó vẫn chạy y như trước.
