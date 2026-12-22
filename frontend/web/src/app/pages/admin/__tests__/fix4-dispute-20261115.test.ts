@@ -212,11 +212,19 @@ describe("N15B-08: admin PT detail labels + register labels", () => {
     assert.match(src, /optionLabel\(TRAINING_GOAL_OPTIONS, g\)/);
   });
   it("register page: every field has a visible label bound with htmlFor", () => {
-    const src = read("app/pages/auth/RegisterPage.tsx");
+    // Trang đăng ký mới dùng FloatingField/SignUpPasswordField (nhãn trong components/auth/SignUpFields.tsx)
+    // và VerificationCodeInput cho mã OTP, nên kiểm theo component thay vì tìm htmlFor trong RegisterPage.
+    const page = read("app/pages/auth/RegisterPage.tsx");
     for (const id of ["register-full-name", "register-email", "register-password"]) {
-      assert.match(src, new RegExp(`htmlFor="${id}"`));
-      assert.match(src, new RegExp(`id="${id}"`));
+      assert.match(page, new RegExp(`id="${id}"`));
     }
-    assert.match(src, /htmlFor="register-otp"/);
+    assert.match(page, /label="Họ và tên"/);
+    assert.match(page, /label="Email"/);
+    assert.match(page, /label="Mật khẩu"/);
+    const fields = read("app/components/auth/SignUpFields.tsx");
+    assert.match(fields, /<label htmlFor=\{id\}>/);
+    assert.match(fields, /id=\{id\}/);
+    const otp = read("app/components/auth/VerificationCodeInput.tsx");
+    assert.match(otp, /aria-label="Mã xác nhận 6 chữ số"/);
   });
 });
