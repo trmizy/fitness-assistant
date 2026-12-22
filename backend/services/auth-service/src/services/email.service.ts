@@ -20,12 +20,55 @@ function assertSmtpConfig() {
   return true;
 }
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/** Tên hiển thị đầy đủ từ họ/tên người dùng nhập lúc đăng ký (firstName = từ đầu, lastName = phần còn lại). */
+export function joinDisplayName(firstName?: string | null, lastName?: string | null): string | undefined {
+  const name = [firstName, lastName].map((p) => (p ?? "").trim()).filter(Boolean).join(" ");
+  return name || undefined;
+}
+
+/** Nội dung mail OTP đăng ký (tiếng Việt, cùng giọng với mail đặt lại mật khẩu). Thuần hàm để test. */
+export function buildOtpEmail(params: { otp: string; fullName?: string; expiresInMinutes: number }) {
+  const { otp, expiresInMinutes } = params;
+  const name = params.fullName?.trim();
+  const greeting = name ? `Xin chào ${name},` : "Xin chào,";
+  const subject = "Mã xác minh Gymini";
+  const text = [
+    greeting,
+    "",
+    "Mã xác minh email đăng ký Gymini của bạn là:",
+    otp,
+    "",
+    `Mã có hiệu lực trong ${expiresInMinutes} phút. Vui lòng không chia sẻ mã này với bất kỳ ai.`,
+    "",
+    "Nếu bạn không yêu cầu, hãy bỏ qua email này.",
+  ].join("\n");
+  const html = `
+    <div style="font-family:Arial,sans-serif;line-height:1.5;">
+      <p>${escapeHtml(greeting)}</p>
+      <p>Mã xác minh email đăng ký Gymini của bạn là:</p>
+      <p style="font-size:20px;font-weight:bold;letter-spacing:2px;">${escapeHtml(otp)}</p>
+      <p>Mã có hiệu lực trong ${expiresInMinutes} phút. Vui lòng không chia sẻ mã này với bất kỳ ai.</p>
+      <p>Nếu bạn không yêu cầu, hãy bỏ qua email này.</p>
+    </div>
+  `;
+  return { subject, text, html };
+}
+
 // Gửi OTP đăng ký. Chưa cấu hình SMTP: production thì ném lỗi 500; ngoài production thì ghi warning
 // (kèm cả OTP, chỉ để dev lấy mã) và trả delivered=false để nơi gọi trả devOtp.
 export async function sendOtpEmail(
   to: string,
   otp: string,
-  firstName?: string,
+  fullName?: string,
   expiresInMinutes = 10,
 ) {
   const hasSmtpConfig = assertSmtpConfig();
@@ -49,26 +92,7 @@ export async function sendOtpEmail(
       SMTP_USER && SMTP_PASS ? { user: SMTP_USER, pass: SMTP_PASS } : undefined,
   });
 
-  const greeting = firstName ? `Hi ${firstName},` : "Hi,";
-  const subject = "Mã xác minh Gymini";
-  const text = [
-    `${greeting}`,
-    "",
-    `Your verification code is: ${otp}`,
-    `It expires in ${expiresInMinutes} minutes.`,
-    "",
-    "If you did not request this, please ignore this email.",
-  ].join("\n");
-
-  const html = `
-    <div style="font-family:Arial,sans-serif;line-height:1.5;">
-      <p>${greeting}</p>
-      <p>Your verification code is:</p>
-      <p style="font-size:20px;font-weight:bold;letter-spacing:2px;">${otp}</p>
-      <p>This code expires in ${expiresInMinutes} minutes.</p>
-      <p>If you did not request this, please ignore this email.</p>
-    </div>
-  `;
+  const { subject, text, html } = buildOtpEmail({ otp, fullName, expiresInMinutes });
 
   await transporter.sendMail({
     from: SMTP_FROM,

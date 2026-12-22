@@ -37,6 +37,7 @@ import {
   type ChatMessage,
 } from "../../../src/features/chat/chat";
 import { conversationsKey, messagesKey, useRealtimeChat } from "../../../src/features/chat/useRealtimeChat";
+import { useChatBase } from "../../../src/features/chat/chatRoutes";
 
 /**
  * SH-04 — one conversation (the design's Chat, PT mode; web's ChatPage chat pane). Messages come
@@ -48,6 +49,7 @@ import { conversationsKey, messagesKey, useRealtimeChat } from "../../../src/fea
  * the call itself is the global CallOverlay, not this screen.
  */
 export default function ConversationScreen() {
+  const chatBase = useChatBase();
   const insets = useSafeAreaInsets();
   const accent = useWorkspaceAccent();
   const toast = useToast();
@@ -183,7 +185,7 @@ export default function ConversationScreen() {
           <Pressable
             accessibilityLabel="Quay lại"
             hitSlop={8}
-            onPress={() => (router.canGoBack() ? router.back() : router.replace("/client/messages"))}
+            onPress={() => (router.canGoBack() ? router.back() : router.replace(chatBase as any))}
           >
             <ChevronLeft size={26} color={darkColors.foreground} />
           </Pressable>

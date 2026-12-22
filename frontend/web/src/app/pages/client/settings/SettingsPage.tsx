@@ -113,7 +113,7 @@ const META: Record<string, { icon: React.ElementType; desc: string }> = {
   nutrition: { icon: ForkKnifeIcon, desc: "Hiển thị dinh dưỡng" },
   "ai-coach": { icon: BrainIcon, desc: "Không có tuỳ chọn nào ảnh hưởng đến quyết định huấn luyện" },
   help: { icon: QuestionIcon, desc: "Câu hỏi thường gặp" },
-  about: { icon: InfoIcon, desc: "Về Fitness Assistant" },
+  about: { icon: InfoIcon, desc: "Về Gymini" },
 };
 const GROUPS: Array<{ label: string; ids: string[] }> = [
   { label: "Tài khoản & dữ liệu", ids: ["account", "privacy-data", "connections"] },

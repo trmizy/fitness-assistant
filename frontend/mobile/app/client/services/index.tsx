@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, RefreshControl, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router, useLocalSearchParams } from "expo-router";
@@ -75,6 +75,9 @@ import {
 import { normalizeCheckoutContext } from "../../../src/features/services/contractGymOptions";
 import { ContractMembershipRenewal } from "../../../src/features/services/ContractMembershipRenewal";
 import { renewalDate } from "../../../src/features/services/membershipRenewal";
+import { ComplaintCard } from "../../../src/features/services/ComplaintCard";
+import { normalizeComplaints } from "../../../src/features/services/complaints";
+import { useApp } from "../../../src/context/AppContext";
 import {
   EMPTY_PT_FILTERS,
   INDEPENDENT_VENUE_NOTE,
@@ -134,12 +137,12 @@ export default function ClientServicesScreen() {
   const area = useSearchArea();
 
   // `?tab=memberships|contracts` — where the payment result screen sends a settled purchase.
-  const { tab: tabParam, contractId: contractIdParam } = useLocalSearchParams<{ tab?: string; contractId?: string }>();
+  const { tab: tabParam, contractId: contractIdParam, reportId: reportIdParam } = useLocalSearchParams<{ tab?: string; contractId?: string; reportId?: string }>();
   const [tab, setTab] = useState<Tab>(TAB_FROM_PARAM[String(tabParam)] ?? "Tìm PT");
   // The tab is already mounted when the result screen navigates back here, so a new param must
   // still switch it — adjusted during render (React's "storing information from previous renders").
   // The contract id is part of the key: a second notification for another contract re-opens Hợp đồng.
-  const paramKey = `${tabParam ?? ""}|${contractIdParam ?? ""}`;
+  const paramKey = `${tabParam ?? ""}|${contractIdParam ?? ""}|${reportIdParam ?? ""}`;
   const [seenParam, setSeenParam] = useState(paramKey);
   if (paramKey !== seenParam) {
     setSeenParam(paramKey);
@@ -187,7 +190,7 @@ export default function ClientServicesScreen() {
       ) : tab === "Phòng gym" ? (
         <GymsTab area={area} />
       ) : tab === "Hội viên" ? (
-        <MembershipsTab onBrowseGyms={() => setTab("Phòng gym")} />
+        <MembershipsTab onBrowseGyms={() => setTab("Phòng gym")} focusReportId={reportIdParam ? String(reportIdParam) : null} />
       ) : (
         <ContractsTab onFindPt={() => setTab("Tìm PT")} highlightId={contractIdParam ?? null} />
       )}
@@ -904,17 +907,29 @@ function GymsTab({ area }: { area: SearchArea }) {
 }
 
 /** What the client already holds — the ones waiting to be paid for included. */
-function MembershipsTab({ onBrowseGyms }: { onBrowseGyms: () => void }) {
+function MembershipsTab({ onBrowseGyms, focusReportId }: { onBrowseGyms: () => void; focusReportId: string | null }) {
   const accent = useWorkspaceAccent();
   const toast = useToast();
   const queryClient = useQueryClient();
+  const { user } = useApp();
+  const scrollRef = useRef<ScrollView>(null);
+  const reportsY = useRef<number | null>(null);
+  // "Báo cáo của tôi": mọi báo cáo vấn đề của hội viên kèm trạng thái và phản hồi của Gymini (web: GymMembershipsPage). Thông báo
+  // "báo cáo đã được xử lý" mở tab này với ?reportId=<id>; báo cáo đó được viền nổi bật và cuộn tới. Khoá theo user: đổi tài khoản không lộ báo cáo cũ.
+  const complaintsKey = ["my-complaints", user?.id ?? "guest"];
+  const complaintsQuery = useQuery({ queryKey: complaintsKey, queryFn: () => gymService.listMyComplaints() });
+  const myReports = useMemo(() => normalizeComplaints(complaintsQuery.data), [complaintsQuery.data]);
+  const scrollToReports = () => {
+    if (focusReportId && reportsY.current != null) scrollRef.current?.scrollTo({ y: Math.max(0, reportsY.current - 12), animated: true });
+  };
+  useEffect(scrollToReports, [focusReportId, myReports.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const membershipsQuery = useQuery({
     queryKey: ["my-memberships"],
     queryFn: () => gymService.listMyMemberships(),
   });
   // D2: the membership itself carries `gymName`, so the whole gym directory is no longer read to name it.
-  const { refreshing, onRefresh } = usePullToRefresh([["my-memberships"]]);
+  const { refreshing, onRefresh } = usePullToRefresh([["my-memberships"], complaintsKey]);
 
   const memberships = useMemo(
     () => normalizeMemberships(membershipsQuery.data),
@@ -955,6 +970,7 @@ function MembershipsTab({ onBrowseGyms }: { onBrowseGyms: () => void }) {
   return (
     <>
     <ScrollView
+      ref={scrollRef}
       className="flex-1"
       contentContainerStyle={{ paddingBottom: 120, paddingTop: 12 }}
       refreshControl={
@@ -1057,6 +1073,20 @@ function MembershipsTab({ onBrowseGyms }: { onBrowseGyms: () => void }) {
           })}
         </Stagger>
       )}
+      {myReports.length > 0 ? (
+        <View
+          className="mt-6 gap-3 px-5"
+          onLayout={(e) => {
+            reportsY.current = e.nativeEvent.layout.y;
+            scrollToReports();
+          }}
+        >
+          <Text className="font-display text-base text-foreground">Báo cáo của tôi</Text>
+          {myReports.map((c) => (
+            <ComplaintCard key={c.id} complaint={c} highlighted={c.id === focusReportId} showGymName />
+          ))}
+        </View>
+      ) : null}
     </ScrollView>
     <PaymentMethodSheet
       open={checkout.target != null}

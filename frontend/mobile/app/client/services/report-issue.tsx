@@ -6,28 +6,15 @@ import * as ImagePicker from "expo-image-picker";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ImagePlus, ShieldCheck, X } from "lucide-react-native";
 
-import { Badge, Button, Card, EmptyState, ScreenHeader, Segmented, useToast } from "../../../src/components/ui";
+import { Button, EmptyState, ScreenHeader, Segmented, useToast } from "../../../src/components/ui";
+import { ComplaintCard } from "../../../src/features/services/ComplaintCard";
+import { COMPLAINT_ISSUE_TYPES as ISSUE_TYPES, normalizeComplaints } from "../../../src/features/services/complaints";
 import { gymService } from "../../../src/services/api";
 import { useApp } from "../../../src/context/AppContext";
 import { designTokens } from "../../../src/theme/colors";
 import { useWorkspaceAccent } from "../../../src/theme/workspace";
 import { Chip, FieldLabel, TextArea } from "../../../src/features/plans/PlanWidgets";
 
-// Web's ReportIssueDialog labels (gym-service ComplaintIssueType / ComplaintStatus).
-const ISSUE_TYPES: { value: string; label: string }[] = [
-  { value: "CLEANLINESS", label: "Vệ sinh" },
-  { value: "STAFF_BEHAVIOR", label: "Thái độ nhân viên" },
-  { value: "EQUIPMENT_CONDITION", label: "Thiết bị hư hỏng" },
-  { value: "FALSE_ADVERTISING", label: "Quảng cáo sai sự thật" },
-  { value: "BILLING", label: "Tính phí sai" },
-  { value: "SAFETY", label: "An toàn" },
-  { value: "OTHER", label: "Khác" },
-];
-const STATUS: Record<string, { label: string; tone: "info" | "warning" | "success" }> = {
-  OPEN: { label: "Mới gửi", tone: "info" },
-  IN_PROGRESS: { label: "Đang xử lý", tone: "warning" },
-  RESOLVED: { label: "Đã xử lý", tone: "success" },
-};
 const MAX_PHOTOS = 5;
 const MODES = ["Gửi phản ánh", "Báo cáo của tôi"];
 
@@ -53,7 +40,7 @@ export default function ReportIssueScreen() {
   const key = ["my-complaints", user?.id ?? "guest"];
 
   const history = useQuery({ queryKey: key, queryFn: () => gymService.listMyComplaints(), enabled: mode === MODES[1] });
-  const mine: any[] = (Array.isArray(history.data) ? history.data : []).filter((c: any) => c.gymId === id);
+  const mine = normalizeComplaints(history.data).filter((c) => c.gymId === id);
 
   const submit = useMutation({
     mutationFn: () => gymService.submitGymComplaint(id, { issueType: issueType!, description: description.trim(), photoTokens: photos.map((p) => p.token) }),
@@ -143,25 +130,7 @@ export default function ReportIssueScreen() {
         ) : mine.length === 0 ? (
           <EmptyState icon={ShieldCheck} title="Chưa có báo cáo nào" description="Các báo cáo bạn gửi về phòng gym này sẽ hiện ở đây." />
         ) : (
-          mine.map((c) => {
-            const st = STATUS[c.status] ?? { label: c.status, tone: "info" as const };
-            return (
-              <Card key={c.id} className="gap-2 p-4">
-                <View className="flex-row items-center justify-between gap-2">
-                  <Text className="font-body-semibold text-sm text-foreground">{ISSUE_TYPES.find((t) => t.value === c.issueType)?.label ?? "Khác"}</Text>
-                  <Badge tone={st.tone}>{st.label}</Badge>
-                </View>
-                <Text className="font-body text-sm text-muted-foreground">{c.description}</Text>
-                <Text className="font-body text-xs text-muted-foreground">{new Date(c.createdAt).toLocaleDateString("vi-VN")}</Text>
-                {c.adminResponse ? (
-                  <View className="rounded-lg bg-panel p-3">
-                    <Text className="font-body-semibold text-xs text-foreground">Phản hồi từ Gymini</Text>
-                    <Text className="mt-1 font-body text-xs text-muted-foreground">{c.adminResponse}</Text>
-                  </View>
-                ) : null}
-              </Card>
-            );
-          })
+          mine.map((c) => <ComplaintCard key={c.id} complaint={c} />)
         )}
       </ScrollView>
     </View>

@@ -1,6 +1,8 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   BackHandler,
+  Keyboard,
+  Platform,
   KeyboardAvoidingView,
   Modal,
   Pressable,
@@ -54,6 +56,21 @@ export function BottomSheet({
 }) {
   const insets = useSafeAreaInsets();
   const { height: screenHeight } = useWindowDimensions();
+  // The sheet sits above the keyboard (KeyboardAvoidingView padding), so the room it really has is what is left.
+  // Capped at 92% of the screen alone, a tall sheet (Đổi lịch, Xin dời lịch) outgrew that room: its top went under
+  // the status bar and the submit button stayed under the keyboard (seen 22/12). Their inner ScrollView then scrolls.
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  useEffect(() => {
+    if (!open) return;
+    const show = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow", (e) => setKeyboardHeight(e.endCoordinates?.height ?? 0));
+    const hide = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide", () => setKeyboardHeight(0));
+    return () => {
+      show.remove();
+      hide.remove();
+      setKeyboardHeight(0);
+    };
+  }, [open]);
+  const maxSheetHeight = Math.min(screenHeight * 0.92, screenHeight - keyboardHeight - insets.top - 8);
 
   const translateY = useSharedValue(screenHeight);
   const backdropOpacity = useSharedValue(0);
@@ -157,7 +174,7 @@ export function BottomSheet({
             style={[
               {
                 paddingBottom: insets.bottom + 20,
-                maxHeight: screenHeight * 0.92,
+                maxHeight: maxSheetHeight,
               },
               sheetStyle,
             ]}

@@ -158,7 +158,9 @@ export default function NutritionScreen() {
   };
 
   const goal = goalQuery.data;
-  const goalCalories = goal?.calories ?? 0;
+  // GET /nutrition/goals answers a built-in 2000/150/200/65 (no `id`) when no goal was ever saved — not a real goal.
+  const hasGoal = !!goal?.id;
+  const goalCalories = hasGoal ? goal?.calories ?? 0 : 0;
   const remaining = Math.max(0, Math.round(goalCalories - totals.calories));
   const progress = goalProgress(totals.calories, goalCalories);
 
@@ -260,14 +262,20 @@ export default function NutritionScreen() {
           <Card className="p-5">
             <View className="flex-row items-center justify-between">
               <View className="flex-1">
-                <Text className="font-body text-sm text-muted-foreground">Còn lại hôm nay</Text>
+                <Text className="font-body text-sm text-muted-foreground">{hasGoal ? "Còn lại hôm nay" : "Đã ăn hôm nay"}</Text>
                 <Text className="font-display text-4xl text-foreground">
-                  <CountUp to={remaining} /> kcal
+                  <CountUp to={hasGoal ? remaining : Math.round(totals.calories)} /> kcal
                 </Text>
-                <Text className="mt-1 font-body text-sm text-muted-foreground">
-                  {Math.round(totals.calories).toLocaleString("vi-VN")} /{" "}
-                  {goalCalories.toLocaleString("vi-VN")} kcal
-                </Text>
+                {hasGoal ? (
+                  <Text className="mt-1 font-body text-sm text-muted-foreground">
+                    {Math.round(totals.calories).toLocaleString("vi-VN")} /{" "}
+                    {goalCalories.toLocaleString("vi-VN")} kcal
+                  </Text>
+                ) : (
+                  <Tappable haptic={false} onPress={() => router.push("/client/workout/nutrition/goals")}>
+                    <Text className="mt-1 font-body-semibold text-sm text-primary">Chưa đặt mục tiêu — đặt mục tiêu ngay</Text>
+                  </Tappable>
+                )}
               </View>
               <ProgressRing progress={progress} size={92} stroke={9}>
                 <Text className="font-display text-xl text-foreground">
@@ -277,9 +285,9 @@ export default function NutritionScreen() {
             </View>
 
             <View className="mt-5 gap-3">
-              <MacroBar label="Đạm" value={totals.protein} goal={goal?.protein ?? 0} color={MACRO_TINTS.protein} />
-              <MacroBar label="Tinh bột" value={totals.carbs} goal={goal?.carbs ?? 0} color={MACRO_TINTS.carbs} />
-              <MacroBar label="Chất béo" value={totals.fat} goal={goal?.fat ?? 0} color={MACRO_TINTS.fat} />
+              <MacroBar label="Đạm" value={totals.protein} goal={hasGoal ? goal?.protein ?? 0 : 0} color={MACRO_TINTS.protein} />
+              <MacroBar label="Tinh bột" value={totals.carbs} goal={hasGoal ? goal?.carbs ?? 0 : 0} color={MACRO_TINTS.carbs} />
+              <MacroBar label="Chất béo" value={totals.fat} goal={hasGoal ? goal?.fat ?? 0 : 0} color={MACRO_TINTS.fat} />
             </View>
           </Card>
 

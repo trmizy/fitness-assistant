@@ -73,6 +73,13 @@ function Chip({ children, cls = "bg-zinc-800/60 text-zinc-300" }: { children: Re
   return <span className={`px-2 py-1 rounded text-xs ${cls}`}>{children}</span>;
 }
 
+/** "Thương hiệu X" - không thêm tiền tố nếu tên thương hiệu đã tự bắt đầu bằng chữ đó (tránh "Thương hiệu Thương hiệu X"). */
+function withBrandPrefix(brandName: string | null | undefined): string {
+  const name = (brandName ?? "").trim();
+  if (!name) return "Thương hiệu";
+  return /^thương hiệu\b/i.test(name) ? name : `Thương hiệu ${name}`;
+}
+
 export function CollaborationPanel({ as }: { as: Viewer }) {
   const queryClient = useQueryClient();
   const { user } = useApp();
@@ -255,7 +262,7 @@ export function CollaborationPanel({ as }: { as: Viewer }) {
 
   const renderBrandCard = (c: BrandAgreementView) => {
     const title = as === "PT" ? c.brandName : nameOf(c.ptUserId);
-    const sub = as === "PT" ? "Thương hiệu" : `Thương hiệu ${c.brandName}`;
+    const sub = as === "PT" ? "Thương hiệu" : withBrandPrefix(c.brandName);
     return (
       <div key={c.id} data-testid="collab-card-brand" className="bg-zinc-900 rounded-xl border border-zinc-800/60 p-4 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -392,7 +399,7 @@ export function CollaborationPanel({ as }: { as: Viewer }) {
       <div key={g.key} data-testid="collab-card-legacy" className="bg-zinc-900 rounded-xl border border-amber-500/20 p-4 space-y-2">
         <div className="min-w-0">
           <p className="text-sm font-bold text-zinc-200 truncate">{title}</p>
-          <p className="text-[11px] text-zinc-600 truncate">{g.branded ? `Thương hiệu ${g.brandName}` : "Chi nhánh chưa có thương hiệu"}</p>
+          <p className="text-[11px] text-zinc-600 truncate">{g.branded ? withBrandPrefix(g.brandName) : "Chi nhánh chưa có thương hiệu"}</p>
         </div>
         <div data-testid="collab-legacy-headline" className="flex items-start gap-2 text-xs text-amber-400 bg-amber-500/10 border border-amber-500/20 rounded-lg px-3 py-2">
           <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />

@@ -240,6 +240,17 @@ export function PTSchedulePage() {
       })
     : [];
 
+  // Yêu cầu đặt lịch đang chờ PT trả lời: nổi lên đầu trang, không phải bấm đúng ngày trên lịch mới thấy nút Xác nhận/Từ chối.
+  const pendingRequests = sessions
+    .filter((s) => s.status === "REQUESTED")
+    .sort((a, b) => new Date(a.scheduledStartAt).getTime() - new Date(b.scheduledStartAt).getTime());
+  const jumpToSession = (iso: string) => {
+    const d = new Date(iso);
+    setYear(d.getFullYear());
+    setMonth(d.getMonth());
+    setSelectedDay(d.getDate());
+  };
+
   // Session days for calendar dots
   const sessionDays = new Set(
     sessions
@@ -602,6 +613,61 @@ export function PTSchedulePage() {
           <Settings className="w-3.5 h-3.5" /> Lịch làm việc
         </button>
       </div>
+      )}
+
+      {/* ─── YÊU CẦU CHỜ XÁC NHẬN: dùng lại đúng các hành động xác nhận / từ chối của thẻ buổi tập bên dưới ─── */}
+      {tab === "schedule" && pendingRequests.length > 0 && (
+        <section
+          data-testid="pt-pending-requests"
+          aria-label="Yêu cầu chờ xác nhận"
+          className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-3"
+        >
+          <h3 className="text-sm font-bold text-amber-400 flex items-center gap-2">
+            <Clock className="w-4 h-4" /> Yêu cầu chờ xác nhận ({pendingRequests.length})
+          </h3>
+          <ul className="space-y-2">
+            {pendingRequests.map((s) => {
+              const start = new Date(s.scheduledStartAt);
+              return (
+                <li
+                  key={s.id}
+                  data-testid="pt-pending-request"
+                  className="bg-zinc-900 rounded-lg border border-zinc-800/60 p-3 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3"
+                >
+                  <button
+                    type="button"
+                    onClick={() => jumpToSession(s.scheduledStartAt)}
+                    className="min-w-0 flex-1 text-left"
+                    title="Xem ngày này trên lịch"
+                  >
+                    <div className="text-sm font-semibold text-zinc-200 truncate">{clientLabel(s.clientUserId)}</div>
+                    <div className="text-xs text-zinc-500">
+                      {start.toLocaleDateString("vi-VN", { weekday: "short", day: "2-digit", month: "2-digit" })} · {formatSessionTime(s.scheduledStartAt)} · {s.sessionMode === "ONLINE" ? "Trực tuyến" : "Trực tiếp"}
+                    </div>
+                  </button>
+                  <div className="flex gap-1.5 flex-shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => confirmMut.mutate(s.id)}
+                      disabled={confirmMut.isPending}
+                      className="flex items-center gap-1 bg-green-500 hover:bg-green-400 disabled:opacity-60 text-black px-3 py-1.5 rounded-lg text-xs font-bold transition-all"
+                    >
+                      <Check className="w-3.5 h-3.5" /> Xác nhận
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCancelTarget({ id: s.id, status: s.status, name: clientLabel(s.clientUserId) })}
+                      disabled={cancelSessionMut.isPending}
+                      className="flex items-center gap-1 border border-red-500/30 text-red-400 hover:bg-red-500/10 disabled:opacity-60 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" /> Từ chối
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
       )}
 
       {/* ─── SCHEDULE TAB ─── */}

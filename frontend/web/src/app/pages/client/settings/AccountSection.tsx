@@ -91,23 +91,24 @@ export function AccountSection() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3">
+      {/* Quy ước tên Việt: firstName = Họ (từ đầu tiên), lastName = tên đệm và tên (phần còn lại). */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <label className="block">
           <span className="block text-[11px] text-zinc-500 mb-1">Họ</span>
-          <input
-            data-testid="settings-account-lastname"
-            className={inputClass}
-            value={lastName}
-            onChange={(e) => setLastName(e.target.value)}
-          />
-        </label>
-        <label className="block">
-          <span className="block text-[11px] text-zinc-500 mb-1">Tên</span>
           <input
             data-testid="settings-account-firstname"
             className={inputClass}
             value={firstName}
             onChange={(e) => setFirstName(e.target.value)}
+          />
+        </label>
+        <label className="block">
+          <span className="block text-[11px] text-zinc-500 mb-1">Tên đệm và tên</span>
+          <input
+            data-testid="settings-account-lastname"
+            className={inputClass}
+            value={lastName}
+            onChange={(e) => setLastName(e.target.value)}
           />
         </label>
       </div>

@@ -10,14 +10,19 @@ import { coachService, fitnessAgentService, inbodyService, type AgentReply, type
 import { useApp } from "../../src/context/AppContext";
 import { useWorkspaceAccent } from "../../src/theme/workspace";
 import { darkColors, designTokens } from "../../src/theme/colors";
-import { agentErrorMessage, greetingText, relativeTime, suggestions, visibleEvidence } from "../../src/features/coach/coach";
+import { agentErrorMessage, greetingText, relativeTime, suggestions, visibleEvidence, friendlyCoachError, type CoachMessage } from "../../src/features/coach/coach";
 import {
   appendAgentReply,
   appendImageChatExchange,
+  beginImageChat,
+  dropImageChat,
+  failImageChat,
+  type PendingImageChat,
   getLastActiveCoachSessionId,
   hydrateCoachSession,
   newDraftKey,
   resetCoachSession,
+  retryCoachQuestion,
   seedCoachGreeting,
   sendCoachQuestion,
   setLastActiveCoachSessionId,
@@ -80,10 +85,15 @@ export default function AiCoachScreen() {
 
   const sessionsQuery = useQuery({ queryKey: sessionsKey(userId), queryFn: coachService.listSessions, refetchInterval: 10_000, enabled: !!user?.id });
   const sessions = useMemo(() => sessionsQuery.data ?? [], [sessionsQuery.data]);
+  // Restoring "the latest thread" is for opening the screen only. Once the user has typed into the fresh thread,
+  // a sessions refresh (every 10 s, or right after the server creates the session) must NOT swap the screen to
+  // another — still empty — thread: that made the greeting and the user's own bubble vanish for ~25 s (seen 22/12).
+  const draftThread = useCoachSession(userId, draftKey);
+  const draftTouched = draftThread.messages.some((m) => m.from === "user");
   const latestRestorableSessionId = useMemo(() => {
-    if (!restoreLatestOnOpen || sessions.length === 0) return null;
+    if (!restoreLatestOnOpen || draftTouched || sessions.length === 0) return null;
     return [...sessions].sort((a, b) => new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime())[0]?.id ?? null;
-  }, [restoreLatestOnOpen, sessions]);
+  }, [restoreLatestOnOpen, draftTouched, sessions]);
   const resolvedSessionId = activeSessionId ?? latestRestorableSessionId;
   const key = resolvedSessionId ?? draftKey;
   const session = useCoachSession(userId, key);
@@ -126,6 +136,7 @@ export default function AiCoachScreen() {
   }, [resolvedSessionId, inbodyLoading, messages.length, userId, key, history]);
 
   const lastText = messages[messages.length - 1]?.text;
+  const lastMessageId = messages[messages.length - 1]?.id;
   useEffect(() => {
     const t = setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 60);
     return () => clearTimeout(t);
@@ -166,26 +177,51 @@ export default function AiCoachScreen() {
     [userId, key, resolvedSessionId, invalidateSessions],
   );
 
+  // The photo question in flight (or the last one that failed, kept so "Thử lại" can resend it).
+  const imageAttemptRef = useRef<{ picked: PickedImage; question: string; pending: PendingImageChat; key: string } | null>(null);
+
+  const runImageChat = async (picked: PickedImage, question: string, pending: PendingImageChat, atKey: string) => {
+    setImageBusy("chat");
+    setImageError("");
+    try {
+      const reply = await fitnessAgentService.imageChat(picked.image, question, resolvedSessionId ?? undefined);
+      imageAttemptRef.current = null;
+      appendImageChatExchange(userId, atKey, reply, question, picked.uri, pending);
+      setLastActiveCoachSessionId(userId, reply.sessionId);
+      setRestoreLatestOnOpen(false);
+      if (reply.sessionId !== resolvedSessionId) setActiveSessionId(reply.sessionId);
+      invalidateSessions();
+    } catch (e) {
+      // Never the raw server text: a zod dump / English 500 becomes a Vietnamese sentence, with a retry button on the bubble.
+      failImageChat(userId, atKey, pending, agentErrorMessage(e, "AI Coach chưa phân tích được ảnh này. Bạn thử lại nhé."));
+    } finally {
+      setImageBusy(null);
+    }
+  };
+
   const sendImageChat = async () => {
     if (!staged || imageBusy || processing) return;
     const picked = staged;
     const question = input.trim();
     setInput("");
     setStaged(null);
-    setImageBusy("chat");
-    setImageError("");
-    try {
-      const reply = await fitnessAgentService.imageChat(picked.image, question, resolvedSessionId ?? undefined);
-      appendImageChatExchange(userId, key, reply, question, picked.uri);
-      setLastActiveCoachSessionId(userId, reply.sessionId);
-      setRestoreLatestOnOpen(false);
-      if (reply.sessionId !== resolvedSessionId) setActiveSessionId(reply.sessionId);
-      invalidateSessions();
-    } catch (e) {
-      setImageError(agentErrorMessage(e, "Không thể phân tích ảnh. Vui lòng thử lại."));
-    } finally {
-      setImageBusy(null);
+    const pending = beginImageChat(userId, key, question, picked.uri);
+    imageAttemptRef.current = { picked, question, pending, key };
+    await runImageChat(picked, question, pending, key);
+  };
+
+  const retryFailed = (m: CoachMessage) => {
+    if (m.retryKind === "image") {
+      const attempt = imageAttemptRef.current;
+      if (!attempt || attempt.pending.aiMessageId !== m.id || imageBusy || processing) return;
+      // Drop the failed pair, then run again with the same photo and question.
+      dropImageChat(userId, attempt.key, attempt.pending);
+      const pending = beginImageChat(userId, attempt.key, attempt.question, attempt.picked.uri);
+      imageAttemptRef.current = { ...attempt, pending };
+      void runImageChat(attempt.picked, attempt.question, pending, attempt.key);
+      return;
     }
+    retryCoachQuestion(userId, key, m.id, onAdopted);
   };
 
   const pick = async (flow: "chat" | "goal", source: "camera" | "library") => {
@@ -195,7 +231,7 @@ export default function AiCoachScreen() {
     try {
       picked = await pickAgentImage(source);
     } catch (e: any) {
-      setImageError(e?.message ?? "Không mở được ảnh.");
+      setImageError(friendlyCoachError(e?.message, "Không mở được ảnh."));
       return;
     }
     if (!picked) return;
@@ -367,7 +403,17 @@ export default function AiCoachScreen() {
                   <Text className="font-body text-sm leading-5 text-on-primary">{m.text}</Text>
                 ) : (
                   <>
-                    <CoachText text={m.text} />
+                    <View className="flex-row items-center gap-2">
+                      <View className="min-w-0 flex-shrink">
+                        <CoachText text={m.text} />
+                      </View>
+                      {busy && !m.failed && m.id === lastMessageId ? <ActivityIndicator size="small" color={accent.primary} /> : null}
+                    </View>
+                    {m.failed && (m.retryText || m.retryKind) ? (
+                      <Pressable accessibilityRole="button" accessibilityLabel="Thử lại" disabled={busy} className="mt-2 self-start rounded-full border border-primary/50 px-3.5 py-1.5" onPress={() => retryFailed(m)}>
+                        <Text className="font-body-semibold text-xs text-primary">Thử lại</Text>
+                      </Pressable>
+                    ) : null}
                     <EvidenceSources items={visibleEvidence(m)} />
                     {m.structuredBlocks?.map((b, i) => (
                       <AgentBlock key={`${m.id}-b${i}`} block={b} sessionId={resolvedSessionId ?? undefined} onReply={receiveAgentReply} onQuickReply={send} />

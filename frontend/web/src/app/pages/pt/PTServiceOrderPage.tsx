@@ -11,6 +11,7 @@ import {
   CONSENT_CATEGORY_LABELS,
   type PersonalizedServiceOrderStatus,
 } from "../../services/api";
+import { intakeEntries, REVISION_CATEGORY_VI } from "../../utils/personalizedServiceLabels";
 
 /**
  * Marketplace rework — PT-side order workspace (§XV/§XVII-XX). Reuses the
@@ -27,8 +28,8 @@ const WEEKDAY_LABEL = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
 const STATUS_LABEL: Record<PersonalizedServiceOrderStatus, string> = {
   PENDING_PAYMENT: "Khách đang thanh toán — chưa cần xử lý",
   PURCHASED: "Đã mua",
-  INTAKE_PENDING: "Chờ khách điền Intake",
-  INTAKE_SUBMITTED: "Khách đã gửi Intake",
+  INTAKE_PENDING: "Chờ khách điền thông tin",
+  INTAKE_SUBMITTED: "Khách đã gửi thông tin",
   PT_REVIEWING: "Đang phân tích",
   IN_PROGRESS: "Đang soạn kế hoạch",
   DRAFT_DELIVERED: "Đã gửi bản nháp — chờ khách phản hồi",
@@ -280,13 +281,13 @@ export function PTServiceOrderPage() {
       {order.status === "INTAKE_SUBMITTED" && (
         <>
           <div className="rounded-2xl border border-zinc-800/60 bg-zinc-900 p-4 space-y-3">
-            <h2 className="text-sm font-bold text-zinc-200">Thông tin Intake khách hàng đã chia sẻ</h2>
+            <h2 className="text-sm font-bold text-zinc-200">Thông tin khách hàng đã chia sẻ</h2>
             <p className="text-[11px] text-zinc-600">Chỉ hiển thị các mục khách hàng đã đồng ý chia sẻ.</p>
             <div className="grid grid-cols-2 gap-2 text-xs">
-              {Object.entries(order.intakeData ?? {}).map(([key, value]) => (
-                <div key={key} className="rounded-lg bg-zinc-800/50 p-2">
-                  <p className="text-zinc-600">{key}</p>
-                  <p className="text-zinc-200">{Array.isArray(value) ? value.join(", ") : String(value)}</p>
+              {intakeEntries(order.intakeData).map((row) => (
+                <div key={row.key} className="rounded-lg bg-zinc-800/50 p-2">
+                  <p className="text-zinc-600">{row.label}</p>
+                  <p className="text-zinc-200">{row.value}</p>
                 </div>
               ))}
             </div>
@@ -320,7 +321,7 @@ export function PTServiceOrderPage() {
           <div className="rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-2">
             <h2 className="text-sm font-bold text-amber-300">Khách hàng yêu cầu chỉnh sửa</h2>
             {(order.revisionRequests ?? []).slice(0, 1).map((r: any) => (
-              <p key={r.id} className="text-sm text-zinc-300">[{r.category}] {r.comment}</p>
+              <p key={r.id} className="text-sm text-zinc-300">[{REVISION_CATEGORY_VI[r.category] ?? r.category}] {r.comment}</p>
             ))}
           </div>
           <button onClick={() => startRevisionMutation.mutate()} disabled={startRevisionMutation.isPending} className="w-full py-2.5 rounded-xl bg-green-500 text-black text-sm font-bold hover:bg-green-400 disabled:opacity-40">

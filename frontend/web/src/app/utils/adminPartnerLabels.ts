@@ -90,6 +90,19 @@ export function docTypeVi(code: string | null | undefined): string {
   return DOC_TYPE_VI[code] ?? readableCode(code);
 }
 
+const PARTNER_ROLE_VI: Record<string, string> = {
+  OWNER: "Chủ sở hữu",
+  MANAGER: "Quản lý chi nhánh",
+  RECEPTIONIST: "Lễ tân",
+  ACCOUNTANT: "Kế toán",
+};
+
+/** Vai trò của tài khoản/lời mời đối tác. Trước đây mọi vai không phải OWNER đều bị gọi là "Quản lý" (lễ tân, kế toán cũng vậy). */
+export function partnerRoleVi(role: string | null | undefined): string {
+  if (!role) return "Nhân sự";
+  return PARTNER_ROLE_VI[role] ?? "Nhân sự";
+}
+
 /** "SOME_UNKNOWN_CODE" -> "some unknown code" (only used where no better wording exists). */
 export function readableCode(code: string): string {
   return code.toLowerCase().replace(/_+/g, " ").trim();

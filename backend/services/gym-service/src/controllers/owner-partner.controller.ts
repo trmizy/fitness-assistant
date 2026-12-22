@@ -5,12 +5,26 @@ import { partnerRepository } from '../repositories/partner.repository';
 import { authClient } from '../clients/auth.client';
 import { principalId } from '../middleware/partner-context.middleware';
 import { resolveFrontendUrl } from '../config/frontend-url';
+import { inviteSubject } from '../services/partner-invitation-mail';
+import { brandRepository } from '../repositories/brand.repository';
 
 const ROLE_EMAIL_LABEL: Record<string, string> = {
   MANAGER: 'quản lý chi nhánh',
   RECEPTIONIST: 'lễ tân',
   ACCOUNTANT: 'kế toán (chỉ xem)',
 };
+
+/** Tên thương hiệu (hoặc tên pháp lý khi chưa đặt tên thương hiệu) để người được mời biết mời vào đâu. Lỗi tra cứu không được chặn việc gửi thư. */
+async function venueNameOf(partnerId: string): Promise<string | null> {
+  try {
+    const partner = await partnerRepository.findPartnerById(partnerId);
+    if (!partner) return null;
+    const brand = partner.brandId ? await brandRepository.findById(partner.brandId) : null;
+    return brand?.name?.trim() || partner.legalName?.trim() || null;
+  } catch {
+    return null;
+  }
+}
 
 function fail(res: Response, e: any) {
   res.status(e.status || 500).json({ success: false, error: { ...(typeof e.code === 'string' ? { code: e.code } : {}), message: e.message || 'Đã có lỗi xảy ra' } });
@@ -85,10 +99,11 @@ export const ownerPartnerController = {
       );
       const link = `${appBaseUrl(req)}/partner/invite/${rawToken}`;
       const label = ROLE_EMAIL_LABEL[invitation.role] ?? 'thành viên';
+      const venueName = await venueNameOf(req.partner!.partnerId!);
       const emailed = await authClient.sendEmail({
         to: invitation.email,
-        subject: `Lời mời làm ${label} phòng tập`,
-        text: `Bạn được mời làm ${label}. Mở liên kết sau để tự đặt mật khẩu:\n\n${link}\n\nHiệu lực đến ${invitation.expiresAt.toLocaleString('vi-VN')}.`,
+        subject: inviteSubject(label, venueName),
+        text: `Bạn được mời làm ${label}${venueName ? ` tại ${venueName}` : ''}. Mở liên kết sau để tự đặt mật khẩu:\n\n${link}\n\nHiệu lực đến ${invitation.expiresAt.toLocaleString('vi-VN')}.`,
       });
       res.status(201).json({ success: true, data: { invitation, inviteLink: link, emailSent: emailed } });
     } catch (e: any) {
@@ -106,10 +121,11 @@ export const ownerPartnerController = {
       const link = `${appBaseUrl(req)}/partner/invite/${rawToken}`;
       // Cùng nhãn vai trò với lần mời đầu (trước đây luôn ghi "quản lý chi nhánh", kể cả khi mời lễ tân/kế toán).
       const label = ROLE_EMAIL_LABEL[invitation.role] ?? 'thành viên';
+      const venueName = await venueNameOf(req.partner!.partnerId!);
       const emailed = await authClient.sendEmail({
         to: invitation.email,
-        subject: `Lời mời làm ${label} phòng tập (gửi lại)`,
-        text: `Liên kết mới để làm ${label}:\n\n${link}\n\nHiệu lực đến ${invitation.expiresAt.toLocaleString('vi-VN')}.`,
+        subject: inviteSubject(label, venueName, true),
+        text: `Liên kết mới để làm ${label}${venueName ? ` tại ${venueName}` : ''}:\n\n${link}\n\nHiệu lực đến ${invitation.expiresAt.toLocaleString('vi-VN')}.`,
       });
       res.json({ success: true, data: { invitation, inviteLink: link, emailSent: emailed } });
     } catch (e: any) {

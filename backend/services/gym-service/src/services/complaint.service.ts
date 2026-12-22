@@ -147,8 +147,16 @@ export const complaintService = {
     return complaintRepository.listForPartner(partnerId);
   },
 
-  listMine(reporterUserId: string) {
-    return complaintRepository.listForReporter(reporterUserId);
+  /**
+   * "Báo cáo của tôi": CHỈ báo cáo của chính người gọi (lọc theo reporterUserId lấy từ token), kèm phản hồi của admin và tên chi nhánh.
+   * Id nội bộ của admin (assignedAdminId, resolvedBy) và partnerId không trả cho hội viên.
+   */
+  async listMine(reporterUserId: string) {
+    const rows = await complaintRepository.listForReporter(reporterUserId);
+    const gymIds = [...new Set(rows.map((r) => r.gymId))];
+    const gyms = gymIds.length ? await prisma.gym.findMany({ where: { id: { in: gymIds } }, select: { id: true, name: true } }) : [];
+    const nameById = new Map(gyms.map((g) => [g.id, g.name]));
+    return rows.map((r) => ({ ...r, assignedAdminId: null, resolvedBy: null, partnerId: null, gymName: nameById.get(r.gymId) ?? null }));
   },
 
   async getById(id: string) {
@@ -190,6 +198,8 @@ export const complaintService = {
         eventType: 'GYM_COMPLAINT_RESOLVED',
         entityType: 'GYM_COMPLAINT',
         entityId: complaint.id,
+        // Bấm thông báo mở thẳng mục "Báo cáo của tôi" ở trang Hội viên gym, cuộn tới đúng báo cáo (kèm phản hồi của Gymini).
+        link: `/client/gym-memberships?report=${complaint.id}`,
       });
     }
 

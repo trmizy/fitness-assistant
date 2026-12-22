@@ -623,9 +623,10 @@ export default function WorkoutLogScreen() {
         <EmptyState
           icon={Dumbbell}
           title="Hôm nay không có buổi nào được lên lịch"
-          description="Mở Tập luyện để xem lịch tuần hoặc lên lịch một buổi mới."
-          actionLabel="Về Tập luyện"
-          onAction={() => router.back()}
+          description="Xem lịch tuần để biết buổi gần nhất, hoặc lên lịch một buổi mới."
+          actionLabel="Xem lịch tuần"
+          // Back from here landed on the very tab ("Nhật ký") whose button led here — a dead end. The week view lists the next session.
+          onAction={() => router.replace({ pathname: "/client/workout", params: { tab: "Lịch tuần" } })}
         />
       ) : !workoutId ? (
         <View className="flex-1 justify-center px-5">

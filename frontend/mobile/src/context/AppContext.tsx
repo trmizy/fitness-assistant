@@ -14,6 +14,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Preferences } from "../services/storage";
 import { clearReturnPath, clearSignedOutOnPurpose, markSignedOutOnPurpose } from "../config/returnPath";
 import { clearPendingCheckout } from "../features/payments/pendingCheckout";
+import { clearCoachStore } from "../features/coach/coachStore";
 import { User } from "../types";
 import { authService } from "../services/api";
 import { bootstrapSession, ensureFreshAccessToken } from "../services/session";
@@ -180,7 +181,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     // và xoá thông báo trên thanh trạng thái để tài khoản kế tiếp không thấy thông báo của người trước.
     await unregisterPushToken();
     void Notifications.dismissAllNotificationsAsync().catch(() => undefined);
-    // Web còn xoá cả store các tác vụ AI đang chờ ở bước này; store đó thuộc các màn AI Coach, không nằm ở đây.
+    // Web xoá cả store các tác vụ AI đang chờ ở bước này: ở đây là các cuộc chat AI Coach đang giữ trong bộ nhớ,
+    // nếu không đăng nhập lại cùng tài khoản sẽ thấy lại cuộc chat cũ (kể cả sau "Xoá dữ liệu hồ sơ").
+    clearCoachStore();
     queryClient.clear();
     // Link cold start đã nhớ thuộc về người đã mở nó, không bao giờ thuộc tài khoản kế tiếp.
     clearReturnPath();

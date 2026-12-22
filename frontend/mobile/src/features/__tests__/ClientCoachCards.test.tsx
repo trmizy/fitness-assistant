@@ -75,7 +75,7 @@ async function renderCard() {
     </QueryClientProvider>,
   );
   // The summary query resolves asynchronously; wait for its data rather than one act() tick.
-  await view.findByText("2000 kcal · 150g đạm");
+  await view.findByText("2.000 kcal · 150g đạm");
   return view;
 }
 
@@ -91,7 +91,7 @@ describe("ClientNutritionCoachCard", () => {
   it("a pending proposal offers Duyệt / Sửa / Từ chối and no diet-break trigger", async () => {
     (ptCoachService.getClientSummary as jest.Mock).mockResolvedValue(summary(pending));
     const view = await renderCard();
-    expect(view.getByText("2000 kcal · 150g đạm")).toBeTruthy();
+    expect(view.getByText("2.000 kcal · 150g đạm")).toBeTruthy();
     expect(view.getByText("Đề xuất điều chỉnh")).toBeTruthy();
     expect(view.getByText("Giảm 150 kcal để tiếp tục giảm mỡ")).toBeTruthy();
     expect(view.queryByText("🧊 Đề xuất diet break")).toBeNull();

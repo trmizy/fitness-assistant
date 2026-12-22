@@ -22,7 +22,7 @@ import {
 
 export function ChatPage() {
   const [searchParams] = useSearchParams();
-  const { user } = useApp();
+  const { user, isPT } = useApp();
   const userScopeId = user?.id ?? "guest";
   const { initiateCall } = useCall();
   const queryClient = useQueryClient();
@@ -312,8 +312,9 @@ export function ChatPage() {
             <div className="p-10 text-center">
               <MessageSquare className="w-12 h-12 text-zinc-800 mx-auto mb-3" />
               <p className="text-sm text-zinc-500">
-                Chưa có cuộc trò chuyện nào. Hãy kết nối với một huấn luyện viên
-                ở trang Tìm huấn luyện viên để bắt đầu!
+                {isPT
+                  ? "Chưa có cuộc trò chuyện nào. Khi có học viên nhắn cho bạn, cuộc trò chuyện sẽ hiện ở đây."
+                  : "Chưa có cuộc trò chuyện nào. Hãy kết nối với một huấn luyện viên ở trang Tìm huấn luyện viên để bắt đầu!"}
               </p>
             </div>
           )}
@@ -513,7 +514,9 @@ export function ChatPage() {
               Chọn một cuộc trò chuyện
             </h3>
             <p className="text-zinc-500 text-sm max-w-xs">
-              Chọn một cuộc trò chuyện ở bên trái hoặc bắt đầu cuộc trò chuyện mới với PT.
+              {isPT
+                ? "Chọn một cuộc trò chuyện ở bên trái để trả lời học viên."
+                : "Chọn một cuộc trò chuyện ở bên trái hoặc bắt đầu cuộc trò chuyện mới với PT."}
             </p>
           </div>
         )}

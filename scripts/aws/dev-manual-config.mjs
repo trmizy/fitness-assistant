@@ -38,7 +38,12 @@ export const DESIRED = {
   api: {
     id: "id1iz7upbl", // fitness-assistant-dev-api (HTTP API). Its CORS is not part of any stack.
     // Custom request headers the web app sends. A header missing here fails the browser preflight.
-    allowHeaders: ["authorization", "content-type", "x-gymini-client", "x-gymini-listing-flow", "x-gymini-venue-consent"],
+    // Every non-simple request header frontend/web + frontend/mobile set by hand (audited 2026-12-22): Authorization (axios interceptor),
+    // Content-Type, Idempotency-Key (disputes, complaint cases, money exceptions, plan-reviews, plans/adjust), X-Gymini-Client,
+    // X-Gymini-Listing-Flow, X-Gymini-Venue-Consent. HTTP API CORS compares case-insensitively; keep them lowercase.
+    allowHeaders: ["authorization", "content-type", "idempotency-key", "x-gymini-client", "x-gymini-listing-flow", "x-gymini-venue-consent"],
+    // Response headers the browser code reads (gateway Express cors exposedHeaders): x-total-count lists, Idempotent-Replay on replayed writes.
+    exposeHeaders: ["x-total-count", "x-page", "x-limit", "idempotent-replay"],
   },
   /**
    * Lambda environment. Non-secret values only. TZ: the local stack runs every service with TZ=Asia/Ho_Chi_Minh; code that reads
@@ -122,9 +127,10 @@ export function mergeBucketCors(current, origins) {
 }
 
 /** API Gateway CORS: union of origins and allowed headers; methods, max-age and credentials are left as they are. */
-export function mergeApiCors(current, origins, headers) {
+export function mergeApiCors(current, origins, headers, exposeHeaders = []) {
   const cur = current ?? {};
   const next = { ...cur, AllowOrigins: union(cur.AllowOrigins, origins), AllowHeaders: union(cur.AllowHeaders, headers) };
+  if (exposeHeaders.length) next.ExposeHeaders = union(cur.ExposeHeaders, exposeHeaders);
   return { next, changed: JSON.stringify(next) !== JSON.stringify(cur) };
 }
 
@@ -195,9 +201,9 @@ function s3Item(apply) {
 
 function apiItem(apply) {
   const cur = aws(["apigatewayv2", "get-api", "--api-id", DESIRED.api.id])?.CorsConfiguration;
-  const { next, changed } = mergeApiCors(cur, DESIRED.origins, DESIRED.api.allowHeaders);
+  const { next, changed } = mergeApiCors(cur, DESIRED.origins, DESIRED.api.allowHeaders, DESIRED.api.exposeHeaders);
   if (changed && apply) withTempJson(next, (f) => aws(["apigatewayv2", "update-api", "--api-id", DESIRED.api.id, "--cors-configuration", f]));
-  return [{ item: `api gateway CORS ${DESIRED.api.id} (headers: ${DESIRED.api.allowHeaders.filter((h) => h.startsWith("x-gymini")).join(", ")})`, drift: changed, applied: changed && apply }];
+  return [{ item: `api gateway CORS ${DESIRED.api.id} (headers: ${DESIRED.api.allowHeaders.filter((h) => h.startsWith("x-gymini") || h === "idempotency-key").join(", ")})`, drift: changed, applied: changed && apply }];
 }
 
 function lambdaItems(apply) {

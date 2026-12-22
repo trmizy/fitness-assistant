@@ -7,6 +7,7 @@ import { describeAdminError } from "./shared/useAdminError";
 import { MembershipRefundCard } from "./refunds/MembershipRefundCard";
 import { ErrorBlock } from "./refunds/ErrorBlock";
 import { REFUND_LIST_KEY, REFUND_ROW_GRID, ServiceRefundRow } from "./refunds/ServiceRefundRow";
+import { useAdminUserNames } from "./shared/useAdminUserNames";
 import {
   REFUND_TYPES,
   formatAge,
@@ -85,6 +86,8 @@ export function PTServiceRefunds() {
 
   const hasData = query.data !== undefined;
   const queue = normalizeServiceRefunds(query.data);
+  // Tên khách / PT trên từng dòng: một lần tra cho cả danh sách; chưa có thì dòng vẫn hiện mã rút gọn.
+  const userNames = useAdminUserNames(queue.rows.flatMap((r) => [r.buyerId, r.sellerId])).data;
   const summary = summarizeServiceRefunds(queue.rows);
 
   const selectChip = (type: RefundType) => {
@@ -269,6 +272,8 @@ export function PTServiceRefunds() {
                     key={item.id}
                     item={item}
                     now={now}
+                    buyerName={userNames?.get(item.buyerId)?.name}
+                    sellerName={userNames?.get(item.sellerId)?.name}
                     onActionDone={() => {
                       focusLostPending.current = true;
                     }}

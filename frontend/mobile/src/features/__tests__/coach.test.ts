@@ -141,8 +141,8 @@ describe("WB-19 — thẻ xem trước kế hoạch AI Coach tạo (web eba5a74)
   it("mục tiêu dinh dưỡng: macro làm tròn, thiếu macro nào thì bỏ macro đó", () => {
     assert.equal(
       nutritionPreviewTargets({ dailyCaloriesTarget: 2200, mealsPerDay: 4, proteinTargetGrams: 149.6, carbTargetGrams: 230.2, fatTargetGrams: 70 }),
-      "~2200 kcal/ngày · 4 bữa/ngày · P150g C230g F70g",
+      "~2.200 kcal/ngày · 4 bữa/ngày · P150g C230g F70g",
     );
-    assert.equal(nutritionPreviewTargets({ dailyCaloriesTarget: 1800, mealsPerDay: 3, proteinTargetGrams: null }), "~1800 kcal/ngày · 3 bữa/ngày");
+    assert.equal(nutritionPreviewTargets({ dailyCaloriesTarget: 1800, mealsPerDay: 3, proteinTargetGrams: null }), "~1.800 kcal/ngày · 3 bữa/ngày");
   });
 });

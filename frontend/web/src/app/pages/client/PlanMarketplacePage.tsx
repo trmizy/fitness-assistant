@@ -19,13 +19,13 @@ import {
 import { openPaymentGateway } from "../../services/paymentGateway";
 import { TRAINING_PACKAGE_PURCHASE_ENABLED, trainingPackageCheckoutApi } from "../../services/trainingPackageCheckout";
 import { useApp } from "../../context/AppContext";
+import {
+  SERVICE_TYPE_VI, SERVICE_GOAL_OPTIONS, SERVICE_LEVEL_OPTIONS, LEVEL_VI,
+  goalLabel, levelLabel, orderStatusLabel, serviceStatusLabel,
+} from "../../utils/personalizedServiceLabels";
+import { GOAL_VI } from "../../utils/labels.vi";
 
-const SERVICE_TYPE_LABELS: Record<PersonalizedServiceType, string> = {
-  PERSONALIZED_WORKOUT: "Personalized Workout Plan",
-  PERSONALIZED_NUTRITION: "Personalized Nutrition Guidance",
-  WORKOUT_AND_NUTRITION: "Workout + Nutrition",
-  ONLINE_COACHING: "Online Coaching",
-};
+const SERVICE_TYPE_LABELS = SERVICE_TYPE_VI as Record<PersonalizedServiceType, string>;
 
 const STATUS_CONFIG: Record<string, { label: string; className: string }> = {
   DRAFT: {
@@ -136,12 +136,12 @@ function ListingCard({
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {sort === "recommended" && (
           <span className="inline-flex rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-bold text-cyan-300">
-            Goi y rule-based
+            Gợi ý theo quy tắc
           </span>
         )}
         {listing.sourcePlan && (
           <span className="inline-flex rounded-full border border-zinc-700/60 bg-zinc-800/60 px-2 py-0.5 text-[10px] text-zinc-400">
-            {listing.sourcePlan.daysPerWeek} buoi/tuan
+            {listing.sourcePlan.daysPerWeek} buổi/tuần
           </span>
         )}
         <span
@@ -151,10 +151,10 @@ function ListingCard({
               : "border-green-500/30 bg-green-500/10 text-green-300"
           }`}
         >
-          {listing.withdrawnAt ? "Đã mua" : isPaid ? `${minPrice!.toLocaleString("vi-VN")}đ` : "FREE"}
+          {listing.withdrawnAt ? "Đã mua" : isPaid ? `${minPrice!.toLocaleString("vi-VN")}đ` : "Miễn phí"}
         </span>
         <span className="text-[10px] text-zinc-600">
-          {listing.publisherIsVerifiedPt ? "PT publisher" : "Community publisher"}
+          {listing.publisherIsVerifiedPt ? "PT đăng" : "Cộng đồng đăng"}
         </span>
       </div>
       {listing.description && (
@@ -737,7 +737,7 @@ function DetailPanel({ id, onClose }: { id: string; onClose: () => void }) {
 }
 
 const SORT_OPTIONS: Array<{ value: "recommended" | "recent" | "rating" | "quality"; label: string }> = [
-  { value: "recommended", label: "Goi y rule-based" },
+  { value: "recommended", label: "Gợi ý theo quy tắc" },
   { value: "recent", label: "Mới nhất" },
   { value: "rating", label: "Đánh giá cao" },
   { value: "quality", label: "Điểm chất lượng" },
@@ -1515,7 +1515,7 @@ function ServiceCredibility({ seller }: { seller?: PersonalizedService["seller"]
     <div className="flex items-center gap-1.5 text-xs text-zinc-400">
       {seller.isApprovedPt && (
         <span className="inline-flex items-center gap-1 text-green-400 font-semibold">
-          <ShieldCheck className="w-3.5 h-3.5" /> Verified PT
+          <ShieldCheck className="w-3.5 h-3.5" /> PT đã xác minh
         </span>
       )}
       {seller.displayName && <span>· {seller.displayName}</span>}
@@ -1534,7 +1534,7 @@ function PersonalizedServiceCard({ svc, onOpen }: { svc: PersonalizedService; on
     >
       <div className="flex items-center justify-between gap-2">
         <span className="inline-flex items-center rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-bold text-amber-400">
-          PERSONALIZED
+          Cá nhân hoá
         </span>
         {svc.supportWeeks && (
           <span className="text-[11px] text-zinc-500">{svc.supportWeeks} tuần hỗ trợ</span>
@@ -1551,7 +1551,7 @@ function PersonalizedServiceCard({ svc, onOpen }: { svc: PersonalizedService; on
       </div>
       <div className="flex items-center justify-between pt-1">
         <span className="text-[11px] text-zinc-500">
-          {svc.targetLevel ?? "Mọi trình độ"} · {svc.targetGoal ?? "Mọi mục tiêu"}
+          {levelLabel(svc.targetLevel)} · {goalLabel(svc.targetGoal)}
         </span>
         <span className="text-sm font-bold text-green-400">{svc.price.toLocaleString("vi-VN")}đ</span>
       </div>
@@ -1608,7 +1608,7 @@ function PersonalizedServiceDetailModal({ id, onClose }: { id: string; onClose: 
       <div className="bg-zinc-900 border border-zinc-700/60 rounded-t-2xl sm:rounded-2xl w-full sm:max-w-lg max-h-[88vh] overflow-y-auto p-5 space-y-4">
         <div className="flex items-start justify-between gap-3">
           <span className="inline-flex items-center rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-bold text-amber-400">
-            PERSONALIZED · {svc ? SERVICE_TYPE_LABELS[svc.serviceType] : ""}
+            Cá nhân hoá{svc ? ` · ${SERVICE_TYPE_LABELS[svc.serviceType] ?? ""}` : ""}
           </span>
           <button onClick={onClose} className="p-1 rounded-lg text-zinc-500 hover:text-zinc-300"><X className="w-4 h-4" /></button>
         </div>
@@ -1636,7 +1636,7 @@ function PersonalizedServiceDetailModal({ id, onClose }: { id: string; onClose: 
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div className="rounded-lg bg-zinc-800/50 p-2.5">
                 <p className="text-zinc-600">Giao lần đầu</p>
-                <p className="text-zinc-200 font-semibold">{svc.initialDeliveryDays} ngày sau Intake</p>
+                <p className="text-zinc-200 font-semibold">{svc.initialDeliveryDays} ngày sau khi bạn gửi thông tin</p>
               </div>
               <div className="rounded-lg bg-zinc-800/50 p-2.5">
                 <p className="text-zinc-600">Chỉnh sửa</p>
@@ -1667,6 +1667,7 @@ function PersonalizedServiceDetailModal({ id, onClose }: { id: string; onClose: 
           <PaymentMethodDialog
             amount={svc.price}
             title="Chọn phương thức thanh toán dịch vụ"
+            note="Dịch vụ chỉ được kích hoạt sau khi cổng xác nhận giao dịch thành công."
             isSubmitting={purchaseMutation.isPending}
             onClose={() => setShowGateway(false)}
             onConfirm={(provider) => purchaseMutation.mutate(provider)}
@@ -1723,7 +1724,7 @@ function MyOrdersTab() {
               <p className="text-sm font-semibold text-zinc-200">{order.titleSnapshot}</p>
               <p className="text-xs text-zinc-500 mt-0.5">{order.priceAtPurchase.toLocaleString("vi-VN")}đ</p>
             </div>
-            <span className="text-[11px] px-2 py-1 rounded-lg bg-zinc-800 text-zinc-300 font-semibold whitespace-nowrap">{order.status}</span>
+            <span className="text-[11px] px-2 py-1 rounded-lg bg-zinc-800 text-zinc-300 font-semibold whitespace-nowrap">{orderStatusLabel(order.status)}</span>
           </button>
         ))
       ) : (
@@ -1738,7 +1739,7 @@ function CreateServiceForm({ onCreated }: { onCreated: () => void }) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [price, setPrice] = useState("500000");
-  const [deliverablesText, setDeliverablesText] = useState("Personalized Workout Plan\nWeekly guidance\n2 Revisions");
+  const [deliverablesText, setDeliverablesText] = useState("Kế hoạch tập cá nhân hoá\nHướng dẫn hằng tuần\n2 lần chỉnh sửa");
   const [revisionLimit, setRevisionLimit] = useState("2");
   const [initialDeliveryDays, setInitialDeliveryDays] = useState("2");
   const [supportWeeks, setSupportWeeks] = useState("8");
@@ -1775,16 +1776,22 @@ function CreateServiceForm({ onCreated }: { onCreated: () => void }) {
           <option key={k} value={k}>{label}</option>
         ))}
       </select>
-      <input data-testid="create-service-title-input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Tiêu đề (vd: 12-Week Muscle Gain Coaching)" className="w-full px-3 py-2 bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-sm text-zinc-200" />
+      <input data-testid="create-service-title-input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Tiêu đề (vd: Huấn luyện tăng cơ 12 tuần)" className="w-full px-3 py-2 bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-sm text-zinc-200" />
       <textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Mô tả" rows={2} className="w-full px-3 py-2 bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-sm text-zinc-200 resize-none" />
-      <textarea value={deliverablesText} onChange={(e) => setDeliverablesText(e.target.value)} placeholder="Mỗi dòng một deliverable" rows={3} className="w-full px-3 py-2 bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-sm text-zinc-200 resize-none" />
+      <textarea value={deliverablesText} onChange={(e) => setDeliverablesText(e.target.value)} placeholder="Mỗi dòng một thứ khách sẽ nhận được (vd: Kế hoạch tập 8 tuần)" rows={3} className="w-full px-3 py-2 bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-sm text-zinc-200 resize-none" />
       <div className="grid grid-cols-2 gap-2">
         <input value={price} onChange={(e) => setPrice(e.target.value)} type="number" placeholder="Giá (VND)" className="px-3 py-2 bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-sm text-zinc-200" />
         <input value={initialDeliveryDays} onChange={(e) => setInitialDeliveryDays(e.target.value)} type="number" placeholder="Giao lần đầu (ngày)" className="px-3 py-2 bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-sm text-zinc-200" />
         <input value={revisionLimit} onChange={(e) => setRevisionLimit(e.target.value)} type="number" placeholder="Số lần chỉnh sửa (để trống = không giới hạn)" className="px-3 py-2 bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-sm text-zinc-200" />
         <input value={supportWeeks} onChange={(e) => setSupportWeeks(e.target.value)} type="number" placeholder="Tuần hỗ trợ" className="px-3 py-2 bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-sm text-zinc-200" />
-        <input value={targetGoal} onChange={(e) => setTargetGoal(e.target.value)} placeholder="Mục tiêu phù hợp (vd: MUSCLE_GAIN)" className="px-3 py-2 bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-sm text-zinc-200" />
-        <input value={targetLevel} onChange={(e) => setTargetLevel(e.target.value)} placeholder="Trình độ phù hợp (vd: INTERMEDIATE)" className="px-3 py-2 bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-sm text-zinc-200" />
+        <select aria-label="Mục tiêu phù hợp" value={targetGoal} onChange={(e) => setTargetGoal(e.target.value)} className="px-3 py-2 bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-sm text-zinc-200">
+          <option value="">Mọi mục tiêu</option>
+          {SERVICE_GOAL_OPTIONS.map((g) => <option key={g} value={g}>{GOAL_VI[g]}</option>)}
+        </select>
+        <select aria-label="Trình độ phù hợp" value={targetLevel} onChange={(e) => setTargetLevel(e.target.value)} className="px-3 py-2 bg-zinc-800/60 border border-zinc-700/60 rounded-lg text-sm text-zinc-200">
+          <option value="">Mọi trình độ</option>
+          {SERVICE_LEVEL_OPTIONS.map((l) => <option key={l} value={l}>{LEVEL_VI[l]}</option>)}
+        </select>
       </div>
       <button
         data-testid="create-service-submit-button"
@@ -1819,7 +1826,7 @@ function MyServicesTab() {
             <div key={svc.id} className="rounded-xl border border-zinc-800/60 bg-zinc-900 p-3.5 flex items-center justify-between gap-3">
               <div>
                 <p className="text-sm font-semibold text-zinc-200">{svc.title}</p>
-                <p className="text-xs text-zinc-500">{svc.price.toLocaleString("vi-VN")}đ · {svc.status}</p>
+                <p className="text-xs text-zinc-500">{svc.price.toLocaleString("vi-VN")}đ · {serviceStatusLabel(svc.status)}</p>
               </div>
               {svc.status === "ACTIVE" && (
                 <button onClick={() => archiveMutation.mutate(svc.id)} className="text-xs text-zinc-500 hover:text-red-400">Ẩn</button>
@@ -1844,7 +1851,7 @@ function MyServicesTab() {
                 <p className="text-sm font-semibold text-zinc-200">{order.titleSnapshot}</p>
                 <p className="text-xs text-zinc-500 mt-0.5">{order.priceAtPurchase.toLocaleString("vi-VN")}đ</p>
               </div>
-              <span className="text-[11px] px-2 py-1 rounded-lg bg-zinc-800 text-zinc-300 font-semibold whitespace-nowrap">{order.status}</span>
+              <span className="text-[11px] px-2 py-1 rounded-lg bg-zinc-800 text-zinc-300 font-semibold whitespace-nowrap">{orderStatusLabel(order.status)}</span>
             </button>
           ))}
           {ordersQuery.data?.length === 0 && <p className="text-sm text-zinc-600 text-center py-6">Chưa có khách mua dịch vụ nào.</p>}

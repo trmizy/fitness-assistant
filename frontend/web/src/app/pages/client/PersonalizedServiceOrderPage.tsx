@@ -12,6 +12,10 @@ import {
   type PersonalizedServiceOrderStatus,
 } from "../../services/api";
 import { StarRating } from "../../components/StarRating";
+import { PLAN_VERSION_STATUS_VI } from "../../utils/personalizedServiceLabels";
+import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
+import { Textarea } from "../../components/ui/textarea";
+import { canRequestRefund, refundReasonError, REFUND_ALREADY_SENT_STATUSES, REFUND_REASON_MAX } from "./personalizedOrderRefund";
 
 /**
  * Marketplace rework — buyer-side order workspace for a Personalized PT
@@ -23,8 +27,8 @@ import { StarRating } from "../../components/StarRating";
 const STATUS_LABEL: Record<PersonalizedServiceOrderStatus, string> = {
   PENDING_PAYMENT: "Chờ xác nhận thanh toán",
   PURCHASED: "Đã mua",
-  INTAKE_PENDING: "Chờ điền Intake",
-  INTAKE_SUBMITTED: "Đã gửi Intake — chờ PT xem xét",
+  INTAKE_PENDING: "Chờ bạn điền thông tin",
+  INTAKE_SUBMITTED: "Đã gửi thông tin — chờ PT xem xét",
   PT_REVIEWING: "PT đang phân tích",
   IN_PROGRESS: "PT đang soạn kế hoạch",
   DRAFT_DELIVERED: "PT đã gửi bản nháp",
@@ -168,10 +172,10 @@ function IntakeForm({ orderId }: { orderId: string }) {
         consentCategories: [...consent],
       }),
     onSuccess: () => {
-      toast.success("Đã gửi Intake — PT sẽ bắt đầu phân tích và cá nhân hóa.");
+      toast.success("Đã gửi thông tin — PT sẽ bắt đầu phân tích và cá nhân hóa.");
       queryClient.invalidateQueries({ queryKey: ["personalized-service-order", orderId] });
     },
-    onError: (err: any) => toast.error(err?.response?.data?.error?.message ?? "Không thể gửi Intake."),
+    onError: (err: any) => toast.error(err?.response?.data?.error?.message ?? "Không thể gửi thông tin."),
   });
 
   if (profileQuery.isLoading) {
@@ -285,7 +289,7 @@ function IntakeForm({ orderId }: { orderId: string }) {
         disabled={submitMutation.isPending || consent.size === 0}
         className="w-full py-3 rounded-xl bg-green-500 text-black text-sm font-bold hover:bg-green-400 disabled:opacity-40"
       >
-        {submitMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : "Đồng ý chia sẻ & Gửi Intake"}
+        {submitMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : "Đồng ý chia sẻ & gửi thông tin"}
       </button>
     </div>
   );
@@ -451,7 +455,7 @@ function PlanHistory({ orderId }: { orderId: string }) {
       {q.data.map((v) => (
         <div key={v.id} className="rounded-lg bg-zinc-800/40 p-2 text-[11px] text-zinc-500 flex items-center justify-between">
           <span>Phiên bản {v.version}{v.changeReason ? ` — "${v.changeReason}"` : ""}</span>
-          <span className={v.status === "ACCEPTED" ? "text-green-400 font-semibold" : "text-zinc-600"}>{v.status}</span>
+          <span className={v.status === "ACCEPTED" ? "text-green-400 font-semibold" : "text-zinc-600"}>{PLAN_VERSION_STATUS_VI[v.status] ?? v.status}</span>
         </div>
       ))}
     </div>
@@ -488,6 +492,9 @@ export function PersonalizedServiceOrderPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [showRevisionForm, setShowRevisionForm] = useState(false);
+  const [refundOpen, setRefundOpen] = useState(false);
+  const [refundReason, setRefundReason] = useState("");
+  const [refundTouched, setRefundTouched] = useState(false);
 
   const orderQuery = useQuery({
     queryKey: ["personalized-service-order", id],
@@ -515,12 +522,20 @@ export function PersonalizedServiceOrderPage() {
   });
 
   const refundMutation = useMutation({
-    mutationFn: () => personalizedServiceApi.requestRefund(id!, "Khách hàng yêu cầu hoàn tiền"),
+    mutationFn: (reason: string) => personalizedServiceApi.requestRefund(id!, reason),
     onSuccess: () => {
-      toast.success("Đã gửi yêu cầu hoàn tiền.");
+      toast.success("Đã gửi yêu cầu hoàn tiền. Chúng tôi sẽ xem xét và phản hồi bạn.");
+      setRefundOpen(false);
+      setRefundReason("");
+      setRefundTouched(false);
+      queryClient.invalidateQueries({ queryKey: ["personalized-service-order", id] });
+    },
+    onError: (err: any) => {
+      toast.error(err?.response?.data?.error?.message ?? "Không thể gửi yêu cầu hoàn tiền.");
       queryClient.invalidateQueries({ queryKey: ["personalized-service-order", id] });
     },
   });
+  const refundError = refundReasonError(refundReason);
 
   const completeMutation = useMutation({
     mutationFn: () => personalizedServiceApi.complete(id!),
@@ -564,7 +579,7 @@ export function PersonalizedServiceOrderPage() {
 
       {order.status === "INTAKE_PENDING" && (
         <div className="rounded-2xl border border-zinc-800/60 bg-zinc-900 p-4">
-          <h2 className="text-sm font-bold text-zinc-200 mb-3">Điền thông tin Intake để PT bắt đầu cá nhân hóa</h2>
+          <h2 className="text-sm font-bold text-zinc-200 mb-3">Điền thông tin của bạn để PT bắt đầu cá nhân hóa</h2>
           <IntakeForm orderId={order.id} />
         </div>
       )}
@@ -646,11 +661,51 @@ export function PersonalizedServiceOrderPage() {
           Huỷ đơn
         </button>
       )}
-      {!["PENDING_PAYMENT", "PURCHASED", "INTAKE_PENDING", "INTAKE_SUBMITTED", "CANCELLED", "REFUNDED", "COMPLETED"].includes(order.status) && (
-        <button onClick={() => refundMutation.mutate()} disabled={refundMutation.isPending} className="w-full py-2 rounded-lg text-xs text-zinc-500 hover:text-amber-400">
+      {canRequestRefund(order.status) && (
+        <button
+          type="button"
+          data-testid="refund-request-open"
+          onClick={() => { setRefundReason(""); setRefundTouched(false); setRefundOpen(true); }}
+          disabled={refundMutation.isPending}
+          className="w-full py-2 rounded-lg text-xs text-zinc-500 hover:text-amber-400 disabled:opacity-50"
+        >
           Yêu cầu hoàn tiền / Khiếu nại
         </button>
       )}
+      {REFUND_ALREADY_SENT_STATUSES.has(order.status) && (
+        <p data-testid="refund-request-sent" className="w-full py-2 text-xs text-center text-amber-400">
+          {order.status === "DISPUTED"
+            ? "Đơn đang được khiếu nại. Chúng tôi sẽ xem xét và phản hồi bạn."
+            : "Bạn đã gửi yêu cầu hoàn tiền. Đơn đang chờ xem xét."}
+        </p>
+      )}
+      <ConfirmDialog
+        open={refundOpen}
+        onOpenChange={setRefundOpen}
+        title="Gửi yêu cầu hoàn tiền / khiếu nại?"
+        description="Yêu cầu sẽ được chuyển cho đội ngũ xử lý. Hãy cho biết vì sao bạn muốn hoàn tiền để được xem xét nhanh hơn."
+        confirmLabel="Gửi yêu cầu"
+        cancelLabel="Quay lại"
+        danger={false}
+        confirmDisabled={!!refundError || refundMutation.isPending}
+        onConfirm={async () => { await refundMutation.mutateAsync(refundReason.trim()).catch(() => undefined); }}
+      >
+        <div className="space-y-1.5">
+          <label htmlFor="refund-reason" className="text-xs font-medium text-zinc-400">Lý do (bắt buộc)</label>
+          <Textarea
+            id="refund-reason"
+            data-testid="refund-reason-input"
+            value={refundReason}
+            maxLength={REFUND_REASON_MAX}
+            rows={4}
+            placeholder="Ví dụ: PT chưa gửi kế hoạch sau 5 ngày dù đã điền thông tin."
+            onChange={(e) => setRefundReason(e.target.value)}
+            onBlur={() => setRefundTouched(true)}
+            aria-invalid={refundTouched && !!refundError}
+          />
+          {refundTouched && refundError && <p className="text-xs text-red-400">{refundError}</p>}
+        </div>
+      </ConfirmDialog>
     </div>
   );
 }

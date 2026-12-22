@@ -1,3 +1,4 @@
+import { checkAmountInput } from "../../features/gym-owner/finance/financeModel";
 import { useState, useEffect } from "react";
 import { useParams, useNavigate, useSearchParams } from "react-router";
 import { ABOUT_MAX, AboutCounter } from "../../components/gym/AboutCounter";
@@ -231,6 +232,8 @@ export function GymManagePage() {
   const savedPayout = registeredPayoutText(onboarding?.payout);
   const ownerPayoutMissing = !!onboarding?.payout && !savedPayout;
 
+  // Số tiền rút: số âm / 0 / chữ được báo ngay và nút gửi bị khoá (server vẫn là nơi quyết định cuối cùng).
+  const withdrawCheck = checkAmountInput(withdrawAmount);
   const withdrawMutation = useMutation({
     mutationFn: () => gymService.requestGymWithdrawal(id!, withdrawAmount),
     onSuccess: () => {
@@ -695,8 +698,11 @@ export function GymManagePage() {
               value={withdrawAmount}
               onChange={(e) => setWithdrawAmount(e.target.value)}
               placeholder="Số tiền (VNĐ)"
+              min={1}
+              aria-invalid={!withdrawCheck.ok && withdrawCheck.error ? true : undefined}
               className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-sm text-zinc-200"
             />
+            {!withdrawCheck.ok && withdrawCheck.error && <p role="alert" data-testid="gym-withdraw-amount-error" className="text-xs text-red-400">{withdrawCheck.error}</p>}
             {savedPayout ? (
               <div data-testid="gym-withdraw-registered-payout" className="rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2">
                 <div className="text-[11px] text-zinc-500">Chuyển khoản tới tài khoản nhận tiền đã đăng ký</div>
@@ -720,7 +726,7 @@ export function GymManagePage() {
               <button
                 data-testid="gym-withdraw-submit-button"
                 onClick={() => withdrawMutation.mutate()}
-                disabled={!withdrawAmount || !savedPayout || withdrawMutation.isPending}
+                disabled={!withdrawCheck.ok || !savedPayout || withdrawMutation.isPending}
                 className="px-4 py-1.5 bg-green-500 hover:bg-green-400 disabled:opacity-40 disabled:cursor-not-allowed text-black text-xs font-bold rounded-lg transition-all"
               >
                 Gửi yêu cầu

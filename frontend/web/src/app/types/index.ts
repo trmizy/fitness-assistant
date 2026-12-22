@@ -303,7 +303,7 @@ export type NotificationEventType =
   | "PT_FEEDBACK_RECEIVED"
   | "DISPUTE_CASE_UPDATED";
 
-export type NotificationEntityType = "CONTRACT" | "SESSION" | "WORKOUT_SCHEDULE" | "TRAINING_PROGRAM" | "DISPUTE_CASE" | "GYM_COMPLAINT_CASE" | "WITHDRAWAL_REQUEST";
+export type NotificationEntityType = "CONTRACT" | "SESSION" | "WORKOUT_SCHEDULE" | "TRAINING_PROGRAM" | "DISPUTE_CASE" | "GYM_COMPLAINT_CASE" | "GYM_COMPLAINT" | "WITHDRAWAL_REQUEST";
 
 export interface AppNotification {
   id: string;
@@ -565,6 +565,8 @@ export interface GymComplaint {
   resolvedBy: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Chỉ có ở GET /me/complaints (tên chi nhánh để hiện trong "Báo cáo của tôi"). */
+  gymName?: string | null;
 }
 
 /** A chain: one owner, one name, many physical locations (branches, below). */

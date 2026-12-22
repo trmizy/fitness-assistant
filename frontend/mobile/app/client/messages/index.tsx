@@ -12,6 +12,7 @@ import { useWorkspaceAccent } from "../../../src/theme/workspace";
 import { designTokens } from "../../../src/theme/colors";
 import { normalizeConversations, peerName, peerRoleLabel, threadTime } from "../../../src/features/chat/chat";
 import { conversationsKey, useRealtimeChat } from "../../../src/features/chat/useRealtimeChat";
+import { useChatBase } from "../../../src/features/chat/chatRoutes";
 
 /**
  * SH-04/CL-21 — "Tin nhắn": the design's Messages list with the real conversations (web's ChatPage
@@ -27,6 +28,7 @@ export default function MessagesScreen() {
   const { user } = useApp();
   const userId = user?.id ?? "guest";
   const params = useLocalSearchParams<{ conversationId?: string }>();
+  const chatBase = useChatBase();
 
   const query = useQuery({
     queryKey: conversationsKey(userId),
@@ -40,9 +42,9 @@ export default function MessagesScreen() {
   useEffect(() => {
     if (typeof params.conversationId === "string" && params.conversationId) {
       router.setParams({ conversationId: undefined });
-      router.push(`/client/messages/${params.conversationId}`);
+      router.push(`${chatBase}/${params.conversationId}` as any);
     }
-  }, [params.conversationId]);
+  }, [params.conversationId, chatBase]);
 
   const errorText = query.error
     ? (() => {
@@ -55,7 +57,7 @@ export default function MessagesScreen() {
   return (
     <View className="flex-1 bg-background">
       <ScrollView
-        contentContainerStyle={{ paddingTop: insets.top + 16, paddingBottom: 32, paddingHorizontal: 20 }}
+        contentContainerStyle={{ paddingTop: insets.top + 16, paddingBottom: 112, paddingHorizontal: 20 }}
         refreshControl={<RefreshControl refreshing={query.isRefetching} onRefresh={() => void query.refetch()} tintColor={accent.primary} colors={[accent.primary]} />}
       >
         <View className="mb-4 flex-row items-center justify-between">
@@ -94,7 +96,7 @@ export default function MessagesScreen() {
               const name = peerName(c);
               return (
                 <StaggerItem key={c.id}>
-                  <Card className="flex-row items-center gap-3 p-4" onPress={() => router.push(`/client/messages/${c.id}`)}>
+                  <Card className="flex-row items-center gap-3 p-4" onPress={() => router.push(`${chatBase}/${c.id}` as any)}>
                     <Avatar name={name} size={48} />
                     <View className="min-w-0 flex-1">
                       <View className="flex-row items-center justify-between gap-2">

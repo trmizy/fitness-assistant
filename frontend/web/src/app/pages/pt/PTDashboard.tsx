@@ -290,7 +290,7 @@ export function PTDashboard() {
       )
       .map((c) => ({
         type: "warning",
-        text: `Hợp đồng "${c.packageName ?? "Package"}" sắp hết hạn trong vòng 7 ngày`,
+        text: `Hợp đồng "${c.packageName ?? "Gói tập"}" sắp hết hạn trong vòng 7 ngày`,
       })),
     ...(contracts as Contract[])
       .filter((c) => c.status === "PENDING_REVIEW")

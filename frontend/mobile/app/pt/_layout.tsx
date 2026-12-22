@@ -38,7 +38,7 @@ export default function PtLayout() {
         // Vào được nhưng không phải tab: mọi file dưới app/pt/ đều thành một Tabs.Screen, nên thứ gì không
         // liệt kê ở đây sẽ lặng lẽ mọc thêm tab thứ sáu. Contracts là màn đi sâu từ dashboard (thiết kế giới
         // hạn năm tab, xem CLAUDE.md về tránh bùng nổ số trang).
-        hiddenRoutes={[...LISTING_HIDDEN_ROUTES, "contracts", "plan-review", "plan-reviews", "packages", "collaborations", "service-orders", "gym-checkin"]}
+        hiddenRoutes={[...LISTING_HIDDEN_ROUTES, "contracts", "plan-review", "plan-reviews", "packages", "collaborations", "service-orders", "gym-checkin", "messages"]}
       />
     </RequireRole>
   );

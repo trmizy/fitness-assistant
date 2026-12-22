@@ -61,7 +61,7 @@ const demoCode = () => String(Math.floor(100000 + Math.random() * 900000));
 const demoDelay = <T,>(value: T, ms = 700) => new Promise<T>((r) => setTimeout(() => r(value), ms));
 
 export function RegisterPage() {
-  const { setUser } = useApp();
+  const { startSession } = useApp();
   const navigate = useNavigate();
   const location = useLocation();
   // UI preview, dev builds only: /register?demo walks the whole flow with NO backend call — "sending"
@@ -210,7 +210,7 @@ export function RegisterPage() {
       // Let the six boxes draw into the check before leaving the page.
       const leaveIn = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 300 : 1100;
       setTimeout(() => {
-        setUser(result.user);
+        startSession(result.user);
         toast.success("Xác minh email thành công — hãy thiết lập hồ sơ tập luyện của bạn");
         // Straight into the ONE real onboarding flow — RequireOnboarding would have
         // forced this redirect anyway (hasCompletedOnboarding is still false for a

@@ -75,7 +75,7 @@ export default function InBodyEntryScreen() {
     }
     setSaving(true);
     try {
-      await inbodyService.create(buildEntryPayload(form));
+      await inbodyService.create(buildEntryPayload(form, { fromScan }));
       await Promise.all([
         queryClient.refetchQueries({ queryKey: ["inbody-history"] }),
         queryClient.refetchQueries({ queryKey: ["inbody-latest"] }),

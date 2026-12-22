@@ -52,7 +52,7 @@ export function PrivacyDataSection() {
       <LinkRow
         icon={Download}
         label="Xuất dữ liệu"
-        description="Tải lịch sử tập luyện và số đo cơ thể về máy (JSON hoặc CSV)"
+        description="Tải hồ sơ, phiếu InBody, số đo cơ thể và lịch sử tập luyện về máy (JSON hoặc CSV)"
         to="/client/export-data"
         testId="settings-link-export"
       />

@@ -141,10 +141,10 @@ describe("NUTRITION_PLAN_PREVIEW", () => {
   it("shows targets, exclusions and meals; save/skip call confirm/dismiss", async () => {
     const view = await render(<AgentBlock block={nutrition} onReply={jest.fn()} />);
     expect(view.getByText("Thực đơn do AI Coach tạo")).toBeTruthy();
-    expect(view.getByText("~2200 kcal/ngày · 3 bữa/ngày · P150g C230g F70g")).toBeTruthy();
+    expect(view.getByText("~2.200 kcal/ngày · 3 bữa/ngày · P150g C230g F70g")).toBeTruthy();
     expect(view.getByText(/Đã loại trừ: đậu phộng/)).toBeTruthy();
     expect(view.getByText(/Gợi ý cho AI \(không đảm bảo\): ít cay/)).toBeTruthy();
-    await press(view.getByText("Ngày 1 — 2180 kcal"));
+    await press(view.getByText("Ngày 1 — 2.180 kcal"));
     expect(view.getByText(/Yến mạch — 80/)).toBeTruthy();
     (fitnessAgentService.dismiss as jest.Mock).mockResolvedValue(reply({ type: "ACTION_RESULT" }));
     await press(view.getByText("Bỏ qua bản này"));

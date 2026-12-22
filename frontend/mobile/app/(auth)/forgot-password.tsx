@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Keyboard,
   KeyboardAvoidingView,
@@ -13,6 +13,7 @@ import { KeyRound, Mail, MailCheck, Send } from "lucide-react-native";
 
 import { Button, Input, ScreenHeader, useToast } from "../../src/components/ui";
 import { authService } from "../../src/services/api";
+import { useKeyboardScroll } from "../../src/hooks/useKeyboardScroll";
 import { useWorkspaceAccent } from "../../src/theme/workspace";
 import { emailInputProps, normalizeEmail } from "../../src/lib/email";
 
@@ -35,6 +36,8 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  * not undo that by claiming more than the server knows it did.
  */
 export default function ForgotPasswordScreen() {
+  const scrollRef = useRef<ScrollView>(null);
+  useKeyboardScroll(scrollRef, { toEnd: true });
   const accent = useWorkspaceAccent();
   const toast = useToast();
 
@@ -80,7 +83,7 @@ export default function ForgotPasswordScreen() {
     >
       <ScreenHeader title="Quên mật khẩu" onBack={() => router.back()} />
 
-      <ScrollView contentContainerClassName="p-6" keyboardShouldPersistTaps="handled">
+      <ScrollView ref={scrollRef} contentContainerClassName="p-6" keyboardShouldPersistTaps="handled">
         {sentTo === null ? (
           <>
             <View className="mb-6 h-14 w-14 items-center justify-center rounded-2xl bg-primary/15">

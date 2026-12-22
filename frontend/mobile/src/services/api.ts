@@ -438,18 +438,52 @@ export const authService = {
   },
 };
 
+// Bộ ngắt cho /translate (cùng cách web làm): route này không tồn tại trên AWS (API GW 404, không CORS) và provider có thể lỗi.
+// Sau MỘT lần thất bại, mọi lời gọi trong TRANSLATE_COOLDOWN_MS bị từ chối ngay mà không gửi request — nơi gọi giữ nguyên văn
+// và không hiện lỗi dịch cho người dùng. Cùng một chuỗi đang bay thì dùng chung một promise. Kết quả `fallback` (server trả
+// nguyên văn khi provider chưa cấu hình) không phải bản dịch nên không được trả về để cache.
+export const TRANSLATE_COOLDOWN_MS = 5 * 60 * 1000;
+let translateBlockedUntil = 0;
+const translateInFlight = new Map<string, Promise<string>>();
+
+export function resetTranslationBreaker(): void {
+  translateBlockedUntil = 0;
+  translateInFlight.clear();
+}
+
 export const translationService = {
   translate: async ({
     text,
     targetLang,
     sourceLang = "en",
   }: TranslateRequest): Promise<string> => {
-    const { data } = await api.post("/api/translate", {
-      text,
-      targetLang,
-      sourceLang,
-    });
-    return data?.translatedText ?? text;
+    if (Date.now() < translateBlockedUntil) {
+      throw new Error("Translation is temporarily unavailable.");
+    }
+    const flightKey = `${sourceLang}:${targetLang}:${text}`;
+    const existing = translateInFlight.get(flightKey);
+    if (existing) return existing;
+    const request = (async () => {
+      try {
+        const { data } = await api.post("/api/translate", {
+          text,
+          targetLang,
+          sourceLang,
+        });
+        if (data?.fallback === true) {
+          translateBlockedUntil = Date.now() + TRANSLATE_COOLDOWN_MS;
+          throw new Error("Translation provider unavailable.");
+        }
+        return data?.translatedText ?? text;
+      } catch (err) {
+        translateBlockedUntil = Date.now() + TRANSLATE_COOLDOWN_MS;
+        throw err;
+      } finally {
+        translateInFlight.delete(flightKey);
+      }
+    })();
+    translateInFlight.set(flightKey, request);
+    return request;
   },
 };
 
@@ -4841,6 +4875,24 @@ export const nutritionService = {
       waterMl: number | null;
       goalMode?: "RECOMMENDED" | "CUSTOM";
     };
+  },
+  // Gợi ý mục tiêu do AI/hệ thống tính từ hồ sơ + InBody (cùng endpoint web dùng cho "AI đề xuất"). Chưa đủ dữ liệu thì
+  // trả insufficient_data kèm các trường còn thiếu — không bao giờ trả số mặc định giả.
+  getTargetPreview: async (fresh = false) => {
+    const { data } = await api.get("/nutrition/target-preview", { params: fresh ? { fresh: "true" } : undefined });
+    return data as
+      | { status: "ACTIVE_GOAL"; goalId: string; calories: number; protein: number; carbs: number; fat: number }
+      | {
+          status: "COMPUTED";
+          calories: number;
+          protein: number;
+          carbs: number;
+          fat: number;
+          waterMl?: number;
+          professionalReviewRequired?: boolean;
+          goalTargetConflict?: { goal: string; currentWeight: number; targetWeight: number };
+        }
+      | { status: "insufficient_data"; missingFields: string[] };
   },
   upsertGoal: async (goal: {
     calories: number;

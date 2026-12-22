@@ -42,13 +42,13 @@ const emptyLocForm = {
 };
 
 const DAY_LABELS: Record<string, string> = {
-  MONDAY: "Mon",
-  TUESDAY: "Tue",
-  WEDNESDAY: "Wed",
-  THURSDAY: "Thu",
-  FRIDAY: "Fri",
-  SATURDAY: "Sat",
-  SUNDAY: "Sun",
+  MONDAY: "Thứ 2",
+  TUESDAY: "Thứ 3",
+  WEDNESDAY: "Thứ 4",
+  THURSDAY: "Thứ 5",
+  FRIDAY: "Thứ 6",
+  SATURDAY: "Thứ 7",
+  SUNDAY: "Chủ nhật",
 };
 const DAY_ORDER = ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"];
 
@@ -539,19 +539,26 @@ export function PTProfilePage() {
             ) : (
               <div className="space-y-2">
                 {DAY_ORDER.map((day) => {
-                  const slot = availability.find((a) => a.dayOfWeek === day && a.isActive);
+                  // Một ngày có thể có nhiều khung giờ: hiện đủ, theo thứ tự giờ bắt đầu.
+                  const slots = availability
+                    .filter((a) => a.dayOfWeek === day && a.isActive)
+                    .sort((a, b) => a.startTime.localeCompare(b.startTime));
                   return (
-                    <div key={day} className="flex items-center justify-between">
-                      <span className={`text-sm ${slot ? "text-zinc-300" : "text-zinc-600"}`}>
+                    <div key={day} className="flex items-start justify-between gap-3">
+                      <span className={`text-sm ${slots.length > 0 ? "text-zinc-300" : "text-zinc-600"}`}>
                         {DAY_LABELS[day]}
                       </span>
-                      {slot ? (
-                        <span className="text-xs text-green-400 bg-green-500/10 border border-green-500/20 px-2 py-0.5 rounded-full">
-                          {slot.startTime} – {slot.endTime}
-                        </span>
+                      {slots.length > 0 ? (
+                        <div className="flex flex-wrap justify-end gap-1">
+                          {slots.map((slot, i) => (
+                            <span key={`${slot.startTime}-${slot.endTime}-${i}`} className="text-xs text-green-400 bg-green-500/10 border border-green-500/20 px-2 py-0.5 rounded-full">
+                              {slot.startTime} – {slot.endTime}
+                            </span>
+                          ))}
+                        </div>
                       ) : (
                         <span className="text-xs text-zinc-600 px-2 py-0.5">
-                          Unavailable
+                          Không nhận lịch
                         </span>
                       )}
                     </div>

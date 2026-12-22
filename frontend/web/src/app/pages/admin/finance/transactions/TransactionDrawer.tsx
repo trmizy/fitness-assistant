@@ -1,3 +1,4 @@
+import { useAdminUserNames } from "../../shared/useAdminUserNames";
 import { useId, useRef } from "react";
 import { AdminLink } from "../../../../components/layout/admin/AdminLink";
 import { XIcon } from "@phosphor-icons/react";
@@ -161,15 +162,20 @@ function RelatedRefunds({ detail, onOpenTransaction }: { detail: TxnDetailRespon
 }
 
 function Summary({ t }: { t: TxnSummary }) {
+  const names = useAdminUserNames([t.payerId, t.ptId]).data;
+  const withName = (id: string | null | undefined, label: string) => {
+    const name = id ? names?.get(id)?.name : undefined;
+    return name ? <span className="inline-flex flex-wrap items-center gap-1.5"><span className="text-sm text-adm-text">{name}</span><ShortIdCopy id={id} label={label} /></span> : <ShortIdCopy id={id} label={label} />;
+  };
   return (
     <dl className="space-y-2" data-testid="admin-transaction-summary">
       <Field label="Tạo lúc">{formatDateTimeVi(t.createdAt)}</Field>
       <Field label="Thanh toán lúc">{formatDateTimeVi(t.paidAt)}</Field>
       {t.failedAt && <Field label="Thất bại lúc">{formatDateTimeVi(t.failedAt)}</Field>}
       {t.refundedAt && <Field label="Hoàn tiền lúc">{formatDateTimeVi(t.refundedAt)}</Field>}
-      <Field label="Người trả"><ShortIdCopy id={t.payerId} label="mã người trả" /></Field>
+      <Field label="Người trả">{withName(t.payerId, "mã người trả")}</Field>
       {t.gymId && <Field label="Phòng gym"><ShortIdCopy id={t.gymId} label="mã phòng gym" /></Field>}
-      {t.ptId && <Field label="PT"><ShortIdCopy id={t.ptId} label="mã PT" /></Field>}
+      {t.ptId && <Field label="PT">{withName(t.ptId, "mã PT")}</Field>}
       {t.ptContractId && <Field label="Hợp đồng PT"><ShortIdCopy id={t.ptContractId} label="mã hợp đồng" /></Field>}
       {t.membershipId && <Field label="Gói hội viên"><ShortIdCopy id={t.membershipId} label="mã gói hội viên" /></Field>}
       {t.providerTransactionId && <Field label="Mã giao dịch của cổng"><ShortIdCopy id={t.providerTransactionId} label="mã giao dịch của cổng" /></Field>}

@@ -213,7 +213,7 @@ export function formErrors(form: EntryForm): Partial<Record<keyof EntryForm, str
 }
 
 /** The body for `POST /inbody`. Empty optional fields are left out rather than sent as 0. */
-export function buildEntryPayload(form: EntryForm): Record<string, unknown> {
+export function buildEntryPayload(form: EntryForm, opts: { fromScan?: boolean } = {}): Record<string, unknown> {
   const weight = toNumber(form.weight);
   const bodyFatPct = toNumber(form.bodyFatPct);
   const payload: Record<string, unknown> = {
@@ -222,6 +222,8 @@ export function buildEntryPayload(form: EntryForm): Record<string, unknown> {
     bodyFatPct,
     bodyFat: deriveBodyFatKg(weight, bodyFatPct),
   };
+  // A sheet read from a photo is saved as such (the server defaults to "manual", which printed "Nhập tay" on a scanned sheet, 22/12).
+  if (opts.fromScan) payload.status = "extracted";
   if (form.date) payload.date = new Date(`${form.date}T00:00:00.000Z`).toISOString();
   if (toNumber(form.height) > 0) payload.height = toNumber(form.height);
   if (toNumber(form.bmr) > 0) payload.bmr = Math.round(toNumber(form.bmr));

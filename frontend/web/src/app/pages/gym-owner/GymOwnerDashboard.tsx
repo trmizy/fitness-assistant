@@ -71,8 +71,9 @@ const MEMBERSHIP_PIE_COLORS: Record<GymMembershipContractStatus, string> = {
   CANCELLED: "#3f3f46",
 };
 
-function shortenClientId(clientId: string): string {
-  return `Khách #${clientId.slice(0, 8)}`;
+/** Tên hội viên cho "Hội viên gần đây": tên thật do server trả (cùng nguồn với trang chi nhánh); chưa có tên thì nhãn trung tính, không bao giờ là mã. */
+export function memberLabel(clientName?: string | null): string {
+  return clientName?.trim() || "Hội viên";
 }
 
 /** 7 ngày (hoặc bất kỳ khoảng nào) do server đếm theo NGÀY VN; chỉ gắn nhãn thứ cho trục biểu đồ. */
@@ -143,7 +144,7 @@ function GymSelector({
             <optgroup key={group.brandName} label={group.brandName}>
               {group.gyms.map((g) => (
                 <option key={g.id} value={g.id}>
-                  {g.address}
+                  {g.name || g.address}
                 </option>
               ))}
             </optgroup>
@@ -264,7 +265,7 @@ export function GymOwnerDashboard() {
   const kpis = [
     ...(showWallet ? [walletKpi] : []),
     {
-      label: "Tổng hội viên Active",
+      label: "Hội viên đang hoạt động",
       value: String(activeMembersCount),
       change: "Đang hoạt động",
       icon: Users,
@@ -502,7 +503,7 @@ export function GymOwnerDashboard() {
                   className="flex items-center justify-between px-4 py-3 transition-colors hover:bg-zinc-800/30"
                 >
                   <div>
-                    <div className="text-sm font-bold text-zinc-200">{shortenClientId(m.clientId)}</div>
+                    <div className="text-sm font-bold text-zinc-200">{memberLabel(m.clientName)}</div>
                     <div className="text-xs text-zinc-600">
                       {m.usedVisits} / {m.totalVisits ?? "∞"} lượt dùng
                     </div>

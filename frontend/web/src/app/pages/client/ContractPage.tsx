@@ -18,6 +18,7 @@ import { INDEPENDENT_VENUE_NOTE, isIndependentVenue } from "../../utils/independ
 import { ContractMembershipRenewal } from "../../components/gym/ContractMembershipRenewal";
 import { apiErrorMessage } from "../../utils/apiErrorMessage";
 import { fullName } from "../../utils/fullName";
+import { contractDateRange, isSessionless, sessionsLabel, sessionsPercent } from "../../utils/contractSessions";
 
 const statusConfig: Record<
   ContractStatus,
@@ -444,10 +445,10 @@ export function ContractPage() {
                   </div>
                   <div className="flex justify-between items-center mt-2">
                     <span className="text-xs text-zinc-600">
-                      {formatDate(c.startDate)} – {formatDate(c.endDate)}
+                      {contractDateRange(c.startDate, c.endDate, formatDate)}
                     </span>
                     <span className="text-xs font-bold text-green-400">
-                      {c.usedSessions + (c.compensatedSessions ?? 0)}/{c.totalSessions} buổi
+                      {isSessionless(c) ? "Dịch vụ 1-1" : `${sessionsLabel(c)} buổi`}
                     </span>
                   </div>
                 </button>
@@ -651,21 +652,27 @@ export function ContractPage() {
                   <div className="bg-zinc-800/50 rounded-lg p-3 col-span-2 sm:col-span-1">
                     <div className="text-xs text-zinc-500 mb-1">Số buổi</div>
                     <div className="flex items-end gap-1">
-                      <span className="text-lg font-bold text-zinc-100">
-                        {selected.usedSessions + (selected.compensatedSessions ?? 0)}
-                      </span>
-                      <span className="text-sm text-zinc-500 mb-0.5">
-                        / {selected.totalSessions}
-                      </span>
+                      {isSessionless(selected) ? (
+                        <span className="text-sm font-bold text-zinc-100">Không tính theo buổi</span>
+                      ) : (
+                        <>
+                          <span className="text-lg font-bold text-zinc-100">
+                            {selected.usedSessions + (selected.compensatedSessions ?? 0)}
+                          </span>
+                          <span className="text-sm text-zinc-500 mb-0.5">
+                            / {selected.totalSessions}
+                          </span>
+                        </>
+                      )}
                     </div>
-                    <div className="h-1.5 bg-zinc-800 rounded-full mt-1 overflow-hidden">
-                      <div
-                        className="h-full bg-green-500 rounded-full transition-all"
-                        style={{
-                          width: `${Math.min(100, ((selected.usedSessions + (selected.compensatedSessions ?? 0)) / selected.totalSessions) * 100)}%`,
-                        }}
-                      />
-                    </div>
+                    {!isSessionless(selected) && (
+                      <div className="h-1.5 bg-zinc-800 rounded-full mt-1 overflow-hidden">
+                        <div
+                          className="h-full bg-green-500 rounded-full transition-all"
+                          style={{ width: `${sessionsPercent(selected)}%` }}
+                        />
+                      </div>
+                    )}
                   </div>
                 </div>
 

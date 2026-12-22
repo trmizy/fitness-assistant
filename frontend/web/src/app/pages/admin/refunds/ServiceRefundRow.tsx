@@ -72,11 +72,11 @@ function CopyId({ id, label }: { id: string; label: string }) {
   );
 }
 
-function IdLine({ label, id, copyLabel }: { label: string; id: string; copyLabel: string }) {
+function IdLine({ label, id, copyLabel, name }: { label: string; id: string; copyLabel: string; name?: string }) {
   return (
-    <p className="flex items-center gap-0.5 whitespace-nowrap text-xs text-adm-text-2">
-      <span>
-        {label} <span className="font-mono tabular-nums">{id ? shortId(id) : "—"}</span>
+    <p className="flex items-center gap-0.5 text-xs text-adm-text-2">
+      <span className={name ? "min-w-0 break-words" : "whitespace-nowrap"}>
+        {label} {name ? <span className="font-medium text-adm-text" title={id ? `Mã ${shortId(id)}` : undefined}>{name}</span> : <span className="font-mono tabular-nums">{id ? shortId(id) : "—"}</span>}
       </span>
       <CopyId id={id} label={copyLabel} />
     </p>
@@ -98,10 +98,15 @@ export function RefundStatusPill() {
 export function ServiceRefundRow({
   item,
   now,
+  buyerName,
+  sellerName,
   onActionDone,
 }: {
   item: ServiceRefundOrder;
   now: number;
+  /** Tên hiển thị (nếu đã tra được); thiếu thì dòng hiện mã rút gọn như trước. */
+  buyerName?: string;
+  sellerName?: string;
   onActionDone?: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -176,8 +181,8 @@ export function ServiceRefundRow({
       {/* Ai */}
       <div role="cell" className="min-w-0">
         <p className="text-sm font-semibold text-adm-text">Khách yêu cầu hoàn tiền</p>
-        <IdLine label="Khách" id={item.buyerId} copyLabel="Sao chép mã đầy đủ của khách" />
-        <IdLine label="PT" id={item.sellerId} copyLabel="Sao chép mã đầy đủ của huấn luyện viên" />
+        <IdLine label="Khách" name={buyerName} id={item.buyerId} copyLabel="Sao chép mã đầy đủ của khách" />
+        <IdLine label="PT" name={sellerName} id={item.sellerId} copyLabel="Sao chép mã đầy đủ của huấn luyện viên" />
         <IdLine label="Đơn" id={item.id} copyLabel="Sao chép mã đầy đủ của đơn hàng" />
       </div>
 
@@ -367,8 +372,8 @@ export function ServiceRefundRow({
                 description="Tiền hoàn là tiền thật — kiểm tra kỹ số tiền trước khi xác nhận."
                 parties={[
                   { label: "Đơn hàng", value: `${item.title} (${orderLabel})` },
-                  { label: "Khách nhận hoàn", value: `mã ${item.buyerId.slice(0, 8)}…` },
-                  { label: "Huấn luyện viên bị thu hồi", value: `mã ${item.sellerId.slice(0, 8)}…` },
+                  { label: "Khách nhận hoàn", value: buyerName ?? `mã ${item.buyerId.slice(0, 8)}…` },
+                  { label: "Huấn luyện viên bị thu hồi", value: sellerName ?? `mã ${item.sellerId.slice(0, 8)}…` },
                   { label: "Ghi chú quyết định", value: <span className="whitespace-pre-wrap font-normal">{note.trim()}</span> },
                 ]}
                 amount={check.ok ? check.amount : null}
@@ -405,7 +410,7 @@ export function ServiceRefundRow({
                 description={`${orderLabel} sẽ quay lại trạng thái trước khi khách yêu cầu hoàn tiền. Không có khoản tiền nào được hoàn.`}
                 parties={[
                   { label: "Đơn hàng", value: `${item.title} (${orderLabel})` },
-                  { label: "Khách bị từ chối", value: `mã ${item.buyerId.slice(0, 8)}…` },
+                  { label: "Khách bị từ chối", value: buyerName ?? `mã ${item.buyerId.slice(0, 8)}…` },
                   { label: "Ghi chú gửi kèm", value: <span className="whitespace-pre-wrap font-normal">{note.trim()}</span> },
                 ]}
                 effects={[

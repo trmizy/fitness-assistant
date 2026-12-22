@@ -39,7 +39,7 @@ export function Knowledge() {
             ))}
           </ul>
         </div>
-        <p className="mt-8 text-[0.85rem] text-ps-ink-3">Bài viết mẫu cho bản thiết kế, cần chuyên gia duyệt trước khi phát hành.</p>
+        <p className="mt-8 text-[0.85rem] text-ps-ink-3">Nội dung mang tính tham khảo chung, không thay thế tư vấn y tế hay huấn luyện viên của bạn.</p>
       </Wrap>
     </section>
   );

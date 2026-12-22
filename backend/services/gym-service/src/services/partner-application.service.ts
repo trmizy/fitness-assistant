@@ -1,5 +1,6 @@
 import type { Request } from 'express';
 import { logger } from '@gym-coach/shared';
+import { authClient } from '../clients/auth.client';
 import { prisma } from '../repositories/prisma';
 import { partnerRepository } from '../repositories/partner.repository';
 import { withCompatWriter } from '../repositories/compat-writer';
@@ -20,6 +21,7 @@ import {
   type CompletenessInput,
 } from './partner-application.state';
 import { applicantEmails, sendApplicantMail } from './partner-application.emails';
+import { trustedWebOrigin } from '../config/web-origin';
 import { amenityDto, proposalDto } from './gym-amenity-catalog.service';
 import { applyAmenitySelectionTx, selectionCountsTx, type AmenitySelectionInput } from './gym-amenity-selection.service';
 import {
@@ -538,6 +540,13 @@ export const partnerApplicationService = {
       });
       await tx.gymPartnerAccount.update({ where: { id: accountId }, data: { contactPhone: data.phone.trim() } });
     });
+    // Tài khoản tự đăng ký chưa có tên (chỉ có email): đặt tên người đại diện làm tên hiển thị để màn admin không hiện phần đầu email.
+    // Sau commit, cố gắng hết sức: lỗi chỉ ghi log và không làm hỏng việc lưu bước hồ sơ.
+    try {
+      await authClient.setDisplayNameIfEmpty(ownerId, data.name.trim());
+    } catch (e) {
+      logger.warn({ err: (e as Error).message }, 'Không đặt được tên hiển thị cho tài khoản đối tác (bỏ qua)');
+    }
     return { ok: true };
   },
 
@@ -787,7 +796,7 @@ export const partnerApplicationService = {
     }
 
     partner = await partnerRepository.findPartnerById(partnerId);
-    void sendApplicantMail(partner?.contactEmail, applicantEmails.submitted());
+    void sendApplicantMail(partner?.contactEmail, applicantEmails.submitted(trustedWebOrigin(req)));
     return { alreadySubmitted: false, accessState: 'UNDER_REVIEW' as AccessState };
   },
 
@@ -891,7 +900,7 @@ export const partnerApplicationService = {
       return { alreadySubmitted: true, accessState: 'UNDER_REVIEW' as AccessState };
     }
     const partner = await partnerRepository.findPartnerById(partnerId);
-    void sendApplicantMail(partner?.contactEmail, applicantEmails.resubmitted());
+    void sendApplicantMail(partner?.contactEmail, applicantEmails.resubmitted(trustedWebOrigin(req)));
     return { alreadySubmitted: false, accessState: 'UNDER_REVIEW' as AccessState };
   },
 };

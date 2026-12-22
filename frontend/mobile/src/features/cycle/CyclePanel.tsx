@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { formatInt } from "../../utils/number";
 import { ActivityIndicator, Alert, ScrollView, Text, View } from "react-native";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import Animated, { FadeIn } from "react-native-reanimated";
@@ -965,7 +966,7 @@ function AssessmentCards({ cycleId }: { cycleId: string }) {
               <Text className="font-body-semibold text-xs text-muted-foreground">Mục tiêu dinh dưỡng đề xuất</Text>
               <Text className="font-body text-sm text-foreground">
                 {[
-                  proposed.calories != null ? `${proposed.calories} kcal` : null,
+                  proposed.calories != null ? `${formatInt(proposed.calories)} kcal` : null,
                   proposed.protein != null ? `P ${proposed.protein}g` : null,
                   proposed.carbs != null ? `C ${proposed.carbs}g` : null,
                   proposed.fat != null ? `F ${proposed.fat}g` : null,
@@ -1193,8 +1194,8 @@ function CycleReport({ cycleId }: { cycleId: string }) {
             </Text>
             <Text className="font-body text-xs text-muted-foreground">
               Calories trung bình:{" "}
-              <Text className="font-body-semibold text-foreground">{Math.round(n.avgCalories ?? 0)} kcal</Text>
-              {n.targetCalories != null ? ` / mục tiêu ${n.targetCalories} kcal (${n.caloriesAdherencePct}%)` : ""}
+              <Text className="font-body-semibold text-foreground">{formatInt(n.avgCalories ?? 0)} kcal</Text>
+              {n.targetCalories != null ? ` / mục tiêu ${formatInt(n.targetCalories)} kcal (${n.caloriesAdherencePct}%)` : ""}
             </Text>
             {n.proteinPerKgBodyWeight != null ? (
               <Text className="font-body text-xs text-muted-foreground">

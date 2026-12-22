@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { formatInt } from "../../utils/number";
 import { ActivityIndicator, Image, Linking, Pressable, Text, View } from "react-native";
 import { router } from "expo-router";
 import { ChevronDown, ChevronUp } from "lucide-react-native";
@@ -695,7 +696,7 @@ export function AgentBlock({
           <Small>{nutritionPreviewTargets(block)}</Small>
           {block.nutritionDays?.map((d, i) => (
             <View key={i} className="rounded-lg border border-border px-2.5">
-              <Disclosure title={`${d.title} — ${d.totalCalories} kcal`}>
+              <Disclosure title={`${d.title} — ${formatInt(d.totalCalories)} kcal`}>
                 {d.meals.map((m, j) => (
                   <View key={j} className="gap-0.5">
                     <Small tone="fg">

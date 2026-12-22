@@ -2,16 +2,10 @@ import { QuestionIcon as HelpCircle, InfoIcon as Info, ArrowSquareOutIcon as Ext
 import { Link, useNavigate } from "react-router";
 import { SectionCard } from "./components/SectionCard";
 
-// Kept alongside frontend/web/package.json's "version" field — no build-time
-// version injection exists in this project (checked vite.config.ts), so
-// this is a plain literal rather than inventing a new bundling mechanism
-// for one string. Bump it if package.json's version changes.
-const APP_VERSION = "0.0.1";
-
 const FAQ = [
   {
     q: "Vì sao mục tiêu calo tôi không tự đổi được?",
-    a: "Mục tiêu calo/macro do hệ thống AI tính dựa trên hồ sơ và chu kỳ tập của bạn. Bạn có thể tự đặt mục tiêu tuỳ chỉnh trong trang Dinh dưỡng (goalMode: CUSTOM) nếu muốn ghi đè.",
+    a: "Mục tiêu calo/macro do hệ thống AI tính dựa trên hồ sơ và chu kỳ tập của bạn. Bạn có thể tự đặt mục tiêu tuỳ chỉnh trong trang Dinh dưỡng nếu muốn ghi đè.",
   },
   {
     q: "Đổi đơn vị đo có ảnh hưởng dữ liệu đã lưu không?",
@@ -68,16 +62,10 @@ export function HelpAboutSection() {
         iconColor="text-zinc-400"
         iconBg="bg-zinc-500/10 border-zinc-500/20"
         title="Giới thiệu"
-        description="Về Fitness Assistant"
+        description="Về Gymini"
       >
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-zinc-400">Phiên bản</span>
-          <span className="text-zinc-200 font-mono" data-testid="settings-app-version">
-            {APP_VERSION}
-          </span>
-        </div>
         <p className="text-xs text-zinc-500">
-          Fitness Assistant — trợ lý tập luyện &amp; dinh dưỡng với AI Coach, giáo
+          Gymini — trợ lý tập luyện &amp; dinh dưỡng với AI Coach, giáo
           án tập luyện thích ứng và theo dõi tiến độ.
         </p>
         <div className="flex flex-wrap items-center gap-4">
@@ -96,10 +84,20 @@ export function HelpAboutSection() {
             <LicenseIcon className="w-3.5 h-3.5" /> Nguồn ảnh &amp; giấy phép dữ liệu
           </Link>
         </div>
-        <p className="text-[11px] text-zinc-600">
-          Điều khoản sử dụng / Chính sách quyền riêng tư: chưa có trang riêng trong
-          phiên bản này.
-        </p>
+        <div className="flex flex-wrap items-center gap-4">
+          <Link
+            to="/dieu-khoan"
+            className="text-xs text-emerald-400 hover:text-emerald-300 w-fit"
+          >
+            Điều khoản sử dụng
+          </Link>
+          <Link
+            to="/quyen-rieng-tu"
+            className="text-xs text-emerald-400 hover:text-emerald-300 w-fit"
+          >
+            Chính sách quyền riêng tư
+          </Link>
+        </div>
       </SectionCard>
     </>
   );

@@ -155,6 +155,13 @@ const appStatusConfig: Record<
   },
 };
 
+/** Mô tả cho các bước của dòng thời gian hồ sơ PT mà hồ sơ CHƯA đi tới. */
+const TIMELINE_PENDING_DESC: Record<string, string> = {
+  SUBMITTED: "Bạn nộp hồ sơ để admin xem xét.",
+  UNDER_REVIEW: "Admin sẽ xem xét hồ sơ của bạn.",
+  APPROVED: "Khi hồ sơ được duyệt, bạn có thể nhận khách.",
+};
+
 function Chip({
   label,
   active,
@@ -865,9 +872,10 @@ export function PTApplicationPage() {
                     <div
                       className={`text-xs font-bold ${done ? cfg.text : "text-zinc-600"}`}
                     >
-                      {cfg.label}
+                      {/* Bước chưa tới không được mang dấu ✓ hay lời chúc: chỉ bước đã đạt mới dùng nhãn/mô tả "đã xong". */}
+                      {done ? cfg.label : cfg.label.replace(/\s*✓$/, "")}
                     </div>
-                    <div className="text-xs text-zinc-600">{cfg.desc}</div>
+                    <div className="text-xs text-zinc-600">{done ? cfg.desc : TIMELINE_PENDING_DESC[s]}</div>
                   </div>
                 </div>
               );
