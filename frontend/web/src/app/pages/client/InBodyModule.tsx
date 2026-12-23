@@ -323,6 +323,8 @@ export function InBodyModule() {
   const uploadMutation = useMutation({
     mutationFn: inbodyService.upload,
     onSuccess: (data) => {
+      // Xoá lỗi lưu còn sót từ form nhập tay để bước xem lại bắt đầu sạch.
+      createMutation.reset();
       setExtractedData(data.entryData);
       // If OCR extracted a measurement date, pre-fill it; else default to today
       const ocrDate = data.entryData?.date;
@@ -1356,18 +1358,31 @@ export function InBodyModule() {
                   </div>
                 </div>
               </div>
+              {/* Trước đây lỗi lưu chỉ hiện ở form nhập tay, nên khi server từ chối phiếu quét người dùng không thấy gì và nút không phản hồi. */}
+              {createMutation.isError && (
+                <p role="alert" className="mx-4 mb-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">
+                  {(createMutation.error as any)?.response?.data?.error ||
+                    ((createMutation.error as any)?.response
+                      ? "Không lưu được bản ghi. Vui lòng kiểm tra lại các chỉ số rồi thử lại."
+                      : "Chưa nhận được phản hồi từ máy chủ. Kiểm tra mục Lịch sử xem bản ghi đã được lưu chưa trước khi thử lại.")}
+                </p>
+              )}
               <div className="flex gap-2 p-4 border-t border-zinc-800/60">
                 <button
                   onClick={() => setUploadStep("drop")}
-                  className="flex-1 py-2 border border-zinc-700/60 text-zinc-300 text-sm font-semibold rounded-lg hover:bg-zinc-800/60 transition-colors"
+                  disabled={createMutation.isPending}
+                  className="flex-1 py-2 border border-zinc-700/60 text-zinc-300 text-sm font-semibold rounded-lg hover:bg-zinc-800/60 transition-colors disabled:opacity-50"
                 >
                   Chụp lại
                 </button>
                 <button
                   onClick={confirmExtraction}
-                  className="flex-1 py-2 bg-green-500 hover:bg-green-400 text-black text-sm font-bold rounded-lg transition-all shadow-lg shadow-green-500/20"
+                  disabled={createMutation.isPending}
+                  aria-busy={createMutation.isPending}
+                  className="flex-1 py-2 bg-green-500 hover:bg-green-400 disabled:opacity-60 disabled:cursor-not-allowed text-black text-sm font-bold rounded-lg transition-all shadow-lg shadow-green-500/20 flex items-center justify-center gap-2"
                 >
-                  Xác nhận & Lưu
+                  {createMutation.isPending && <Loader2 className="w-4 h-4 animate-spin" />}
+                  {createMutation.isPending ? "Đang lưu..." : "Xác nhận & Lưu"}
                 </button>
               </div>
             </div>

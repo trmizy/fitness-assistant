@@ -89,7 +89,11 @@ export default function InBodyEntryScreen() {
       else router.replace("/client/inbody");
     } catch (e: any) {
       toast.show(
-        e?.response ? e.response.data?.error ?? "Không lưu được phiếu đo." : "Mất mạng — chưa lưu được.",
+        e?.response
+          ? e.response.data?.error ?? "Không lưu được phiếu đo."
+          : e?.code === "ECONNABORTED"
+            ? "Máy chủ phản hồi chậm. Vào Lịch sử xem phiếu đã được lưu chưa trước khi lưu lại."
+            : "Mất mạng — chưa lưu được.",
         "danger",
       );
     } finally {

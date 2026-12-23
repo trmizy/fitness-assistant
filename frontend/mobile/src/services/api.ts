@@ -639,7 +639,8 @@ function sortInBodyHistoryByMeasurementDate(history: any[]) {
 
 export const inbodyService = {
   create: async (entry: any) => {
-    const { data } = await api.post("/inbody", entry);
+    // Lưu có thể gặp Lambda khởi động nguội + ghi DB: 10 giây mặc định cắt ngang trong khi server vẫn lưu xong (QA 2026-12-22).
+    const { data } = await api.post("/inbody", entry, { timeout: 30000 });
     return data;
   },
 
