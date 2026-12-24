@@ -357,12 +357,14 @@ const checkoutSchema = z.object({
   // Mua Personalized Service từng dùng chuyển ví-sang-ví dù nạp ví đã tắt: client có ví thực sự rỗng (sau khi bỏ nạp ví) không bao giờ mua được.
   // Thêm vào đây để nó đi qua CÙNG đường checkout cổng mà PT_CONTRACT / GYM_MEMBERSHIP đã dùng: client trả thẳng cho cổng, không cần số dư
   // ví nạp sẵn.
-  purpose: z.enum(['PT_CONTRACT', 'GYM_MEMBERSHIP', 'TRAINING_PACKAGE_PURCHASE', 'PERSONALIZED_SERVICE_PURCHASE']),
-  relatedEntityType: z.enum(['PT_CONTRACT', 'GYM_MEMBERSHIP', 'TRAINING_PACKAGE_PURCHASE', 'PERSONALIZED_SERVICE_PURCHASE']),
+  purpose: z.enum(['PT_CONTRACT', 'GYM_MEMBERSHIP', 'TRAINING_PACKAGE_PURCHASE', 'PERSONALIZED_SERVICE_PURCHASE', 'AI_SUBSCRIPTION']),
+  relatedEntityType: z.enum(['PT_CONTRACT', 'GYM_MEMBERSHIP', 'TRAINING_PACKAGE_PURCHASE', 'PERSONALIZED_SERVICE_PURCHASE', 'AI_SUBSCRIPTION']),
   relatedEntityId: z.string().min(1),
   amount: z.number().positive(),
   rates: rateSchema,
-  parties: partiesSchema,
+  // ptUserId is optional here ONLY so a platform-only sale (AI_SUBSCRIPTION) can omit it; the refine below
+  // still requires it for every purchase that has a PT.
+  parties: partiesSchema.extend({ ptUserId: z.string().min(1).optional() }),
   idempotencyKey: z.string().min(1),
   initiatedBy: z.string().min(1),
   sourceService: z.string().min(1),
@@ -376,6 +378,23 @@ const checkoutSchema = z.object({
   // ZaloPay redirect thẳng tới đích theo `platform` mà không quay lại đây.
   returnBaseUrl: z.string().url().optional(),
   entityOrigin: entityOriginSchema,
+}).superRefine((d, ctx) => {
+  const platformOnly = d.purpose === 'AI_SUBSCRIPTION' || d.relatedEntityType === 'AI_SUBSCRIPTION';
+  if (!platformOnly) {
+    if (!d.parties.ptUserId) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['parties', 'ptUserId'], message: 'Required' });
+    return;
+  }
+  // A Gymini AI plan is the platform's own product: the whole price is platform revenue. Anything else in the
+  // request (a PT, a gym, a split) would book money to someone who sold nothing, so it is refused outright.
+  if (d.purpose !== d.relatedEntityType) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['relatedEntityType'], message: 'AI_SUBSCRIPTION purpose and entity type must match' });
+  }
+  if (d.parties.ptUserId || d.parties.gymId) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['parties'], message: 'AI_SUBSCRIPTION has no PT or gym party' });
+  }
+  if (Number(d.rates.platformRate) !== 1 || Number(d.rates.ptRate) !== 0 || Number(d.rates.gymRate) !== 0) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['rates'], message: 'AI_SUBSCRIPTION is platform-only: rates must be 1/0/0' });
+  }
 });
 
 /**
@@ -477,7 +496,7 @@ router.post('/payments/checkout', async (req: Request, res: Response) => {
       metadata: {
         ...(intent.metadata ?? {}),
         rates: { platformRate: rates.platformRate.toString(), ptRate: rates.ptRate.toString(), gymRate: rates.gymRate.toString() },
-        parties: { ptUserId: d.parties.ptUserId, gymId: d.parties.gymId ?? null, clientUserId: d.parties.clientUserId },
+        parties: { ptUserId: d.parties.ptUserId ?? null, gymId: d.parties.gymId ?? null, clientUserId: d.parties.clientUserId },
         redirectUrl: intent.redirectUrl,
         qrCodeUrl: intent.qrCodeUrl,
         platform: d.platform ?? 'web',

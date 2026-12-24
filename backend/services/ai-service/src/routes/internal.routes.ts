@@ -1,4 +1,5 @@
 import { Router, Request, Response, NextFunction } from "express";
+import { aiSubscriptionService, AiSubscriptionNotActivatableError } from "../subscription/ai-subscription.service";
 import { conversationRepository } from "../repositories/conversation.repository";
 import { personalizedServiceService, PersonalizedOrderNotActivatableError } from "../services/personalized-service.service";
 import { marketplaceService, PackagePurchaseNotActivatableError } from "../services/marketplace.service";
@@ -420,6 +421,34 @@ router.post(
       res.json({ success: true, data: purchase });
     } catch (err) {
       if (err instanceof PackagePurchaseNotActivatableError) {
+        res.status(409).json({
+          success: false,
+          error: { code: err.code, message: err.message, currentStatus: err.currentStatus },
+        });
+        return;
+      }
+      next(err);
+    }
+  },
+);
+
+// Gói AI Gymini: callback của payment-service khi cổng đã xác nhận một khoản AI_SUBSCRIPTION (callActivateEndpoint
+// trong reconciliation.service.ts). Cùng hợp đồng như trên: 200 = đã kích hoạt (hoặc đã kích hoạt từ trước),
+// 409 NOT_ACTIVATABLE = "không" dứt khoát (payment-service hoàn tiền), lỗi khác = chưa rõ (payment-service thử lại).
+router.post(
+  "/ai-subscriptions/orders/:id/activate-after-payment",
+  async (req: Request, res: Response, next: NextFunction) => {
+    if (!requireInternalSecret(req, res)) return;
+    try {
+      const { transactionId } = req.body ?? {};
+      if (!transactionId) {
+        res.status(400).json({ error: "transactionId is required" });
+        return;
+      }
+      const order = await aiSubscriptionService.activateAfterPayment(req.params.id, transactionId);
+      res.json({ success: true, data: order });
+    } catch (err) {
+      if (err instanceof AiSubscriptionNotActivatableError) {
         res.status(409).json({
           success: false,
           error: { code: err.code, message: err.message, currentStatus: err.currentStatus },

@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { aiQuota } from "../middleware/ai-quota.middleware";
 import { aiController } from "../controllers/ai.controller";
 import { cycleAnalysisController } from "../controllers/cycle-analysis.controller";
 import { cycleAssessmentController } from "../controllers/cycle-assessment.controller";
@@ -23,6 +24,7 @@ import {
 import sessionRoutes from "./session.routes";
 import memoryRoutes from "./memory.routes";
 import fitnessAgentRoutes from "./fitness-agent.routes";
+import aiSubscriptionRoutes from "./ai-subscription.routes";
 
 const router = Router();
 
@@ -32,6 +34,7 @@ router.use("/agent", fitnessAgentRoutes);
 
 router.use("/sessions", sessionRoutes);
 router.use("/memories", memoryRoutes);
+router.use("/subscription", aiSubscriptionRoutes);
 
 // Các bucket theo người dùng (ask 20/60s, expensive 10/60s, do service gọi 30/60s) nằm trong
 // middleware/ai-rate-limiters.ts để một bucket dùng chung giữa nhiều file route không bị lệch.
@@ -40,6 +43,7 @@ router.use("/memories", memoryRoutes);
 router.post(
   "/ask",
   askRateLimiter,
+  aiQuota("chat"),
   validateBody(AskRequestSchema),
   bindRequestIdentity,
   aiController.ask,
@@ -48,16 +52,17 @@ router.post(
 router.post(
   "/ask/stream",
   askRateLimiter,
+  aiQuota("chat"),
   validateBody(AskRequestSchema),
   bindRequestIdentity,
   aiController.askStream,
 );
 
 // "Tính macro cả ngày" từ mô tả tự do (day-macro-estimate.ts): chỉ đọc, mỗi request một lần gọi LLM để trích xuất.
-router.post("/nutrition/day-estimate", expensiveRateLimiter, dayMacroEstimateController.estimate);
+router.post("/nutrition/day-estimate", expensiveRateLimiter, aiQuota("heavy"), dayMacroEstimateController.estimate);
 
 // "Giải thích thể trạng" cho một bản ghi InBody (docs/ai-product/inbody-interpretation-design.md): chỉ đọc, mỗi request một lần gọi LLM.
-router.post("/inbody/interpret", expensiveRateLimiter, inbodyExplanationController.interpret);
+router.post("/inbody/interpret", expensiveRateLimiter, aiQuota("heavy"), inbodyExplanationController.interpret);
 
 // "AI đề xuất mục tiêu": model chỉ chọn trong các mục tiêu mà rào an toàn tất định cho phép; chỉ đọc, mỗi request một lần gọi LLM.
 router.post("/goal-advice", expensiveRateLimiter, goalAdviceController.advise);
@@ -80,7 +85,7 @@ router.get("/feedback/stats", aiController.getFeedbackStats);
 // /plans/* generate/adjust/explain và gợi ý cải thiện của marketplace.
 router.post(
   "/generate-workout",
-  expensiveRateLimiter,
+  expensiveRateLimiter, aiQuota("heavy"),
   validateBody(GenerateWorkoutRequestSchema),
   aiController.generateWorkout,
 );

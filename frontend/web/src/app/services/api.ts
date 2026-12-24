@@ -14,6 +14,7 @@ import { readRefreshToken, writeRefreshToken, clearRefreshToken } from "./secure
 import { tokenStore } from "./tokenStore";
 import { sessionGuard, SessionChangedError } from "./sessionGuard";
 import type { GymMembershipContract, GymStats } from "../types";
+import { AI_QUOTA_EXCEEDED_MESSAGE } from "../utils/aiQuota";
 
 // Mặc định là đường dẫn tương đối cùng origin, được Vite dev server proxy sang gateway
 // (xem rule proxy "/api" trong vite.config.ts) — nhờ vậy app chạy giống hệt dù mở ở
@@ -3881,6 +3882,10 @@ function aiFriendlyErrorMessage(status?: number): string {
   }
   if (status === 408 || status === 504) {
     return "AI phản hồi quá lâu. Vui lòng thử lại sau ít phút.";
+  }
+  if (status === 402) {
+    // The AI allowance of the current plan is used up (ai-service AI_QUOTA_EXCEEDED) — see utils/aiQuota.ts.
+    return AI_QUOTA_EXCEEDED_MESSAGE;
   }
   if (status === 429) {
     return "AI Coach đang nhận quá nhiều yêu cầu. Vui lòng chờ một chút rồi thử lại.";

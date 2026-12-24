@@ -236,6 +236,19 @@ async function settlePurchase(txn: {
   if (!meta.rates || !meta.parties) {
     throw new Error(`transaction ${txn.id} has no frozen rate/party snapshot — cannot allocate`);
   }
+
+  // A Gymini AI plan is a platform-only sale: no PT/gym to allocate to (ai-subscription-ledger.service.ts).
+  if (txn.relatedEntityType === 'AI_SUBSCRIPTION') {
+    const { settlePlatformSale } = await import('./ai-subscription-ledger.service');
+    const r = await settlePlatformSale({
+      transactionId: txn.id,
+      price: new Prisma.Decimal(txn.amount),
+      label: `${txn.purpose} ${txn.relatedEntityId ?? txn.id}`,
+    });
+    logger.info(`[WebhookService] Settled ${txn.purpose} ${txn.id}: escrow=${r.escrowAfter} revenue pending=${r.revenuePendingAfter}`);
+    await activateAfterSettlement(txn.id);
+    return;
+  }
   const rates = {
     platformRate: new Prisma.Decimal(meta.rates.platformRate),
     ptRate: new Prisma.Decimal(meta.rates.ptRate),
@@ -258,8 +271,15 @@ async function settlePurchase(txn: {
     `[WebhookService] Settled ${txn.purpose} ${txn.id}: escrow=${result.escrowAfter} pending pt=${result.pending.pt} gym=${result.pending.gym} platform=${result.pending.platform}`,
   );
 
-  // Kích hoạt là việc của service sở hữu đơn (hợp đồng, membership, ...) và sweep đối soát sẽ thử lại
-  // nếu lỗi, nên sự cố ở bước này không bao giờ hoàn tác tiền đã nhận thật.
+  await activateAfterSettlement(txn.id);
+}
+
+/**
+ * Kích hoạt là việc của service sở hữu đơn (hợp đồng, membership, gói AI, ...) và sweep đối soát sẽ thử lại
+ * nếu lỗi, nên sự cố ở bước này không bao giờ hoàn tác tiền đã nhận thật.
+ */
+async function activateAfterSettlement(transactionId: string): Promise<void> {
+  const txn = { id: transactionId };
   try {
     const { activateOrRefund } = await import('./reconciliation.service');
     const fresh = await transactionRepository.findById(txn.id);

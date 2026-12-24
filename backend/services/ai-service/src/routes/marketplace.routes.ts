@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { aiQuota } from "../middleware/ai-quota.middleware";
 import { marketplaceController } from "../controllers/marketplace.controller";
 import { requireAuth } from "../middleware/auth.middleware";
 import { expensiveRateLimiter } from "../middleware/ai-rate-limiters";
@@ -21,7 +22,7 @@ router.get("/plans/:id/versions", marketplaceController.getVersionHistory);
 router.post("/plans/:id/adopt", marketplaceController.adopt);
 // Quyền sở hữu của publisher được kiểm trong service (marketplace.service.ts); route này bổ sung ngân sách
 // chi phí model còn thiếu: mỗi request một lần gọi LLM, dùng chung bucket "ai-expensive".
-router.post("/plans/:id/improvement-suggestions", expensiveRateLimiter, marketplaceController.generateImprovementSuggestions);
+router.post("/plans/:id/improvement-suggestions", expensiveRateLimiter, aiQuota("heavy"), marketplaceController.generateImprovementSuggestions);
 router.get("/plans/:id/improvement-suggestions", marketplaceController.listImprovementSuggestions);
 
 // Lưu ý: route có tên cố định phải khai báo TRƯỚC /:id để không bị route động che.

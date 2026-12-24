@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { aiQuota } from "../middleware/ai-quota.middleware";
 import { planController } from "../controllers/plan.controller";
 import { requireAuth } from "../middleware/auth.middleware";
 import { requireRole } from "../middleware/requireRole.middleware";
@@ -36,7 +37,7 @@ router.get("/llm-health", planController.getLlmHealth);
 /**
  * POST /plans/nutrition/:planId/explain: sinh lời giải thích tự nhiên cho một nutrition plan đã COMPLETED.
  */
-router.post("/nutrition/:planId/explain", expensiveRateLimiter, planController.explainNutritionPlan);
+router.post("/nutrition/:planId/explain", expensiveRateLimiter, aiQuota("heavy"), planController.explainNutritionPlan);
 
 /**
  * POST /plans/nutrition/:planId/adjust: đưa vào hàng đợi một phiên bản đã chỉnh của nutrition plan COMPLETED.
@@ -100,7 +101,7 @@ router.get("/job/:jobId", planController.getJobStatus);
  */
 router.post(
   "/explain",
-  expensiveRateLimiter,
+  expensiveRateLimiter, aiQuota("heavy"),
   validateBody(ExplainPlanRequestSchema),
   planController.explainPlan,
 );

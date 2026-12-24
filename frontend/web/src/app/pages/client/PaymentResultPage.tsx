@@ -13,6 +13,7 @@ function destinationFor(relatedEntityType: RelatedEntityType): { path: string; l
   if (relatedEntityType === "PT_CONTRACT") return { path: "/client/contracts", label: "Xem hợp đồng" };
   // Gói tập mua ở chợ kế hoạch: nằm ở trang Kế hoạch (tab Mua gói tập), không phải ví.
   if (relatedEntityType === "TRAINING_PACKAGE_PURCHASE") return { path: "/client/plans", label: "Về Kế hoạch" };
+  if (relatedEntityType === "AI_SUBSCRIPTION") return { path: "/client/ai-plan", label: "Xem gói AI" };
   return { path: "/client/wallet", label: "Về Ví" };
 }
 
@@ -25,6 +26,7 @@ function retryDestinationFor(relatedEntityType: RelatedEntityType): { path: stri
   if (relatedEntityType === "GYM_MEMBERSHIP") return { path: "/client/gym-memberships", label: "Về gói tập để thanh toán lại" };
   if (relatedEntityType === "PT_CONTRACT") return { path: "/client/contracts", label: "Về hợp đồng để thanh toán lại" };
   if (relatedEntityType === "TRAINING_PACKAGE_PURCHASE") return { path: "/client/plans", label: "Về Kế hoạch để mua lại" };
+  if (relatedEntityType === "AI_SUBSCRIPTION") return { path: "/client/ai-plan", label: "Về gói AI để thanh toán lại" };
   return null;
 }
 
