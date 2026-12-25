@@ -189,7 +189,7 @@ test('Q21 door "payment-service admin refund -> cancel-after-refund": gym-servic
     id === 'orig' ? { status: 'REFUNDED', relatedEntityId: d.membershipId } : { status: 'PAID', refundOfTransactionId: 'orig' },
   );
   try {
-    const r = await call('POST', `/internal/gym-memberships/${d.membershipId}/cancel-after-refund`, null, { originalTransactionId: 'orig', refundTransactionId: 'ref' }, { 'x-service-secret': 'dev_internal_service_secret_change_in_production' });
+    const r = await call('POST', `/internal/gym-memberships/${d.membershipId}/cancel-after-refund`, null, { originalTransactionId: 'orig', refundTransactionId: 'ref' }, { 'x-service-secret': process.env.INTERNAL_SERVICE_SECRET! });
     assert.equal(r.status, 200, JSON.stringify(r.body));
   } finally {
     restore();

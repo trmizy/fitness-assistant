@@ -17,9 +17,16 @@ const DEV_DEFAULTS = [
   "dev_internal_service_secret_change_in_production",
   "dev_internal_api_secret_change_in_production",
 ];
+// Ngoài production cũng KHÔNG nhận chuỗi mặc định khi deployment đã cấu hình một secret thật (không phải chuỗi mặc định): một môi
+// trường staging/demo chạy thiếu NODE_ENV=production mà vẫn nhận chuỗi công khai thì ai đọc repo cũng gọi được /internal, rồi từ đó
+// gián tiếp tới các endpoint tiền của payment-service. Chuỗi mặc định chỉ còn được nhận khi chưa cấu hình secret thật nào (dev local
+// dùng mặc định của compose) hoặc khi ALLOW_INSECURE_DEV_SECRETS=true được đặt rõ ràng. Cùng luật với payment-service.
+const HAS_REAL_SECRET = [PRIMARY, SECONDARY].some((v) => !!v && !DEV_DEFAULTS.includes(v));
+const ALLOW_DEV_DEFAULTS =
+  !IS_PRODUCTION && (!HAS_REAL_SECRET || (process.env.ALLOW_INSECURE_DEV_SECRETS ?? "").toLowerCase() === "true");
 const ACCEPTED = [
   ...new Set(
-    [PRIMARY, SECONDARY, ...(IS_PRODUCTION ? [] : DEV_DEFAULTS)].filter(
+    [PRIMARY, SECONDARY, ...(ALLOW_DEV_DEFAULTS ? DEV_DEFAULTS : [])].filter(
       (v): v is string => !!v,
     ),
   ),

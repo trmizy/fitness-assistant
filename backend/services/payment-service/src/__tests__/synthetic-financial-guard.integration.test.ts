@@ -267,6 +267,10 @@ test('Dot X: every /internal money endpoint refuses entityOrigin=SYNTHETIC with 
     [`/withdrawals/gym/${gymId}`, {
       amount: '100000',
       payoutInfo: 'VCB 0123456789',
+      // Required since 86341787 (gym payouts only to the registered account): without them the request stops at
+      // validation (400) and never reaches the SYNTHETIC guard this case exists to prove.
+      payoutSource: 'REGISTERED_ACCOUNT',
+      requestedByUserId: u1,
       entityOrigin: 'SYNTHETIC',
     }],
     ['/personalized-service/release', {

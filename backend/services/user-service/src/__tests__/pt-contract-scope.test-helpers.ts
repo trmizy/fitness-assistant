@@ -12,7 +12,7 @@ import { authServiceClient } from "../clients/auth-service.client";
 import { patch, makeContract, makePt, DAY } from "./pt-restriction.test-helpers";
 
 export const ADMIN = "admin-1";
-export const SERVICE_SECRET = { "x-service-secret": "dev_internal_service_secret_change_in_production" };
+export const SERVICE_SECRET = { "x-service-secret": process.env.INTERNAL_SERVICE_SECRET || "dev_internal_service_secret_change_in_production" };
 export const CONTRACT_CODE = "CONTRACT_PAUSED_BY_ADMIN";
 export const ACCOUNT_CODE = "PT_TEMPORARILY_UNAVAILABLE";
 

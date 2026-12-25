@@ -221,6 +221,22 @@ const txnRow = (m: Mods, c: Checkout) => m.prisma.paymentTransaction.findUniqueO
 const ledgerRows = (m: Mods, c: Checkout) => m.prisma.walletLedgerEntry.count({ where: { transactionId: c.txnId } });
 const activations = () => calls.filter((x) => x.path.endsWith('/activate') || x.path.endsWith('/activate-after-payment'));
 
+/**
+ * Net movement THIS transaction booked on every wallet, keyed `<ownerType>:<bucket>` (CREDIT - DEBIT, whole VND).
+ * Row counts say "how many entries"; this says "who ended up with how much", which is what a double booking changes.
+ */
+async function netByWallet(m: Mods, c: Checkout): Promise<Record<string, bigint>> {
+  const rows = await m.prisma.$queryRawUnsafe<Array<{ k: string; net: string }>>(
+    `SELECT w.owner_type || ':' || e.bucket AS k,
+            SUM(CASE WHEN e.entry_type = 'CREDIT' THEN e.amount ELSE -e.amount END)::text AS net
+       FROM wallet_ledger_entries e JOIN wallets w ON w.id = e.wallet_id
+      WHERE e.transaction_id = $1
+      GROUP BY 1`,
+    c.txnId,
+  );
+  return Object.fromEntries(rows.map((r) => [r.k, BigInt(Math.round(Number(r.net)))]).filter(([, v]) => v !== 0n));
+}
+
 /** Net escrow credit booked for THIS transaction (CREDIT - DEBIT on the escrow wallet), in whole VND. */
 async function escrowCredit(m: Mods, c: Checkout): Promise<bigint> {
   const escrow = await m.wallet.getEscrowWallet();
@@ -521,6 +537,14 @@ test('a wrong-amount callback arriving AFTER the right one settled: 04, but the 
 
 // ═══════════════════════════ concurrency, for every purpose ═══════════════════════════
 
+/** Ledger rows one settled (and, for a training package, released) payment of each purpose leaves behind. */
+function settledRows(purpose: Purpose): number {
+  if (purpose === 'WALLET_TOPUP') return 1;
+  if (purpose === 'GYM_MEMBERSHIP') return 4;
+  if (purpose === 'TRAINING_PACKAGE_PURCHASE') return 3 + 4;
+  return 3;
+}
+
 for (const purpose of ['PT_CONTRACT', 'GYM_MEMBERSHIP', 'PERSONALIZED_SERVICE_PURCHASE', 'TRAINING_PACKAGE_PURCHASE', 'WALLET_TOPUP'] as Purpose[]) {
   test(`${purpose}: six concurrent identical IPNs settle exactly once`, skipOpts, async () => {
     const m = await load();
@@ -539,8 +563,18 @@ for (const purpose of ['PT_CONTRACT', 'GYM_MEMBERSHIP', 'PERSONALIZED_SERVICE_PU
     } else {
       assert.equal(await escrowCredit(m, c), 1_200_000n, 'escrow credited exactly once');
       // 1 escrow credit + the pending shares (pt, platform, and gym when there is one) — and no second set.
-      const expectedRows = purpose === 'GYM_MEMBERSHIP' ? 4 : 3;
-      assert.equal(await ledgerRows(m, c), expectedRows, 'one settlement\'s worth of ledger entries');
+      // TRAINING_PACKAGE_PURCHASE also releases those shares to AVAILABLE right after activation (training-package-ledger
+      // .service.ts: a fixed plan has no delivery/acceptance step), +2 rows per party (pending DEBIT, available CREDIT).
+      assert.equal(await ledgerRows(m, c), settledRows(purpose), 'one settlement\'s worth of ledger entries');
+      if (purpose === 'TRAINING_PACKAGE_PURCHASE') {
+        // Exactly one release, and it moved exactly the frozen shares — not a second copy, not a partial one.
+        assert.deepEqual(await netByWallet(m, c), {
+          'PLATFORM:AVAILABLE': 1_200_000n + 120_000n, // escrow (cash held) + platform's 10 % share, released
+          'PT:AVAILABLE': 1_080_000n,
+        });
+        const releases = await m.prisma.ledgerOperation.count({ where: { key: `TRAINING_PACKAGE_RELEASE:${c.txnId}` } });
+        assert.equal(releases, 1, 'one idempotent release operation');
+      }
     }
     // WALLET_TOPUP is the retired top-up flow: creditWalletAndMarkPaid credits the client's wallet without an escrow
     // leg (pre-existing, unchanged here), so the escrow == claims invariant is not defined for it.
@@ -555,7 +589,7 @@ for (const purpose of ['PT_CONTRACT', 'GYM_MEMBERSHIP', 'PERSONALIZED_SERVICE_PU
     assert.equal(more[0].RspCode, '02');
     assert.equal(more[2].RspCode, '02');
     assert.match(more[1].location, /status=success/);
-    assert.equal(await ledgerRows(m, c), purpose === 'WALLET_TOPUP' ? 1 : purpose === 'GYM_MEMBERSHIP' ? 4 : 3);
+    assert.equal(await ledgerRows(m, c), settledRows(purpose), 'later deliveries add nothing');
     if (purpose !== 'WALLET_TOPUP') await m.reconcile.assertInvariant(`${purpose} concurrent, later deliveries`);
   });
 

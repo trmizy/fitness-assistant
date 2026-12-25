@@ -26,7 +26,7 @@ import { clientIpFrom } from "../middleware/client-ip.middleware";
  * loop: the real gateway and any front proxy (their behaviour is a CODE AUDIT, see the report).
  */
 
-const DEV_SECRET = "dev_internal_service_secret_change_in_production";
+const DEV_SECRET = process.env.INTERNAL_SERVICE_SECRET || "dev_internal_service_secret_change_in_production";
 const identities = new Map<string, string>();
 const orig = authServiceClient.verifyToken;
 let server: http.Server;

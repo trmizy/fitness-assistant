@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { requestContextMiddleware, currentPublicBaseUrl } from "../middleware/request-context.middleware";
 import { s3PtMediaStorage } from "../services/pt-media-s3.service";
 
-const DEV_SECRET = "dev_internal_service_secret_change_in_production";
+const DEV_SECRET = process.env.INTERNAL_SERVICE_SECRET || "dev_internal_service_secret_change_in_production";
 const TUNNEL = "https://abc-def.trycloudflare.com";
 const ENV_KEYS = [
   "PT_MEDIA_S3_BUCKET", "PT_MEDIA_S3_ENDPOINT", "PT_MEDIA_S3_PUBLIC_ENDPOINT", "PT_MEDIA_S3_FORCE_PATH_STYLE",

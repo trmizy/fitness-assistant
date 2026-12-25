@@ -66,7 +66,7 @@ async function call(method: string, path: string, token: string | null, body?: u
   return { status: res.status, body: json };
 }
 
-const SERVICE_SECRET = { "x-service-secret": "dev_internal_service_secret_change_in_production" };
+const SERVICE_SECRET = { "x-service-secret": process.env.INTERNAL_SERVICE_SECRET || "dev_internal_service_secret_change_in_production" };
 const CODE = "PT_TEMPORARILY_UNAVAILABLE";
 
 test("restricted mode: every PT-facing mutating coaching action is refused server-side with the code; client-facing business is refused; reads keep working; the client's own cancellation is penalty-free; after the lift it all works again", { skip }, async () => {

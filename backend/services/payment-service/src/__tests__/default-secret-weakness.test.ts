@@ -4,16 +4,16 @@ import fs from "node:fs";
 import path from "node:path";
 
 /**
- * SECURITY HARDENING (D75 item 4) — DEMONSTRATES A CURRENT WEAKNESS, DOES NOT FIX IT.
+ * SECURITY HARDENING (D75 item 4) — was a `todo` demonstrating the weakness; fixed 2026-12-25, now a real test.
  *
- * serviceSecret.middleware.ts accepts the well-known in-repo dev defaults for
- * `x-service-secret` whenever NODE_ENV !== "production" — even if the deployment HAS configured
+ * serviceSecret.middleware.ts used to accept the well-known in-repo dev defaults for
+ * `x-service-secret` whenever NODE_ENV !== "production" — even if the deployment HAD configured
  * a real INTERNAL_SERVICE_SECRET. These /internal/* routes move money (wallet credit/debit,
- * contract settlement). A real deployment that runs without NODE_ENV=production (plain `node`,
- * dev compose file on a public host, a typo) is therefore open to anyone who has read the repo.
+ * contract settlement), so a deployment run without NODE_ENV=production (plain `node`, dev
+ * compose file on a public host, a typo) was open to anyone who had read the repo.
  *
- * Registered as `todo`: encodes the DESIRED behaviour (default rejected unless
- * ALLOW_INSECURE_DEV_SECRETS=true), currently FAILS, and does not fail the suite.
+ * Now: with a real secret configured, a default is rejected unless ALLOW_INSECURE_DEV_SECRETS=true
+ * (the other cases are in service-secret-acceptance.test.ts).
  * No secret value is printed — defaults are read from source at run time and never logged.
  */
 process.env.NODE_ENV = "staging";
@@ -33,7 +33,6 @@ function firstDevDefault(): string {
 
 test(
   "payment-service /internal/* must reject the in-repo default x-service-secret even when NODE_ENV!=production and a real secret IS configured",
-  { todo: "Security Hardening slice S1: defaults only accepted when ALLOW_INSECURE_DEV_SECRETS=true" },
   async () => {
     const { serviceSecretMiddleware } = await import("../middleware/serviceSecret.middleware");
 
