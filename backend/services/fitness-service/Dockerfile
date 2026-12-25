@@ -4,6 +4,8 @@ RUN corepack enable && corepack prepare pnpm@8.15.0 --activate
 FROM base AS deps
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+# pnpm-lock.yaml lists a patched dependency; a frozen install fails without this folder
+COPY patches ./patches
 COPY backend/shared/package.json ./backend/shared/
 COPY backend/services/fitness-service/package.json ./backend/services/fitness-service/
 RUN pnpm install --filter @gym-coach/fitness-service --frozen-lockfile
@@ -35,6 +37,8 @@ COPY --from=builder /app/backend/services/fitness-service/dist ./backend/service
 COPY --from=builder /app/backend/services/fitness-service/src/generated ./backend/services/fitness-service/dist/generated
 COPY --from=builder /app/backend/services/fitness-service/package.json ./backend/services/fitness-service/package.json
 COPY --from=builder /app/backend/services/fitness-service/prisma ./backend/services/fitness-service/prisma
+# seed_all.ts (run by CMD below through tsx) imports src/generated and runs src/importers/*.ts.
+COPY --from=builder /app/backend/services/fitness-service/src ./backend/services/fitness-service/src
 WORKDIR /app/backend/services/fitness-service
 # Security review 2026-09-03 (H5) — ran as root by default; base node:20-alpine already ships
 # a non-root "node" user (uid 1000) built for exactly this.

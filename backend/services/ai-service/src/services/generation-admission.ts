@@ -1,5 +1,4 @@
-import { consumeRateLimit } from "../middleware/rate-limit.middleware";
-import { expensiveBudget } from "../middleware/ai-rate-limiters";
+import { consumeTier, expensiveTier } from "../middleware/ai-rate-limiters";
 import { chargeQuotaOrThrow } from "../middleware/ai-quota.middleware";
 
 /**
@@ -15,9 +14,10 @@ import { chargeQuotaOrThrow } from "../middleware/ai-quota.middleware";
  * operation-ID bền vững cần được duyệt).
  */
 export async function admitBillableGeneration(verifiedUserId: string): Promise<void> {
-  await consumeRateLimit(expensiveBudget, verifiedUserId);
+  // Per-minute + per-user daily + app-wide daily cost caps (ai-rate-limiters.ts consumeTier).
+  await consumeTier(expensiveTier, verifiedUserId);
   // The plan allowance ("heavy" unit, subscription/ai-quota.ts) — after the rate limit, so a burst refused
   // there never spends a unit. Throws AiQuotaExceededError (402) in enforce mode; a no-op when AI_QUOTA_MODE=off.
-  // A unit is not given back if the queued generation later fails (same policy as the rate-limit charge above).
+  // A unit is not given back if the queued generation later fails (same policy as the rate-limit charges above).
   await chargeQuotaOrThrow(verifiedUserId, undefined, "heavy");
 }

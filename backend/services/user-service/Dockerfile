@@ -8,6 +8,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 FROM base AS deps
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+# pnpm-lock.yaml lists a patched dependency; a frozen install fails without this folder
+COPY patches ./patches
 COPY backend/shared/package.json ./backend/shared/
 COPY backend/services/user-service/package.json ./backend/services/user-service/
 RUN pnpm install --filter @gym-coach/user-service --frozen-lockfile
@@ -43,7 +45,8 @@ COPY --from=builder /app/backend/services/user-service/src/generated ./backend/s
 # Without this, running the seed script here throws MODULE_NOT_FOUND and
 # the container never starts — a straight `COPY` (generated Prisma client
 # output is already plain JS, nothing to compile) is the minimal fix.
-COPY --from=builder /app/backend/services/user-service/src/generated ./backend/services/user-service/src/generated
+# Whole src/, not only src/generated: the seed also imports ../src/utils/normalize.
+COPY --from=builder /app/backend/services/user-service/src ./backend/services/user-service/src
 COPY --from=builder /app/backend/services/user-service/package.json ./backend/services/user-service/package.json
 COPY --from=builder /app/backend/services/user-service/prisma ./backend/services/user-service/prisma
 WORKDIR /app/backend/services/user-service

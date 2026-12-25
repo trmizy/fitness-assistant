@@ -4,6 +4,8 @@ RUN corepack enable && corepack prepare pnpm@8.15.0 --activate
 FROM base AS deps
 WORKDIR /app
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml ./
+# pnpm-lock.yaml lists a patched dependency; a frozen install fails without this folder
+COPY patches ./patches
 COPY backend/shared/package.json ./backend/shared/
 COPY backend/gateway/package.json ./backend/gateway/
 RUN pnpm install --filter @gym-coach/api-gateway --frozen-lockfile

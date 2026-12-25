@@ -409,7 +409,12 @@ test("TEST-10 — 12 parallel requests admit exactly 3 against an atomic DynamoD
     assert.equal(results.filter((r) => r.status === 429).length, 9);
     const after = (reached["plans-nutrition-explain"] ?? 0) + (reached["plans-nutrition-adjust"] ?? 0);
     assert.equal(after - before, 3);
-    assert.deepEqual([...items.keys()].map((k) => k.replace(/:\d+$/, "")), ["ai-expensive:race-ddb"], "one shared counter, keyed by the verified user");
+    // One shared per-minute counter keyed by the verified user, plus that user's daily counter and the app-wide daily cap.
+    assert.deepEqual(
+      [...items.keys()].map((k) => k.replace(/:\d+$/, "")).sort(),
+      ["ai-expensive-daily:race-ddb", "ai-expensive:race-ddb", "ai-global-daily:all"],
+      "per-minute and daily counters keyed by the verified user, plus the app-wide cap",
+    );
   } finally {
     dynamoDeps.send = originalSend;
   }
