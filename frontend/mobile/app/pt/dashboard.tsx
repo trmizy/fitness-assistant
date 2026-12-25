@@ -38,6 +38,7 @@ import { designTokens } from "../../src/theme/colors";
 import { formatVND } from "../../src/utils/currency";
 import { money } from "../../src/features/wallet/wallet";
 import { PtTermsBanner } from "../../src/features/ptTerms/PtTerms";
+import { AvatarWithAiPlan } from "../../src/features/aiPlan/AiPlanBadge";
 import {
   DAY_LABELS,
   clientName,
@@ -144,7 +145,7 @@ export default function PtDashboardScreen() {
       >
         {/* Header + workspace switch */}
         <View className="flex-row items-center gap-3 px-5">
-          <Avatar name={fullName(user, "PT")} size={44} />
+          <AvatarWithAiPlan name={fullName(user, "PT")} size={44} />
           <View className="min-w-0 flex-1">
             <Text className="font-body text-xs text-muted-foreground">Không gian Huấn luyện viên</Text>
             <Text className="font-display text-lg text-foreground" numberOfLines={1}>

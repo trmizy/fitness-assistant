@@ -3862,6 +3862,17 @@ export const planService = {
   },
 };
 
+/** Gói AI của người dùng (FREE / VIP / PT_PRO), ai-service GET /ai/subscription/me. Mobile chỉ đọc gói, mua trên web. */
+export type AiTier = "FREE" | "VIP" | "PT_PRO";
+export type MyAiPlanSummary = { tier: AiTier };
+
+export const aiSubscriptionService = {
+  mine: async (): Promise<MyAiPlanSummary> => {
+    const { data } = await api.get("/ai/subscription/me");
+    return (data?.data ?? data) as MyAiPlanSummary;
+  },
+};
+
 export const coachService = {
   chat: async (message: string, sessionId?: string) => {
     const { data } = await api.post(

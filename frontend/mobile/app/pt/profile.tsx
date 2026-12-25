@@ -42,6 +42,7 @@ import { availabilityFromServer } from "../../src/features/pt/pt";
 import { DAYS } from "../../src/features/ptApplication/ptApplication";
 import { fullName as personFullName } from "../../src/lib/personName";
 import { AcceptingClientsCard } from "../../src/features/pt/AcceptingClientsCard";
+import { AiPlanBadge } from "../../src/features/aiPlan/AiPlanBadge";
 
 type LocForm = { id: string | null; provinceCode: string; wardCode: string; gymName: string; addressLine: string; isPrimary: boolean; note: string };
 const EMPTY_LOC: LocForm = { id: null, provinceCode: "", wardCode: "", gymName: "", addressLine: "", isPrimary: false, note: "" };
@@ -197,8 +198,9 @@ export default function PtProfileScreen() {
                   <Text className="font-body text-sm text-muted-foreground" numberOfLines={1}>
                     {user?.email}
                   </Text>
-                  <View className="mt-2 flex-row items-center gap-2">
+                  <View className="mt-2 flex-row flex-wrap items-center gap-2">
                     <Badge tone="success">Huấn luyện viên</Badge>
+                    <AiPlanBadge />
                     {ratingCount > 0 ? (
                       <View className="flex-row items-center gap-1">
                         <Star size={13} color={designTokens.warning} />

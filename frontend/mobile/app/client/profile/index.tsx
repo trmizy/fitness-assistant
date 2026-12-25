@@ -27,6 +27,7 @@ import { darkColors, designTokens } from "../../../src/theme/colors";
 import { formatVND } from "../../../src/utils/currency";
 import { addDays, toDateInputValue } from "../../../src/utils/date";
 import { profileStats } from "../../../src/features/profile/profile";
+import { AiPlanBadge } from "../../../src/features/aiPlan/AiPlanBadge";
 import { fullName } from "../../../src/lib/personName";
 
 /**
@@ -113,8 +114,9 @@ export default function ClientProfileScreen() {
                 <Text className="font-body text-sm text-muted-foreground" numberOfLines={1}>
                   {user?.email}
                 </Text>
-                <View className="mt-1.5 flex-row">
+                <View className="mt-1.5 flex-row items-center gap-2">
                   <Badge tone="success">{isPT ? "Huấn luyện viên" : "Hội viên"}</Badge>
+                  <AiPlanBadge />
                 </View>
               </View>
             </View>
