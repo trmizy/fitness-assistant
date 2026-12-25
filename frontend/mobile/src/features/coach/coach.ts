@@ -22,7 +22,25 @@ export type CoachMessage = {
   retryText?: string;
   /** "image" = the failed answer was a photo question, retried from the screen (the photo is kept there). */
   retryKind?: "image";
+  /** Refused because the AI allowance is used up (402): no "Thử lại", a "Xem gói AI" link instead. */
+  quotaExceeded?: boolean;
 };
+
+// ── AI allowance used up (ai-service 402 AI_QUOTA_EXCEEDED) ────────────────
+
+/** Same sentence as web (utils/aiQuota.ts): a definite answer, retrying will not help. */
+export const AI_QUOTA_EXCEEDED_MESSAGE = "Bạn đã dùng hết lượt AI của gói hiện tại. Xem gói AI để dùng tiếp.";
+
+/** The plan page lives on web only (purchase goes through the web checkout), path as web's AI_PLAN_PATH. */
+export function aiPlanWebUrl(origin: string): string {
+  return `${origin.replace(/\/+$/, "")}/client/ai-plan`;
+}
+
+/** An axios error (or a stream status) that means "AI allowance used up". */
+export function isAiQuotaExceeded(error: unknown): boolean {
+  const r = (error as { response?: { status?: number; data?: any } } | null)?.response;
+  return r?.status === 402 || r?.data?.error?.code === "AI_QUOTA_EXCEEDED";
+}
 
 // ── Markdown-ish answer text ───────────────────────────────────────────────
 
