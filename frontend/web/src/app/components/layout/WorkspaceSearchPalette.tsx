@@ -33,6 +33,7 @@ const KEYWORDS: Record<string, string[]> = {
   "/client/services": ["pt", "huấn luyện viên", "phòng gym", "đặt lịch", "hợp đồng", "gói tập"],
   "/client/chat": ["tin nhắn", "nhắn tin", "chat"],
   "/client/wallet": ["tiền", "thanh toán", "nạp", "số dư"],
+  "/client/ai-plan": ["vip", "gói", "nâng cấp", "lượt ai", "hạn mức"],
   "/disputes": ["khiếu nại", "tranh chấp", "buổi tập"],
   "/complaint-cases": ["báo cáo", "phòng gym"],
   "/client/profile": ["tài khoản", "thông tin cá nhân"],
@@ -44,6 +45,7 @@ const KEYWORDS: Record<string, string[]> = {
   "/pt/schedule": ["lịch", "buổi dạy", "lịch tập"],
   "/pt/chat": ["tin nhắn", "nhắn tin"],
   "/pt/wallet": ["tiền", "rút tiền", "thu nhập"],
+  "/pt/ai-plan": ["vip", "pt pro", "gói", "nâng cấp", "lượt ai", "hạn mức"],
   "/pt/profile": ["hồ sơ", "chứng chỉ"],
   "/pt/listing": ["tin đăng", "giới thiệu", "quảng bá"],
 };

@@ -11,8 +11,10 @@ import { usePendingCheckinExceptionCount } from "../../hooks/usePendingCheckinEx
 import type { AppLanguage } from "../../context/SettingsContext";
 import { AppLogo } from "../brand/AppLogo";
 import { UserAvatar } from "./UserAvatar";
+import { AiPlanBadge } from "./AiPlanBadge";
 import {
   GyminiAdminIcon,
+  GyminiAiPlanIcon,
   GyminiCatalogIcon,
   GyminiChatIcon,
   GyminiCompareIcon,
@@ -68,6 +70,7 @@ export const clientNavFull = [
   { label: "Dịch vụ", icon: GyminiServicesIcon, to: "/client/services" },
   { label: "Trò chuyện", icon: GyminiChatIcon, to: "/client/chat" },
   { label: "Ví", icon: GyminiWalletIcon, to: "/client/wallet" },
+  { label: "Gói AI", icon: GyminiAiPlanIcon, to: "/client/ai-plan" },
   // Khiếu nại (Khiếu nại của tôi / Khiếu nại phòng gym) moved to the Topbar "Khiếu nại" button — see complaintEntry.ts.
   { label: "Hồ sơ", icon: GyminiProfileIcon, to: "/client/profile" },
   { label: "Cài đặt", icon: GyminiSettingsIcon, to: "/client/settings" },
@@ -132,6 +135,7 @@ export const ptWorkspaceNav = [
     to: "/pt/chat",
   },
   { label: "Ví thu nhập", icon: GyminiWalletIcon, to: "/pt/wallet" },
+  { label: "Gói AI", icon: GyminiAiPlanIcon, to: "/pt/ai-plan" },
   { label: "Hồ sơ PT", icon: GyminiProfileIcon, to: "/pt/profile" },
   { label: "Tin đăng", icon: GyminiCatalogIcon, to: "/pt/listing" },
 ];
@@ -459,11 +463,14 @@ export function Sidebar() {
             fallbackClassName="bg-green-500 text-xs font-bold text-black"
           />
           <div className="flex-1 min-w-0">
-            <div className="text-xs text-zinc-100 font-semibold truncate">
-              {user
-                ? fullName(user) ||
-                  user.email.split("@")[0]
-                : "Thành viên"}
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-xs text-zinc-100 font-semibold truncate">
+                {user
+                  ? fullName(user) ||
+                    user.email.split("@")[0]
+                  : "Thành viên"}
+              </span>
+              <AiPlanBadge size="sm" />
             </div>
             <div className="text-xs text-zinc-500 truncate">
               <AutoText>

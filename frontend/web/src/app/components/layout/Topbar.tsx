@@ -4,6 +4,7 @@ import { ListIcon as Menu, BellIcon as Bell, UserIcon as User, LightningIcon as 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useApp } from "../../context/AppContext";
 import { UserAvatar } from "./UserAvatar";
+import { AiPlanBadge } from "./AiPlanBadge";
 import { notificationService } from "../../services/api";
 import type { AppNotification } from "../../types";
 import { usePendingAiTasks } from "../../stores/pendingAiTasks";
@@ -431,6 +432,9 @@ export function Topbar() {
             </div>
           </PopoverContent>
         </Popover>
+
+        {/* AI plan pill next to the avatar (Client / PT only; renders nothing otherwise). */}
+        <AiPlanBadge />
 
         {/* User menu: Lucian UX/UI #408 "Account menu" (same entries/handlers as the previous dropdown). */}
         <AccountMenu408

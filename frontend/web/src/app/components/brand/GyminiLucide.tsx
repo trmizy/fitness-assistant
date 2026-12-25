@@ -25,6 +25,7 @@ export {
   GyminiServicesIcon,
   GyminiChatIcon,
   GyminiWalletIcon,
+  GyminiAiPlanIcon,
   GyminiProfileIcon,
   GyminiSettingsIcon,
   GyminiUsersIcon,

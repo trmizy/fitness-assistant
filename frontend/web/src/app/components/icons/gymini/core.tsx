@@ -10,6 +10,7 @@ import {
   WalletIcon,
   UserCircleIcon,
   GearSixIcon,
+  CrownSimpleIcon,
 } from "@phosphor-icons/react";
 import { createGyminiIcon } from "./base";
 
@@ -48,6 +49,8 @@ export const GyminiChatIcon = createGyminiIcon("GyminiChatIcon", ChatCircleDotsI
 
 // Wallet — distinct from Money (CurrencyDollar in feature.tsx).
 export const GyminiWalletIcon = createGyminiIcon("GyminiWalletIcon", WalletIcon);
+/** "Gói AI": the AI plan page (FREE / VIP / PT Pro). */
+export const GyminiAiPlanIcon = createGyminiIcon("GyminiAiPlanIcon", CrownSimpleIcon);
 
 // Profile — distinct from Users (a group) and from InBody (a scan).
 export const GyminiProfileIcon = createGyminiIcon("GyminiProfileIcon", UserCircleIcon);
