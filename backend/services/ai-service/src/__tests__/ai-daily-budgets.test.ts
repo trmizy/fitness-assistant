@@ -19,6 +19,7 @@ test("per-user daily maxima and the app-wide daily cap", async () => {
   const { resetRateLimiterCache } = await import("../services/rate-limit/provider");
   const { RateLimitedError, ApiError } = await import("../errors/api-error");
   resetRateLimiterCache();
+  m.__setPaidPlanLookupForTests(async () => null); // everyone FREE here; plan caps: ai-daily-budgets-paid-plans.test.ts
 
   // One user is stopped by their own daily maximum (global: 2 used).
   await m.consumeTier(m.askTier, "u1");

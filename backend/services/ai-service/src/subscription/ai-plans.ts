@@ -92,6 +92,26 @@ export const AI_PLANS: Record<AiTier, AiPlan> = {
 
 export const PAID_TIERS: PaidAiTier[] = ["VIP", "PT_PRO"];
 
+/** The per-user daily rate-limit tiers of ai-rate-limiters.ts that a paid plan raises. */
+export type DailyRateCapKind = "ask" | "expensive" | "internal";
+
+/**
+ * Per-user DAILY rate-limit ceilings (the Bedrock cost guard in middleware/ai-rate-limiters.ts) for a paid
+ * plan. FREE users keep the env defaults (AI_ASK_DAILY_MAX 30, AI_EXPENSIVE_DAILY_MAX 10,
+ * AI_INTERNAL_DAILY_MAX 40); a paid plan only ever RAISES them (the effective cap is the larger of the two),
+ * so the cost guard never blocks what the plan sells:
+ *   - ask: at least the plan's chatPerDay (taken from the order snapshot, so a later price/limit change
+ *     does not shrink what was bought); the numbers here equal today's chatPerDay.
+ *   - expensive: heavy generations have no per-day allowance, only per period; these let a buyer use the
+ *     period allowance in a few busy days without one day draining it.
+ *   - internal: service-initiated model calls made on the user's behalf, scaled with the plan.
+ * The app-wide daily cap (AI_GLOBAL_DAILY_MAX) still applies to everyone.
+ */
+export const PAID_DAILY_RATE_CAPS: Record<PaidAiTier, Record<DailyRateCapKind, number>> = {
+  VIP: { ask: 40, expensive: 15, internal: 60 },
+  PT_PRO: { ask: 120, expensive: 50, internal: 160 },
+};
+
 export function isPaidTier(value: unknown): value is PaidAiTier {
   return value === "VIP" || value === "PT_PRO";
 }

@@ -1,7 +1,9 @@
 import type { RequestHandler } from "express";
 import { consumeRateLimit, type RateLimitOptions } from "./rate-limit.middleware";
+import { logger } from "@gym-coach/shared";
 import { RateLimitedError } from "../errors/api-error";
 import { positiveIntEnv } from "../utils/env-int";
+import { PAID_DAILY_RATE_CAPS, type DailyRateCapKind, type PaidAiTier } from "../subscription/ai-plans";
 
 /**
  * Ngân sách theo người dùng cho mọi route gọi model tính phí, định nghĩa một chỗ. Danh tính của
@@ -86,15 +88,84 @@ export const internalDailyBudget: RateLimitOptions = {
   windowSeconds: DAY_SECONDS,
 };
 
+// ── Gói trả phí nâng trần theo ngày ────────────────────────────────────────
+/** Tầng theo ngày nào ứng với loại trần nào của gói (PAID_DAILY_RATE_CAPS trong subscription/ai-plans.ts). */
+const DAILY_CAP_KIND: Record<string, DailyRateCapKind> = {
+  [askDailyBudget.name]: "ask",
+  [expensiveDailyBudget.name]: "expensive",
+  [internalDailyBudget.name]: "internal",
+};
+
+/** Gói đang có hiệu lực của người dùng (đã kiểm từ đơn ACTIVE trong DB), hoặc null nếu là FREE. */
+export interface PaidPlanInForce {
+  tier: PaidAiTier;
+  /** chatPerDay chốt trong đơn lúc mua. */
+  chatPerDay: number;
+}
+export type PaidPlanLookup = (userId: string) => Promise<PaidPlanInForce | null>;
+
+const defaultPaidPlanLookup: PaidPlanLookup = async (userId) => {
+  // Import trễ: module gói kéo theo Prisma và client HTTP, không cần cho test chỉ đụng limiter.
+  const { prismaEntitlements } = await import("../subscription/ai-subscription.service");
+  const order = await prismaEntitlements.activeOrder(userId, new Date());
+  return order ? { tier: order.tier, chatPerDay: order.chatPerDay } : null;
+};
+
+let paidPlanLookup: PaidPlanLookup = defaultPaidPlanLookup;
+const PLAN_CACHE_MS = 60_000;
+const PLAN_CACHE_MAX = 5_000;
+const planCache = new Map<string, { value: PaidPlanInForce | null; expires: number }>();
+
+/** Chỉ cho test: thay nguồn tra gói (null = về mặc định) và xoá cache. */
+export function __setPaidPlanLookupForTests(lookup: PaidPlanLookup | null): void {
+  paidPlanLookup = lookup ?? defaultPaidPlanLookup;
+  planCache.clear();
+}
+
+/**
+ * Gói của người dùng, cache 60 giây trong tiến trình (mua xong gói, trần mới có hiệu lực chậm nhất 1 phút).
+ * Lỗi tra cứu thì coi như FREE: trần mặc định, không nâng và cũng không chặn thêm.
+ */
+async function paidPlanInForce(userId: string): Promise<PaidPlanInForce | null> {
+  const now = Date.now();
+  const hit = planCache.get(userId);
+  if (hit && hit.expires > now) return hit.value;
+  let value: PaidPlanInForce | null = null;
+  try {
+    value = await paidPlanLookup(userId);
+  } catch (err) {
+    logger.warn({ err: (err as Error)?.message, userId }, "[rate-limit] paid plan lookup failed — using FREE daily caps");
+    return null;
+  }
+  if (planCache.size >= PLAN_CACHE_MAX) planCache.clear();
+  planCache.set(userId, { value, expires: now + PLAN_CACHE_MS });
+  return value;
+}
+
+/** Trần theo ngày hiệu lực của một tầng: mặc định env, hoặc lớn hơn nếu gói đang có hiệu lực cho phép. */
+export function effectiveDailyMax(budget: RateLimitOptions, plan: PaidPlanInForce | null): number {
+  const kind = DAILY_CAP_KIND[budget.name];
+  if (!kind || !plan) return budget.max;
+  const planCap = PAID_DAILY_RATE_CAPS[plan.tier]?.[kind] ?? 0;
+  const fromOrder = kind === "ask" ? plan.chatPerDay : 0;
+  return Math.max(budget.max, planCap, fromOrder);
+}
+
 /**
  * Trừ lần lượt các tầng của một tier: theo phút, theo ngày của người dùng, rồi trần chung. Tầng nào từ
  * chối thì ném lỗi của tầng đó (429 kèm retryAfterSeconds, hoặc 503 fail closed) và các tầng sau không bị trừ.
+ * Tầng theo ngày dùng trần của gói VIP / PT Pro nếu người dùng đang có gói (PAID_DAILY_RATE_CAPS).
  */
 export async function consumeTier(
   perUser: readonly RateLimitOptions[],
   verifiedUserId: string | undefined,
 ): Promise<void> {
-  for (const budget of perUser) await consumeRateLimit(budget, verifiedUserId);
+  const needsPlan = !!verifiedUserId && perUser.some((b) => DAILY_CAP_KIND[b.name]);
+  const plan = needsPlan ? await paidPlanInForce(verifiedUserId!) : null;
+  for (const budget of perUser) {
+    const max = effectiveDailyMax(budget, plan);
+    await consumeRateLimit(max === budget.max ? budget : { ...budget, max }, verifiedUserId);
+  }
   // Không có danh tính thì consumeRateLimit ở trên đã ném 401; tới đây userId chắc chắn có.
   await consumeRateLimit(globalDailyBudget, verifiedUserId ? GLOBAL_BUDGET_KEY : undefined);
 }
