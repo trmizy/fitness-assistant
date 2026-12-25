@@ -64,6 +64,7 @@ export * from "./schemas";
 export * from "./errors";
 export * from "./metrics";
 export * from "./gatewayTrust";
+export * from "./secretCompare";
 export * from "./fitness-agent";
 export * from "./fitness-agent-scoring";
 export * from "./fitness-agent-context";

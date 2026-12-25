@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from "express";
-import { logger, readGatewayVerifiedUser } from "@gym-coach/shared";
+import { logger, readGatewayVerifiedUser, secretMatches } from "@gym-coach/shared";
 import { authServiceClient } from "../clients/auth-service.client";
 
 export interface AuthRequest extends Request {
@@ -84,7 +84,7 @@ export function internalAuthMiddleware(
   }
 
   const internalToken = extractHeader(req, "x-internal-token");
-  if (internalToken !== secret) {
+  if (!secretMatches(internalToken, [secret])) {
     return res.status(401).json({
       error: "Request must originate from a trusted internal service",
     });

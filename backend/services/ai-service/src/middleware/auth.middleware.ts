@@ -24,7 +24,7 @@
  */
 import { Request, Response, NextFunction } from "express";
 import { ApiError } from "../errors/api-error";
-import { logger } from "@gym-coach/shared";
+import { logger, secretMatches } from "@gym-coach/shared";
 import { verifyToken } from "../clients/auth-service.client";
 
 // Mở rộng kiểu Request của Express để mọi handler có `req.context` đúng kiểu.
@@ -104,7 +104,7 @@ export async function requireAuth(
   const authorizationHeader = extractHeader(req, "authorization");
 
   // 1. Service / gateway tin cậy: có secret thì tin x-user-id / x-user-role
-  if (secret && extractHeader(req, "x-internal-token") === secret) {
+  if (secret && secretMatches(extractHeader(req, "x-internal-token"), [secret])) {
     const rawUserId = extractHeader(req, "x-user-id");
     if (!rawUserId || rawUserId.trim() === "") {
       return next(

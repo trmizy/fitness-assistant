@@ -22,6 +22,8 @@
  * x-user-id header trust, no secret check at all) and reasoning it through again is a decision
  * for a human, not something to silently redo even with a secret check added this time.
  */
+import { secretMatches } from "./secretCompare";
+
 export interface GatewayVerifiedUser {
   id: string;
   email: string;
@@ -44,10 +46,8 @@ export function readGatewayVerifiedUser(
   const provided = firstHeaderValue(headers["x-gateway-secret"]);
   if (!provided) return null;
 
-  const accepted = [process.env.INTERNAL_SERVICE_SECRET, process.env.INTERNAL_API_SECRET].filter(
-    (v): v is string => !!v,
-  );
-  if (accepted.length === 0 || !accepted.includes(provided)) return null;
+  // Constant-time: a plain includes() leaks through timing how much of a guessed secret is right.
+  if (!secretMatches(provided, [process.env.INTERNAL_SERVICE_SECRET, process.env.INTERNAL_API_SECRET])) return null;
 
   const id = firstHeaderValue(headers["x-user-id"]);
   if (!id) return null;

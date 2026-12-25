@@ -1,4 +1,5 @@
 import { Router, Request, Response, NextFunction } from "express";
+import { secretMatches } from "@gym-coach/shared";
 import { conversationRepository } from "../repositories/conversation.repository";
 import { personalizedServiceService, PersonalizedOrderNotActivatableError } from "../services/personalized-service.service";
 import { marketplaceService, PackagePurchaseNotActivatableError } from "../services/marketplace.service";
@@ -31,10 +32,9 @@ function requireInternalSecret(req: Request, res: Response): boolean {
     res.status(500).json({ error: "Internal secret not configured" });
     return false;
   }
-  if (
-    !req.headers["x-service-secret"] ||
-    req.headers["x-service-secret"] !== SECRET
-  ) {
+  const provided = req.headers["x-service-secret"];
+  // Constant-time compare (a plain !== leaks through timing how much of a guess is right).
+  if (!secretMatches(Array.isArray(provided) ? provided[0] : provided, [SECRET])) {
     res.status(401).json({ error: "Unauthorized" });
     return false;
   }
