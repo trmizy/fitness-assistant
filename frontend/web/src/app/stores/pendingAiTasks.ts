@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { AI_QUOTA_EXCEEDED_MESSAGE } from "../utils/aiQuota";
 import {
   planService,
   coachService,
@@ -711,8 +712,12 @@ export function useAiCoachSession(userId?: string, sessionKey?: string) {
               : undefined,
           );
         })
-        .catch(() => {
-          const errorText = describeChatRequest({ id: taskId, userId, kind: "chat-ask", status: "FAILED", uncertain: true, clientRequestId, question }).label;
+        .catch((err: unknown) => {
+          // A used-up AI allowance is a definite "no", not an uncertain outcome: say so instead of suggesting a retry.
+          const quotaExceeded = (err as Error)?.message === AI_QUOTA_EXCEEDED_MESSAGE;
+          const errorText = quotaExceeded
+            ? AI_QUOTA_EXCEEDED_MESSAGE
+            : describeChatRequest({ id: taskId, userId, kind: "chat-ask", status: "FAILED", uncertain: true, clientRequestId, question }).label;
           applyIfCurrent((sessionState) => ({
             ...sessionState,
             messages: sessionState.messages.map((message) =>
@@ -725,7 +730,7 @@ export function useAiCoachSession(userId?: string, sessionKey?: string) {
             lastError: errorText,
             updatedAt: nowIso(),
           }));
-          updateTaskState("FAILED", errorText, { uncertain: true });
+          updateTaskState("FAILED", errorText, { uncertain: !quotaExceeded });
         })
         .finally(() => {
           coachRequests.delete(bucketKey);
@@ -805,8 +810,10 @@ export function useAiCoachSession(userId?: string, sessionKey?: string) {
           adoptSessionIfNeeded(payload.sessionId);
         },
         onError: (message) => {
-          const errorText = describeChatRequest({ id: taskId, userId, kind: "chat-ask", status: "FAILED", uncertain: true, clientRequestId, question }).label;
-          void message;
+          const quotaExceeded = message === AI_QUOTA_EXCEEDED_MESSAGE;
+          const errorText = quotaExceeded
+            ? AI_QUOTA_EXCEEDED_MESSAGE
+            : describeChatRequest({ id: taskId, userId, kind: "chat-ask", status: "FAILED", uncertain: true, clientRequestId, question }).label;
           applyIfCurrent((sessionState) => ({
             ...sessionState,
             messages: sessionState.messages.map((item) =>
@@ -819,7 +826,7 @@ export function useAiCoachSession(userId?: string, sessionKey?: string) {
             lastError: errorText,
             updatedAt: nowIso(),
           }));
-          updateTaskState("FAILED", errorText, { uncertain: true });
+          updateTaskState("FAILED", errorText, { uncertain: !quotaExceeded });
           coachRequests.delete(bucketKey);
         },
       },

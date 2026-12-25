@@ -3909,7 +3909,8 @@ export const coachService = {
       onStatus: (status: string) => void;
       onToken: (token: string) => void;
       onDone: (payload: CoachStreamDonePayload) => void;
-      onError: (message: string) => void;
+      /** `meta.quotaExceeded`: ai-service answered 402 AI_QUOTA_EXCEEDED (retrying will not help). */
+      onError: (message: string, meta?: { quotaExceeded?: boolean }) => void;
     },
     sessionId?: string,
   ): () => void {
@@ -3924,7 +3925,7 @@ export const coachService = {
       onStatus: value => { if (isCurrent()) originalCallbacks.onStatus(value); },
       onToken: value => { if (isCurrent()) originalCallbacks.onToken(value); },
       onDone: value => { if (isCurrent()) originalCallbacks.onDone(value); },
-      onError: value => { if (isCurrent()) originalCallbacks.onError(value); },
+      onError: (value, meta) => { if (isCurrent()) originalCallbacks.onError(value, meta); },
     };
     const controller = new AbortController();
     const slowNoticeTimer = setTimeout(() => {
@@ -3975,6 +3976,12 @@ export const coachService = {
             );
             return;
           }
+        }
+
+        if (response.status === 402) {
+          // Hết lượt AI của gói: báo riêng để màn hình bỏ nút "Thử lại" và hiện lối xem gói AI.
+          callbacks.onError("AI_QUOTA_EXCEEDED", { quotaExceeded: true });
+          return;
         }
 
         if (!response.ok || !response.body) {

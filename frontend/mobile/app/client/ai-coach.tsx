@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Image, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router, useFocusEffect } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, Camera, ChevronLeft, History, ImagePlus, MessageSquare, Pencil, Plus, Sparkles, Trash2, X } from "lucide-react-native";
+import { AlertCircle, Camera, ChevronLeft, Crown, History, ImagePlus, MessageSquare, Pencil, Plus, Sparkles, Trash2, X } from "lucide-react-native";
 
 import { BottomSheet, Button, EmptyState, Input, Tappable, useToast } from "../../src/components/ui";
 import { coachService, fitnessAgentService, inbodyService, type AgentReply, type AiChatSessionSummary } from "../../src/services/api";
 import { useApp } from "../../src/context/AppContext";
 import { useWorkspaceAccent } from "../../src/theme/workspace";
 import { darkColors, designTokens } from "../../src/theme/colors";
-import { agentErrorMessage, greetingText, relativeTime, suggestions, visibleEvidence, friendlyCoachError, type CoachMessage } from "../../src/features/coach/coach";
+import { agentErrorMessage, aiPlanWebUrl, greetingText, isAiQuotaExceeded, relativeTime, suggestions, visibleEvidence, friendlyCoachError, type CoachMessage } from "../../src/features/coach/coach";
+import { apiBaseUrl } from "../../src/config/serverUrl";
+import { webOrigin } from "../../src/features/services/gymHours";
 import {
   appendAgentReply,
   appendImageChatExchange,
@@ -193,7 +195,7 @@ export default function AiCoachScreen() {
       invalidateSessions();
     } catch (e) {
       // Never the raw server text: a zod dump / English 500 becomes a Vietnamese sentence, with a retry button on the bubble.
-      failImageChat(userId, atKey, pending, agentErrorMessage(e, "AI Coach chưa phân tích được ảnh này. Bạn thử lại nhé."));
+      failImageChat(userId, atKey, pending, agentErrorMessage(e, "AI Coach chưa phân tích được ảnh này. Bạn thử lại nhé."), { quotaExceeded: isAiQuotaExceeded(e) });
     } finally {
       setImageBusy(null);
     }
@@ -412,6 +414,19 @@ export default function AiCoachScreen() {
                     {m.failed && (m.retryText || m.retryKind) ? (
                       <Pressable accessibilityRole="button" accessibilityLabel="Thử lại" disabled={busy} className="mt-2 self-start rounded-full border border-primary/50 px-3.5 py-1.5" onPress={() => retryFailed(m)}>
                         <Text className="font-body-semibold text-xs text-primary">Thử lại</Text>
+                      </Pressable>
+                    ) : null}
+                    {m.quotaExceeded ? (
+                      // Gói AI chỉ mua được trên web (cổng thanh toán của web): mở trang gói AI trong trình duyệt.
+                      <Pressable
+                        accessibilityRole="link"
+                        accessibilityLabel="Xem gói AI trên web"
+                        testID="ai-quota-exceeded-cta"
+                        className="mt-2 flex-row items-center gap-1.5 self-start rounded-full bg-primary px-3.5 py-2"
+                        onPress={() => void Linking.openURL(aiPlanWebUrl(webOrigin({ webUrl: process.env.EXPO_PUBLIC_WEB_URL, apiUrl: apiBaseUrl() })))}
+                      >
+                        <Crown size={14} color={designTokens.onPrimary} />
+                        <Text className="font-body-semibold text-xs text-on-primary">Xem gói AI</Text>
                       </Pressable>
                     ) : null}
                     <EvidenceSources items={visibleEvidence(m)} />

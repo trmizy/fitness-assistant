@@ -37,7 +37,7 @@ jest.mock("../../services/api", () => {
 });
 
 const svc = coachService as unknown as Record<string, jest.Mock>;
-type Callbacks = { onStatus: (s: string) => void; onToken: (t: string) => void; onDone: (p: any) => void; onError: (m: string) => void };
+type Callbacks = { onStatus: (s: string) => void; onToken: (t: string) => void; onDone: (p: any) => void; onError: (m: string, meta?: { quotaExceeded?: boolean }) => void };
 
 const clients: QueryClient[] = [];
 function mountScreen() {
@@ -107,5 +107,31 @@ describe("AI Coach screen + composer", () => {
     await fireEvent.press(await v.findByText("Phân tích InBody của tôi"));
     expect(svc.chatStream).toHaveBeenCalledTimes(1);
     expect(svc.chatStream.mock.calls[0][0]).toBe("Phân tích InBody của tôi");
+  });
+
+  it("a 402 (AI allowance used up) shows the plan sentence + a web link to the AI plan, never a useless 'Thử lại'", async () => {
+    const { Linking } = require("react-native");
+    const openURL = jest.spyOn(Linking, "openURL").mockResolvedValue(true);
+    const v = await mountScreen();
+    await fireEvent.changeText(await v.findByPlaceholderText("Hỏi AI Coach..."), "Tập gì hôm nay?");
+    await fireEvent.press(v.getByLabelText("Gửi"));
+    await act(async () => {
+      callbacks!.onError("AI_QUOTA_EXCEEDED", { quotaExceeded: true });
+    });
+    expect(await v.findByText("Bạn đã dùng hết lượt AI của gói hiện tại. Xem gói AI để dùng tiếp.")).toBeTruthy();
+    expect(v.queryByLabelText("Thử lại")).toBeNull();
+    await fireEvent.press(v.getByTestId("ai-quota-exceeded-cta"));
+    expect(openURL).toHaveBeenCalledWith(expect.stringMatching(/^https?:\/\/[^/]+\/client\/ai-plan$/));
+  });
+
+  it("an ordinary stream failure keeps the retry button and no plan link", async () => {
+    const v = await mountScreen();
+    await fireEvent.changeText(await v.findByPlaceholderText("Hỏi AI Coach..."), "Tập gì hôm nay?");
+    await fireEvent.press(v.getByLabelText("Gửi"));
+    await act(async () => {
+      callbacks!.onError("Không thể kết nối AI Coach. Vui lòng thử lại.");
+    });
+    expect(await v.findByLabelText("Thử lại")).toBeTruthy();
+    expect(v.queryByTestId("ai-quota-exceeded-cta")).toBeNull();
   });
 });

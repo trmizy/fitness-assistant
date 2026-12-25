@@ -30,6 +30,7 @@ const WHAT_WAS_BOUGHT: Record<string, string> = {
   TRAINING_PACKAGE_PURCHASE: 'gói tập',
   GYM_MEMBERSHIP: 'gói hội viên',
   PT_CONTRACT: 'hợp đồng PT',
+  AI_SUBSCRIPTION: 'gói AI Gymini',
 };
 
 export function formatVnd(amount: string): string {

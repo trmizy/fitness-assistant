@@ -53,6 +53,8 @@ enum PurposeType {
   /// to reuse the way REFUND reuses the original purchase's — WalletLedgerEntry.transactionId
   /// is a hard FK, so a payout needs a row of its own to point at.
   WITHDRAWAL
+  /// A Gymini AI plan (VIP / PT Pro) sold by the platform itself — no PT, no gym (ai-service owns the order).
+  AI_SUBSCRIPTION
 }
 
 enum WalletOwnerType {
@@ -100,6 +102,7 @@ enum RelatedEntityType {
   WALLET_TOPUP
   TRAINING_PACKAGE_PURCHASE
   PERSONALIZED_SERVICE_PURCHASE
+  AI_SUBSCRIPTION
 }
 
 enum ActivationStatus {

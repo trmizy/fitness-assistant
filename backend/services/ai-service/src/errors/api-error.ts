@@ -42,6 +42,11 @@ export type ApiErrorCode =
   | "PERSONALIZED_SERVICE_ACTIVATION_FAILED"
   | "PERSONALIZED_SERVICE_PT_CONTRACT_EXISTS"
   | "PERSONALIZED_SERVICE_CONTRACT_CHECK_UNAVAILABLE"
+  | "AI_SUBSCRIPTION_NOT_ELIGIBLE"
+  | "AI_SUBSCRIPTION_DOWNGRADE_NOT_ALLOWED"
+  | "AI_SUBSCRIPTION_ORDER_NOT_FOUND"
+  | "AI_SUBSCRIPTION_ACTIVATION_FAILED"
+  | "AI_QUOTA_EXCEEDED"
   | "RATE_LIMITED"
   | "RATE_LIMIT_UNAVAILABLE"
   | "SERVICE_UNAVAILABLE"
@@ -114,6 +119,33 @@ export class RateLimitUnavailableError extends ApiError {
     );
     this.name = "RateLimitUnavailableError";
     Object.setPrototypeOf(this, RateLimitUnavailableError.prototype);
+  }
+}
+
+/**
+ * The caller has used their AI allowance (FREE / VIP / PT Pro — see subscription/ai-quota.ts). 402, not 429:
+ * waiting a few seconds does not help, the day/period has to roll over or the plan be upgraded. `details`
+ * tells the client which allowance ran out and when it comes back, so it can offer the upgrade.
+ */
+export class AiQuotaExceededError extends ApiError {
+  constructor(
+    public readonly details: { kind: "chat" | "heavy"; scope: "day" | "period"; tier: string; limit: number; resetsAt: string },
+  ) {
+    super(
+      "AI_QUOTA_EXCEEDED",
+      details.kind === "chat"
+        ? details.scope === "day"
+          ? "Bạn đã dùng hết lượt hỏi AI Coach hôm nay."
+          : "Bạn đã dùng hết lượt hỏi AI Coach của kỳ này."
+        : "Bạn đã dùng hết lượt tạo giáo án / phân tích bằng AI của kỳ này.",
+      402,
+    );
+    this.name = "AiQuotaExceededError";
+    Object.setPrototypeOf(this, AiQuotaExceededError.prototype);
+  }
+
+  toJSON() {
+    return { success: false, error: { code: this.code, message: this.message, details: this.details } };
   }
 }
 

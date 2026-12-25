@@ -1,0 +1,125 @@
+/* "Gói AI" page. Four elements ported from Lucian UX/UI Prompt · MIT License (c) 2026 Seokwoooo ·
+   https://lucianlabs.dev/uxui-prompt/ — #015 Plan radio cards, #472 Storage meter, #424 FAQ accordion,
+   #438 Loading to done button. Their --ux-* tokens are mapped onto Gymini's theme variables below, so the
+   page follows the app's dark/light theme and keeps Gymini green as the accent. */
+
+.aip {
+  --ux-surface: var(--card);
+  --ux-surface-2: var(--muted);
+  --ux-ink: var(--foreground);
+  --ux-ink-2: var(--muted-text-color);
+  --ux-ink-3: var(--muted-foreground);
+  --ux-line: var(--border);
+  --ux-accent: var(--primary);
+  --ux-accent-ink: var(--primary-foreground);
+  --ux-accent-soft: color-mix(in srgb, var(--primary) 14%, transparent);
+  --ux-warn: #fbbf24;
+  --ux-danger: #f87171;
+  --ux-shadow: rgba(0, 0, 0, 0.45);
+  --ux-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ux-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
+  --aip-pro: #f59e0b;
+  --aip-pro-ink: #1c1003;
+}
+:root[data-theme="light"] .aip {
+  --ux-warn: #b45309;
+  --ux-danger: #dc2626;
+  --ux-shadow: rgba(15, 23, 42, 0.12);
+  --aip-pro: #d97706;
+  --aip-pro-ink: #ffffff;
+}
+
+/* ── #472 Storage meter → usage rows: the used share grows in, the count rolls up ───────────────── */
+.aip-meter + .aip-meter { border-top: 1px solid var(--ux-line); }
+.aip-meter { padding: 14px 0; }
+.aip-meter-hd { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.aip-meter-hd span { font-size: 14px; color: var(--ux-ink-2); }
+.aip-meter-hd b { font-size: 15px; font-weight: 700; color: var(--ux-ink); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.aip-meter-hd b small { font-size: 13px; font-weight: 500; color: var(--ux-ink-3); }
+.aip-bar { display: flex; gap: 2px; height: 14px; margin-top: 10px; align-items: center; }
+.aip-seg { position: relative; height: 100%; flex: none; width: 0; transition: width 0.95s cubic-bezier(0.22, 0.9, 0.24, 1); transition-delay: calc(var(--i) * 90ms + 120ms); }
+.aip-meters.is-in .aip-seg { width: var(--w); }
+.aip-seg-free { flex: 1; width: auto; }
+.aip-seg::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 10px; margin-top: -5px; border-radius: 6px 3px 3px 6px; background: var(--c); }
+.aip-seg-free::before { border-radius: 3px 6px 6px 3px; background: color-mix(in srgb, var(--ux-ink) 9%, transparent); }
+.aip-seg[data-full]::before { border-radius: 6px; }
+
+/* ── #015 Plan radio cards → the plan picker: a frame slides to the chosen plan, its dot pops in ───── */
+.aip-grp { position: relative; display: flex; flex-direction: column; gap: 10px; }
+.aip-frame { position: absolute; left: 0; right: 0; top: 0; height: 0; border-radius: 20px; pointer-events: none;
+  box-shadow: 0 0 0 2px var(--ux-accent), 0 18px 36px -20px color-mix(in srgb, var(--ux-accent) 70%, transparent);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--ux-accent) 9%, transparent), transparent 70%);
+  transition: top 0.55s var(--ux-spring), height 0.55s var(--ux-spring); }
+.aip-frame[data-still] { transition: none; }
+.aip-opt { position: relative; display: flex; align-items: center; gap: 14px; width: 100%; padding: 16px 16px; border: 0; border-radius: 20px;
+  background: var(--ux-surface); color: var(--ux-ink); text-align: left; cursor: pointer;
+  box-shadow: 0 0 0 1px var(--ux-line); transition: transform 0.4s var(--ux-spring), box-shadow 0.3s var(--ux-ease); }
+.aip-opt:hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ux-ink) 22%, transparent); }
+.aip-opt:active { transform: scale(0.98); }
+.aip-opt:focus-visible { outline: 2px solid var(--ux-accent); outline-offset: 4px; }
+.aip-dot { position: relative; width: 22px; height: 22px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--ux-ink) 22%, transparent); transition: box-shadow 0.3s var(--ux-ease); }
+.aip-dot::after { content: ""; position: absolute; inset: 5px; border-radius: 50%; background: var(--ux-accent); transform: scale(0); transition: transform 0.45s var(--ux-spring); }
+.aip-opt[aria-checked="true"] .aip-dot { box-shadow: inset 0 0 0 2px var(--ux-accent); }
+.aip-opt[aria-checked="true"] .aip-dot::after { transform: scale(1); }
+.aip-ic { width: 42px; height: 42px; flex: none; border-radius: 13px; display: grid; place-items: center; }
+.aip-ic[data-tier="FREE"] { background: var(--ux-surface-2); color: var(--ux-ink-2); }
+.aip-ic[data-tier="VIP"] { background: var(--ux-accent); color: var(--ux-accent-ink); }
+.aip-ic[data-tier="PT_PRO"] { background: var(--aip-pro); color: var(--aip-pro-ink); }
+.aip-txt { flex: 1; min-width: 0; }
+.aip-txt b { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; font-size: 16px; font-weight: 700; letter-spacing: -0.02em; }
+.aip-txt em { font-style: normal; font-size: 11px; font-weight: 700; letter-spacing: 0; padding: 3px 7px; border-radius: 999px; background: var(--ux-accent-soft); color: var(--ux-accent); }
+.aip-txt em[data-kind="current"] { background: var(--ux-surface-2); color: var(--ux-ink-2); }
+.aip-txt small { display: block; margin-top: 3px; font-size: 13px; line-height: 1.45; color: var(--ux-ink-3); }
+.aip-price { text-align: right; font-variant-numeric: tabular-nums; color: var(--ux-ink-3); transition: color 0.35s var(--ux-ease); white-space: nowrap; }
+.aip-price b { display: block; font-size: 17px; font-weight: 750; letter-spacing: -0.02em; }
+.aip-price small { font-size: 12px; }
+.aip-opt[aria-checked="true"] .aip-price { color: var(--ux-ink); }
+
+/* ── #438 Loading to done button → the buy button: squeezes into a spinner while the gateway link is made ─ */
+.aip-buy { --w: 100%; position: relative; width: var(--w); height: 48px; padding: 0; border: 0; border-radius: 24px; background: var(--ux-accent); color: var(--ux-accent-ink);
+  font-size: 15px; font-weight: 650; letter-spacing: -0.01em; cursor: pointer; transform: scale(var(--k, 1));
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.2) inset, 0 10px 24px -12px var(--ux-accent), 0 2px 4px -2px var(--ux-shadow);
+  transition: width 0.46s cubic-bezier(0.65, 0, 0.35, 1), transform 0.5s cubic-bezier(0.34, 1.7, 0.5, 1), box-shadow 0.3s var(--ux-ease); }
+.aip-buy:hover { --k: 1.02; }
+.aip-buy:active { --k: 0.95; transition: width 0.46s cubic-bezier(0.65, 0, 0.35, 1), transform 0.12s var(--ux-ease); }
+.aip-buy:focus-visible { outline: 2px solid var(--ux-accent); outline-offset: 4px; }
+.aip-buy-l { display: block; padding: 0 28px; white-space: nowrap; transition: opacity 0.22s var(--ux-ease), filter 0.22s var(--ux-ease), transform 0.3s var(--ux-ease); }
+.aip-buy[data-s="busy"] { cursor: progress; }
+.aip-buy[data-s="busy"] .aip-buy-l { opacity: 0; filter: blur(4px); transform: scale(0.9); }
+.aip-buy-sp { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; opacity: 0; transform: scale(0.4);
+  border: 2.5px solid color-mix(in srgb, currentColor 28%, transparent); border-top-color: currentColor;
+  animation: aip-spin 0.75s linear infinite; transition: opacity 0.2s var(--ux-ease), transform 0.4s cubic-bezier(0.34, 1.6, 0.5, 1); pointer-events: none; }
+.aip-buy[data-s="busy"] .aip-buy-sp { opacity: 1; transform: none; transition-delay: 0.22s; }
+@keyframes aip-spin { to { rotate: 360deg; } }
+
+/* ── #424 FAQ accordion: the answer unfolds, the plus turns into a minus ─────────────────────────── */
+.aip-faq { margin: 0; padding: 6px; border-radius: 20px; background: var(--ux-surface); box-shadow: 0 0 0 1px var(--ux-line); list-style: none; }
+.aip-faq-it + .aip-faq-it { box-shadow: 0 -1px 0 var(--ux-line); }
+.aip-faq-q { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 10px 10px 10px 14px; border: 0; border-radius: 14px; background: none;
+  font-size: 14.5px; font-weight: 650; letter-spacing: -0.01em; color: var(--ux-ink); text-align: left; cursor: pointer; transition: background-color 0.2s; }
+.aip-faq-q:hover { background: var(--ux-surface-2); }
+.aip-faq-q span { flex: 1; }
+.aip-faq-q:focus-visible { outline: 2px solid var(--ux-accent); outline-offset: -2px; }
+.aip-pm { position: relative; width: 26px; height: 26px; flex: none; border-radius: 50%; background: var(--ux-surface-2); transition: background-color 0.3s, transform 0.5s var(--ux-spring); }
+.aip-faq-q:hover .aip-pm { transform: scale(1.08); }
+.aip-pm::before, .aip-pm::after { content: ""; position: absolute; left: 50%; top: 50%; width: 10px; height: 1.75px; margin: -0.875px 0 0 -5px; border-radius: 2px; background: var(--ux-ink);
+  transition: transform 0.55s cubic-bezier(0.3, 1.6, 0.5, 1), background-color 0.3s; }
+.aip-pm::after { transform: rotate(90deg); }
+.aip-faq-it.open .aip-pm { background: var(--ux-ink); }
+.aip-faq-it.open .aip-pm::before, .aip-faq-it.open .aip-pm::after { background: var(--ux-surface); }
+.aip-faq-it.open .aip-pm::after { transform: rotate(180deg); }
+.aip-faq-a { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.45s cubic-bezier(0.25, 1, 0.35, 1); }
+.aip-faq-it.open .aip-faq-a { grid-template-rows: 1fr; }
+.aip-faq-a > div { min-height: 0; overflow: hidden; }
+.aip-faq-a p { margin: 0; padding: 0 46px 14px 14px; font-size: 14px; line-height: 1.6; color: var(--ux-ink-2); opacity: 0; transform: translateY(-6px); transition: opacity 0.2s, transform 0.3s var(--ux-ease); }
+.aip-faq-it.open .aip-faq-a p { opacity: 1; transform: none; transition: opacity 0.35s var(--ux-ease) 0.1s, transform 0.5s cubic-bezier(0.3, 1.4, 0.5, 1) 0.08s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .aip-seg, .aip-frame, .aip-opt, .aip-dot::after, .aip-buy, .aip-buy-l, .aip-faq-a, .aip-faq-a p, .aip-pm::before, .aip-pm::after { transition: none !important; }
+  .aip-seg { transition-delay: 0s !important; }
+}
+@media (min-width: 640px) { .aip-buy { --w: auto; } }
+/* One surface for every panel on the page, same as the plan options (#015/#424 use --ux-surface + a 1px line). */
+.aip-card { border-radius: 20px; background: var(--ux-surface); box-shadow: 0 0 0 1px var(--ux-line); }
+/* Very narrow phones: the icon tile gives its width back to the plan text. */
+@media (max-width: 400px) { .aip-ic { display: none; } .aip-opt { gap: 12px; padding: 14px; } }

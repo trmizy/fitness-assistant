@@ -53,6 +53,8 @@ enum PurposeType {
   /// to reuse the way REFUND reuses the original purchase's — WalletLedgerEntry.transactionId
   /// is a hard FK, so a payout needs a row of its own to point at.
   WITHDRAWAL
+  /// A Gymini AI plan (VIP / PT Pro) sold by the platform itself — no PT, no gym (ai-service owns the order).
+  AI_SUBSCRIPTION
 }
 
 enum WalletOwnerType {
@@ -100,6 +102,7 @@ enum RelatedEntityType {
   WALLET_TOPUP
   TRAINING_PACKAGE_PURCHASE
   PERSONALIZED_SERVICE_PURCHASE
+  AI_SUBSCRIPTION
 }
 
 enum ActivationStatus {
@@ -176,24 +179,31 @@ enum WithdrawalRequestStatus {
 /// already happened outside this system — this row exists to track that transfer, not to
 /// trigger it.
 model WithdrawalRequest {
-  id              String                  @id @default(uuid())
-  walletId        String                  @map("wallet_id")
-  ownerType       WalletOwnerType         @map("owner_type")
-  ownerId         String                  @map("owner_id")
-  amount          Decimal                 @db.Decimal(14, 2)
-  status          WithdrawalRequestStatus @default(PENDING)
+  id                String                  @id @default(uuid())
+  walletId          String                  @map("wallet_id")
+  ownerType         WalletOwnerType         @map("owner_type")
+  ownerId           String                  @map("owner_id")
+  amount            Decimal                 @db.Decimal(14, 2)
+  status            WithdrawalRequestStatus @default(PENDING)
   /// Bank account / e-wallet details the requester provided — free text, no payout API to
   /// validate a schema against.
-  payoutInfo      String                  @map("payout_info")
+  payoutInfo        String                  @map("payout_info")
   /// Filled in by the admin at markPaid — the paper trail for the transfer that happened
   /// manually, outside this system.
-  bankReference   String?                 @map("bank_reference")
-  rejectionReason String?                 @map("rejection_reason")
-  reviewedBy      String?                 @map("reviewed_by")
-  reviewedAt      DateTime?               @map("reviewed_at")
-  paidAt          DateTime?               @map("paid_at")
-  createdAt       DateTime                @default(now()) @map("created_at")
-  updatedAt       DateTime                @updatedAt @map("updated_at")
+  bankReference     String?                 @map("bank_reference")
+  rejectionReason   String?                 @map("rejection_reason")
+  /// WHO asked for the withdrawal (the authenticated user at the time). Null on rows created before this column
+  /// existed and on PT / CLIENT rows (there the requester IS ownerId). For a GYM wallet ownerId is a branch id, so
+  /// this is the only record of which person asked. Never taken from a request body.
+  requestedByUserId String?                 @map("requested_by_user_id")
+  /// Where payoutInfo came from. REGISTERED_ACCOUNT = the server copied it from the partner's registered payout
+  /// account (GYM withdrawals, owner decision 22/11/2026); null = the requester typed it (PT / CLIENT, old rows).
+  payoutSource      String?                 @map("payout_source")
+  reviewedBy        String?                 @map("reviewed_by")
+  reviewedAt        DateTime?               @map("reviewed_at")
+  paidAt            DateTime?               @map("paid_at")
+  createdAt         DateTime                @default(now()) @map("created_at")
+  updatedAt         DateTime                @updatedAt @map("updated_at")
 
   wallet Wallet @relation(fields: [walletId], references: [id])
 

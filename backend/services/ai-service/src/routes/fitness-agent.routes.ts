@@ -1,4 +1,5 @@
 import { Router, type Request } from "express";
+import { aiQuota } from "../middleware/ai-quota.middleware";
 import { z } from "zod";
 import { GoalIntentSchema, logger } from "@gym-coach/shared";
 import { expensiveRateLimiter } from "../middleware/ai-rate-limiters";
@@ -70,7 +71,7 @@ router.post("/actions/:id/dismiss", handle(async req => {
   const action = await prisma.fitnessAgentAction.findFirstOrThrow({ where: { id, userId: req.context.userId } });
   return persist(req, action.sessionId, block, "Bỏ qua bản nháp");
 }));
-router.post("/goal-image", expensiveRateLimiter, handle(async req => {
+router.post("/goal-image", expensiveRateLimiter, aiQuota("heavy"), handle(async req => {
   const body = z.object({ image: GoalImageSchema, sessionId: uuid.optional() }).strict().parse(req.body);
   const session = await sessionFor(req, body.sessionId);
   let attributes;
@@ -84,7 +85,7 @@ router.post("/goal-image", expensiveRateLimiter, handle(async req => {
   return persist(req, session.id, { type: "GOAL_ANALYSIS", attributes,
     note: "Đây là gợi ý đặc điểm hình thể, không phải phép đo cơ thể hay cam kết kết quả. Có đúng đây là đặc điểm bạn muốn hướng tới không?" }, "Phân tích ảnh tham khảo mục tiêu");
 }));
-router.post("/image-chat", expensiveRateLimiter, handle(async req => {
+router.post("/image-chat", expensiveRateLimiter, aiQuota("heavy"), handle(async req => {
   const body = z.object({ image: GoalImageSchema, question: z.string().max(500).optional(), sessionId: uuid.optional() }).strict().parse(req.body);
   const session = await sessionFor(req, body.sessionId, "Hỏi AI về ảnh");
   // Lỗi từng gặp: route này trước đây gọi analyzeImageChat mà không truyền ngữ cảnh người dùng, nên câu

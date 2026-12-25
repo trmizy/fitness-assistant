@@ -109,6 +109,54 @@ export const paymentClient = {
     }
   },
 
+  /**
+   * Gateway checkout for a Gymini AI plan (VIP / PT Pro). Platform-only revenue: no PT, no gym —
+   * the whole price is the platform's (rates 1/0/0, no ptUserId). Activates only on payment-service's
+   * callback (POST /internal/ai-subscriptions/orders/:id/activate-after-payment), never on this response.
+   */
+  async checkoutAiSubscription(params: {
+    orderId: string;
+    buyerId: string;
+    amount: number;
+    idempotencyKey: string;
+    provider?: string;
+    orderInfo?: string;
+    platform?: "web" | "mobile";
+    returnBaseUrl?: string;
+  }): Promise<CheckoutResult> {
+    try {
+      const { data } = await requestService({
+        service: "payment",
+        method: "POST",
+        path: "/internal/payments/checkout",
+        body: {
+          purpose: "AI_SUBSCRIPTION",
+          relatedEntityType: "AI_SUBSCRIPTION",
+          relatedEntityId: params.orderId,
+          amount: params.amount,
+          rates: { platformRate: "1", ptRate: "0", gymRate: "0" },
+          parties: { clientUserId: params.buyerId },
+          idempotencyKey: params.idempotencyKey,
+          initiatedBy: params.buyerId,
+          sourceService: "ai-service",
+          provider: params.provider,
+          orderInfo: params.orderInfo,
+          platform: params.platform,
+          returnBaseUrl: params.returnBaseUrl,
+        },
+        headers,
+        timeoutMs: 20_000,
+      });
+      return data.data as CheckoutResult;
+    } catch (e: any) {
+      const code = e?.response?.data?.error?.code || "CHECKOUT_FAILED";
+      throw Object.assign(new Error(e?.response?.data?.error?.message || code), {
+        code,
+        status: e?.response?.status || 502,
+      });
+    }
+  },
+
   // Đọc một giao dịch (dùng khi đối soát trạng thái thanh toán).
   async getTransaction(transactionId: string): Promise<any> {
     const { data } = await requestService({

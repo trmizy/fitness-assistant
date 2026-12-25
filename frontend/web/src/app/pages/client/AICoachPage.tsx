@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useRef, type CSSProperties } from "react";
 import { buildInitialCoachText } from "../../utils/aiCoachGreeting";
-import { useSearchParams } from "react-router";
-import { RobotIcon as Bot, WarningCircleIcon as AlertCircle, UserIcon as User, CircleNotchIcon as Loader2, BookOpenIcon as BookOpen, ArrowSquareOutIcon as ExternalLink, PlusIcon as Plus, ChatTextIcon as MessageSquare, PencilSimpleIcon as Pencil, TrashIcon as Trash2, CheckIcon as Check, XIcon as X, CaretLeftIcon as ChevronLeft, ImageIcon as ImagePlus } from "@phosphor-icons/react";
+import { Link, useSearchParams } from "react-router";
+import { AI_PLAN_PATH, AI_QUOTA_EXCEEDED_MESSAGE } from "../../utils/aiQuota";
+import { RobotIcon as Bot, WarningCircleIcon as AlertCircle, UserIcon as User, CircleNotchIcon as Loader2, BookOpenIcon as BookOpen, ArrowSquareOutIcon as ExternalLink, PlusIcon as Plus, ChatTextIcon as MessageSquare, PencilSimpleIcon as Pencil, TrashIcon as Trash2, CheckIcon as Check, XIcon as X, CaretLeftIcon as ChevronLeft, ImageIcon as ImagePlus, CrownSimpleIcon as Crown } from "@phosphor-icons/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { isSafeHttpUrl } from "../../utils/safeUrl";
 import { inbodyService, coachService, type AiChatSessionSummary } from "../../services/api";
@@ -836,7 +837,18 @@ export function AICoachPage({ onClose, compact }: { onClose?: () => void; compac
               </div>
             )}
             {/* Explicit retry of a failed/uncertain send: re-sends the SAME request id, so the server never creates a duplicate generation. */}
-            {session.status === "failed" && retryable && (
+            {/* Hết lượt AI của gói: thử lại không giúp được, trang gói AI thì được. */}
+            {session.status === "failed" && session.lastError === AI_QUOTA_EXCEEDED_MESSAGE && (
+              <div className="flex justify-center" data-testid="ai-quota-exceeded-cta">
+                <Link
+                  to={AI_PLAN_PATH}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-green-500 text-zinc-950 text-sm font-semibold hover:bg-green-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green-400 focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950"
+                >
+                  <Crown className="w-4 h-4" weight="fill" aria-hidden="true" /> Xem gói AI
+                </Link>
+              </div>
+            )}
+            {session.status === "failed" && retryable && session.lastError !== AI_QUOTA_EXCEEDED_MESSAGE && (
               <div className="flex justify-center">
                 <button
                   type="button"

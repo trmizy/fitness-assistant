@@ -66,6 +66,7 @@ export { isUuid };
  *   transaction.purpose = WALLET_TOPUP          -> "WALLET_TOPUP"
  *   transaction.purpose = TRAINING_PACKAGE_PURCHASE      -> "TRAINING_PACKAGE_PURCHASE"
  *   transaction.purpose = PERSONALIZED_SERVICE_PURCHASE  -> "PERSONALIZED_SERVICE_PURCHASE"
+ *   transaction.purpose = AI_SUBSCRIPTION                -> "AI_SUBSCRIPTION"
  *   transaction.purpose = WITHDRAWAL            -> "WITHDRAWAL"
  *   bất cứ thứ gì khác (purpose thêm sau)       -> "OTHER"
  *
@@ -79,6 +80,7 @@ export type WalletEntryKind =
   | 'WALLET_TOPUP'
   | 'TRAINING_PACKAGE_PURCHASE'
   | 'PERSONALIZED_SERVICE_PURCHASE'
+  | 'AI_SUBSCRIPTION'
   | 'WITHDRAWAL'
   | 'OTHER';
 
@@ -90,6 +92,7 @@ const PURPOSE_KIND: Record<string, WalletEntryKind> = {
   WALLET_TOPUP: 'WALLET_TOPUP',
   TRAINING_PACKAGE_PURCHASE: 'TRAINING_PACKAGE_PURCHASE',
   PERSONALIZED_SERVICE_PURCHASE: 'PERSONALIZED_SERVICE_PURCHASE',
+  AI_SUBSCRIPTION: 'AI_SUBSCRIPTION',
   WITHDRAWAL: 'WITHDRAWAL',
 };
 

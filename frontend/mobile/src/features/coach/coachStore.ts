@@ -1,7 +1,7 @@
 import { useCallback, useSyncExternalStore } from "react";
 
 import { coachService, type AgentReply, type AiSessionMessage, type CoachStreamDonePayload } from "../../services/api";
-import { DRAFT_PREFIX, friendlyCoachError, isDraftKey, sessionMessagesToChat, type CoachMessage } from "./coach";
+import { AI_QUOTA_EXCEEDED_MESSAGE, DRAFT_PREFIX, friendlyCoachError, isDraftKey, sessionMessagesToChat, type CoachMessage } from "./coach";
 
 /**
  * WB-12 — web's coach-session store (`stores/pendingAiTasks.ts` → useAiCoachSession) for the phone.
@@ -102,11 +102,14 @@ export function beginImageChat(userId: string, key: string, userText: string, im
 }
 
 /** The photo question failed: keep the user's bubble, turn the pending AI bubble into a friendly error + "Thử lại". */
-export function failImageChat(userId: string, key: string, pending: PendingImageChat, message: string) {
+export function failImageChat(userId: string, key: string, pending: PendingImageChat, message: string, opts?: { quotaExceeded?: boolean }) {
   const cur = getCoachSession(userId, key);
+  const patch: Partial<CoachMessage> = opts?.quotaExceeded
+    ? { text: AI_QUOTA_EXCEEDED_MESSAGE, failed: true, quotaExceeded: true }
+    : { text: message, failed: true, retryKind: "image" as const };
   setCoachSession(userId, key, {
     ...cur,
-    messages: cur.messages.map((m) => (m.id === pending.aiMessageId ? { ...m, text: message, failed: true, retryKind: "image" as const } : m)),
+    messages: cur.messages.map((m) => (m.id === pending.aiMessageId ? { ...m, ...patch } : m)),
   });
 }
 
@@ -227,7 +230,17 @@ export function sendCoachQuestion(userId: string, key: string, question: string,
         }
         cancels.delete(bucket(userId, liveKey));
       },
-      onError: (message) => {
+      onError: (message, meta) => {
+        if (meta?.quotaExceeded) {
+          // Allowance used up: retrying the same question cannot succeed, so no retryText — the bubble links to the AI plan instead.
+          update((s) => ({
+            ...patchPlaceholder({ text: AI_QUOTA_EXCEEDED_MESSAGE, failed: true, quotaExceeded: true, retryText: undefined, structuredBlocks: [], evidenceUsed: [] })(s),
+            status: "failed",
+            lastError: AI_QUOTA_EXCEEDED_MESSAGE,
+          }));
+          cancels.delete(bucket(userId, liveKey));
+          return;
+        }
         // Never show a raw/JSON/English technical string — a short Vietnamese sentence + a retry button instead.
         const err = friendlyCoachError(message);
         update((s) => ({ ...patchPlaceholder({ text: err, failed: true, retryText: text, structuredBlocks: [], evidenceUsed: [] })(s), status: "failed", lastError: err }));

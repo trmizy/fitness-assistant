@@ -216,6 +216,7 @@ exports.Prisma.PublishedPlanScalarFieldEnum = {
   avgRating: 'avgRating',
   ratingCount: 'ratingCount',
   publishedAt: 'publishedAt',
+  withdrawnAt: 'withdrawnAt',
   createdAt: 'createdAt',
   updatedAt: 'updatedAt',
   version: 'version',
@@ -578,6 +579,31 @@ exports.Prisma.AiGenerationOperationScalarFieldEnum = {
   updatedAt: 'updatedAt'
 };
 
+exports.Prisma.AiSubscriptionOrderScalarFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  tier: 'tier',
+  status: 'status',
+  priceVnd: 'priceVnd',
+  periodDays: 'periodDays',
+  chatPerDay: 'chatPerDay',
+  chatPerPeriod: 'chatPerPeriod',
+  heavyPerPeriod: 'heavyPerPeriod',
+  paymentTransactionId: 'paymentTransactionId',
+  periodStart: 'periodStart',
+  periodEnd: 'periodEnd',
+  activatedAt: 'activatedAt',
+  createdAt: 'createdAt',
+  updatedAt: 'updatedAt'
+};
+
+exports.Prisma.AiUsageCounterScalarFieldEnum = {
+  userId: 'userId',
+  bucket: 'bucket',
+  count: 'count',
+  updatedAt: 'updatedAt'
+};
+
 exports.Prisma.SortOrder = {
   asc: 'asc',
   desc: 'desc'
@@ -721,6 +747,17 @@ exports.KnowledgeReviewStatus = exports.$Enums.KnowledgeReviewStatus = {
   REJECTED: 'REJECTED'
 };
 
+exports.AiSubscriptionTier = exports.$Enums.AiSubscriptionTier = {
+  VIP: 'VIP',
+  PT_PRO: 'PT_PRO'
+};
+
+exports.AiSubscriptionOrderStatus = exports.$Enums.AiSubscriptionOrderStatus = {
+  PENDING_PAYMENT: 'PENDING_PAYMENT',
+  ACTIVE: 'ACTIVE',
+  CANCELLED: 'CANCELLED'
+};
+
 exports.Prisma.ModelName = {
   Conversation: 'Conversation',
   ChatSession: 'ChatSession',
@@ -749,7 +786,9 @@ exports.Prisma.ModelName = {
   FitnessRecommendation: 'FitnessRecommendation',
   FitnessAgentAction: 'FitnessAgentAction',
   AgentWorkflowSession: 'AgentWorkflowSession',
-  AiGenerationOperation: 'AiGenerationOperation'
+  AiGenerationOperation: 'AiGenerationOperation',
+  AiSubscriptionOrder: 'AiSubscriptionOrder',
+  AiUsageCounter: 'AiUsageCounter'
 };
 
 /**

@@ -157,6 +157,16 @@ export type AgentWorkflowSession = $Result.DefaultSelection<Prisma.$AgentWorkflo
  * 
  */
 export type AiGenerationOperation = $Result.DefaultSelection<Prisma.$AiGenerationOperationPayload>
+/**
+ * Model AiSubscriptionOrder
+ * 
+ */
+export type AiSubscriptionOrder = $Result.DefaultSelection<Prisma.$AiSubscriptionOrderPayload>
+/**
+ * Model AiUsageCounter
+ * 
+ */
+export type AiUsageCounter = $Result.DefaultSelection<Prisma.$AiUsageCounterPayload>
 
 /**
  * Enums
@@ -320,6 +330,23 @@ export const KnowledgeReviewStatus: {
 
 export type KnowledgeReviewStatus = (typeof KnowledgeReviewStatus)[keyof typeof KnowledgeReviewStatus]
 
+
+export const AiSubscriptionTier: {
+  VIP: 'VIP',
+  PT_PRO: 'PT_PRO'
+};
+
+export type AiSubscriptionTier = (typeof AiSubscriptionTier)[keyof typeof AiSubscriptionTier]
+
+
+export const AiSubscriptionOrderStatus: {
+  PENDING_PAYMENT: 'PENDING_PAYMENT',
+  ACTIVE: 'ACTIVE',
+  CANCELLED: 'CANCELLED'
+};
+
+export type AiSubscriptionOrderStatus = (typeof AiSubscriptionOrderStatus)[keyof typeof AiSubscriptionOrderStatus]
+
 }
 
 export type PlanStatus = $Enums.PlanStatus
@@ -381,6 +408,14 @@ export const KnowledgePipelineRunStatus: typeof $Enums.KnowledgePipelineRunStatu
 export type KnowledgeReviewStatus = $Enums.KnowledgeReviewStatus
 
 export const KnowledgeReviewStatus: typeof $Enums.KnowledgeReviewStatus
+
+export type AiSubscriptionTier = $Enums.AiSubscriptionTier
+
+export const AiSubscriptionTier: typeof $Enums.AiSubscriptionTier
+
+export type AiSubscriptionOrderStatus = $Enums.AiSubscriptionOrderStatus
+
+export const AiSubscriptionOrderStatus: typeof $Enums.AiSubscriptionOrderStatus
 
 /**
  * ##  Prisma Client ʲˢ
@@ -784,6 +819,26 @@ export class PrismaClient<
     * ```
     */
   get aiGenerationOperation(): Prisma.AiGenerationOperationDelegate<ExtArgs>;
+
+  /**
+   * `prisma.aiSubscriptionOrder`: Exposes CRUD operations for the **AiSubscriptionOrder** model.
+    * Example usage:
+    * ```ts
+    * // Fetch zero or more AiSubscriptionOrders
+    * const aiSubscriptionOrders = await prisma.aiSubscriptionOrder.findMany()
+    * ```
+    */
+  get aiSubscriptionOrder(): Prisma.AiSubscriptionOrderDelegate<ExtArgs>;
+
+  /**
+   * `prisma.aiUsageCounter`: Exposes CRUD operations for the **AiUsageCounter** model.
+    * Example usage:
+    * ```ts
+    * // Fetch zero or more AiUsageCounters
+    * const aiUsageCounters = await prisma.aiUsageCounter.findMany()
+    * ```
+    */
+  get aiUsageCounter(): Prisma.AiUsageCounterDelegate<ExtArgs>;
 }
 
 export namespace Prisma {
@@ -1252,7 +1307,9 @@ export namespace Prisma {
     FitnessRecommendation: 'FitnessRecommendation',
     FitnessAgentAction: 'FitnessAgentAction',
     AgentWorkflowSession: 'AgentWorkflowSession',
-    AiGenerationOperation: 'AiGenerationOperation'
+    AiGenerationOperation: 'AiGenerationOperation',
+    AiSubscriptionOrder: 'AiSubscriptionOrder',
+    AiUsageCounter: 'AiUsageCounter'
   };
 
   export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -1268,7 +1325,7 @@ export namespace Prisma {
 
   export type TypeMap<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs, ClientOptions = {}> = {
     meta: {
-      modelProps: "conversation" | "chatSession" | "userMemory" | "workoutPlan" | "workoutPlanRevision" | "publishedPlan" | "planModerationAnalysis" | "planReview" | "planImprovementSuggestion" | "planAdoption" | "trainingPackage" | "trainingPackagePurchase" | "personalizedService" | "personalizedServiceOrder" | "personalizedServicePlanVersion" | "personalizedServiceCheckIn" | "personalizedServiceReview" | "personalizedServiceRevisionRequest" | "nutritionPlan" | "knowledgeSource" | "knowledgeDocument" | "knowledgeChunk" | "knowledgePipelineRun" | "knowledgeReviewItem" | "fitnessRecommendation" | "fitnessAgentAction" | "agentWorkflowSession" | "aiGenerationOperation"
+      modelProps: "conversation" | "chatSession" | "userMemory" | "workoutPlan" | "workoutPlanRevision" | "publishedPlan" | "planModerationAnalysis" | "planReview" | "planImprovementSuggestion" | "planAdoption" | "trainingPackage" | "trainingPackagePurchase" | "personalizedService" | "personalizedServiceOrder" | "personalizedServicePlanVersion" | "personalizedServiceCheckIn" | "personalizedServiceReview" | "personalizedServiceRevisionRequest" | "nutritionPlan" | "knowledgeSource" | "knowledgeDocument" | "knowledgeChunk" | "knowledgePipelineRun" | "knowledgeReviewItem" | "fitnessRecommendation" | "fitnessAgentAction" | "agentWorkflowSession" | "aiGenerationOperation" | "aiSubscriptionOrder" | "aiUsageCounter"
       txIsolationLevel: Prisma.TransactionIsolationLevel
     }
     model: {
@@ -3229,6 +3286,146 @@ export namespace Prisma {
           count: {
             args: Prisma.AiGenerationOperationCountArgs<ExtArgs>
             result: $Utils.Optional<AiGenerationOperationCountAggregateOutputType> | number
+          }
+        }
+      }
+      AiSubscriptionOrder: {
+        payload: Prisma.$AiSubscriptionOrderPayload<ExtArgs>
+        fields: Prisma.AiSubscriptionOrderFieldRefs
+        operations: {
+          findUnique: {
+            args: Prisma.AiSubscriptionOrderFindUniqueArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$AiSubscriptionOrderPayload> | null
+          }
+          findUniqueOrThrow: {
+            args: Prisma.AiSubscriptionOrderFindUniqueOrThrowArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$AiSubscriptionOrderPayload>
+          }
+          findFirst: {
+            args: Prisma.AiSubscriptionOrderFindFirstArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$AiSubscriptionOrderPayload> | null
+          }
+          findFirstOrThrow: {
+            args: Prisma.AiSubscriptionOrderFindFirstOrThrowArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$AiSubscriptionOrderPayload>
+          }
+          findMany: {
+            args: Prisma.AiSubscriptionOrderFindManyArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$AiSubscriptionOrderPayload>[]
+          }
+          create: {
+            args: Prisma.AiSubscriptionOrderCreateArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$AiSubscriptionOrderPayload>
+          }
+          createMany: {
+            args: Prisma.AiSubscriptionOrderCreateManyArgs<ExtArgs>
+            result: BatchPayload
+          }
+          createManyAndReturn: {
+            args: Prisma.AiSubscriptionOrderCreateManyAndReturnArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$AiSubscriptionOrderPayload>[]
+          }
+          delete: {
+            args: Prisma.AiSubscriptionOrderDeleteArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$AiSubscriptionOrderPayload>
+          }
+          update: {
+            args: Prisma.AiSubscriptionOrderUpdateArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$AiSubscriptionOrderPayload>
+          }
+          deleteMany: {
+            args: Prisma.AiSubscriptionOrderDeleteManyArgs<ExtArgs>
+            result: BatchPayload
+          }
+          updateMany: {
+            args: Prisma.AiSubscriptionOrderUpdateManyArgs<ExtArgs>
+            result: BatchPayload
+          }
+          upsert: {
+            args: Prisma.AiSubscriptionOrderUpsertArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$AiSubscriptionOrderPayload>
+          }
+          aggregate: {
+            args: Prisma.AiSubscriptionOrderAggregateArgs<ExtArgs>
+            result: $Utils.Optional<AggregateAiSubscriptionOrder>
+          }
+          groupBy: {
+            args: Prisma.AiSubscriptionOrderGroupByArgs<ExtArgs>
+            result: $Utils.Optional<AiSubscriptionOrderGroupByOutputType>[]
+          }
+          count: {
+            args: Prisma.AiSubscriptionOrderCountArgs<ExtArgs>
+            result: $Utils.Optional<AiSubscriptionOrderCountAggregateOutputType> | number
+          }
+        }
+      }
+      AiUsageCounter: {
+        payload: Prisma.$AiUsageCounterPayload<ExtArgs>
+        fields: Prisma.AiUsageCounterFieldRefs
+        operations: {
+          findUnique: {
+            args: Prisma.AiUsageCounterFindUniqueArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$AiUsageCounterPayload> | null
+          }
+          findUniqueOrThrow: {
+            args: Prisma.AiUsageCounterFindUniqueOrThrowArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$AiUsageCounterPayload>
+          }
+          findFirst: {
+            args: Prisma.AiUsageCounterFindFirstArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$AiUsageCounterPayload> | null
+          }
+          findFirstOrThrow: {
+            args: Prisma.AiUsageCounterFindFirstOrThrowArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$AiUsageCounterPayload>
+          }
+          findMany: {
+            args: Prisma.AiUsageCounterFindManyArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$AiUsageCounterPayload>[]
+          }
+          create: {
+            args: Prisma.AiUsageCounterCreateArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$AiUsageCounterPayload>
+          }
+          createMany: {
+            args: Prisma.AiUsageCounterCreateManyArgs<ExtArgs>
+            result: BatchPayload
+          }
+          createManyAndReturn: {
+            args: Prisma.AiUsageCounterCreateManyAndReturnArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$AiUsageCounterPayload>[]
+          }
+          delete: {
+            args: Prisma.AiUsageCounterDeleteArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$AiUsageCounterPayload>
+          }
+          update: {
+            args: Prisma.AiUsageCounterUpdateArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$AiUsageCounterPayload>
+          }
+          deleteMany: {
+            args: Prisma.AiUsageCounterDeleteManyArgs<ExtArgs>
+            result: BatchPayload
+          }
+          updateMany: {
+            args: Prisma.AiUsageCounterUpdateManyArgs<ExtArgs>
+            result: BatchPayload
+          }
+          upsert: {
+            args: Prisma.AiUsageCounterUpsertArgs<ExtArgs>
+            result: $Utils.PayloadToResult<Prisma.$AiUsageCounterPayload>
+          }
+          aggregate: {
+            args: Prisma.AiUsageCounterAggregateArgs<ExtArgs>
+            result: $Utils.Optional<AggregateAiUsageCounter>
+          }
+          groupBy: {
+            args: Prisma.AiUsageCounterGroupByArgs<ExtArgs>
+            result: $Utils.Optional<AiUsageCounterGroupByOutputType>[]
+          }
+          count: {
+            args: Prisma.AiUsageCounterCountArgs<ExtArgs>
+            result: $Utils.Optional<AiUsageCounterCountAggregateOutputType> | number
           }
         }
       }
@@ -8806,6 +9003,7 @@ export namespace Prisma {
     avgRating: number | null
     ratingCount: number | null
     publishedAt: Date | null
+    withdrawnAt: Date | null
     createdAt: Date | null
     updatedAt: Date | null
     version: number | null
@@ -8830,6 +9028,7 @@ export namespace Prisma {
     avgRating: number | null
     ratingCount: number | null
     publishedAt: Date | null
+    withdrawnAt: Date | null
     createdAt: Date | null
     updatedAt: Date | null
     version: number | null
@@ -8854,6 +9053,7 @@ export namespace Prisma {
     avgRating: number
     ratingCount: number
     publishedAt: number
+    withdrawnAt: number
     createdAt: number
     updatedAt: number
     version: number
@@ -8894,6 +9094,7 @@ export namespace Prisma {
     avgRating?: true
     ratingCount?: true
     publishedAt?: true
+    withdrawnAt?: true
     createdAt?: true
     updatedAt?: true
     version?: true
@@ -8918,6 +9119,7 @@ export namespace Prisma {
     avgRating?: true
     ratingCount?: true
     publishedAt?: true
+    withdrawnAt?: true
     createdAt?: true
     updatedAt?: true
     version?: true
@@ -8942,6 +9144,7 @@ export namespace Prisma {
     avgRating?: true
     ratingCount?: true
     publishedAt?: true
+    withdrawnAt?: true
     createdAt?: true
     updatedAt?: true
     version?: true
@@ -9053,6 +9256,7 @@ export namespace Prisma {
     avgRating: number
     ratingCount: number
     publishedAt: Date | null
+    withdrawnAt: Date | null
     createdAt: Date
     updatedAt: Date
     version: number
@@ -9096,6 +9300,7 @@ export namespace Prisma {
     avgRating?: boolean
     ratingCount?: boolean
     publishedAt?: boolean
+    withdrawnAt?: boolean
     createdAt?: boolean
     updatedAt?: boolean
     version?: boolean
@@ -9126,6 +9331,7 @@ export namespace Prisma {
     avgRating?: boolean
     ratingCount?: boolean
     publishedAt?: boolean
+    withdrawnAt?: boolean
     createdAt?: boolean
     updatedAt?: boolean
     version?: boolean
@@ -9151,6 +9357,7 @@ export namespace Prisma {
     avgRating?: boolean
     ratingCount?: boolean
     publishedAt?: boolean
+    withdrawnAt?: boolean
     createdAt?: boolean
     updatedAt?: boolean
     version?: boolean
@@ -9196,6 +9403,7 @@ export namespace Prisma {
       avgRating: number
       ratingCount: number
       publishedAt: Date | null
+      withdrawnAt: Date | null
       createdAt: Date
       updatedAt: Date
       version: number
@@ -9615,6 +9823,7 @@ export namespace Prisma {
     readonly avgRating: FieldRef<"PublishedPlan", 'Float'>
     readonly ratingCount: FieldRef<"PublishedPlan", 'Int'>
     readonly publishedAt: FieldRef<"PublishedPlan", 'DateTime'>
+    readonly withdrawnAt: FieldRef<"PublishedPlan", 'DateTime'>
     readonly createdAt: FieldRef<"PublishedPlan", 'DateTime'>
     readonly updatedAt: FieldRef<"PublishedPlan", 'DateTime'>
     readonly version: FieldRef<"PublishedPlan", 'Int'>
@@ -33106,6 +33315,1954 @@ export namespace Prisma {
 
 
   /**
+   * Model AiSubscriptionOrder
+   */
+
+  export type AggregateAiSubscriptionOrder = {
+    _count: AiSubscriptionOrderCountAggregateOutputType | null
+    _avg: AiSubscriptionOrderAvgAggregateOutputType | null
+    _sum: AiSubscriptionOrderSumAggregateOutputType | null
+    _min: AiSubscriptionOrderMinAggregateOutputType | null
+    _max: AiSubscriptionOrderMaxAggregateOutputType | null
+  }
+
+  export type AiSubscriptionOrderAvgAggregateOutputType = {
+    priceVnd: number | null
+    periodDays: number | null
+    chatPerDay: number | null
+    chatPerPeriod: number | null
+    heavyPerPeriod: number | null
+  }
+
+  export type AiSubscriptionOrderSumAggregateOutputType = {
+    priceVnd: number | null
+    periodDays: number | null
+    chatPerDay: number | null
+    chatPerPeriod: number | null
+    heavyPerPeriod: number | null
+  }
+
+  export type AiSubscriptionOrderMinAggregateOutputType = {
+    id: string | null
+    userId: string | null
+    tier: $Enums.AiSubscriptionTier | null
+    status: $Enums.AiSubscriptionOrderStatus | null
+    priceVnd: number | null
+    periodDays: number | null
+    chatPerDay: number | null
+    chatPerPeriod: number | null
+    heavyPerPeriod: number | null
+    paymentTransactionId: string | null
+    periodStart: Date | null
+    periodEnd: Date | null
+    activatedAt: Date | null
+    createdAt: Date | null
+    updatedAt: Date | null
+  }
+
+  export type AiSubscriptionOrderMaxAggregateOutputType = {
+    id: string | null
+    userId: string | null
+    tier: $Enums.AiSubscriptionTier | null
+    status: $Enums.AiSubscriptionOrderStatus | null
+    priceVnd: number | null
+    periodDays: number | null
+    chatPerDay: number | null
+    chatPerPeriod: number | null
+    heavyPerPeriod: number | null
+    paymentTransactionId: string | null
+    periodStart: Date | null
+    periodEnd: Date | null
+    activatedAt: Date | null
+    createdAt: Date | null
+    updatedAt: Date | null
+  }
+
+  export type AiSubscriptionOrderCountAggregateOutputType = {
+    id: number
+    userId: number
+    tier: number
+    status: number
+    priceVnd: number
+    periodDays: number
+    chatPerDay: number
+    chatPerPeriod: number
+    heavyPerPeriod: number
+    paymentTransactionId: number
+    periodStart: number
+    periodEnd: number
+    activatedAt: number
+    createdAt: number
+    updatedAt: number
+    _all: number
+  }
+
+
+  export type AiSubscriptionOrderAvgAggregateInputType = {
+    priceVnd?: true
+    periodDays?: true
+    chatPerDay?: true
+    chatPerPeriod?: true
+    heavyPerPeriod?: true
+  }
+
+  export type AiSubscriptionOrderSumAggregateInputType = {
+    priceVnd?: true
+    periodDays?: true
+    chatPerDay?: true
+    chatPerPeriod?: true
+    heavyPerPeriod?: true
+  }
+
+  export type AiSubscriptionOrderMinAggregateInputType = {
+    id?: true
+    userId?: true
+    tier?: true
+    status?: true
+    priceVnd?: true
+    periodDays?: true
+    chatPerDay?: true
+    chatPerPeriod?: true
+    heavyPerPeriod?: true
+    paymentTransactionId?: true
+    periodStart?: true
+    periodEnd?: true
+    activatedAt?: true
+    createdAt?: true
+    updatedAt?: true
+  }
+
+  export type AiSubscriptionOrderMaxAggregateInputType = {
+    id?: true
+    userId?: true
+    tier?: true
+    status?: true
+    priceVnd?: true
+    periodDays?: true
+    chatPerDay?: true
+    chatPerPeriod?: true
+    heavyPerPeriod?: true
+    paymentTransactionId?: true
+    periodStart?: true
+    periodEnd?: true
+    activatedAt?: true
+    createdAt?: true
+    updatedAt?: true
+  }
+
+  export type AiSubscriptionOrderCountAggregateInputType = {
+    id?: true
+    userId?: true
+    tier?: true
+    status?: true
+    priceVnd?: true
+    periodDays?: true
+    chatPerDay?: true
+    chatPerPeriod?: true
+    heavyPerPeriod?: true
+    paymentTransactionId?: true
+    periodStart?: true
+    periodEnd?: true
+    activatedAt?: true
+    createdAt?: true
+    updatedAt?: true
+    _all?: true
+  }
+
+  export type AiSubscriptionOrderAggregateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Filter which AiSubscriptionOrder to aggregate.
+     */
+    where?: AiSubscriptionOrderWhereInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
+     * 
+     * Determine the order of AiSubscriptionOrders to fetch.
+     */
+    orderBy?: AiSubscriptionOrderOrderByWithRelationInput | AiSubscriptionOrderOrderByWithRelationInput[]
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
+     * 
+     * Sets the start position
+     */
+    cursor?: AiSubscriptionOrderWhereUniqueInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Take `±n` AiSubscriptionOrders from the position of the cursor.
+     */
+    take?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Skip the first `n` AiSubscriptionOrders.
+     */
+    skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Count returned AiSubscriptionOrders
+    **/
+    _count?: true | AiSubscriptionOrderCountAggregateInputType
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Select which fields to average
+    **/
+    _avg?: AiSubscriptionOrderAvgAggregateInputType
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Select which fields to sum
+    **/
+    _sum?: AiSubscriptionOrderSumAggregateInputType
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Select which fields to find the minimum value
+    **/
+    _min?: AiSubscriptionOrderMinAggregateInputType
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Select which fields to find the maximum value
+    **/
+    _max?: AiSubscriptionOrderMaxAggregateInputType
+  }
+
+  export type GetAiSubscriptionOrderAggregateType<T extends AiSubscriptionOrderAggregateArgs> = {
+        [P in keyof T & keyof AggregateAiSubscriptionOrder]: P extends '_count' | 'count'
+      ? T[P] extends true
+        ? number
+        : GetScalarType<T[P], AggregateAiSubscriptionOrder[P]>
+      : GetScalarType<T[P], AggregateAiSubscriptionOrder[P]>
+  }
+
+
+
+
+  export type AiSubscriptionOrderGroupByArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    where?: AiSubscriptionOrderWhereInput
+    orderBy?: AiSubscriptionOrderOrderByWithAggregationInput | AiSubscriptionOrderOrderByWithAggregationInput[]
+    by: AiSubscriptionOrderScalarFieldEnum[] | AiSubscriptionOrderScalarFieldEnum
+    having?: AiSubscriptionOrderScalarWhereWithAggregatesInput
+    take?: number
+    skip?: number
+    _count?: AiSubscriptionOrderCountAggregateInputType | true
+    _avg?: AiSubscriptionOrderAvgAggregateInputType
+    _sum?: AiSubscriptionOrderSumAggregateInputType
+    _min?: AiSubscriptionOrderMinAggregateInputType
+    _max?: AiSubscriptionOrderMaxAggregateInputType
+  }
+
+  export type AiSubscriptionOrderGroupByOutputType = {
+    id: string
+    userId: string
+    tier: $Enums.AiSubscriptionTier
+    status: $Enums.AiSubscriptionOrderStatus
+    priceVnd: number
+    periodDays: number
+    chatPerDay: number
+    chatPerPeriod: number
+    heavyPerPeriod: number
+    paymentTransactionId: string | null
+    periodStart: Date | null
+    periodEnd: Date | null
+    activatedAt: Date | null
+    createdAt: Date
+    updatedAt: Date
+    _count: AiSubscriptionOrderCountAggregateOutputType | null
+    _avg: AiSubscriptionOrderAvgAggregateOutputType | null
+    _sum: AiSubscriptionOrderSumAggregateOutputType | null
+    _min: AiSubscriptionOrderMinAggregateOutputType | null
+    _max: AiSubscriptionOrderMaxAggregateOutputType | null
+  }
+
+  type GetAiSubscriptionOrderGroupByPayload<T extends AiSubscriptionOrderGroupByArgs> = Prisma.PrismaPromise<
+    Array<
+      PickEnumerable<AiSubscriptionOrderGroupByOutputType, T['by']> &
+        {
+          [P in ((keyof T) & (keyof AiSubscriptionOrderGroupByOutputType))]: P extends '_count'
+            ? T[P] extends boolean
+              ? number
+              : GetScalarType<T[P], AiSubscriptionOrderGroupByOutputType[P]>
+            : GetScalarType<T[P], AiSubscriptionOrderGroupByOutputType[P]>
+        }
+      >
+    >
+
+
+  export type AiSubscriptionOrderSelect<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
+    id?: boolean
+    userId?: boolean
+    tier?: boolean
+    status?: boolean
+    priceVnd?: boolean
+    periodDays?: boolean
+    chatPerDay?: boolean
+    chatPerPeriod?: boolean
+    heavyPerPeriod?: boolean
+    paymentTransactionId?: boolean
+    periodStart?: boolean
+    periodEnd?: boolean
+    activatedAt?: boolean
+    createdAt?: boolean
+    updatedAt?: boolean
+  }, ExtArgs["result"]["aiSubscriptionOrder"]>
+
+  export type AiSubscriptionOrderSelectCreateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
+    id?: boolean
+    userId?: boolean
+    tier?: boolean
+    status?: boolean
+    priceVnd?: boolean
+    periodDays?: boolean
+    chatPerDay?: boolean
+    chatPerPeriod?: boolean
+    heavyPerPeriod?: boolean
+    paymentTransactionId?: boolean
+    periodStart?: boolean
+    periodEnd?: boolean
+    activatedAt?: boolean
+    createdAt?: boolean
+    updatedAt?: boolean
+  }, ExtArgs["result"]["aiSubscriptionOrder"]>
+
+  export type AiSubscriptionOrderSelectScalar = {
+    id?: boolean
+    userId?: boolean
+    tier?: boolean
+    status?: boolean
+    priceVnd?: boolean
+    periodDays?: boolean
+    chatPerDay?: boolean
+    chatPerPeriod?: boolean
+    heavyPerPeriod?: boolean
+    paymentTransactionId?: boolean
+    periodStart?: boolean
+    periodEnd?: boolean
+    activatedAt?: boolean
+    createdAt?: boolean
+    updatedAt?: boolean
+  }
+
+
+  export type $AiSubscriptionOrderPayload<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    name: "AiSubscriptionOrder"
+    objects: {}
+    scalars: $Extensions.GetPayloadResult<{
+      id: string
+      userId: string
+      tier: $Enums.AiSubscriptionTier
+      status: $Enums.AiSubscriptionOrderStatus
+      priceVnd: number
+      periodDays: number
+      chatPerDay: number
+      chatPerPeriod: number
+      heavyPerPeriod: number
+      paymentTransactionId: string | null
+      periodStart: Date | null
+      periodEnd: Date | null
+      activatedAt: Date | null
+      createdAt: Date
+      updatedAt: Date
+    }, ExtArgs["result"]["aiSubscriptionOrder"]>
+    composites: {}
+  }
+
+  type AiSubscriptionOrderGetPayload<S extends boolean | null | undefined | AiSubscriptionOrderDefaultArgs> = $Result.GetResult<Prisma.$AiSubscriptionOrderPayload, S>
+
+  type AiSubscriptionOrderCountArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = 
+    Omit<AiSubscriptionOrderFindManyArgs, 'select' | 'include' | 'distinct'> & {
+      select?: AiSubscriptionOrderCountAggregateInputType | true
+    }
+
+  export interface AiSubscriptionOrderDelegate<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> {
+    [K: symbol]: { types: Prisma.TypeMap<ExtArgs>['model']['AiSubscriptionOrder'], meta: { name: 'AiSubscriptionOrder' } }
+    /**
+     * Find zero or one AiSubscriptionOrder that matches the filter.
+     * @param {AiSubscriptionOrderFindUniqueArgs} args - Arguments to find a AiSubscriptionOrder
+     * @example
+     * // Get one AiSubscriptionOrder
+     * const aiSubscriptionOrder = await prisma.aiSubscriptionOrder.findUnique({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     */
+    findUnique<T extends AiSubscriptionOrderFindUniqueArgs>(args: SelectSubset<T, AiSubscriptionOrderFindUniqueArgs<ExtArgs>>): Prisma__AiSubscriptionOrderClient<$Result.GetResult<Prisma.$AiSubscriptionOrderPayload<ExtArgs>, T, "findUnique"> | null, null, ExtArgs>
+
+    /**
+     * Find one AiSubscriptionOrder that matches the filter or throw an error with `error.code='P2025'` 
+     * if no matches were found.
+     * @param {AiSubscriptionOrderFindUniqueOrThrowArgs} args - Arguments to find a AiSubscriptionOrder
+     * @example
+     * // Get one AiSubscriptionOrder
+     * const aiSubscriptionOrder = await prisma.aiSubscriptionOrder.findUniqueOrThrow({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     */
+    findUniqueOrThrow<T extends AiSubscriptionOrderFindUniqueOrThrowArgs>(args: SelectSubset<T, AiSubscriptionOrderFindUniqueOrThrowArgs<ExtArgs>>): Prisma__AiSubscriptionOrderClient<$Result.GetResult<Prisma.$AiSubscriptionOrderPayload<ExtArgs>, T, "findUniqueOrThrow">, never, ExtArgs>
+
+    /**
+     * Find the first AiSubscriptionOrder that matches the filter.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {AiSubscriptionOrderFindFirstArgs} args - Arguments to find a AiSubscriptionOrder
+     * @example
+     * // Get one AiSubscriptionOrder
+     * const aiSubscriptionOrder = await prisma.aiSubscriptionOrder.findFirst({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     */
+    findFirst<T extends AiSubscriptionOrderFindFirstArgs>(args?: SelectSubset<T, AiSubscriptionOrderFindFirstArgs<ExtArgs>>): Prisma__AiSubscriptionOrderClient<$Result.GetResult<Prisma.$AiSubscriptionOrderPayload<ExtArgs>, T, "findFirst"> | null, null, ExtArgs>
+
+    /**
+     * Find the first AiSubscriptionOrder that matches the filter or
+     * throw `PrismaKnownClientError` with `P2025` code if no matches were found.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {AiSubscriptionOrderFindFirstOrThrowArgs} args - Arguments to find a AiSubscriptionOrder
+     * @example
+     * // Get one AiSubscriptionOrder
+     * const aiSubscriptionOrder = await prisma.aiSubscriptionOrder.findFirstOrThrow({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     */
+    findFirstOrThrow<T extends AiSubscriptionOrderFindFirstOrThrowArgs>(args?: SelectSubset<T, AiSubscriptionOrderFindFirstOrThrowArgs<ExtArgs>>): Prisma__AiSubscriptionOrderClient<$Result.GetResult<Prisma.$AiSubscriptionOrderPayload<ExtArgs>, T, "findFirstOrThrow">, never, ExtArgs>
+
+    /**
+     * Find zero or more AiSubscriptionOrders that matches the filter.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {AiSubscriptionOrderFindManyArgs} args - Arguments to filter and select certain fields only.
+     * @example
+     * // Get all AiSubscriptionOrders
+     * const aiSubscriptionOrders = await prisma.aiSubscriptionOrder.findMany()
+     * 
+     * // Get first 10 AiSubscriptionOrders
+     * const aiSubscriptionOrders = await prisma.aiSubscriptionOrder.findMany({ take: 10 })
+     * 
+     * // Only select the `id`
+     * const aiSubscriptionOrderWithIdOnly = await prisma.aiSubscriptionOrder.findMany({ select: { id: true } })
+     * 
+     */
+    findMany<T extends AiSubscriptionOrderFindManyArgs>(args?: SelectSubset<T, AiSubscriptionOrderFindManyArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$AiSubscriptionOrderPayload<ExtArgs>, T, "findMany">>
+
+    /**
+     * Create a AiSubscriptionOrder.
+     * @param {AiSubscriptionOrderCreateArgs} args - Arguments to create a AiSubscriptionOrder.
+     * @example
+     * // Create one AiSubscriptionOrder
+     * const AiSubscriptionOrder = await prisma.aiSubscriptionOrder.create({
+     *   data: {
+     *     // ... data to create a AiSubscriptionOrder
+     *   }
+     * })
+     * 
+     */
+    create<T extends AiSubscriptionOrderCreateArgs>(args: SelectSubset<T, AiSubscriptionOrderCreateArgs<ExtArgs>>): Prisma__AiSubscriptionOrderClient<$Result.GetResult<Prisma.$AiSubscriptionOrderPayload<ExtArgs>, T, "create">, never, ExtArgs>
+
+    /**
+     * Create many AiSubscriptionOrders.
+     * @param {AiSubscriptionOrderCreateManyArgs} args - Arguments to create many AiSubscriptionOrders.
+     * @example
+     * // Create many AiSubscriptionOrders
+     * const aiSubscriptionOrder = await prisma.aiSubscriptionOrder.createMany({
+     *   data: [
+     *     // ... provide data here
+     *   ]
+     * })
+     *     
+     */
+    createMany<T extends AiSubscriptionOrderCreateManyArgs>(args?: SelectSubset<T, AiSubscriptionOrderCreateManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
+
+    /**
+     * Create many AiSubscriptionOrders and returns the data saved in the database.
+     * @param {AiSubscriptionOrderCreateManyAndReturnArgs} args - Arguments to create many AiSubscriptionOrders.
+     * @example
+     * // Create many AiSubscriptionOrders
+     * const aiSubscriptionOrder = await prisma.aiSubscriptionOrder.createManyAndReturn({
+     *   data: [
+     *     // ... provide data here
+     *   ]
+     * })
+     * 
+     * // Create many AiSubscriptionOrders and only return the `id`
+     * const aiSubscriptionOrderWithIdOnly = await prisma.aiSubscriptionOrder.createManyAndReturn({ 
+     *   select: { id: true },
+     *   data: [
+     *     // ... provide data here
+     *   ]
+     * })
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * 
+     */
+    createManyAndReturn<T extends AiSubscriptionOrderCreateManyAndReturnArgs>(args?: SelectSubset<T, AiSubscriptionOrderCreateManyAndReturnArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$AiSubscriptionOrderPayload<ExtArgs>, T, "createManyAndReturn">>
+
+    /**
+     * Delete a AiSubscriptionOrder.
+     * @param {AiSubscriptionOrderDeleteArgs} args - Arguments to delete one AiSubscriptionOrder.
+     * @example
+     * // Delete one AiSubscriptionOrder
+     * const AiSubscriptionOrder = await prisma.aiSubscriptionOrder.delete({
+     *   where: {
+     *     // ... filter to delete one AiSubscriptionOrder
+     *   }
+     * })
+     * 
+     */
+    delete<T extends AiSubscriptionOrderDeleteArgs>(args: SelectSubset<T, AiSubscriptionOrderDeleteArgs<ExtArgs>>): Prisma__AiSubscriptionOrderClient<$Result.GetResult<Prisma.$AiSubscriptionOrderPayload<ExtArgs>, T, "delete">, never, ExtArgs>
+
+    /**
+     * Update one AiSubscriptionOrder.
+     * @param {AiSubscriptionOrderUpdateArgs} args - Arguments to update one AiSubscriptionOrder.
+     * @example
+     * // Update one AiSubscriptionOrder
+     * const aiSubscriptionOrder = await prisma.aiSubscriptionOrder.update({
+     *   where: {
+     *     // ... provide filter here
+     *   },
+     *   data: {
+     *     // ... provide data here
+     *   }
+     * })
+     * 
+     */
+    update<T extends AiSubscriptionOrderUpdateArgs>(args: SelectSubset<T, AiSubscriptionOrderUpdateArgs<ExtArgs>>): Prisma__AiSubscriptionOrderClient<$Result.GetResult<Prisma.$AiSubscriptionOrderPayload<ExtArgs>, T, "update">, never, ExtArgs>
+
+    /**
+     * Delete zero or more AiSubscriptionOrders.
+     * @param {AiSubscriptionOrderDeleteManyArgs} args - Arguments to filter AiSubscriptionOrders to delete.
+     * @example
+     * // Delete a few AiSubscriptionOrders
+     * const { count } = await prisma.aiSubscriptionOrder.deleteMany({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     * 
+     */
+    deleteMany<T extends AiSubscriptionOrderDeleteManyArgs>(args?: SelectSubset<T, AiSubscriptionOrderDeleteManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
+
+    /**
+     * Update zero or more AiSubscriptionOrders.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {AiSubscriptionOrderUpdateManyArgs} args - Arguments to update one or more rows.
+     * @example
+     * // Update many AiSubscriptionOrders
+     * const aiSubscriptionOrder = await prisma.aiSubscriptionOrder.updateMany({
+     *   where: {
+     *     // ... provide filter here
+     *   },
+     *   data: {
+     *     // ... provide data here
+     *   }
+     * })
+     * 
+     */
+    updateMany<T extends AiSubscriptionOrderUpdateManyArgs>(args: SelectSubset<T, AiSubscriptionOrderUpdateManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
+
+    /**
+     * Create or update one AiSubscriptionOrder.
+     * @param {AiSubscriptionOrderUpsertArgs} args - Arguments to update or create a AiSubscriptionOrder.
+     * @example
+     * // Update or create a AiSubscriptionOrder
+     * const aiSubscriptionOrder = await prisma.aiSubscriptionOrder.upsert({
+     *   create: {
+     *     // ... data to create a AiSubscriptionOrder
+     *   },
+     *   update: {
+     *     // ... in case it already exists, update
+     *   },
+     *   where: {
+     *     // ... the filter for the AiSubscriptionOrder we want to update
+     *   }
+     * })
+     */
+    upsert<T extends AiSubscriptionOrderUpsertArgs>(args: SelectSubset<T, AiSubscriptionOrderUpsertArgs<ExtArgs>>): Prisma__AiSubscriptionOrderClient<$Result.GetResult<Prisma.$AiSubscriptionOrderPayload<ExtArgs>, T, "upsert">, never, ExtArgs>
+
+
+    /**
+     * Count the number of AiSubscriptionOrders.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {AiSubscriptionOrderCountArgs} args - Arguments to filter AiSubscriptionOrders to count.
+     * @example
+     * // Count the number of AiSubscriptionOrders
+     * const count = await prisma.aiSubscriptionOrder.count({
+     *   where: {
+     *     // ... the filter for the AiSubscriptionOrders we want to count
+     *   }
+     * })
+    **/
+    count<T extends AiSubscriptionOrderCountArgs>(
+      args?: Subset<T, AiSubscriptionOrderCountArgs>,
+    ): Prisma.PrismaPromise<
+      T extends $Utils.Record<'select', any>
+        ? T['select'] extends true
+          ? number
+          : GetScalarType<T['select'], AiSubscriptionOrderCountAggregateOutputType>
+        : number
+    >
+
+    /**
+     * Allows you to perform aggregations operations on a AiSubscriptionOrder.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {AiSubscriptionOrderAggregateArgs} args - Select which aggregations you would like to apply and on what fields.
+     * @example
+     * // Ordered by age ascending
+     * // Where email contains prisma.io
+     * // Limited to the 10 users
+     * const aggregations = await prisma.user.aggregate({
+     *   _avg: {
+     *     age: true,
+     *   },
+     *   where: {
+     *     email: {
+     *       contains: "prisma.io",
+     *     },
+     *   },
+     *   orderBy: {
+     *     age: "asc",
+     *   },
+     *   take: 10,
+     * })
+    **/
+    aggregate<T extends AiSubscriptionOrderAggregateArgs>(args: Subset<T, AiSubscriptionOrderAggregateArgs>): Prisma.PrismaPromise<GetAiSubscriptionOrderAggregateType<T>>
+
+    /**
+     * Group by AiSubscriptionOrder.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {AiSubscriptionOrderGroupByArgs} args - Group by arguments.
+     * @example
+     * // Group by city, order by createdAt, get count
+     * const result = await prisma.user.groupBy({
+     *   by: ['city', 'createdAt'],
+     *   orderBy: {
+     *     createdAt: true
+     *   },
+     *   _count: {
+     *     _all: true
+     *   },
+     * })
+     * 
+    **/
+    groupBy<
+      T extends AiSubscriptionOrderGroupByArgs,
+      HasSelectOrTake extends Or<
+        Extends<'skip', Keys<T>>,
+        Extends<'take', Keys<T>>
+      >,
+      OrderByArg extends True extends HasSelectOrTake
+        ? { orderBy: AiSubscriptionOrderGroupByArgs['orderBy'] }
+        : { orderBy?: AiSubscriptionOrderGroupByArgs['orderBy'] },
+      OrderFields extends ExcludeUnderscoreKeys<Keys<MaybeTupleToUnion<T['orderBy']>>>,
+      ByFields extends MaybeTupleToUnion<T['by']>,
+      ByValid extends Has<ByFields, OrderFields>,
+      HavingFields extends GetHavingFields<T['having']>,
+      HavingValid extends Has<ByFields, HavingFields>,
+      ByEmpty extends T['by'] extends never[] ? True : False,
+      InputErrors extends ByEmpty extends True
+      ? `Error: "by" must not be empty.`
+      : HavingValid extends False
+      ? {
+          [P in HavingFields]: P extends ByFields
+            ? never
+            : P extends string
+            ? `Error: Field "${P}" used in "having" needs to be provided in "by".`
+            : [
+                Error,
+                'Field ',
+                P,
+                ` in "having" needs to be provided in "by"`,
+              ]
+        }[HavingFields]
+      : 'take' extends Keys<T>
+      ? 'orderBy' extends Keys<T>
+        ? ByValid extends True
+          ? {}
+          : {
+              [P in OrderFields]: P extends ByFields
+                ? never
+                : `Error: Field "${P}" in "orderBy" needs to be provided in "by"`
+            }[OrderFields]
+        : 'Error: If you provide "take", you also need to provide "orderBy"'
+      : 'skip' extends Keys<T>
+      ? 'orderBy' extends Keys<T>
+        ? ByValid extends True
+          ? {}
+          : {
+              [P in OrderFields]: P extends ByFields
+                ? never
+                : `Error: Field "${P}" in "orderBy" needs to be provided in "by"`
+            }[OrderFields]
+        : 'Error: If you provide "skip", you also need to provide "orderBy"'
+      : ByValid extends True
+      ? {}
+      : {
+          [P in OrderFields]: P extends ByFields
+            ? never
+            : `Error: Field "${P}" in "orderBy" needs to be provided in "by"`
+        }[OrderFields]
+    >(args: SubsetIntersection<T, AiSubscriptionOrderGroupByArgs, OrderByArg> & InputErrors): {} extends InputErrors ? GetAiSubscriptionOrderGroupByPayload<T> : Prisma.PrismaPromise<InputErrors>
+  /**
+   * Fields of the AiSubscriptionOrder model
+   */
+  readonly fields: AiSubscriptionOrderFieldRefs;
+  }
+
+  /**
+   * The delegate class that acts as a "Promise-like" for AiSubscriptionOrder.
+   * Why is this prefixed with `Prisma__`?
+   * Because we want to prevent naming conflicts as mentioned in
+   * https://github.com/prisma/prisma-client-js/issues/707
+   */
+  export interface Prisma__AiSubscriptionOrderClient<T, Null = never, ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> extends Prisma.PrismaPromise<T> {
+    readonly [Symbol.toStringTag]: "PrismaPromise"
+    /**
+     * Attaches callbacks for the resolution and/or rejection of the Promise.
+     * @param onfulfilled The callback to execute when the Promise is resolved.
+     * @param onrejected The callback to execute when the Promise is rejected.
+     * @returns A Promise for the completion of which ever callback is executed.
+     */
+    then<TResult1 = T, TResult2 = never>(onfulfilled?: ((value: T) => TResult1 | PromiseLike<TResult1>) | undefined | null, onrejected?: ((reason: any) => TResult2 | PromiseLike<TResult2>) | undefined | null): $Utils.JsPromise<TResult1 | TResult2>
+    /**
+     * Attaches a callback for only the rejection of the Promise.
+     * @param onrejected The callback to execute when the Promise is rejected.
+     * @returns A Promise for the completion of the callback.
+     */
+    catch<TResult = never>(onrejected?: ((reason: any) => TResult | PromiseLike<TResult>) | undefined | null): $Utils.JsPromise<T | TResult>
+    /**
+     * Attaches a callback that is invoked when the Promise is settled (fulfilled or rejected). The
+     * resolved value cannot be modified from the callback.
+     * @param onfinally The callback to execute when the Promise is settled (fulfilled or rejected).
+     * @returns A Promise for the completion of the callback.
+     */
+    finally(onfinally?: (() => void) | undefined | null): $Utils.JsPromise<T>
+  }
+
+
+
+
+  /**
+   * Fields of the AiSubscriptionOrder model
+   */ 
+  interface AiSubscriptionOrderFieldRefs {
+    readonly id: FieldRef<"AiSubscriptionOrder", 'String'>
+    readonly userId: FieldRef<"AiSubscriptionOrder", 'String'>
+    readonly tier: FieldRef<"AiSubscriptionOrder", 'AiSubscriptionTier'>
+    readonly status: FieldRef<"AiSubscriptionOrder", 'AiSubscriptionOrderStatus'>
+    readonly priceVnd: FieldRef<"AiSubscriptionOrder", 'Int'>
+    readonly periodDays: FieldRef<"AiSubscriptionOrder", 'Int'>
+    readonly chatPerDay: FieldRef<"AiSubscriptionOrder", 'Int'>
+    readonly chatPerPeriod: FieldRef<"AiSubscriptionOrder", 'Int'>
+    readonly heavyPerPeriod: FieldRef<"AiSubscriptionOrder", 'Int'>
+    readonly paymentTransactionId: FieldRef<"AiSubscriptionOrder", 'String'>
+    readonly periodStart: FieldRef<"AiSubscriptionOrder", 'DateTime'>
+    readonly periodEnd: FieldRef<"AiSubscriptionOrder", 'DateTime'>
+    readonly activatedAt: FieldRef<"AiSubscriptionOrder", 'DateTime'>
+    readonly createdAt: FieldRef<"AiSubscriptionOrder", 'DateTime'>
+    readonly updatedAt: FieldRef<"AiSubscriptionOrder", 'DateTime'>
+  }
+    
+
+  // Custom InputTypes
+  /**
+   * AiSubscriptionOrder findUnique
+   */
+  export type AiSubscriptionOrderFindUniqueArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the AiSubscriptionOrder
+     */
+    select?: AiSubscriptionOrderSelect<ExtArgs> | null
+    /**
+     * Filter, which AiSubscriptionOrder to fetch.
+     */
+    where: AiSubscriptionOrderWhereUniqueInput
+  }
+
+  /**
+   * AiSubscriptionOrder findUniqueOrThrow
+   */
+  export type AiSubscriptionOrderFindUniqueOrThrowArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the AiSubscriptionOrder
+     */
+    select?: AiSubscriptionOrderSelect<ExtArgs> | null
+    /**
+     * Filter, which AiSubscriptionOrder to fetch.
+     */
+    where: AiSubscriptionOrderWhereUniqueInput
+  }
+
+  /**
+   * AiSubscriptionOrder findFirst
+   */
+  export type AiSubscriptionOrderFindFirstArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the AiSubscriptionOrder
+     */
+    select?: AiSubscriptionOrderSelect<ExtArgs> | null
+    /**
+     * Filter, which AiSubscriptionOrder to fetch.
+     */
+    where?: AiSubscriptionOrderWhereInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
+     * 
+     * Determine the order of AiSubscriptionOrders to fetch.
+     */
+    orderBy?: AiSubscriptionOrderOrderByWithRelationInput | AiSubscriptionOrderOrderByWithRelationInput[]
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
+     * 
+     * Sets the position for searching for AiSubscriptionOrders.
+     */
+    cursor?: AiSubscriptionOrderWhereUniqueInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Take `±n` AiSubscriptionOrders from the position of the cursor.
+     */
+    take?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Skip the first `n` AiSubscriptionOrders.
+     */
+    skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of AiSubscriptionOrders.
+     */
+    distinct?: AiSubscriptionOrderScalarFieldEnum | AiSubscriptionOrderScalarFieldEnum[]
+  }
+
+  /**
+   * AiSubscriptionOrder findFirstOrThrow
+   */
+  export type AiSubscriptionOrderFindFirstOrThrowArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the AiSubscriptionOrder
+     */
+    select?: AiSubscriptionOrderSelect<ExtArgs> | null
+    /**
+     * Filter, which AiSubscriptionOrder to fetch.
+     */
+    where?: AiSubscriptionOrderWhereInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
+     * 
+     * Determine the order of AiSubscriptionOrders to fetch.
+     */
+    orderBy?: AiSubscriptionOrderOrderByWithRelationInput | AiSubscriptionOrderOrderByWithRelationInput[]
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
+     * 
+     * Sets the position for searching for AiSubscriptionOrders.
+     */
+    cursor?: AiSubscriptionOrderWhereUniqueInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Take `±n` AiSubscriptionOrders from the position of the cursor.
+     */
+    take?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Skip the first `n` AiSubscriptionOrders.
+     */
+    skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of AiSubscriptionOrders.
+     */
+    distinct?: AiSubscriptionOrderScalarFieldEnum | AiSubscriptionOrderScalarFieldEnum[]
+  }
+
+  /**
+   * AiSubscriptionOrder findMany
+   */
+  export type AiSubscriptionOrderFindManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the AiSubscriptionOrder
+     */
+    select?: AiSubscriptionOrderSelect<ExtArgs> | null
+    /**
+     * Filter, which AiSubscriptionOrders to fetch.
+     */
+    where?: AiSubscriptionOrderWhereInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
+     * 
+     * Determine the order of AiSubscriptionOrders to fetch.
+     */
+    orderBy?: AiSubscriptionOrderOrderByWithRelationInput | AiSubscriptionOrderOrderByWithRelationInput[]
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
+     * 
+     * Sets the position for listing AiSubscriptionOrders.
+     */
+    cursor?: AiSubscriptionOrderWhereUniqueInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Take `±n` AiSubscriptionOrders from the position of the cursor.
+     */
+    take?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Skip the first `n` AiSubscriptionOrders.
+     */
+    skip?: number
+    distinct?: AiSubscriptionOrderScalarFieldEnum | AiSubscriptionOrderScalarFieldEnum[]
+  }
+
+  /**
+   * AiSubscriptionOrder create
+   */
+  export type AiSubscriptionOrderCreateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the AiSubscriptionOrder
+     */
+    select?: AiSubscriptionOrderSelect<ExtArgs> | null
+    /**
+     * The data needed to create a AiSubscriptionOrder.
+     */
+    data: XOR<AiSubscriptionOrderCreateInput, AiSubscriptionOrderUncheckedCreateInput>
+  }
+
+  /**
+   * AiSubscriptionOrder createMany
+   */
+  export type AiSubscriptionOrderCreateManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * The data used to create many AiSubscriptionOrders.
+     */
+    data: AiSubscriptionOrderCreateManyInput | AiSubscriptionOrderCreateManyInput[]
+    skipDuplicates?: boolean
+  }
+
+  /**
+   * AiSubscriptionOrder createManyAndReturn
+   */
+  export type AiSubscriptionOrderCreateManyAndReturnArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the AiSubscriptionOrder
+     */
+    select?: AiSubscriptionOrderSelectCreateManyAndReturn<ExtArgs> | null
+    /**
+     * The data used to create many AiSubscriptionOrders.
+     */
+    data: AiSubscriptionOrderCreateManyInput | AiSubscriptionOrderCreateManyInput[]
+    skipDuplicates?: boolean
+  }
+
+  /**
+   * AiSubscriptionOrder update
+   */
+  export type AiSubscriptionOrderUpdateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the AiSubscriptionOrder
+     */
+    select?: AiSubscriptionOrderSelect<ExtArgs> | null
+    /**
+     * The data needed to update a AiSubscriptionOrder.
+     */
+    data: XOR<AiSubscriptionOrderUpdateInput, AiSubscriptionOrderUncheckedUpdateInput>
+    /**
+     * Choose, which AiSubscriptionOrder to update.
+     */
+    where: AiSubscriptionOrderWhereUniqueInput
+  }
+
+  /**
+   * AiSubscriptionOrder updateMany
+   */
+  export type AiSubscriptionOrderUpdateManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * The data used to update AiSubscriptionOrders.
+     */
+    data: XOR<AiSubscriptionOrderUpdateManyMutationInput, AiSubscriptionOrderUncheckedUpdateManyInput>
+    /**
+     * Filter which AiSubscriptionOrders to update
+     */
+    where?: AiSubscriptionOrderWhereInput
+  }
+
+  /**
+   * AiSubscriptionOrder upsert
+   */
+  export type AiSubscriptionOrderUpsertArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the AiSubscriptionOrder
+     */
+    select?: AiSubscriptionOrderSelect<ExtArgs> | null
+    /**
+     * The filter to search for the AiSubscriptionOrder to update in case it exists.
+     */
+    where: AiSubscriptionOrderWhereUniqueInput
+    /**
+     * In case the AiSubscriptionOrder found by the `where` argument doesn't exist, create a new AiSubscriptionOrder with this data.
+     */
+    create: XOR<AiSubscriptionOrderCreateInput, AiSubscriptionOrderUncheckedCreateInput>
+    /**
+     * In case the AiSubscriptionOrder was found with the provided `where` argument, update it with this data.
+     */
+    update: XOR<AiSubscriptionOrderUpdateInput, AiSubscriptionOrderUncheckedUpdateInput>
+  }
+
+  /**
+   * AiSubscriptionOrder delete
+   */
+  export type AiSubscriptionOrderDeleteArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the AiSubscriptionOrder
+     */
+    select?: AiSubscriptionOrderSelect<ExtArgs> | null
+    /**
+     * Filter which AiSubscriptionOrder to delete.
+     */
+    where: AiSubscriptionOrderWhereUniqueInput
+  }
+
+  /**
+   * AiSubscriptionOrder deleteMany
+   */
+  export type AiSubscriptionOrderDeleteManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Filter which AiSubscriptionOrders to delete
+     */
+    where?: AiSubscriptionOrderWhereInput
+  }
+
+  /**
+   * AiSubscriptionOrder without action
+   */
+  export type AiSubscriptionOrderDefaultArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the AiSubscriptionOrder
+     */
+    select?: AiSubscriptionOrderSelect<ExtArgs> | null
+  }
+
+
+  /**
+   * Model AiUsageCounter
+   */
+
+  export type AggregateAiUsageCounter = {
+    _count: AiUsageCounterCountAggregateOutputType | null
+    _avg: AiUsageCounterAvgAggregateOutputType | null
+    _sum: AiUsageCounterSumAggregateOutputType | null
+    _min: AiUsageCounterMinAggregateOutputType | null
+    _max: AiUsageCounterMaxAggregateOutputType | null
+  }
+
+  export type AiUsageCounterAvgAggregateOutputType = {
+    count: number | null
+  }
+
+  export type AiUsageCounterSumAggregateOutputType = {
+    count: number | null
+  }
+
+  export type AiUsageCounterMinAggregateOutputType = {
+    userId: string | null
+    bucket: string | null
+    count: number | null
+    updatedAt: Date | null
+  }
+
+  export type AiUsageCounterMaxAggregateOutputType = {
+    userId: string | null
+    bucket: string | null
+    count: number | null
+    updatedAt: Date | null
+  }
+
+  export type AiUsageCounterCountAggregateOutputType = {
+    userId: number
+    bucket: number
+    count: number
+    updatedAt: number
+    _all: number
+  }
+
+
+  export type AiUsageCounterAvgAggregateInputType = {
+    count?: true
+  }
+
+  export type AiUsageCounterSumAggregateInputType = {
+    count?: true
+  }
+
+  export type AiUsageCounterMinAggregateInputType = {
+    userId?: true
+    bucket?: true
+    count?: true
+    updatedAt?: true
+  }
+
+  export type AiUsageCounterMaxAggregateInputType = {
+    userId?: true
+    bucket?: true
+    count?: true
+    updatedAt?: true
+  }
+
+  export type AiUsageCounterCountAggregateInputType = {
+    userId?: true
+    bucket?: true
+    count?: true
+    updatedAt?: true
+    _all?: true
+  }
+
+  export type AiUsageCounterAggregateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Filter which AiUsageCounter to aggregate.
+     */
+    where?: AiUsageCounterWhereInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
+     * 
+     * Determine the order of AiUsageCounters to fetch.
+     */
+    orderBy?: AiUsageCounterOrderByWithRelationInput | AiUsageCounterOrderByWithRelationInput[]
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
+     * 
+     * Sets the start position
+     */
+    cursor?: AiUsageCounterWhereUniqueInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Take `±n` AiUsageCounters from the position of the cursor.
+     */
+    take?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Skip the first `n` AiUsageCounters.
+     */
+    skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Count returned AiUsageCounters
+    **/
+    _count?: true | AiUsageCounterCountAggregateInputType
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Select which fields to average
+    **/
+    _avg?: AiUsageCounterAvgAggregateInputType
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Select which fields to sum
+    **/
+    _sum?: AiUsageCounterSumAggregateInputType
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Select which fields to find the minimum value
+    **/
+    _min?: AiUsageCounterMinAggregateInputType
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/aggregations Aggregation Docs}
+     * 
+     * Select which fields to find the maximum value
+    **/
+    _max?: AiUsageCounterMaxAggregateInputType
+  }
+
+  export type GetAiUsageCounterAggregateType<T extends AiUsageCounterAggregateArgs> = {
+        [P in keyof T & keyof AggregateAiUsageCounter]: P extends '_count' | 'count'
+      ? T[P] extends true
+        ? number
+        : GetScalarType<T[P], AggregateAiUsageCounter[P]>
+      : GetScalarType<T[P], AggregateAiUsageCounter[P]>
+  }
+
+
+
+
+  export type AiUsageCounterGroupByArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    where?: AiUsageCounterWhereInput
+    orderBy?: AiUsageCounterOrderByWithAggregationInput | AiUsageCounterOrderByWithAggregationInput[]
+    by: AiUsageCounterScalarFieldEnum[] | AiUsageCounterScalarFieldEnum
+    having?: AiUsageCounterScalarWhereWithAggregatesInput
+    take?: number
+    skip?: number
+    _count?: AiUsageCounterCountAggregateInputType | true
+    _avg?: AiUsageCounterAvgAggregateInputType
+    _sum?: AiUsageCounterSumAggregateInputType
+    _min?: AiUsageCounterMinAggregateInputType
+    _max?: AiUsageCounterMaxAggregateInputType
+  }
+
+  export type AiUsageCounterGroupByOutputType = {
+    userId: string
+    bucket: string
+    count: number
+    updatedAt: Date
+    _count: AiUsageCounterCountAggregateOutputType | null
+    _avg: AiUsageCounterAvgAggregateOutputType | null
+    _sum: AiUsageCounterSumAggregateOutputType | null
+    _min: AiUsageCounterMinAggregateOutputType | null
+    _max: AiUsageCounterMaxAggregateOutputType | null
+  }
+
+  type GetAiUsageCounterGroupByPayload<T extends AiUsageCounterGroupByArgs> = Prisma.PrismaPromise<
+    Array<
+      PickEnumerable<AiUsageCounterGroupByOutputType, T['by']> &
+        {
+          [P in ((keyof T) & (keyof AiUsageCounterGroupByOutputType))]: P extends '_count'
+            ? T[P] extends boolean
+              ? number
+              : GetScalarType<T[P], AiUsageCounterGroupByOutputType[P]>
+            : GetScalarType<T[P], AiUsageCounterGroupByOutputType[P]>
+        }
+      >
+    >
+
+
+  export type AiUsageCounterSelect<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
+    userId?: boolean
+    bucket?: boolean
+    count?: boolean
+    updatedAt?: boolean
+  }, ExtArgs["result"]["aiUsageCounter"]>
+
+  export type AiUsageCounterSelectCreateManyAndReturn<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = $Extensions.GetSelect<{
+    userId?: boolean
+    bucket?: boolean
+    count?: boolean
+    updatedAt?: boolean
+  }, ExtArgs["result"]["aiUsageCounter"]>
+
+  export type AiUsageCounterSelectScalar = {
+    userId?: boolean
+    bucket?: boolean
+    count?: boolean
+    updatedAt?: boolean
+  }
+
+
+  export type $AiUsageCounterPayload<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    name: "AiUsageCounter"
+    objects: {}
+    scalars: $Extensions.GetPayloadResult<{
+      userId: string
+      bucket: string
+      count: number
+      updatedAt: Date
+    }, ExtArgs["result"]["aiUsageCounter"]>
+    composites: {}
+  }
+
+  type AiUsageCounterGetPayload<S extends boolean | null | undefined | AiUsageCounterDefaultArgs> = $Result.GetResult<Prisma.$AiUsageCounterPayload, S>
+
+  type AiUsageCounterCountArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = 
+    Omit<AiUsageCounterFindManyArgs, 'select' | 'include' | 'distinct'> & {
+      select?: AiUsageCounterCountAggregateInputType | true
+    }
+
+  export interface AiUsageCounterDelegate<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> {
+    [K: symbol]: { types: Prisma.TypeMap<ExtArgs>['model']['AiUsageCounter'], meta: { name: 'AiUsageCounter' } }
+    /**
+     * Find zero or one AiUsageCounter that matches the filter.
+     * @param {AiUsageCounterFindUniqueArgs} args - Arguments to find a AiUsageCounter
+     * @example
+     * // Get one AiUsageCounter
+     * const aiUsageCounter = await prisma.aiUsageCounter.findUnique({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     */
+    findUnique<T extends AiUsageCounterFindUniqueArgs>(args: SelectSubset<T, AiUsageCounterFindUniqueArgs<ExtArgs>>): Prisma__AiUsageCounterClient<$Result.GetResult<Prisma.$AiUsageCounterPayload<ExtArgs>, T, "findUnique"> | null, null, ExtArgs>
+
+    /**
+     * Find one AiUsageCounter that matches the filter or throw an error with `error.code='P2025'` 
+     * if no matches were found.
+     * @param {AiUsageCounterFindUniqueOrThrowArgs} args - Arguments to find a AiUsageCounter
+     * @example
+     * // Get one AiUsageCounter
+     * const aiUsageCounter = await prisma.aiUsageCounter.findUniqueOrThrow({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     */
+    findUniqueOrThrow<T extends AiUsageCounterFindUniqueOrThrowArgs>(args: SelectSubset<T, AiUsageCounterFindUniqueOrThrowArgs<ExtArgs>>): Prisma__AiUsageCounterClient<$Result.GetResult<Prisma.$AiUsageCounterPayload<ExtArgs>, T, "findUniqueOrThrow">, never, ExtArgs>
+
+    /**
+     * Find the first AiUsageCounter that matches the filter.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {AiUsageCounterFindFirstArgs} args - Arguments to find a AiUsageCounter
+     * @example
+     * // Get one AiUsageCounter
+     * const aiUsageCounter = await prisma.aiUsageCounter.findFirst({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     */
+    findFirst<T extends AiUsageCounterFindFirstArgs>(args?: SelectSubset<T, AiUsageCounterFindFirstArgs<ExtArgs>>): Prisma__AiUsageCounterClient<$Result.GetResult<Prisma.$AiUsageCounterPayload<ExtArgs>, T, "findFirst"> | null, null, ExtArgs>
+
+    /**
+     * Find the first AiUsageCounter that matches the filter or
+     * throw `PrismaKnownClientError` with `P2025` code if no matches were found.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {AiUsageCounterFindFirstOrThrowArgs} args - Arguments to find a AiUsageCounter
+     * @example
+     * // Get one AiUsageCounter
+     * const aiUsageCounter = await prisma.aiUsageCounter.findFirstOrThrow({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     */
+    findFirstOrThrow<T extends AiUsageCounterFindFirstOrThrowArgs>(args?: SelectSubset<T, AiUsageCounterFindFirstOrThrowArgs<ExtArgs>>): Prisma__AiUsageCounterClient<$Result.GetResult<Prisma.$AiUsageCounterPayload<ExtArgs>, T, "findFirstOrThrow">, never, ExtArgs>
+
+    /**
+     * Find zero or more AiUsageCounters that matches the filter.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {AiUsageCounterFindManyArgs} args - Arguments to filter and select certain fields only.
+     * @example
+     * // Get all AiUsageCounters
+     * const aiUsageCounters = await prisma.aiUsageCounter.findMany()
+     * 
+     * // Get first 10 AiUsageCounters
+     * const aiUsageCounters = await prisma.aiUsageCounter.findMany({ take: 10 })
+     * 
+     * // Only select the `userId`
+     * const aiUsageCounterWithUserIdOnly = await prisma.aiUsageCounter.findMany({ select: { userId: true } })
+     * 
+     */
+    findMany<T extends AiUsageCounterFindManyArgs>(args?: SelectSubset<T, AiUsageCounterFindManyArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$AiUsageCounterPayload<ExtArgs>, T, "findMany">>
+
+    /**
+     * Create a AiUsageCounter.
+     * @param {AiUsageCounterCreateArgs} args - Arguments to create a AiUsageCounter.
+     * @example
+     * // Create one AiUsageCounter
+     * const AiUsageCounter = await prisma.aiUsageCounter.create({
+     *   data: {
+     *     // ... data to create a AiUsageCounter
+     *   }
+     * })
+     * 
+     */
+    create<T extends AiUsageCounterCreateArgs>(args: SelectSubset<T, AiUsageCounterCreateArgs<ExtArgs>>): Prisma__AiUsageCounterClient<$Result.GetResult<Prisma.$AiUsageCounterPayload<ExtArgs>, T, "create">, never, ExtArgs>
+
+    /**
+     * Create many AiUsageCounters.
+     * @param {AiUsageCounterCreateManyArgs} args - Arguments to create many AiUsageCounters.
+     * @example
+     * // Create many AiUsageCounters
+     * const aiUsageCounter = await prisma.aiUsageCounter.createMany({
+     *   data: [
+     *     // ... provide data here
+     *   ]
+     * })
+     *     
+     */
+    createMany<T extends AiUsageCounterCreateManyArgs>(args?: SelectSubset<T, AiUsageCounterCreateManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
+
+    /**
+     * Create many AiUsageCounters and returns the data saved in the database.
+     * @param {AiUsageCounterCreateManyAndReturnArgs} args - Arguments to create many AiUsageCounters.
+     * @example
+     * // Create many AiUsageCounters
+     * const aiUsageCounter = await prisma.aiUsageCounter.createManyAndReturn({
+     *   data: [
+     *     // ... provide data here
+     *   ]
+     * })
+     * 
+     * // Create many AiUsageCounters and only return the `userId`
+     * const aiUsageCounterWithUserIdOnly = await prisma.aiUsageCounter.createManyAndReturn({ 
+     *   select: { userId: true },
+     *   data: [
+     *     // ... provide data here
+     *   ]
+     * })
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * 
+     */
+    createManyAndReturn<T extends AiUsageCounterCreateManyAndReturnArgs>(args?: SelectSubset<T, AiUsageCounterCreateManyAndReturnArgs<ExtArgs>>): Prisma.PrismaPromise<$Result.GetResult<Prisma.$AiUsageCounterPayload<ExtArgs>, T, "createManyAndReturn">>
+
+    /**
+     * Delete a AiUsageCounter.
+     * @param {AiUsageCounterDeleteArgs} args - Arguments to delete one AiUsageCounter.
+     * @example
+     * // Delete one AiUsageCounter
+     * const AiUsageCounter = await prisma.aiUsageCounter.delete({
+     *   where: {
+     *     // ... filter to delete one AiUsageCounter
+     *   }
+     * })
+     * 
+     */
+    delete<T extends AiUsageCounterDeleteArgs>(args: SelectSubset<T, AiUsageCounterDeleteArgs<ExtArgs>>): Prisma__AiUsageCounterClient<$Result.GetResult<Prisma.$AiUsageCounterPayload<ExtArgs>, T, "delete">, never, ExtArgs>
+
+    /**
+     * Update one AiUsageCounter.
+     * @param {AiUsageCounterUpdateArgs} args - Arguments to update one AiUsageCounter.
+     * @example
+     * // Update one AiUsageCounter
+     * const aiUsageCounter = await prisma.aiUsageCounter.update({
+     *   where: {
+     *     // ... provide filter here
+     *   },
+     *   data: {
+     *     // ... provide data here
+     *   }
+     * })
+     * 
+     */
+    update<T extends AiUsageCounterUpdateArgs>(args: SelectSubset<T, AiUsageCounterUpdateArgs<ExtArgs>>): Prisma__AiUsageCounterClient<$Result.GetResult<Prisma.$AiUsageCounterPayload<ExtArgs>, T, "update">, never, ExtArgs>
+
+    /**
+     * Delete zero or more AiUsageCounters.
+     * @param {AiUsageCounterDeleteManyArgs} args - Arguments to filter AiUsageCounters to delete.
+     * @example
+     * // Delete a few AiUsageCounters
+     * const { count } = await prisma.aiUsageCounter.deleteMany({
+     *   where: {
+     *     // ... provide filter here
+     *   }
+     * })
+     * 
+     */
+    deleteMany<T extends AiUsageCounterDeleteManyArgs>(args?: SelectSubset<T, AiUsageCounterDeleteManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
+
+    /**
+     * Update zero or more AiUsageCounters.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {AiUsageCounterUpdateManyArgs} args - Arguments to update one or more rows.
+     * @example
+     * // Update many AiUsageCounters
+     * const aiUsageCounter = await prisma.aiUsageCounter.updateMany({
+     *   where: {
+     *     // ... provide filter here
+     *   },
+     *   data: {
+     *     // ... provide data here
+     *   }
+     * })
+     * 
+     */
+    updateMany<T extends AiUsageCounterUpdateManyArgs>(args: SelectSubset<T, AiUsageCounterUpdateManyArgs<ExtArgs>>): Prisma.PrismaPromise<BatchPayload>
+
+    /**
+     * Create or update one AiUsageCounter.
+     * @param {AiUsageCounterUpsertArgs} args - Arguments to update or create a AiUsageCounter.
+     * @example
+     * // Update or create a AiUsageCounter
+     * const aiUsageCounter = await prisma.aiUsageCounter.upsert({
+     *   create: {
+     *     // ... data to create a AiUsageCounter
+     *   },
+     *   update: {
+     *     // ... in case it already exists, update
+     *   },
+     *   where: {
+     *     // ... the filter for the AiUsageCounter we want to update
+     *   }
+     * })
+     */
+    upsert<T extends AiUsageCounterUpsertArgs>(args: SelectSubset<T, AiUsageCounterUpsertArgs<ExtArgs>>): Prisma__AiUsageCounterClient<$Result.GetResult<Prisma.$AiUsageCounterPayload<ExtArgs>, T, "upsert">, never, ExtArgs>
+
+
+    /**
+     * Count the number of AiUsageCounters.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {AiUsageCounterCountArgs} args - Arguments to filter AiUsageCounters to count.
+     * @example
+     * // Count the number of AiUsageCounters
+     * const count = await prisma.aiUsageCounter.count({
+     *   where: {
+     *     // ... the filter for the AiUsageCounters we want to count
+     *   }
+     * })
+    **/
+    count<T extends AiUsageCounterCountArgs>(
+      args?: Subset<T, AiUsageCounterCountArgs>,
+    ): Prisma.PrismaPromise<
+      T extends $Utils.Record<'select', any>
+        ? T['select'] extends true
+          ? number
+          : GetScalarType<T['select'], AiUsageCounterCountAggregateOutputType>
+        : number
+    >
+
+    /**
+     * Allows you to perform aggregations operations on a AiUsageCounter.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {AiUsageCounterAggregateArgs} args - Select which aggregations you would like to apply and on what fields.
+     * @example
+     * // Ordered by age ascending
+     * // Where email contains prisma.io
+     * // Limited to the 10 users
+     * const aggregations = await prisma.user.aggregate({
+     *   _avg: {
+     *     age: true,
+     *   },
+     *   where: {
+     *     email: {
+     *       contains: "prisma.io",
+     *     },
+     *   },
+     *   orderBy: {
+     *     age: "asc",
+     *   },
+     *   take: 10,
+     * })
+    **/
+    aggregate<T extends AiUsageCounterAggregateArgs>(args: Subset<T, AiUsageCounterAggregateArgs>): Prisma.PrismaPromise<GetAiUsageCounterAggregateType<T>>
+
+    /**
+     * Group by AiUsageCounter.
+     * Note, that providing `undefined` is treated as the value not being there.
+     * Read more here: https://pris.ly/d/null-undefined
+     * @param {AiUsageCounterGroupByArgs} args - Group by arguments.
+     * @example
+     * // Group by city, order by createdAt, get count
+     * const result = await prisma.user.groupBy({
+     *   by: ['city', 'createdAt'],
+     *   orderBy: {
+     *     createdAt: true
+     *   },
+     *   _count: {
+     *     _all: true
+     *   },
+     * })
+     * 
+    **/
+    groupBy<
+      T extends AiUsageCounterGroupByArgs,
+      HasSelectOrTake extends Or<
+        Extends<'skip', Keys<T>>,
+        Extends<'take', Keys<T>>
+      >,
+      OrderByArg extends True extends HasSelectOrTake
+        ? { orderBy: AiUsageCounterGroupByArgs['orderBy'] }
+        : { orderBy?: AiUsageCounterGroupByArgs['orderBy'] },
+      OrderFields extends ExcludeUnderscoreKeys<Keys<MaybeTupleToUnion<T['orderBy']>>>,
+      ByFields extends MaybeTupleToUnion<T['by']>,
+      ByValid extends Has<ByFields, OrderFields>,
+      HavingFields extends GetHavingFields<T['having']>,
+      HavingValid extends Has<ByFields, HavingFields>,
+      ByEmpty extends T['by'] extends never[] ? True : False,
+      InputErrors extends ByEmpty extends True
+      ? `Error: "by" must not be empty.`
+      : HavingValid extends False
+      ? {
+          [P in HavingFields]: P extends ByFields
+            ? never
+            : P extends string
+            ? `Error: Field "${P}" used in "having" needs to be provided in "by".`
+            : [
+                Error,
+                'Field ',
+                P,
+                ` in "having" needs to be provided in "by"`,
+              ]
+        }[HavingFields]
+      : 'take' extends Keys<T>
+      ? 'orderBy' extends Keys<T>
+        ? ByValid extends True
+          ? {}
+          : {
+              [P in OrderFields]: P extends ByFields
+                ? never
+                : `Error: Field "${P}" in "orderBy" needs to be provided in "by"`
+            }[OrderFields]
+        : 'Error: If you provide "take", you also need to provide "orderBy"'
+      : 'skip' extends Keys<T>
+      ? 'orderBy' extends Keys<T>
+        ? ByValid extends True
+          ? {}
+          : {
+              [P in OrderFields]: P extends ByFields
+                ? never
+                : `Error: Field "${P}" in "orderBy" needs to be provided in "by"`
+            }[OrderFields]
+        : 'Error: If you provide "skip", you also need to provide "orderBy"'
+      : ByValid extends True
+      ? {}
+      : {
+          [P in OrderFields]: P extends ByFields
+            ? never
+            : `Error: Field "${P}" in "orderBy" needs to be provided in "by"`
+        }[OrderFields]
+    >(args: SubsetIntersection<T, AiUsageCounterGroupByArgs, OrderByArg> & InputErrors): {} extends InputErrors ? GetAiUsageCounterGroupByPayload<T> : Prisma.PrismaPromise<InputErrors>
+  /**
+   * Fields of the AiUsageCounter model
+   */
+  readonly fields: AiUsageCounterFieldRefs;
+  }
+
+  /**
+   * The delegate class that acts as a "Promise-like" for AiUsageCounter.
+   * Why is this prefixed with `Prisma__`?
+   * Because we want to prevent naming conflicts as mentioned in
+   * https://github.com/prisma/prisma-client-js/issues/707
+   */
+  export interface Prisma__AiUsageCounterClient<T, Null = never, ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> extends Prisma.PrismaPromise<T> {
+    readonly [Symbol.toStringTag]: "PrismaPromise"
+    /**
+     * Attaches callbacks for the resolution and/or rejection of the Promise.
+     * @param onfulfilled The callback to execute when the Promise is resolved.
+     * @param onrejected The callback to execute when the Promise is rejected.
+     * @returns A Promise for the completion of which ever callback is executed.
+     */
+    then<TResult1 = T, TResult2 = never>(onfulfilled?: ((value: T) => TResult1 | PromiseLike<TResult1>) | undefined | null, onrejected?: ((reason: any) => TResult2 | PromiseLike<TResult2>) | undefined | null): $Utils.JsPromise<TResult1 | TResult2>
+    /**
+     * Attaches a callback for only the rejection of the Promise.
+     * @param onrejected The callback to execute when the Promise is rejected.
+     * @returns A Promise for the completion of the callback.
+     */
+    catch<TResult = never>(onrejected?: ((reason: any) => TResult | PromiseLike<TResult>) | undefined | null): $Utils.JsPromise<T | TResult>
+    /**
+     * Attaches a callback that is invoked when the Promise is settled (fulfilled or rejected). The
+     * resolved value cannot be modified from the callback.
+     * @param onfinally The callback to execute when the Promise is settled (fulfilled or rejected).
+     * @returns A Promise for the completion of the callback.
+     */
+    finally(onfinally?: (() => void) | undefined | null): $Utils.JsPromise<T>
+  }
+
+
+
+
+  /**
+   * Fields of the AiUsageCounter model
+   */ 
+  interface AiUsageCounterFieldRefs {
+    readonly userId: FieldRef<"AiUsageCounter", 'String'>
+    readonly bucket: FieldRef<"AiUsageCounter", 'String'>
+    readonly count: FieldRef<"AiUsageCounter", 'Int'>
+    readonly updatedAt: FieldRef<"AiUsageCounter", 'DateTime'>
+  }
+    
+
+  // Custom InputTypes
+  /**
+   * AiUsageCounter findUnique
+   */
+  export type AiUsageCounterFindUniqueArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the AiUsageCounter
+     */
+    select?: AiUsageCounterSelect<ExtArgs> | null
+    /**
+     * Filter, which AiUsageCounter to fetch.
+     */
+    where: AiUsageCounterWhereUniqueInput
+  }
+
+  /**
+   * AiUsageCounter findUniqueOrThrow
+   */
+  export type AiUsageCounterFindUniqueOrThrowArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the AiUsageCounter
+     */
+    select?: AiUsageCounterSelect<ExtArgs> | null
+    /**
+     * Filter, which AiUsageCounter to fetch.
+     */
+    where: AiUsageCounterWhereUniqueInput
+  }
+
+  /**
+   * AiUsageCounter findFirst
+   */
+  export type AiUsageCounterFindFirstArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the AiUsageCounter
+     */
+    select?: AiUsageCounterSelect<ExtArgs> | null
+    /**
+     * Filter, which AiUsageCounter to fetch.
+     */
+    where?: AiUsageCounterWhereInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
+     * 
+     * Determine the order of AiUsageCounters to fetch.
+     */
+    orderBy?: AiUsageCounterOrderByWithRelationInput | AiUsageCounterOrderByWithRelationInput[]
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
+     * 
+     * Sets the position for searching for AiUsageCounters.
+     */
+    cursor?: AiUsageCounterWhereUniqueInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Take `±n` AiUsageCounters from the position of the cursor.
+     */
+    take?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Skip the first `n` AiUsageCounters.
+     */
+    skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of AiUsageCounters.
+     */
+    distinct?: AiUsageCounterScalarFieldEnum | AiUsageCounterScalarFieldEnum[]
+  }
+
+  /**
+   * AiUsageCounter findFirstOrThrow
+   */
+  export type AiUsageCounterFindFirstOrThrowArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the AiUsageCounter
+     */
+    select?: AiUsageCounterSelect<ExtArgs> | null
+    /**
+     * Filter, which AiUsageCounter to fetch.
+     */
+    where?: AiUsageCounterWhereInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
+     * 
+     * Determine the order of AiUsageCounters to fetch.
+     */
+    orderBy?: AiUsageCounterOrderByWithRelationInput | AiUsageCounterOrderByWithRelationInput[]
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
+     * 
+     * Sets the position for searching for AiUsageCounters.
+     */
+    cursor?: AiUsageCounterWhereUniqueInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Take `±n` AiUsageCounters from the position of the cursor.
+     */
+    take?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Skip the first `n` AiUsageCounters.
+     */
+    skip?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/distinct Distinct Docs}
+     * 
+     * Filter by unique combinations of AiUsageCounters.
+     */
+    distinct?: AiUsageCounterScalarFieldEnum | AiUsageCounterScalarFieldEnum[]
+  }
+
+  /**
+   * AiUsageCounter findMany
+   */
+  export type AiUsageCounterFindManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the AiUsageCounter
+     */
+    select?: AiUsageCounterSelect<ExtArgs> | null
+    /**
+     * Filter, which AiUsageCounters to fetch.
+     */
+    where?: AiUsageCounterWhereInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/sorting Sorting Docs}
+     * 
+     * Determine the order of AiUsageCounters to fetch.
+     */
+    orderBy?: AiUsageCounterOrderByWithRelationInput | AiUsageCounterOrderByWithRelationInput[]
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination#cursor-based-pagination Cursor Docs}
+     * 
+     * Sets the position for listing AiUsageCounters.
+     */
+    cursor?: AiUsageCounterWhereUniqueInput
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Take `±n` AiUsageCounters from the position of the cursor.
+     */
+    take?: number
+    /**
+     * {@link https://www.prisma.io/docs/concepts/components/prisma-client/pagination Pagination Docs}
+     * 
+     * Skip the first `n` AiUsageCounters.
+     */
+    skip?: number
+    distinct?: AiUsageCounterScalarFieldEnum | AiUsageCounterScalarFieldEnum[]
+  }
+
+  /**
+   * AiUsageCounter create
+   */
+  export type AiUsageCounterCreateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the AiUsageCounter
+     */
+    select?: AiUsageCounterSelect<ExtArgs> | null
+    /**
+     * The data needed to create a AiUsageCounter.
+     */
+    data: XOR<AiUsageCounterCreateInput, AiUsageCounterUncheckedCreateInput>
+  }
+
+  /**
+   * AiUsageCounter createMany
+   */
+  export type AiUsageCounterCreateManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * The data used to create many AiUsageCounters.
+     */
+    data: AiUsageCounterCreateManyInput | AiUsageCounterCreateManyInput[]
+    skipDuplicates?: boolean
+  }
+
+  /**
+   * AiUsageCounter createManyAndReturn
+   */
+  export type AiUsageCounterCreateManyAndReturnArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the AiUsageCounter
+     */
+    select?: AiUsageCounterSelectCreateManyAndReturn<ExtArgs> | null
+    /**
+     * The data used to create many AiUsageCounters.
+     */
+    data: AiUsageCounterCreateManyInput | AiUsageCounterCreateManyInput[]
+    skipDuplicates?: boolean
+  }
+
+  /**
+   * AiUsageCounter update
+   */
+  export type AiUsageCounterUpdateArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the AiUsageCounter
+     */
+    select?: AiUsageCounterSelect<ExtArgs> | null
+    /**
+     * The data needed to update a AiUsageCounter.
+     */
+    data: XOR<AiUsageCounterUpdateInput, AiUsageCounterUncheckedUpdateInput>
+    /**
+     * Choose, which AiUsageCounter to update.
+     */
+    where: AiUsageCounterWhereUniqueInput
+  }
+
+  /**
+   * AiUsageCounter updateMany
+   */
+  export type AiUsageCounterUpdateManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * The data used to update AiUsageCounters.
+     */
+    data: XOR<AiUsageCounterUpdateManyMutationInput, AiUsageCounterUncheckedUpdateManyInput>
+    /**
+     * Filter which AiUsageCounters to update
+     */
+    where?: AiUsageCounterWhereInput
+  }
+
+  /**
+   * AiUsageCounter upsert
+   */
+  export type AiUsageCounterUpsertArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the AiUsageCounter
+     */
+    select?: AiUsageCounterSelect<ExtArgs> | null
+    /**
+     * The filter to search for the AiUsageCounter to update in case it exists.
+     */
+    where: AiUsageCounterWhereUniqueInput
+    /**
+     * In case the AiUsageCounter found by the `where` argument doesn't exist, create a new AiUsageCounter with this data.
+     */
+    create: XOR<AiUsageCounterCreateInput, AiUsageCounterUncheckedCreateInput>
+    /**
+     * In case the AiUsageCounter was found with the provided `where` argument, update it with this data.
+     */
+    update: XOR<AiUsageCounterUpdateInput, AiUsageCounterUncheckedUpdateInput>
+  }
+
+  /**
+   * AiUsageCounter delete
+   */
+  export type AiUsageCounterDeleteArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the AiUsageCounter
+     */
+    select?: AiUsageCounterSelect<ExtArgs> | null
+    /**
+     * Filter which AiUsageCounter to delete.
+     */
+    where: AiUsageCounterWhereUniqueInput
+  }
+
+  /**
+   * AiUsageCounter deleteMany
+   */
+  export type AiUsageCounterDeleteManyArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Filter which AiUsageCounters to delete
+     */
+    where?: AiUsageCounterWhereInput
+  }
+
+  /**
+   * AiUsageCounter without action
+   */
+  export type AiUsageCounterDefaultArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = {
+    /**
+     * Select specific fields to fetch from the AiUsageCounter
+     */
+    select?: AiUsageCounterSelect<ExtArgs> | null
+  }
+
+
+  /**
    * Enums
    */
 
@@ -33228,6 +35385,7 @@ export namespace Prisma {
     avgRating: 'avgRating',
     ratingCount: 'ratingCount',
     publishedAt: 'publishedAt',
+    withdrawnAt: 'withdrawnAt',
     createdAt: 'createdAt',
     updatedAt: 'updatedAt',
     version: 'version',
@@ -33659,6 +35817,37 @@ export namespace Prisma {
   export type AiGenerationOperationScalarFieldEnum = (typeof AiGenerationOperationScalarFieldEnum)[keyof typeof AiGenerationOperationScalarFieldEnum]
 
 
+  export const AiSubscriptionOrderScalarFieldEnum: {
+    id: 'id',
+    userId: 'userId',
+    tier: 'tier',
+    status: 'status',
+    priceVnd: 'priceVnd',
+    periodDays: 'periodDays',
+    chatPerDay: 'chatPerDay',
+    chatPerPeriod: 'chatPerPeriod',
+    heavyPerPeriod: 'heavyPerPeriod',
+    paymentTransactionId: 'paymentTransactionId',
+    periodStart: 'periodStart',
+    periodEnd: 'periodEnd',
+    activatedAt: 'activatedAt',
+    createdAt: 'createdAt',
+    updatedAt: 'updatedAt'
+  };
+
+  export type AiSubscriptionOrderScalarFieldEnum = (typeof AiSubscriptionOrderScalarFieldEnum)[keyof typeof AiSubscriptionOrderScalarFieldEnum]
+
+
+  export const AiUsageCounterScalarFieldEnum: {
+    userId: 'userId',
+    bucket: 'bucket',
+    count: 'count',
+    updatedAt: 'updatedAt'
+  };
+
+  export type AiUsageCounterScalarFieldEnum = (typeof AiUsageCounterScalarFieldEnum)[keyof typeof AiUsageCounterScalarFieldEnum]
+
+
   export const SortOrder: {
     asc: 'asc',
     desc: 'desc'
@@ -34003,6 +36192,34 @@ export namespace Prisma {
    * Reference to a field of type 'KnowledgeReviewStatus[]'
    */
   export type ListEnumKnowledgeReviewStatusFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'KnowledgeReviewStatus[]'>
+    
+
+
+  /**
+   * Reference to a field of type 'AiSubscriptionTier'
+   */
+  export type EnumAiSubscriptionTierFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'AiSubscriptionTier'>
+    
+
+
+  /**
+   * Reference to a field of type 'AiSubscriptionTier[]'
+   */
+  export type ListEnumAiSubscriptionTierFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'AiSubscriptionTier[]'>
+    
+
+
+  /**
+   * Reference to a field of type 'AiSubscriptionOrderStatus'
+   */
+  export type EnumAiSubscriptionOrderStatusFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'AiSubscriptionOrderStatus'>
+    
+
+
+  /**
+   * Reference to a field of type 'AiSubscriptionOrderStatus[]'
+   */
+  export type ListEnumAiSubscriptionOrderStatusFieldRefInput<$PrismaModel> = FieldRefInputType<$PrismaModel, 'AiSubscriptionOrderStatus[]'>
     
   /**
    * Deep Input Types
@@ -34505,6 +36722,7 @@ export namespace Prisma {
     avgRating?: FloatFilter<"PublishedPlan"> | number
     ratingCount?: IntFilter<"PublishedPlan"> | number
     publishedAt?: DateTimeNullableFilter<"PublishedPlan"> | Date | string | null
+    withdrawnAt?: DateTimeNullableFilter<"PublishedPlan"> | Date | string | null
     createdAt?: DateTimeFilter<"PublishedPlan"> | Date | string
     updatedAt?: DateTimeFilter<"PublishedPlan"> | Date | string
     version?: IntFilter<"PublishedPlan"> | number
@@ -34534,6 +36752,7 @@ export namespace Prisma {
     avgRating?: SortOrder
     ratingCount?: SortOrder
     publishedAt?: SortOrderInput | SortOrder
+    withdrawnAt?: SortOrderInput | SortOrder
     createdAt?: SortOrder
     updatedAt?: SortOrder
     version?: SortOrder
@@ -34566,6 +36785,7 @@ export namespace Prisma {
     avgRating?: FloatFilter<"PublishedPlan"> | number
     ratingCount?: IntFilter<"PublishedPlan"> | number
     publishedAt?: DateTimeNullableFilter<"PublishedPlan"> | Date | string | null
+    withdrawnAt?: DateTimeNullableFilter<"PublishedPlan"> | Date | string | null
     createdAt?: DateTimeFilter<"PublishedPlan"> | Date | string
     updatedAt?: DateTimeFilter<"PublishedPlan"> | Date | string
     version?: IntFilter<"PublishedPlan"> | number
@@ -34595,6 +36815,7 @@ export namespace Prisma {
     avgRating?: SortOrder
     ratingCount?: SortOrder
     publishedAt?: SortOrderInput | SortOrder
+    withdrawnAt?: SortOrderInput | SortOrder
     createdAt?: SortOrder
     updatedAt?: SortOrder
     version?: SortOrder
@@ -34627,6 +36848,7 @@ export namespace Prisma {
     avgRating?: FloatWithAggregatesFilter<"PublishedPlan"> | number
     ratingCount?: IntWithAggregatesFilter<"PublishedPlan"> | number
     publishedAt?: DateTimeNullableWithAggregatesFilter<"PublishedPlan"> | Date | string | null
+    withdrawnAt?: DateTimeNullableWithAggregatesFilter<"PublishedPlan"> | Date | string | null
     createdAt?: DateTimeWithAggregatesFilter<"PublishedPlan"> | Date | string
     updatedAt?: DateTimeWithAggregatesFilter<"PublishedPlan"> | Date | string
     version?: IntWithAggregatesFilter<"PublishedPlan"> | number
@@ -36758,6 +38980,160 @@ export namespace Prisma {
     updatedAt?: DateTimeWithAggregatesFilter<"AiGenerationOperation"> | Date | string
   }
 
+  export type AiSubscriptionOrderWhereInput = {
+    AND?: AiSubscriptionOrderWhereInput | AiSubscriptionOrderWhereInput[]
+    OR?: AiSubscriptionOrderWhereInput[]
+    NOT?: AiSubscriptionOrderWhereInput | AiSubscriptionOrderWhereInput[]
+    id?: StringFilter<"AiSubscriptionOrder"> | string
+    userId?: StringFilter<"AiSubscriptionOrder"> | string
+    tier?: EnumAiSubscriptionTierFilter<"AiSubscriptionOrder"> | $Enums.AiSubscriptionTier
+    status?: EnumAiSubscriptionOrderStatusFilter<"AiSubscriptionOrder"> | $Enums.AiSubscriptionOrderStatus
+    priceVnd?: IntFilter<"AiSubscriptionOrder"> | number
+    periodDays?: IntFilter<"AiSubscriptionOrder"> | number
+    chatPerDay?: IntFilter<"AiSubscriptionOrder"> | number
+    chatPerPeriod?: IntFilter<"AiSubscriptionOrder"> | number
+    heavyPerPeriod?: IntFilter<"AiSubscriptionOrder"> | number
+    paymentTransactionId?: StringNullableFilter<"AiSubscriptionOrder"> | string | null
+    periodStart?: DateTimeNullableFilter<"AiSubscriptionOrder"> | Date | string | null
+    periodEnd?: DateTimeNullableFilter<"AiSubscriptionOrder"> | Date | string | null
+    activatedAt?: DateTimeNullableFilter<"AiSubscriptionOrder"> | Date | string | null
+    createdAt?: DateTimeFilter<"AiSubscriptionOrder"> | Date | string
+    updatedAt?: DateTimeFilter<"AiSubscriptionOrder"> | Date | string
+  }
+
+  export type AiSubscriptionOrderOrderByWithRelationInput = {
+    id?: SortOrder
+    userId?: SortOrder
+    tier?: SortOrder
+    status?: SortOrder
+    priceVnd?: SortOrder
+    periodDays?: SortOrder
+    chatPerDay?: SortOrder
+    chatPerPeriod?: SortOrder
+    heavyPerPeriod?: SortOrder
+    paymentTransactionId?: SortOrderInput | SortOrder
+    periodStart?: SortOrderInput | SortOrder
+    periodEnd?: SortOrderInput | SortOrder
+    activatedAt?: SortOrderInput | SortOrder
+    createdAt?: SortOrder
+    updatedAt?: SortOrder
+  }
+
+  export type AiSubscriptionOrderWhereUniqueInput = Prisma.AtLeast<{
+    id?: string
+    paymentTransactionId?: string
+    AND?: AiSubscriptionOrderWhereInput | AiSubscriptionOrderWhereInput[]
+    OR?: AiSubscriptionOrderWhereInput[]
+    NOT?: AiSubscriptionOrderWhereInput | AiSubscriptionOrderWhereInput[]
+    userId?: StringFilter<"AiSubscriptionOrder"> | string
+    tier?: EnumAiSubscriptionTierFilter<"AiSubscriptionOrder"> | $Enums.AiSubscriptionTier
+    status?: EnumAiSubscriptionOrderStatusFilter<"AiSubscriptionOrder"> | $Enums.AiSubscriptionOrderStatus
+    priceVnd?: IntFilter<"AiSubscriptionOrder"> | number
+    periodDays?: IntFilter<"AiSubscriptionOrder"> | number
+    chatPerDay?: IntFilter<"AiSubscriptionOrder"> | number
+    chatPerPeriod?: IntFilter<"AiSubscriptionOrder"> | number
+    heavyPerPeriod?: IntFilter<"AiSubscriptionOrder"> | number
+    periodStart?: DateTimeNullableFilter<"AiSubscriptionOrder"> | Date | string | null
+    periodEnd?: DateTimeNullableFilter<"AiSubscriptionOrder"> | Date | string | null
+    activatedAt?: DateTimeNullableFilter<"AiSubscriptionOrder"> | Date | string | null
+    createdAt?: DateTimeFilter<"AiSubscriptionOrder"> | Date | string
+    updatedAt?: DateTimeFilter<"AiSubscriptionOrder"> | Date | string
+  }, "id" | "paymentTransactionId">
+
+  export type AiSubscriptionOrderOrderByWithAggregationInput = {
+    id?: SortOrder
+    userId?: SortOrder
+    tier?: SortOrder
+    status?: SortOrder
+    priceVnd?: SortOrder
+    periodDays?: SortOrder
+    chatPerDay?: SortOrder
+    chatPerPeriod?: SortOrder
+    heavyPerPeriod?: SortOrder
+    paymentTransactionId?: SortOrderInput | SortOrder
+    periodStart?: SortOrderInput | SortOrder
+    periodEnd?: SortOrderInput | SortOrder
+    activatedAt?: SortOrderInput | SortOrder
+    createdAt?: SortOrder
+    updatedAt?: SortOrder
+    _count?: AiSubscriptionOrderCountOrderByAggregateInput
+    _avg?: AiSubscriptionOrderAvgOrderByAggregateInput
+    _max?: AiSubscriptionOrderMaxOrderByAggregateInput
+    _min?: AiSubscriptionOrderMinOrderByAggregateInput
+    _sum?: AiSubscriptionOrderSumOrderByAggregateInput
+  }
+
+  export type AiSubscriptionOrderScalarWhereWithAggregatesInput = {
+    AND?: AiSubscriptionOrderScalarWhereWithAggregatesInput | AiSubscriptionOrderScalarWhereWithAggregatesInput[]
+    OR?: AiSubscriptionOrderScalarWhereWithAggregatesInput[]
+    NOT?: AiSubscriptionOrderScalarWhereWithAggregatesInput | AiSubscriptionOrderScalarWhereWithAggregatesInput[]
+    id?: StringWithAggregatesFilter<"AiSubscriptionOrder"> | string
+    userId?: StringWithAggregatesFilter<"AiSubscriptionOrder"> | string
+    tier?: EnumAiSubscriptionTierWithAggregatesFilter<"AiSubscriptionOrder"> | $Enums.AiSubscriptionTier
+    status?: EnumAiSubscriptionOrderStatusWithAggregatesFilter<"AiSubscriptionOrder"> | $Enums.AiSubscriptionOrderStatus
+    priceVnd?: IntWithAggregatesFilter<"AiSubscriptionOrder"> | number
+    periodDays?: IntWithAggregatesFilter<"AiSubscriptionOrder"> | number
+    chatPerDay?: IntWithAggregatesFilter<"AiSubscriptionOrder"> | number
+    chatPerPeriod?: IntWithAggregatesFilter<"AiSubscriptionOrder"> | number
+    heavyPerPeriod?: IntWithAggregatesFilter<"AiSubscriptionOrder"> | number
+    paymentTransactionId?: StringNullableWithAggregatesFilter<"AiSubscriptionOrder"> | string | null
+    periodStart?: DateTimeNullableWithAggregatesFilter<"AiSubscriptionOrder"> | Date | string | null
+    periodEnd?: DateTimeNullableWithAggregatesFilter<"AiSubscriptionOrder"> | Date | string | null
+    activatedAt?: DateTimeNullableWithAggregatesFilter<"AiSubscriptionOrder"> | Date | string | null
+    createdAt?: DateTimeWithAggregatesFilter<"AiSubscriptionOrder"> | Date | string
+    updatedAt?: DateTimeWithAggregatesFilter<"AiSubscriptionOrder"> | Date | string
+  }
+
+  export type AiUsageCounterWhereInput = {
+    AND?: AiUsageCounterWhereInput | AiUsageCounterWhereInput[]
+    OR?: AiUsageCounterWhereInput[]
+    NOT?: AiUsageCounterWhereInput | AiUsageCounterWhereInput[]
+    userId?: StringFilter<"AiUsageCounter"> | string
+    bucket?: StringFilter<"AiUsageCounter"> | string
+    count?: IntFilter<"AiUsageCounter"> | number
+    updatedAt?: DateTimeFilter<"AiUsageCounter"> | Date | string
+  }
+
+  export type AiUsageCounterOrderByWithRelationInput = {
+    userId?: SortOrder
+    bucket?: SortOrder
+    count?: SortOrder
+    updatedAt?: SortOrder
+  }
+
+  export type AiUsageCounterWhereUniqueInput = Prisma.AtLeast<{
+    userId_bucket?: AiUsageCounterUserIdBucketCompoundUniqueInput
+    AND?: AiUsageCounterWhereInput | AiUsageCounterWhereInput[]
+    OR?: AiUsageCounterWhereInput[]
+    NOT?: AiUsageCounterWhereInput | AiUsageCounterWhereInput[]
+    userId?: StringFilter<"AiUsageCounter"> | string
+    bucket?: StringFilter<"AiUsageCounter"> | string
+    count?: IntFilter<"AiUsageCounter"> | number
+    updatedAt?: DateTimeFilter<"AiUsageCounter"> | Date | string
+  }, "userId_bucket">
+
+  export type AiUsageCounterOrderByWithAggregationInput = {
+    userId?: SortOrder
+    bucket?: SortOrder
+    count?: SortOrder
+    updatedAt?: SortOrder
+    _count?: AiUsageCounterCountOrderByAggregateInput
+    _avg?: AiUsageCounterAvgOrderByAggregateInput
+    _max?: AiUsageCounterMaxOrderByAggregateInput
+    _min?: AiUsageCounterMinOrderByAggregateInput
+    _sum?: AiUsageCounterSumOrderByAggregateInput
+  }
+
+  export type AiUsageCounterScalarWhereWithAggregatesInput = {
+    AND?: AiUsageCounterScalarWhereWithAggregatesInput | AiUsageCounterScalarWhereWithAggregatesInput[]
+    OR?: AiUsageCounterScalarWhereWithAggregatesInput[]
+    NOT?: AiUsageCounterScalarWhereWithAggregatesInput | AiUsageCounterScalarWhereWithAggregatesInput[]
+    userId?: StringWithAggregatesFilter<"AiUsageCounter"> | string
+    bucket?: StringWithAggregatesFilter<"AiUsageCounter"> | string
+    count?: IntWithAggregatesFilter<"AiUsageCounter"> | number
+    updatedAt?: DateTimeWithAggregatesFilter<"AiUsageCounter"> | Date | string
+  }
+
   export type ConversationCreateInput = {
     structuredBlocks?: NullableJsonNullValueInput | InputJsonValue
     id?: string
@@ -37347,6 +39723,7 @@ export namespace Prisma {
     avgRating?: number
     ratingCount?: number
     publishedAt?: Date | string | null
+    withdrawnAt?: Date | string | null
     createdAt?: Date | string
     updatedAt?: Date | string
     version?: number
@@ -37376,6 +39753,7 @@ export namespace Prisma {
     avgRating?: number
     ratingCount?: number
     publishedAt?: Date | string | null
+    withdrawnAt?: Date | string | null
     createdAt?: Date | string
     updatedAt?: Date | string
     version?: number
@@ -37403,6 +39781,7 @@ export namespace Prisma {
     avgRating?: FloatFieldUpdateOperationsInput | number
     ratingCount?: IntFieldUpdateOperationsInput | number
     publishedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    withdrawnAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     version?: IntFieldUpdateOperationsInput | number
@@ -37432,6 +39811,7 @@ export namespace Prisma {
     avgRating?: FloatFieldUpdateOperationsInput | number
     ratingCount?: IntFieldUpdateOperationsInput | number
     publishedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    withdrawnAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     version?: IntFieldUpdateOperationsInput | number
@@ -37460,6 +39840,7 @@ export namespace Prisma {
     avgRating?: number
     ratingCount?: number
     publishedAt?: Date | string | null
+    withdrawnAt?: Date | string | null
     createdAt?: Date | string
     updatedAt?: Date | string
     version?: number
@@ -37483,6 +39864,7 @@ export namespace Prisma {
     avgRating?: FloatFieldUpdateOperationsInput | number
     ratingCount?: IntFieldUpdateOperationsInput | number
     publishedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    withdrawnAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     version?: IntFieldUpdateOperationsInput | number
@@ -37507,6 +39889,7 @@ export namespace Prisma {
     avgRating?: FloatFieldUpdateOperationsInput | number
     ratingCount?: IntFieldUpdateOperationsInput | number
     publishedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    withdrawnAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     version?: IntFieldUpdateOperationsInput | number
@@ -39991,6 +42374,181 @@ export namespace Prisma {
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
   }
+
+  export type AiSubscriptionOrderCreateInput = {
+    id?: string
+    userId: string
+    tier: $Enums.AiSubscriptionTier
+    status?: $Enums.AiSubscriptionOrderStatus
+    priceVnd: number
+    periodDays: number
+    chatPerDay: number
+    chatPerPeriod: number
+    heavyPerPeriod: number
+    paymentTransactionId?: string | null
+    periodStart?: Date | string | null
+    periodEnd?: Date | string | null
+    activatedAt?: Date | string | null
+    createdAt?: Date | string
+    updatedAt?: Date | string
+  }
+
+  export type AiSubscriptionOrderUncheckedCreateInput = {
+    id?: string
+    userId: string
+    tier: $Enums.AiSubscriptionTier
+    status?: $Enums.AiSubscriptionOrderStatus
+    priceVnd: number
+    periodDays: number
+    chatPerDay: number
+    chatPerPeriod: number
+    heavyPerPeriod: number
+    paymentTransactionId?: string | null
+    periodStart?: Date | string | null
+    periodEnd?: Date | string | null
+    activatedAt?: Date | string | null
+    createdAt?: Date | string
+    updatedAt?: Date | string
+  }
+
+  export type AiSubscriptionOrderUpdateInput = {
+    id?: StringFieldUpdateOperationsInput | string
+    userId?: StringFieldUpdateOperationsInput | string
+    tier?: EnumAiSubscriptionTierFieldUpdateOperationsInput | $Enums.AiSubscriptionTier
+    status?: EnumAiSubscriptionOrderStatusFieldUpdateOperationsInput | $Enums.AiSubscriptionOrderStatus
+    priceVnd?: IntFieldUpdateOperationsInput | number
+    periodDays?: IntFieldUpdateOperationsInput | number
+    chatPerDay?: IntFieldUpdateOperationsInput | number
+    chatPerPeriod?: IntFieldUpdateOperationsInput | number
+    heavyPerPeriod?: IntFieldUpdateOperationsInput | number
+    paymentTransactionId?: NullableStringFieldUpdateOperationsInput | string | null
+    periodStart?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    periodEnd?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    activatedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
+    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
+  }
+
+  export type AiSubscriptionOrderUncheckedUpdateInput = {
+    id?: StringFieldUpdateOperationsInput | string
+    userId?: StringFieldUpdateOperationsInput | string
+    tier?: EnumAiSubscriptionTierFieldUpdateOperationsInput | $Enums.AiSubscriptionTier
+    status?: EnumAiSubscriptionOrderStatusFieldUpdateOperationsInput | $Enums.AiSubscriptionOrderStatus
+    priceVnd?: IntFieldUpdateOperationsInput | number
+    periodDays?: IntFieldUpdateOperationsInput | number
+    chatPerDay?: IntFieldUpdateOperationsInput | number
+    chatPerPeriod?: IntFieldUpdateOperationsInput | number
+    heavyPerPeriod?: IntFieldUpdateOperationsInput | number
+    paymentTransactionId?: NullableStringFieldUpdateOperationsInput | string | null
+    periodStart?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    periodEnd?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    activatedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
+    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
+  }
+
+  export type AiSubscriptionOrderCreateManyInput = {
+    id?: string
+    userId: string
+    tier: $Enums.AiSubscriptionTier
+    status?: $Enums.AiSubscriptionOrderStatus
+    priceVnd: number
+    periodDays: number
+    chatPerDay: number
+    chatPerPeriod: number
+    heavyPerPeriod: number
+    paymentTransactionId?: string | null
+    periodStart?: Date | string | null
+    periodEnd?: Date | string | null
+    activatedAt?: Date | string | null
+    createdAt?: Date | string
+    updatedAt?: Date | string
+  }
+
+  export type AiSubscriptionOrderUpdateManyMutationInput = {
+    id?: StringFieldUpdateOperationsInput | string
+    userId?: StringFieldUpdateOperationsInput | string
+    tier?: EnumAiSubscriptionTierFieldUpdateOperationsInput | $Enums.AiSubscriptionTier
+    status?: EnumAiSubscriptionOrderStatusFieldUpdateOperationsInput | $Enums.AiSubscriptionOrderStatus
+    priceVnd?: IntFieldUpdateOperationsInput | number
+    periodDays?: IntFieldUpdateOperationsInput | number
+    chatPerDay?: IntFieldUpdateOperationsInput | number
+    chatPerPeriod?: IntFieldUpdateOperationsInput | number
+    heavyPerPeriod?: IntFieldUpdateOperationsInput | number
+    paymentTransactionId?: NullableStringFieldUpdateOperationsInput | string | null
+    periodStart?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    periodEnd?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    activatedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
+    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
+  }
+
+  export type AiSubscriptionOrderUncheckedUpdateManyInput = {
+    id?: StringFieldUpdateOperationsInput | string
+    userId?: StringFieldUpdateOperationsInput | string
+    tier?: EnumAiSubscriptionTierFieldUpdateOperationsInput | $Enums.AiSubscriptionTier
+    status?: EnumAiSubscriptionOrderStatusFieldUpdateOperationsInput | $Enums.AiSubscriptionOrderStatus
+    priceVnd?: IntFieldUpdateOperationsInput | number
+    periodDays?: IntFieldUpdateOperationsInput | number
+    chatPerDay?: IntFieldUpdateOperationsInput | number
+    chatPerPeriod?: IntFieldUpdateOperationsInput | number
+    heavyPerPeriod?: IntFieldUpdateOperationsInput | number
+    paymentTransactionId?: NullableStringFieldUpdateOperationsInput | string | null
+    periodStart?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    periodEnd?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    activatedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
+    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
+  }
+
+  export type AiUsageCounterCreateInput = {
+    userId: string
+    bucket: string
+    count?: number
+    updatedAt?: Date | string
+  }
+
+  export type AiUsageCounterUncheckedCreateInput = {
+    userId: string
+    bucket: string
+    count?: number
+    updatedAt?: Date | string
+  }
+
+  export type AiUsageCounterUpdateInput = {
+    userId?: StringFieldUpdateOperationsInput | string
+    bucket?: StringFieldUpdateOperationsInput | string
+    count?: IntFieldUpdateOperationsInput | number
+    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
+  }
+
+  export type AiUsageCounterUncheckedUpdateInput = {
+    userId?: StringFieldUpdateOperationsInput | string
+    bucket?: StringFieldUpdateOperationsInput | string
+    count?: IntFieldUpdateOperationsInput | number
+    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
+  }
+
+  export type AiUsageCounterCreateManyInput = {
+    userId: string
+    bucket: string
+    count?: number
+    updatedAt?: Date | string
+  }
+
+  export type AiUsageCounterUpdateManyMutationInput = {
+    userId?: StringFieldUpdateOperationsInput | string
+    bucket?: StringFieldUpdateOperationsInput | string
+    count?: IntFieldUpdateOperationsInput | number
+    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
+  }
+
+  export type AiUsageCounterUncheckedUpdateManyInput = {
+    userId?: StringFieldUpdateOperationsInput | string
+    bucket?: StringFieldUpdateOperationsInput | string
+    count?: IntFieldUpdateOperationsInput | number
+    updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
+  }
   export type JsonNullableFilter<$PrismaModel = never> = 
     | PatchUndefined<
         Either<Required<JsonNullableFilterBase<$PrismaModel>>, Exclude<keyof Required<JsonNullableFilterBase<$PrismaModel>>, 'path'>>,
@@ -40712,6 +43270,7 @@ export namespace Prisma {
     avgRating?: SortOrder
     ratingCount?: SortOrder
     publishedAt?: SortOrder
+    withdrawnAt?: SortOrder
     createdAt?: SortOrder
     updatedAt?: SortOrder
     version?: SortOrder
@@ -40743,6 +43302,7 @@ export namespace Prisma {
     avgRating?: SortOrder
     ratingCount?: SortOrder
     publishedAt?: SortOrder
+    withdrawnAt?: SortOrder
     createdAt?: SortOrder
     updatedAt?: SortOrder
     version?: SortOrder
@@ -40767,6 +43327,7 @@ export namespace Prisma {
     avgRating?: SortOrder
     ratingCount?: SortOrder
     publishedAt?: SortOrder
+    withdrawnAt?: SortOrder
     createdAt?: SortOrder
     updatedAt?: SortOrder
     version?: SortOrder
@@ -42414,6 +44975,144 @@ export namespace Prisma {
     attempt?: SortOrder
   }
 
+  export type EnumAiSubscriptionTierFilter<$PrismaModel = never> = {
+    equals?: $Enums.AiSubscriptionTier | EnumAiSubscriptionTierFieldRefInput<$PrismaModel>
+    in?: $Enums.AiSubscriptionTier[] | ListEnumAiSubscriptionTierFieldRefInput<$PrismaModel>
+    notIn?: $Enums.AiSubscriptionTier[] | ListEnumAiSubscriptionTierFieldRefInput<$PrismaModel>
+    not?: NestedEnumAiSubscriptionTierFilter<$PrismaModel> | $Enums.AiSubscriptionTier
+  }
+
+  export type EnumAiSubscriptionOrderStatusFilter<$PrismaModel = never> = {
+    equals?: $Enums.AiSubscriptionOrderStatus | EnumAiSubscriptionOrderStatusFieldRefInput<$PrismaModel>
+    in?: $Enums.AiSubscriptionOrderStatus[] | ListEnumAiSubscriptionOrderStatusFieldRefInput<$PrismaModel>
+    notIn?: $Enums.AiSubscriptionOrderStatus[] | ListEnumAiSubscriptionOrderStatusFieldRefInput<$PrismaModel>
+    not?: NestedEnumAiSubscriptionOrderStatusFilter<$PrismaModel> | $Enums.AiSubscriptionOrderStatus
+  }
+
+  export type AiSubscriptionOrderCountOrderByAggregateInput = {
+    id?: SortOrder
+    userId?: SortOrder
+    tier?: SortOrder
+    status?: SortOrder
+    priceVnd?: SortOrder
+    periodDays?: SortOrder
+    chatPerDay?: SortOrder
+    chatPerPeriod?: SortOrder
+    heavyPerPeriod?: SortOrder
+    paymentTransactionId?: SortOrder
+    periodStart?: SortOrder
+    periodEnd?: SortOrder
+    activatedAt?: SortOrder
+    createdAt?: SortOrder
+    updatedAt?: SortOrder
+  }
+
+  export type AiSubscriptionOrderAvgOrderByAggregateInput = {
+    priceVnd?: SortOrder
+    periodDays?: SortOrder
+    chatPerDay?: SortOrder
+    chatPerPeriod?: SortOrder
+    heavyPerPeriod?: SortOrder
+  }
+
+  export type AiSubscriptionOrderMaxOrderByAggregateInput = {
+    id?: SortOrder
+    userId?: SortOrder
+    tier?: SortOrder
+    status?: SortOrder
+    priceVnd?: SortOrder
+    periodDays?: SortOrder
+    chatPerDay?: SortOrder
+    chatPerPeriod?: SortOrder
+    heavyPerPeriod?: SortOrder
+    paymentTransactionId?: SortOrder
+    periodStart?: SortOrder
+    periodEnd?: SortOrder
+    activatedAt?: SortOrder
+    createdAt?: SortOrder
+    updatedAt?: SortOrder
+  }
+
+  export type AiSubscriptionOrderMinOrderByAggregateInput = {
+    id?: SortOrder
+    userId?: SortOrder
+    tier?: SortOrder
+    status?: SortOrder
+    priceVnd?: SortOrder
+    periodDays?: SortOrder
+    chatPerDay?: SortOrder
+    chatPerPeriod?: SortOrder
+    heavyPerPeriod?: SortOrder
+    paymentTransactionId?: SortOrder
+    periodStart?: SortOrder
+    periodEnd?: SortOrder
+    activatedAt?: SortOrder
+    createdAt?: SortOrder
+    updatedAt?: SortOrder
+  }
+
+  export type AiSubscriptionOrderSumOrderByAggregateInput = {
+    priceVnd?: SortOrder
+    periodDays?: SortOrder
+    chatPerDay?: SortOrder
+    chatPerPeriod?: SortOrder
+    heavyPerPeriod?: SortOrder
+  }
+
+  export type EnumAiSubscriptionTierWithAggregatesFilter<$PrismaModel = never> = {
+    equals?: $Enums.AiSubscriptionTier | EnumAiSubscriptionTierFieldRefInput<$PrismaModel>
+    in?: $Enums.AiSubscriptionTier[] | ListEnumAiSubscriptionTierFieldRefInput<$PrismaModel>
+    notIn?: $Enums.AiSubscriptionTier[] | ListEnumAiSubscriptionTierFieldRefInput<$PrismaModel>
+    not?: NestedEnumAiSubscriptionTierWithAggregatesFilter<$PrismaModel> | $Enums.AiSubscriptionTier
+    _count?: NestedIntFilter<$PrismaModel>
+    _min?: NestedEnumAiSubscriptionTierFilter<$PrismaModel>
+    _max?: NestedEnumAiSubscriptionTierFilter<$PrismaModel>
+  }
+
+  export type EnumAiSubscriptionOrderStatusWithAggregatesFilter<$PrismaModel = never> = {
+    equals?: $Enums.AiSubscriptionOrderStatus | EnumAiSubscriptionOrderStatusFieldRefInput<$PrismaModel>
+    in?: $Enums.AiSubscriptionOrderStatus[] | ListEnumAiSubscriptionOrderStatusFieldRefInput<$PrismaModel>
+    notIn?: $Enums.AiSubscriptionOrderStatus[] | ListEnumAiSubscriptionOrderStatusFieldRefInput<$PrismaModel>
+    not?: NestedEnumAiSubscriptionOrderStatusWithAggregatesFilter<$PrismaModel> | $Enums.AiSubscriptionOrderStatus
+    _count?: NestedIntFilter<$PrismaModel>
+    _min?: NestedEnumAiSubscriptionOrderStatusFilter<$PrismaModel>
+    _max?: NestedEnumAiSubscriptionOrderStatusFilter<$PrismaModel>
+  }
+
+  export type AiUsageCounterUserIdBucketCompoundUniqueInput = {
+    userId: string
+    bucket: string
+  }
+
+  export type AiUsageCounterCountOrderByAggregateInput = {
+    userId?: SortOrder
+    bucket?: SortOrder
+    count?: SortOrder
+    updatedAt?: SortOrder
+  }
+
+  export type AiUsageCounterAvgOrderByAggregateInput = {
+    count?: SortOrder
+  }
+
+  export type AiUsageCounterMaxOrderByAggregateInput = {
+    userId?: SortOrder
+    bucket?: SortOrder
+    count?: SortOrder
+    updatedAt?: SortOrder
+  }
+
+  export type AiUsageCounterMinOrderByAggregateInput = {
+    userId?: SortOrder
+    bucket?: SortOrder
+    count?: SortOrder
+    updatedAt?: SortOrder
+  }
+
+  export type AiUsageCounterSumOrderByAggregateInput = {
+    count?: SortOrder
+  }
+
   export type StringFieldUpdateOperationsInput = {
     set?: string
   }
@@ -43339,6 +46038,14 @@ export namespace Prisma {
     push?: string | string[]
   }
 
+  export type EnumAiSubscriptionTierFieldUpdateOperationsInput = {
+    set?: $Enums.AiSubscriptionTier
+  }
+
+  export type EnumAiSubscriptionOrderStatusFieldUpdateOperationsInput = {
+    set?: $Enums.AiSubscriptionOrderStatus
+  }
+
   export type NestedStringFilter<$PrismaModel = never> = {
     equals?: string | StringFieldRefInput<$PrismaModel>
     in?: string[] | ListStringFieldRefInput<$PrismaModel>
@@ -43911,6 +46618,40 @@ export namespace Prisma {
     _max?: NestedEnumKnowledgeReviewStatusFilter<$PrismaModel>
   }
 
+  export type NestedEnumAiSubscriptionTierFilter<$PrismaModel = never> = {
+    equals?: $Enums.AiSubscriptionTier | EnumAiSubscriptionTierFieldRefInput<$PrismaModel>
+    in?: $Enums.AiSubscriptionTier[] | ListEnumAiSubscriptionTierFieldRefInput<$PrismaModel>
+    notIn?: $Enums.AiSubscriptionTier[] | ListEnumAiSubscriptionTierFieldRefInput<$PrismaModel>
+    not?: NestedEnumAiSubscriptionTierFilter<$PrismaModel> | $Enums.AiSubscriptionTier
+  }
+
+  export type NestedEnumAiSubscriptionOrderStatusFilter<$PrismaModel = never> = {
+    equals?: $Enums.AiSubscriptionOrderStatus | EnumAiSubscriptionOrderStatusFieldRefInput<$PrismaModel>
+    in?: $Enums.AiSubscriptionOrderStatus[] | ListEnumAiSubscriptionOrderStatusFieldRefInput<$PrismaModel>
+    notIn?: $Enums.AiSubscriptionOrderStatus[] | ListEnumAiSubscriptionOrderStatusFieldRefInput<$PrismaModel>
+    not?: NestedEnumAiSubscriptionOrderStatusFilter<$PrismaModel> | $Enums.AiSubscriptionOrderStatus
+  }
+
+  export type NestedEnumAiSubscriptionTierWithAggregatesFilter<$PrismaModel = never> = {
+    equals?: $Enums.AiSubscriptionTier | EnumAiSubscriptionTierFieldRefInput<$PrismaModel>
+    in?: $Enums.AiSubscriptionTier[] | ListEnumAiSubscriptionTierFieldRefInput<$PrismaModel>
+    notIn?: $Enums.AiSubscriptionTier[] | ListEnumAiSubscriptionTierFieldRefInput<$PrismaModel>
+    not?: NestedEnumAiSubscriptionTierWithAggregatesFilter<$PrismaModel> | $Enums.AiSubscriptionTier
+    _count?: NestedIntFilter<$PrismaModel>
+    _min?: NestedEnumAiSubscriptionTierFilter<$PrismaModel>
+    _max?: NestedEnumAiSubscriptionTierFilter<$PrismaModel>
+  }
+
+  export type NestedEnumAiSubscriptionOrderStatusWithAggregatesFilter<$PrismaModel = never> = {
+    equals?: $Enums.AiSubscriptionOrderStatus | EnumAiSubscriptionOrderStatusFieldRefInput<$PrismaModel>
+    in?: $Enums.AiSubscriptionOrderStatus[] | ListEnumAiSubscriptionOrderStatusFieldRefInput<$PrismaModel>
+    notIn?: $Enums.AiSubscriptionOrderStatus[] | ListEnumAiSubscriptionOrderStatusFieldRefInput<$PrismaModel>
+    not?: NestedEnumAiSubscriptionOrderStatusWithAggregatesFilter<$PrismaModel> | $Enums.AiSubscriptionOrderStatus
+    _count?: NestedIntFilter<$PrismaModel>
+    _min?: NestedEnumAiSubscriptionOrderStatusFilter<$PrismaModel>
+    _max?: NestedEnumAiSubscriptionOrderStatusFilter<$PrismaModel>
+  }
+
   export type PublishedPlanCreateWithoutSourcePlanInput = {
     id?: string
     publisherId: string
@@ -43922,6 +46663,7 @@ export namespace Prisma {
     avgRating?: number
     ratingCount?: number
     publishedAt?: Date | string | null
+    withdrawnAt?: Date | string | null
     createdAt?: Date | string
     updatedAt?: Date | string
     version?: number
@@ -43949,6 +46691,7 @@ export namespace Prisma {
     avgRating?: number
     ratingCount?: number
     publishedAt?: Date | string | null
+    withdrawnAt?: Date | string | null
     createdAt?: Date | string
     updatedAt?: Date | string
     version?: number
@@ -44006,6 +46749,7 @@ export namespace Prisma {
     avgRating?: FloatFilter<"PublishedPlan"> | number
     ratingCount?: IntFilter<"PublishedPlan"> | number
     publishedAt?: DateTimeNullableFilter<"PublishedPlan"> | Date | string | null
+    withdrawnAt?: DateTimeNullableFilter<"PublishedPlan"> | Date | string | null
     createdAt?: DateTimeFilter<"PublishedPlan"> | Date | string
     updatedAt?: DateTimeFilter<"PublishedPlan"> | Date | string
     version?: IntFilter<"PublishedPlan"> | number
@@ -44422,6 +47166,7 @@ export namespace Prisma {
     avgRating?: number
     ratingCount?: number
     publishedAt?: Date | string | null
+    withdrawnAt?: Date | string | null
     createdAt?: Date | string
     updatedAt?: Date | string
     version?: number
@@ -44450,6 +47195,7 @@ export namespace Prisma {
     avgRating?: number
     ratingCount?: number
     publishedAt?: Date | string | null
+    withdrawnAt?: Date | string | null
     createdAt?: Date | string
     updatedAt?: Date | string
     version?: number
@@ -44492,6 +47238,7 @@ export namespace Prisma {
     avgRating?: FloatFieldUpdateOperationsInput | number
     ratingCount?: IntFieldUpdateOperationsInput | number
     publishedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    withdrawnAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     version?: IntFieldUpdateOperationsInput | number
@@ -44520,6 +47267,7 @@ export namespace Prisma {
     avgRating?: FloatFieldUpdateOperationsInput | number
     ratingCount?: IntFieldUpdateOperationsInput | number
     publishedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    withdrawnAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     version?: IntFieldUpdateOperationsInput | number
@@ -44546,6 +47294,7 @@ export namespace Prisma {
     avgRating?: number
     ratingCount?: number
     publishedAt?: Date | string | null
+    withdrawnAt?: Date | string | null
     createdAt?: Date | string
     updatedAt?: Date | string
     version?: number
@@ -44574,6 +47323,7 @@ export namespace Prisma {
     avgRating?: number
     ratingCount?: number
     publishedAt?: Date | string | null
+    withdrawnAt?: Date | string | null
     createdAt?: Date | string
     updatedAt?: Date | string
     version?: number
@@ -44616,6 +47366,7 @@ export namespace Prisma {
     avgRating?: FloatFieldUpdateOperationsInput | number
     ratingCount?: IntFieldUpdateOperationsInput | number
     publishedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    withdrawnAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     version?: IntFieldUpdateOperationsInput | number
@@ -44644,6 +47395,7 @@ export namespace Prisma {
     avgRating?: FloatFieldUpdateOperationsInput | number
     ratingCount?: IntFieldUpdateOperationsInput | number
     publishedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    withdrawnAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     version?: IntFieldUpdateOperationsInput | number
@@ -44670,6 +47422,7 @@ export namespace Prisma {
     avgRating?: number
     ratingCount?: number
     publishedAt?: Date | string | null
+    withdrawnAt?: Date | string | null
     createdAt?: Date | string
     updatedAt?: Date | string
     version?: number
@@ -44698,6 +47451,7 @@ export namespace Prisma {
     avgRating?: number
     ratingCount?: number
     publishedAt?: Date | string | null
+    withdrawnAt?: Date | string | null
     createdAt?: Date | string
     updatedAt?: Date | string
     version?: number
@@ -44740,6 +47494,7 @@ export namespace Prisma {
     avgRating?: FloatFieldUpdateOperationsInput | number
     ratingCount?: IntFieldUpdateOperationsInput | number
     publishedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    withdrawnAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     version?: IntFieldUpdateOperationsInput | number
@@ -44768,6 +47523,7 @@ export namespace Prisma {
     avgRating?: FloatFieldUpdateOperationsInput | number
     ratingCount?: IntFieldUpdateOperationsInput | number
     publishedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    withdrawnAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     version?: IntFieldUpdateOperationsInput | number
@@ -44794,6 +47550,7 @@ export namespace Prisma {
     avgRating?: number
     ratingCount?: number
     publishedAt?: Date | string | null
+    withdrawnAt?: Date | string | null
     createdAt?: Date | string
     updatedAt?: Date | string
     version?: number
@@ -44822,6 +47579,7 @@ export namespace Prisma {
     avgRating?: number
     ratingCount?: number
     publishedAt?: Date | string | null
+    withdrawnAt?: Date | string | null
     createdAt?: Date | string
     updatedAt?: Date | string
     version?: number
@@ -44896,6 +47654,7 @@ export namespace Prisma {
     avgRating?: FloatFieldUpdateOperationsInput | number
     ratingCount?: IntFieldUpdateOperationsInput | number
     publishedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    withdrawnAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     version?: IntFieldUpdateOperationsInput | number
@@ -44924,6 +47683,7 @@ export namespace Prisma {
     avgRating?: FloatFieldUpdateOperationsInput | number
     ratingCount?: IntFieldUpdateOperationsInput | number
     publishedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    withdrawnAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     version?: IntFieldUpdateOperationsInput | number
@@ -46970,6 +49730,7 @@ export namespace Prisma {
     avgRating?: number
     ratingCount?: number
     publishedAt?: Date | string | null
+    withdrawnAt?: Date | string | null
     createdAt?: Date | string
     updatedAt?: Date | string
     version?: number
@@ -46993,6 +49754,7 @@ export namespace Prisma {
     avgRating?: FloatFieldUpdateOperationsInput | number
     ratingCount?: IntFieldUpdateOperationsInput | number
     publishedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    withdrawnAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     version?: IntFieldUpdateOperationsInput | number
@@ -47020,6 +49782,7 @@ export namespace Prisma {
     avgRating?: FloatFieldUpdateOperationsInput | number
     ratingCount?: IntFieldUpdateOperationsInput | number
     publishedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    withdrawnAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     version?: IntFieldUpdateOperationsInput | number
@@ -47047,6 +49810,7 @@ export namespace Prisma {
     avgRating?: FloatFieldUpdateOperationsInput | number
     ratingCount?: IntFieldUpdateOperationsInput | number
     publishedAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+    withdrawnAt?: NullableDateTimeFieldUpdateOperationsInput | Date | string | null
     createdAt?: DateTimeFieldUpdateOperationsInput | Date | string
     updatedAt?: DateTimeFieldUpdateOperationsInput | Date | string
     version?: IntFieldUpdateOperationsInput | number
@@ -47958,6 +50722,14 @@ export namespace Prisma {
      * @deprecated Use AiGenerationOperationDefaultArgs instead
      */
     export type AiGenerationOperationArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = AiGenerationOperationDefaultArgs<ExtArgs>
+    /**
+     * @deprecated Use AiSubscriptionOrderDefaultArgs instead
+     */
+    export type AiSubscriptionOrderArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = AiSubscriptionOrderDefaultArgs<ExtArgs>
+    /**
+     * @deprecated Use AiUsageCounterDefaultArgs instead
+     */
+    export type AiUsageCounterArgs<ExtArgs extends $Extensions.InternalArgs = $Extensions.DefaultArgs> = AiUsageCounterDefaultArgs<ExtArgs>
 
   /**
    * Batch Payload for updateMany & deleteMany & createMany

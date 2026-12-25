@@ -11,7 +11,8 @@ export interface CheckoutGuardInput {
   purpose: string;
   relatedEntityType: string;
   rates: { gymRate: { greaterThan(n: number): boolean } };
-  parties: { ptUserId: string; clientUserId: string; gymId?: string | null };
+  // ptUserId là tuỳ chọn chỉ vì khoản bán của riêng nền tảng (AI_SUBSCRIPTION) không có PT; checkoutSchema vẫn bắt buộc nó với mọi loại khác.
+  parties: { ptUserId?: string; clientUserId: string; gymId?: string | null };
 }
 
 export function checkoutPurposeViolation(d: CheckoutGuardInput): { code: string; message: string } | null {

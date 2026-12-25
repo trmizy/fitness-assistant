@@ -135,7 +135,7 @@ const reported = (digits: string | null): string | null => (digits === null ? nu
 // Các cổng có đường lưu event: hai cổng đang chạy cộng PAYOS/MOMO đã ngừng, giữ để dòng cũ còn hiển thị (xem comment đầu file).
 const GATEWAYS_SQL = Prisma.sql`('VNPAY', 'ZALOPAY', 'PAYOS', 'MOMO')`;
 // Các purpose mà một checkout cổng trả: cùng tập GATEWAY_PURPOSES mà vnpay-callback.service.ts settle.
-const GATEWAY_PURPOSES_SQL = Prisma.sql`('WALLET_TOPUP', 'PT_CONTRACT', 'GYM_MEMBERSHIP', 'TRAINING_PACKAGE_PURCHASE', 'PERSONALIZED_SERVICE_PURCHASE')`;
+const GATEWAY_PURPOSES_SQL = Prisma.sql`('WALLET_TOPUP', 'PT_CONTRACT', 'GYM_MEMBERSHIP', 'TRAINING_PACKAGE_PURCHASE', 'PERSONALIZED_SERVICE_PURCHASE', 'AI_SUBSCRIPTION')`;
 
 interface EventRow {
   id: string;

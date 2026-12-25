@@ -99,6 +99,7 @@ const MuscleHeatmapPage = lazy(() => import("./pages/client/MuscleHeatmapPage").
 const ActivityHeatmapPage = lazy(() => import("./pages/client/ActivityHeatmapPage").then((m) => ({ default: m.ActivityHeatmapPage })));
 const ExerciseProgressChartPage = lazy(() => import("./pages/client/ExerciseProgressChartPage").then((m) => ({ default: m.ExerciseProgressChartPage })));
 const NotificationPreferencesPage = lazy(() => import("./pages/client/NotificationPreferencesPage").then((m) => ({ default: m.NotificationPreferencesPage })));
+const AIPlanPage = lazy(() => import("./pages/client/AIPlanPage").then((m) => ({ default: m.AIPlanPage })));
 const SettingsPage = lazy(() => import("./pages/client/settings/SettingsPage").then((m) => ({ default: m.SettingsPage })));
 const LibraryPage = lazy(() => import("./pages/client/library/LibraryPage").then((m) => ({ default: m.LibraryPage })));
 const GlobalSearchPage = lazy(() => import("./pages/client/library/GlobalSearchPage").then((m) => ({ default: m.GlobalSearchPage })));
@@ -318,6 +319,7 @@ export const router = createBrowserRouter([
           { path: "exercise-progress/:exerciseId", Component: ExerciseProgressChartPage },
           { path: "notification-preferences", Component: NotificationPreferencesPage },
           { path: "settings", Component: SettingsPage },
+          { path: "ai-plan", Component: AIPlanPage },
           { path: "library", Component: LibraryPage },
           { path: "search", Component: GlobalSearchPage },
           { path: "exercises", Component: ExerciseLibraryPage },
@@ -400,6 +402,7 @@ export const router = createBrowserRouter([
           { path: "listing", Component: PTListingPage },
           { path: "chat", Component: ChatPage },
           { path: "wallet", Component: PTWalletPage },
+          { path: "ai-plan", Component: AIPlanPage },
         ],
       },
 

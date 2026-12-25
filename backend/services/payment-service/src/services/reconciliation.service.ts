@@ -6,6 +6,7 @@ import { pollAndSettle } from './webhook.service';
 import { postServiceJson } from '../clients/service-lambda.client';
 import { refundUnactivatedContractPayment } from './contract-ledger.service';
 import { releasePackagePurchase } from './training-package-ledger.service';
+import { refundUnactivatedPlatformSale, releasePlatformSale } from './ai-subscription-ledger.service';
 import { notifyClientOfAutoRefund } from './refund-notification.service';
 import { recordJobRunIfChanged } from './reconcile.service';
 
@@ -184,6 +185,12 @@ export async function callActivateEndpoint(txn: PaymentTransaction): Promise<voi
     } catch (e) {
       rethrowAsNotActivatable(e, NOT_ACTIVATABLE, 'Package purchase');
     }
+  } else if (txn.relatedEntityType === 'AI_SUBSCRIPTION') {
+    try {
+      await postServiceJson({ service: 'ai', path: `/internal/ai-subscriptions/orders/${txn.relatedEntityId}/activate-after-payment`, body, headers });
+    } catch (e) {
+      rethrowAsNotActivatable(e, NOT_ACTIVATABLE, 'AI plan order');
+    }
   } else {
     throw new Error(`Unknown relatedEntityType for activation: ${txn.relatedEntityType}`);
   }
@@ -211,11 +218,26 @@ export async function activateOrRefund(txn: PaymentTransaction): Promise<'ACTIVA
     return 'REFUNDED';
   }
 
+  const platformSale = txn.relatedEntityType === 'AI_SUBSCRIPTION';
+  const label = `${txn.purpose} ${txn.relatedEntityId ?? txn.id}`;
   try {
     await callActivateEndpoint(txn);
   } catch (e) {
     if (!(e instanceof ContractNotActivatableError)) throw e;
     const meta = (txn.metadata ?? {}) as Record<string, any>;
+    if (platformSale) {
+      // No PT/gym party on a platform-only sale: the refund comes out of REVENUE's pending for this transaction only.
+      if (!meta.parties?.clientUserId) throw new Error(`transaction ${txn.id} has no frozen client snapshot — cannot refund`);
+      await refundUnactivatedPlatformSale({
+        transactionId: txn.id,
+        clientUserId: meta.parties.clientUserId,
+        label,
+        reason: e.reason,
+        targetStatus: e.currentStatus,
+      });
+      await notifyClientOfAutoRefund(txn.id);
+      return 'REFUNDED';
+    }
     if (!meta.parties?.clientUserId || !meta.parties?.ptUserId) {
       throw new Error(`transaction ${txn.id} has no frozen party snapshot — cannot refund`);
     }
@@ -240,6 +262,10 @@ export async function activateOrRefund(txn: PaymentTransaction): Promise<'ACTIVA
   if (txn.purpose === 'TRAINING_PACKAGE_PURCHASE') {
     await releasePackagePurchase(txn);
   }
+  // The AI plan is now running, so the platform has earned the price: release it from pending. Idempotent per
+  // transaction, and BEFORE markActivated — a crash in between leaves activationStatus PENDING and the sweep
+  // re-runs activate (idempotent at ai-service) + release (replays), never a released-but-unmarked gap.
+  if (platformSale) await releasePlatformSale({ transactionId: txn.id, label });
   await transactionRepository.markActivated(txn.id);
   return 'ACTIVATED';
 }

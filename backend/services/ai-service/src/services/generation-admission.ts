@@ -1,5 +1,6 @@
 import { consumeRateLimit } from "../middleware/rate-limit.middleware";
 import { expensiveBudget } from "../middleware/ai-rate-limiters";
+import { chargeQuotaOrThrow } from "../middleware/ai-quota.middleware";
 
 /**
  * Cổng kiểm soát cho SINH NỘI DUNG THEO HÀNG ĐỢI TÍNH PHÍ, ép ở domain command (các hàm queue*Generation trong conversation.service.ts) thay vì
@@ -15,4 +16,8 @@ import { expensiveBudget } from "../middleware/ai-rate-limiters";
  */
 export async function admitBillableGeneration(verifiedUserId: string): Promise<void> {
   await consumeRateLimit(expensiveBudget, verifiedUserId);
+  // The plan allowance ("heavy" unit, subscription/ai-quota.ts) — after the rate limit, so a burst refused
+  // there never spends a unit. Throws AiQuotaExceededError (402) in enforce mode; a no-op when AI_QUOTA_MODE=off.
+  // A unit is not given back if the queued generation later fails (same policy as the rate-limit charge above).
+  await chargeQuotaOrThrow(verifiedUserId, undefined, "heavy");
 }

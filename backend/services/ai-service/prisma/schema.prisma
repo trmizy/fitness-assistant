@@ -1008,3 +1008,54 @@ model AiGenerationOperation {
   @@index([targetType, targetId])
   @@map("ai_generation_operations")
 }
+
+// ── Gymini AI plans (VIP / PT Pro) ──────────────────────────────────────────
+// The plan catalogue (price, allowance) lives in code (src/subscription/ai-plans.ts); an order freezes
+// the price and allowance it was bought at, so a later price change never alters a period already sold.
+// Payment is the generic gateway checkout in payment-service (purpose AI_SUBSCRIPTION); the order
+// activates only on payment-service's activate-after-payment callback, never on the purchase response.
+enum AiSubscriptionTier {
+  VIP
+  PT_PRO
+}
+
+enum AiSubscriptionOrderStatus {
+  PENDING_PAYMENT
+  ACTIVE
+  CANCELLED
+}
+
+model AiSubscriptionOrder {
+  id                   String                    @id @default(uuid())
+  userId               String                    @map("user_id")
+  tier                 AiSubscriptionTier
+  status               AiSubscriptionOrderStatus @default(PENDING_PAYMENT)
+  priceVnd             Int                       @map("price_vnd")
+  periodDays           Int                       @map("period_days")
+  chatPerDay           Int                       @map("chat_per_day")
+  chatPerPeriod        Int                       @map("chat_per_period")
+  heavyPerPeriod       Int                       @map("heavy_per_period")
+  paymentTransactionId String?                   @unique @map("payment_transaction_id")
+  // Set on activation. A renewal bought while the same tier is still running starts when it ends.
+  periodStart          DateTime?                 @map("period_start")
+  periodEnd            DateTime?                 @map("period_end")
+  activatedAt          DateTime?                 @map("activated_at")
+  createdAt            DateTime                  @default(now()) @map("created_at")
+  updatedAt            DateTime                  @updatedAt @map("updated_at")
+
+  @@index([userId, status, periodEnd])
+  @@map("ai_subscription_orders")
+}
+
+// One counter per (user, bucket). Buckets: "chat:day:<yyyy-mm-dd>", "chat:order:<orderId>",
+// "heavy:order:<orderId>", "chat:free:<yyyy-mm>", "heavy:free:<yyyy-mm>" (dates in Asia/Ho_Chi_Minh).
+// Incremented with one conditional upsert, so concurrent requests cannot both take the last unit.
+model AiUsageCounter {
+  userId    String   @map("user_id")
+  bucket    String
+  count     Int      @default(0)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@id([userId, bucket])
+  @@map("ai_usage_counters")
+}
